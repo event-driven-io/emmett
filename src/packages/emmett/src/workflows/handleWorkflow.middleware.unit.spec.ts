@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { after, before, rejectOn } from '../commandHandling';
+import { before, rejectOn } from '../commandHandling';
 import {
   ExpectedVersionConflictError,
   getInMemoryEventStore,
 } from '../eventStore';
+import { EventStoreBehaviours, WrapEventStore } from '../testing';
 import { WorkflowHandler, workflowStreamName } from './handleWorkflow';
 import {
   workflowOptions,
@@ -60,7 +61,10 @@ describe('WorkflowHandler middleware', () => {
   });
 
   it('runs invocation hooks once and decision middleware for every retry', async () => {
-    const eventStore = getInMemoryEventStore();
+    const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+    const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      behaviours: [conflicts],
+    });
     const input = initiateGroupCheckout('group-checkout-retry');
     let authorizationChecks = 0;
     let measuredDecisions = 0;
@@ -78,11 +82,6 @@ describe('WorkflowHandler middleware', () => {
           before(() => {
             measuredDecisions++;
           }),
-          after((result) => {
-            if (measuredDecisions === 1)
-              throw new ExpectedVersionConflictError(0n, 1n);
-            return result;
-          }),
         ],
       },
       retry: {
@@ -94,6 +93,7 @@ describe('WorkflowHandler middleware', () => {
       },
     });
 
+    conflicts.times(1);
     const result = await handle(eventStore, input);
 
     expect(authorizationChecks).toBe(1);

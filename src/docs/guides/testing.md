@@ -97,6 +97,26 @@ Setup runs through requests too, so you assert only the responses. Here we open 
 
 <<< @/snippets/gettingStarted/webApi/apiBDDE2ETest.ts#test
 
+## Make the Store Fail {#store-behaviours}
+
+**A retry or a failure path needs a store that fails on demand.** `WrapEventStore` wraps any event store, records what was appended, and applies the behaviours you pass. A behaviour decorates the store: it replaces the methods it changes and calls the store for the rest. `WrapEventStore` applies the behaviours to the stores that a command handler gets from a session too, so a conflict reaches the append that the handler makes:
+
+<<< @./../packages/emmett/src/testing/wrapEventStore.unit.spec.ts#conflicts-on-the-next-appends
+
+`EventStoreBehaviours` has these behaviours ready to use:
+
+- `conflictsOnTheNextAppends()`: after `times(count)`, the next `count` appends throw `ExpectedVersionConflictError` with the expected version of the append.
+- `failsOnTheNextCalls()`: after `times(count, error?)`, the next `count` calls of any method throw the error, by default one that says the store is unavailable.
+- `failsTransiently({ random?, error? })`: fails a call every two to four calls, never twice in a row, as an unstable connection does. Pass `random` to get the same failures on every run.
+
+`setup` appends without the behaviours, so the given part of a test never fails.
+
+To add your own behaviour, return a store with the methods you change:
+
+<<< @./../packages/emmett/src/testing/wrapEventStore.unit.spec.ts#custom-behaviour
+
+The behaviours reach the store you pass to a command handler or an API specification. They do not yet reach the processors that you start from `eventStore.consumer()` on the wrapped store.
+
 ## Test Projections {#projections}
 
 **Projections earn their keep in a real database**, so that's the only honest place to test them. Serialisation and querying are the whole point, and an in-memory fake would paper over both. Assert the stored document as the read model evolves: the first event creates it, later events add to it, and a terminal event clears it. `PostgreSQLProjectionSpec` keeps the same given/when/then, this time over Pongo documents:

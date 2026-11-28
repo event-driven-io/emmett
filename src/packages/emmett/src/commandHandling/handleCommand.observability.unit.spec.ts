@@ -15,7 +15,11 @@ import {
   EmmettMetrics,
   MessagingSystemName,
 } from '../observability/attributes';
-import { assertDeepEqual } from '../testing';
+import {
+  assertDeepEqual,
+  EventStoreBehaviours,
+  WrapEventStore,
+} from '../testing';
 import type { Event } from '../typing';
 import { CommandHandler } from './handleCommand';
 
@@ -568,13 +572,16 @@ describe('handler observability', () => {
     });
 
     void it('keeps retry attempts inside a single command handling span', () => {
-      const eventStore = getInMemoryEventStore();
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+        behaviours: [conflicts],
+      });
       const streamId = uuid();
       const event: ItemAdded = {
         type: 'ItemAdded',
         data: { productId: 'p1' },
       };
-      let attempts = 0;
+      conflicts.times(1);
 
       return given((observability) =>
         CommandHandler<Cart, ItemAdded>({
@@ -584,25 +591,15 @@ describe('handler observability', () => {
         }),
       )
         .when((handler) =>
-          handler(
-            eventStore,
-            streamId,
-            () => {
-              if (attempts++ === 0)
-                throw new ExpectedVersionConflictError(0n, 1n);
-
-              return [event];
-            },
-            {
-              retry: {
-                onVersionConflict: {
-                  retries: 1,
-                  minTimeout: 0,
-                  factor: 1,
-                },
+          handler(eventStore, streamId, () => [event], {
+            retry: {
+              onVersionConflict: {
+                retries: 1,
+                minTimeout: 0,
+                factor: 1,
               },
             },
-          ),
+          }),
         )
         .then(({ spans }) => {
           const commandSpan = spans

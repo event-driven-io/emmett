@@ -18,6 +18,8 @@ import {
   assertThatArray,
   assertThrowsAsync,
   assertTrue,
+  EventStoreBehaviours,
+  WrapEventStore,
 } from '../testing';
 import type { Event } from '../typing';
 import { CommandHandler } from './handleCommand';
@@ -555,7 +557,11 @@ void describe('Command Handler', () => {
     });
     // #endregion custom-retry
 
-    const { newEvents } = await handle(eventStore, shoppingCartId, (state) =>
+    const failures = EventStoreBehaviours.failsOnTheNextCalls();
+    const store = WrapEventStore(eventStore, { behaviours: [failures] });
+    failures.times(1, new TransientDatabaseConnectionError());
+
+    const { newEvents } = await handle(store, shoppingCartId, (state) =>
       addProductItem(command, state),
     );
 
@@ -654,7 +660,10 @@ void describe('Command Handler', () => {
         { expectedStreamVersion: 'STREAM_DOES_NOT_EXIST' },
       );
 
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+      const store = WrapEventStore(eventStore, { behaviours: [conflicts] });
       let tried = 0;
+      conflicts.times(1);
 
       const {
         nextExpectedStreamVersion,
@@ -662,12 +671,10 @@ void describe('Command Handler', () => {
         newEvents,
         createdNewStream,
       } = await handleCommand(
-        eventStore,
+        store,
         shoppingCartId,
         (state) => {
-          // This should be thrown in parallel operations not in the business logic
-          // but for this test needs, that's the simplest way to do it
-          if (tried++ === 0) throw new ExpectedVersionConflictError(0n, 1n);
+          tried++;
           return addProductItem(command, state);
         },
         {
@@ -815,16 +822,19 @@ void describe('Command Handler', () => {
         { expectedStreamVersion: 'STREAM_DOES_NOT_EXIST' },
       );
 
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+      const store = WrapEventStore(eventStore, { behaviours: [conflicts] });
       let tried = 0;
+      conflicts.times(3);
 
       await assertThrowsAsync(
         async () => {
           await handleCommand(
-            eventStore,
+            store,
             shoppingCartId,
-            () => {
+            (state) => {
               tried++;
-              throw new ExpectedVersionConflictError(0n, 1n);
+              return addProductItem(command, state);
             },
             {
               retry: { onVersionConflict: 2 },
@@ -858,13 +868,16 @@ void describe('Command Handler', () => {
         { expectedStreamVersion: 'STREAM_DOES_NOT_EXIST' },
       );
 
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+      const store = WrapEventStore(eventStore, { behaviours: [conflicts] });
       let tried = 0;
+      conflicts.times(3);
 
       const { newState, newEvents } = await handleCommand(
-        eventStore,
+        store,
         shoppingCartId,
         (state) => {
-          if (tried++ < 3) throw new ExpectedVersionConflictError(0n, 1n);
+          tried++;
           return addProductItem(command, state);
         },
         {
@@ -940,13 +953,16 @@ void describe('Command Handler', () => {
         { expectedStreamVersion: 'STREAM_DOES_NOT_EXIST' },
       );
 
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+      const store = WrapEventStore(eventStore, { behaviours: [conflicts] });
       let tried = 0;
+      conflicts.times(1);
 
       await assertThrowsAsync(
         async () => {
-          await handleCommand(eventStore, shoppingCartId, () => {
+          await handleCommand(store, shoppingCartId, (state) => {
             tried++;
-            throw new ExpectedVersionConflictError(0n, 1n);
+            return addProductItem(command, state);
           });
         },
         (error) => error instanceof ExpectedVersionConflictError,
