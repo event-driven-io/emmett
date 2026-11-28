@@ -3,15 +3,13 @@ import {
   testObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
 import { describe, expect, it } from 'vitest';
-import {
-  ExpectedVersionConflictError,
-  getInMemoryEventStore,
-} from '../eventStore';
+import { getInMemoryEventStore } from '../eventStore';
 import {
   EmmettAttributes,
   MessagingAttributes,
   MessagingSystemName,
 } from '../observability';
+import { EventStoreBehaviours, WrapEventStore } from '../testing';
 import { WorkflowHandler, workflowStreamName } from './handleWorkflow';
 import {
   workflowOptions,
@@ -313,26 +311,17 @@ describe('WorkflowHandler observability', () => {
         now: new Date('2026-01-01T00:00:00.000Z'),
       },
     };
-    let attempts = 0;
+    const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
 
     await ObservabilitySpec.for()((observability) => ({
-      store: getInMemoryEventStore({ observability }),
-      handle: WorkflowHandler({
-        ...workflowOptions,
-        workflow: {
-          ...workflowOptions.workflow,
-          decide: (input, state) => {
-            if (attempts++ === 0)
-              throw new ExpectedVersionConflictError(0n, 1n);
-
-            return workflowOptions.workflow.decide(input, state);
-          },
-        },
-        observability,
+      store: WrapEventStore(getInMemoryEventStore({ observability }), {
+        behaviours: [conflicts],
       }),
+      handle: WorkflowHandler({ ...workflowOptions, observability }),
     }))
-      .when(({ handle, store }) =>
-        handle(store, command, {
+      .when(({ handle, store }) => {
+        conflicts.times(1);
+        return handle(store, command, {
           retry: {
             onVersionConflict: {
               retries: 1,
@@ -340,8 +329,8 @@ describe('WorkflowHandler observability', () => {
               factor: 1,
             },
           },
-        }),
-      )
+        });
+      })
       .then(({ spans }) => {
         const workflowSpan = spans
           .hasSingleSpanNamed('workflow.handle')

@@ -1,15 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { describe, it } from 'vitest';
 import { IllegalStateError } from '../errors';
+import { getInMemoryEventStore } from '../eventStore';
 import {
-  ExpectedVersionConflictError,
-  getInMemoryEventStore,
-} from '../eventStore';
-import { assertDeepEqual, assertEqual, assertThrowsAsync } from '../testing';
+  assertDeepEqual,
+  assertEqual,
+  assertThrowsAsync,
+  EventStoreBehaviours,
+  WrapEventStore,
+} from '../testing';
 import type { Event } from '../typing';
 import { CommandHandler } from './handleCommand';
 import {
-  after,
   before,
   rejectOn,
   skipOn,
@@ -499,37 +501,16 @@ void describe('CommandHandler middleware', () => {
     authorizationChecks = 0;
     measuredDecisions = 0;
     measuredInvocations = 0;
-    const handleThatSimulatesAConflict = CommandHandler<
-      ShoppingCart,
-      ShoppingCartEvent
-    >({
-      evolve,
-      initialState,
-      middleware: {
-        beforeAll: authorizeRequest,
-        afterAll: () => {
-          measuredInvocations++;
-        },
-        decision: [
-          before(recordDecisionMetric),
-          after((result) => {
-            if (measuredDecisions === 1)
-              throw new ExpectedVersionConflictError(0n, 1n);
-            return result;
-          }),
-        ],
-      },
-      retry: {
-        retries: 1,
-        minTimeout: 1,
-        factor: 1,
-        shouldRetryError: (error) =>
-          error instanceof ExpectedVersionConflictError,
-      },
+    const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+    const conflictingStore = WrapEventStore(eventStore, {
+      behaviours: [conflicts],
     });
+    conflicts.times(1);
 
-    await handleThatSimulatesAConflict(eventStore, randomUUID(), (state) =>
-      addProductItem(product, state),
+    await handleWithRetrySafeMiddleware(
+      conflictingStore,
+      randomUUID(),
+      (state) => addProductItem(product, state),
     );
 
     assertEqual(authorizationChecks, 1);

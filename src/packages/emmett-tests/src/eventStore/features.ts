@@ -8,6 +8,7 @@ import {
   command,
   CommandHandler,
   event,
+  EventStoreBehaviours,
   ExpectedVersionConflictError,
   isExpectedVersionConflictError,
   NO_CONCURRENCY_CHECK,
@@ -15,6 +16,7 @@ import {
   reactor,
   STREAM_EXISTS,
   ValidationError,
+  WrapEventStore,
   type Event,
   type EventStore,
   type ExpectedStreamVersion,
@@ -211,13 +213,18 @@ export function testCommandHandling(
         { expectedStreamVersion: 'STREAM_DOES_NOT_EXIST' },
       );
 
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+      const conflictingStore = WrapEventStore(eventStore, {
+        behaviours: [conflicts],
+      });
       let tried = 0;
 
+      conflicts.times(1);
       const error = await assertThrowsAsync(
         async () => {
-          await handleCommand(eventStore, shoppingCartId, () => {
+          await handleCommand(conflictingStore, shoppingCartId, (state) => {
             tried++;
-            throw new ExpectedVersionConflictError(0n, 1n);
+            return addProductItem(command, state);
           });
         },
         (error) => error instanceof ExpectedVersionConflictError,
@@ -435,6 +442,23 @@ export function testStreamExists(
       ]);
 
       assertTrue(await eventStore.streamExists(shoppingCartId));
+    });
+
+    it('Returns true when stream exists through a wrapped store', async () => {
+      const productItem: PricedProductItem = {
+        productId: '123',
+        quantity: 10,
+        price: 3,
+      };
+
+      const shoppingCartId = randomUUID();
+      const wrapped = WrapEventStore(eventStore);
+
+      await wrapped.setup<ShoppingCartEvent>(shoppingCartId, [
+        { type: 'ProductItemAdded', data: { productItem } },
+      ]);
+
+      assertTrue(await wrapped.streamExists(shoppingCartId));
     });
 
     it('Returns false when does not stream exist and there are no other streams', async () => {
