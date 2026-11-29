@@ -6,7 +6,7 @@ import {
 } from '@event-driven-io/almanac';
 import { v7 as uuid } from 'uuid';
 import type { ProcessorObservabilityConfig } from '.';
-import { EmmettError } from '../errors';
+import { EmmettError, isTransientError } from '../errors';
 import { upcastRecordedMessage } from '../eventStore';
 import type {
   EmmettObservabilityConfig,
@@ -133,6 +133,13 @@ const skippingHandledMessages = <
     lastHandled = getCheckpoint(message) ?? lastHandled;
     return true;
   });
+};
+
+export const DefaultMessageProcessorRetryOptions: AsyncRetryOptions = {
+  retries: 3,
+  minTimeout: 100,
+  factor: 1.5,
+  shouldRetryError: isTransientError,
 };
 
 export type MessageProcessorStartFrom =
@@ -628,7 +635,10 @@ export const reactor = <
     behaviours,
   } = options;
 
-  const retryOptions = fromMessageHandlerRetryOptions(retry);
+  const retryOptions =
+    retry === undefined
+      ? DefaultMessageProcessorRetryOptions
+      : fromMessageHandlerRetryOptions(retry);
   const retries = retriesOf(retryOptions);
 
   const checkpointer =
@@ -659,9 +669,13 @@ export const reactor = <
       ? { [EmmettAttributes.processor.checkpointBefore]: lastCheckpoint }
       : {};
 
+  type RetryDecision =
+    'retry' | 'closed' | 'not_retryable' | 'attempts_exhausted';
+
   type BatchAttempt = {
     number: number;
     willRetry: (error: unknown) => boolean;
+    decision: (error: unknown) => RetryDecision;
   };
 
   let currentAttempt: BatchAttempt | undefined;
@@ -670,15 +684,21 @@ export const reactor = <
     number: number,
     retryOptions: AsyncRetryOptions,
   ): BatchAttempt => {
-    let retry: boolean | undefined;
+    let decided: RetryDecision | undefined;
+
+    const decision = (error: unknown): RetryDecision =>
+      (decided ??= isClosed
+        ? 'closed'
+        : !(retryOptions.shouldRetryError?.(error) ?? true)
+          ? 'not_retryable'
+          : number > retriesOf(retryOptions)
+            ? 'attempts_exhausted'
+            : 'retry');
 
     return {
       number,
-      willRetry: (error) =>
-        (retry ??=
-          !isClosed &&
-          number <= retriesOf(retryOptions) &&
-          (retryOptions.shouldRetryError?.(error) ?? true)),
+      decision,
+      willRetry: (error) => decision(error) === 'retry',
     };
   };
 
@@ -1100,9 +1120,13 @@ export const reactor = <
       async (context) => {
         if (!checkpointer) return;
 
-        const { lastCheckpoint: stored } = await checkpointer.read(
-          { processorId, partition, version },
-          { ...partialContext, ...context },
+        const { lastCheckpoint: stored } = await scope.scope(
+          EmmettSpans.processor.readCheckpoint,
+          (readScope) =>
+            checkpointer.read(
+              { processorId, partition, version },
+              { ...partialContext, ...context, observabilityScope: readScope },
+            ),
         );
         lastCheckpoint = stored;
         lastStoredCheckpoint = stored;
@@ -1115,6 +1139,12 @@ export const reactor = <
     error: error as EmmettError,
     reason: 'Error during message processing',
   });
+
+  const notRetryingReasons: Record<Exclude<RetryDecision, 'retry'>, string> = {
+    closed: 'the processor is closed',
+    not_retryable: 'the error is not retryable',
+    attempts_exhausted: 'no attempts left',
+  };
 
   const attemptBatchWithRetries = async (
     messages: RecordedMessage<MessageType, MessageMetadataType>[],
@@ -1136,7 +1166,21 @@ export const reactor = <
         const result = await lastAttempt.catch(stoppedBy);
         if (!MessageProcessor.result.isError(result)) return;
 
-        await reloadCheckpoint(partialContext, scope);
+        const decision = currentAttempt.decision(result.error);
+
+        if (decision === 'retry') await reloadCheckpoint(partialContext, scope);
+        else
+          scope.log(
+            LogEvent.debug(
+              {
+                ...processorIds,
+                [EmmettAttributes.processor.retryAttempt]:
+                  currentAttempt.number,
+                [EmmettAttributes.processor.retryDecision]: decision,
+              },
+              `Processor not retrying: ${notRetryingReasons[decision]}`,
+            ),
+          );
         throw result.error;
       },
       {

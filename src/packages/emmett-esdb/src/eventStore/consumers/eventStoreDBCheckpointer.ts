@@ -96,17 +96,21 @@ export const readEventStoreDBProcessorCheckpoint = async (
       },
     );
 
+    let stored: EventStoreDBStoredProcessorCheckpoint | undefined;
+
     for await (const resolvedEvent of stream) {
-      if (!resolvedEvent.event) continue;
+      if (stored || !resolvedEvent.event) continue;
 
       const { position } = resolvedEvent.event.data;
 
-      return {
+      stored = {
         lastCheckpoint:
           position === null ? null : ProcessorCheckpoint(position),
         storeRevision: resolvedEvent.event.revision,
       };
     }
+
+    if (stored) return stored;
   } catch (error) {
     if (error instanceof StreamNotFoundError)
       return { lastCheckpoint: null, storeRevision: null };

@@ -2,7 +2,7 @@ import type {
   MessageConsumerOptions,
   MessageSourceMessage,
 } from '../consumers';
-import { EmmettError } from '../errors';
+import { TransientError } from '../errors';
 import {
   canCreateEventStoreSession,
   ExpectedVersionConflictError,
@@ -93,13 +93,13 @@ const onTheNextMessages = () => {
 };
 
 const storeUnavailable = () =>
-  new EmmettError('The event store is unavailable');
+  new TransientError('The event store is unavailable');
 
 const sourceUnavailable = () =>
-  new EmmettError('The message source is unavailable');
+  new TransientError('The message source is unavailable');
 
 const checkpointsUnavailable = () =>
-  new EmmettError('The checkpoint store is unavailable');
+  new TransientError('The checkpoint store is unavailable');
 
 export const EventStoreBehaviours = {
   conflictsOnTheNextAppends: (): EventStoreBehaviour & {

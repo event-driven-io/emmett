@@ -1,5 +1,6 @@
 import type { EmmettError } from '@event-driven-io/emmett';
 import {
+  assertEqual,
   assertFails,
   assertFalse,
   assertMatches,
@@ -7,7 +8,9 @@ import {
   assertThatArray,
   assertThrowsAsync,
   assertTrue,
+  DefaultConsumerReadRetryOptions,
   getInMemoryDatabase,
+  isTransientError,
   inMemorySingleStreamProjection,
   type MessageProcessor,
   type ReadEvent,
@@ -91,19 +94,28 @@ void describe('EventStoreDB event store consumer', () => {
       assertTrue(consumer.isRunning);
     });
 
-    void it('fails to start if connection string targets not existing EventStoreDB database', async () => {
+    void it('fails to start after the configured retries if connection string targets not existing EventStoreDB database', async () => {
+      const retried: unknown[] = [];
       const connectionStringToNotExistingDB =
         'esdb://not-existing:2113?tls=false';
       const consumerToNotExistingServer = eventStoreDBEventStoreConsumer({
         connectionString: connectionStringToNotExistingDB,
         processors: [dummyProcessor],
+        resilience: {
+          retryOptions: {
+            ...DefaultConsumerReadRetryOptions,
+            forever: false,
+            retries: 2,
+            minTimeout: 0,
+            onRetry: (error) => retried.push(error),
+          },
+        },
       });
       await assertThrowsAsync(
         () => consumerToNotExistingServer.start(),
-        (error) => {
-          return 'type' in error && error.type === 'unavailable';
-        },
+        isTransientError,
       );
+      assertEqual(2, retried.length);
     });
 
     void it('fails to start if there are no processors', async () => {

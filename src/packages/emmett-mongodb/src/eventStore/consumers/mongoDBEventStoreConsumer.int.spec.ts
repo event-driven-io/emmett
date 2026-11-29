@@ -5,6 +5,8 @@ import {
   assertFalse,
   assertThrowsAsync,
   assertTrue,
+  DefaultConsumerReadRetryOptions,
+  isTransientError,
   type MessageProcessor,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
@@ -20,7 +22,6 @@ import {
   sharedMongoDBDatabase,
   type SharedMongoDBDatabase,
 } from '../../testing/sharedMongoDBDatabase';
-import { isDatabaseUnavailableError } from './messageSource';
 import {
   mongoDBEventStoreConsumer,
   type MongoDBEventStoreConsumer,
@@ -152,9 +153,10 @@ void describe('mongoDB event store consumer', () => {
     });
 
     void it(
-      'fails to start if connection string targets not existing mongoDB database',
+      'fails to start after the configured retries if connection string targets not existing mongoDB database',
       { timeout: 60000 },
       async () => {
+        const retried: unknown[] = [];
         const connectionStringToNotExistingDB = 'mongodb://not-existing:2113';
         const consumerToNotExistingServer = mongoDBEventStoreConsumer({
           connectionString: connectionStringToNotExistingDB,
@@ -163,11 +165,21 @@ void describe('mongoDB event store consumer', () => {
             serverSelectionTimeoutMS: 1000,
           },
           processors: [dummyProcessor],
+          resilience: {
+            retryOptions: {
+              ...DefaultConsumerReadRetryOptions,
+              forever: false,
+              retries: 2,
+              minTimeout: 0,
+              onRetry: (error) => retried.push(error),
+            },
+          },
         });
         await assertThrowsAsync(
           () => consumerToNotExistingServer.start(),
-          isDatabaseUnavailableError,
+          isTransientError,
         );
+        assertEqual(2, retried.length);
       },
     );
 

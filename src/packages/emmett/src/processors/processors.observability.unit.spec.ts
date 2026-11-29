@@ -7,7 +7,7 @@ import {
   testObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
 import { describe, it } from 'vitest';
-import { EmmettError } from '../errors';
+import { EmmettError, TransientError } from '../errors';
 import { getInMemoryEventStore, type EventStore } from '../eventStore';
 import {
   EmmettAttributes,
@@ -1059,6 +1059,137 @@ describe('processor failure observability', () => {
       });
   });
 
+  it('a message that failed with a transient error is retried by default, with the retry logged in its message span', async () => {
+    const failure = new TransientError('Lost');
+    let attempts = 0;
+
+    await given((config) =>
+      reactor({
+        processorId: 'orders',
+        processorInstanceId: 'orders-1',
+        eachMessage: () =>
+          ++attempts === 1 ? Promise.reject(failure) : Promise.resolve(),
+        observability: config,
+      }),
+    )
+      .when(async (reactor, config) => {
+        await reactor.start({});
+        const result = await reactor.handle([failingMessage], {});
+        return {
+          result,
+          isActive: reactor.isActive,
+          attemptLogs: config.tracer.spans
+            .filter((span) => span.name === 'processor.message.OrderPlaced')
+            .map((span) =>
+              span.logs.map((log) => ({
+                level: log.metadata.level,
+                name: log.name,
+                attempt: log.data.attributes?.[A.processor.retryAttempt],
+                error: log.data.error,
+              })),
+            ),
+        };
+      })
+      .then(({ result: attempt, spans }) => {
+        assertDeepEqual(attempt.result, undefined);
+        assertDeepEqual(attempt.isActive, true);
+        spans.hasSingleSpanNamed('processor.handle').hasNoError().noLogs();
+        assertDeepEqual(attempt.attemptLogs, [
+          [
+            {
+              level: 'warn',
+              name: 'emmett.processor.message.retry',
+              attempt: 1,
+              error: failure,
+            },
+          ],
+          [],
+        ]);
+      });
+  });
+
+  it('a retried batch reads its checkpoint again in an emmett.processor.read_checkpoint span inside processor.handle', async () => {
+    let attempts = 0;
+
+    await given((config) =>
+      reactor({
+        processorId: 'orders',
+        processorInstanceId: 'orders-1',
+        checkpoints: 'DISABLED',
+        eachMessage: () =>
+          ++attempts === 1
+            ? Promise.reject(new TransientError('Lost'))
+            : Promise.resolve(),
+        observability: config,
+      }),
+    )
+      .when(async (reactor) => {
+        await reactor.start({});
+        await reactor.handle([failingMessage], {});
+      })
+      .then(({ spans }) => {
+        spans.haveSpansNamed(EmmettSpans.processor.readCheckpoint).hasCount(2);
+        spans
+          .hasSingleSpanNamed('processor.handle')
+          .hasChildNamed(EmmettSpans.processor.readCheckpoint);
+      });
+  });
+
+  it('a failed batch that will not be retried logs why at debug', async () => {
+    const failure = new EmmettError('boom');
+
+    await given((config) =>
+      reactor({
+        processorId: 'orders',
+        processorInstanceId: 'orders-1',
+        eachBatch: () => Promise.reject(failure),
+        observability: config,
+      }),
+    )
+      .when(async (reactor) => {
+        await reactor.start({});
+        await reactor.handle([failingMessage], {});
+      })
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed('processor.handle')
+          .logged(
+            'debug',
+            'Processor not retrying: the error is not retryable',
+            {
+              ...processorIds,
+              [A.processor.retryAttempt]: 1,
+              [A.processor.retryDecision]: 'not_retryable',
+            },
+          );
+      });
+  });
+
+  it('a failed batch with no attempts left logs that at debug', async () => {
+    await given((config) =>
+      reactor({
+        processorId: 'orders',
+        processorInstanceId: 'orders-1',
+        retry: { retries: 1, minTimeout: 1, factor: 1 },
+        eachBatch: () => Promise.reject(new EmmettError('boom')),
+        observability: config,
+      }),
+    )
+      .when(async (reactor) => {
+        await reactor.start({});
+        await reactor.handle([failingMessage], {});
+      })
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed('processor.handle')
+          .logged('debug', 'Processor not retrying: no attempts left', {
+            ...processorIds,
+            [A.processor.retryAttempt]: 2,
+            [A.processor.retryDecision]: 'attempts_exhausted',
+          });
+      });
+  });
+
   it('a batch that fails every attempt has one processor.handle span with the error and stops the processor', async () => {
     const failure = new EmmettError('batch failed');
 
@@ -1095,7 +1226,12 @@ describe('processor failure observability', () => {
             ...processorIds,
             [A.processor.batchSize]: 1,
           })
-          .loggedCount(2)
+          .logged('debug', 'Processor not retrying: no attempts left', {
+            ...processorIds,
+            [A.processor.retryAttempt]: 2,
+            [A.processor.retryDecision]: 'attempts_exhausted',
+          })
+          .loggedCount(3)
           .hasAttributes({
             [A.scope.type]: 'processor',
             [A.scope.main]: true,
@@ -1194,7 +1330,15 @@ describe('processor failure observability', () => {
             [A.processor.batch.checkpoint.last]: '4',
             [A.processor.checkpointBefore]: checkpointBefore,
           })
-          .loggedCount(1);
+          .logged(
+            'debug',
+            'Processor not retrying: the error is not retryable',
+            {
+              ...processorIds,
+              [A.processor.retryDecision]: 'not_retryable',
+            },
+          )
+          .loggedCount(2);
       });
   });
 

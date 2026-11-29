@@ -7,7 +7,6 @@ import {
   assertTrue,
   command,
   CommandHandler,
-  EmmettError,
   event,
   EventStoreBehaviours,
   ExpectedVersionConflictError,
@@ -1331,12 +1330,32 @@ export function testConsumerBehaviours(
       assertDeepEqual(handled, ['first']);
     });
 
-    it('Stops the consumer with the error of its failed read', async () => {
+    it('Reads again after a read failed with a transient error', async () => {
       const readFailures = EventStoreBehaviours.failsOnTheNextReads();
       const wrapped = WrapEventStore(eventStore, {
         behaviours: [readFailures],
       });
-      const unavailable = new EmmettError('The source is unavailable');
+      const streamName = randomUUID();
+
+      readFailures.times(1);
+
+      const handled = await consumeNewMessages(
+        wrapped,
+        streamName,
+        async () => {
+          await wrapped.appendToStream(streamName, [productAdded('first')]);
+        },
+      );
+
+      assertDeepEqual(handled, ['first']);
+    });
+
+    it('Stops the consumer on a read that failed with an error that cannot clear', async () => {
+      const readFailures = EventStoreBehaviours.failsOnTheNextReads();
+      const wrapped = WrapEventStore(eventStore, {
+        behaviours: [readFailures],
+      });
+      const invalidQuery = new ValidationError('The query is invalid');
       const consumer = wrapped.consumer();
       consumer.reactor(
         reactor({
@@ -1347,12 +1366,12 @@ export function testConsumerBehaviours(
         }),
       );
 
-      readFailures.times(1, unavailable);
+      readFailures.times(1, invalidQuery);
 
       try {
         await assertThrowsAsync(
           () => consumer.start(),
-          (error) => error === unavailable,
+          (error) => error === invalidQuery,
         );
       } finally {
         await consumer.close();

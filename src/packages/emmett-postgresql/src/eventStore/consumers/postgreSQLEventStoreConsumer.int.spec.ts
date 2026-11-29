@@ -1,5 +1,6 @@
 import type { EmmettError } from '@event-driven-io/emmett';
 import {
+  assertEqual,
   assertFails,
   assertFalse,
   assertThrowsAsync,
@@ -27,6 +28,7 @@ import {
   postgreSQLEventStoreConsumer,
   type PostgreSQLEventStoreConsumer,
 } from './postgreSQLEventStoreConsumer';
+import { DefaultConsumerReadRetryOptions } from '@event-driven-io/emmett';
 import type { PostgreSQLProcessor } from './postgreSQLProcessor';
 import { pgEventStoreDriver } from '../../pg';
 
@@ -226,6 +228,89 @@ void describe('PostgreSQL event store consumer', () => {
       },
     );
   });
+
+  void it(
+    'retries a failed read as its resilience says, then stops with the error',
+    withDeadline,
+    async () => {
+      const retried: unknown[] = [];
+      const consumer = postgreSQLEventStoreConsumer({
+        connectionString,
+        schema: {
+          autoMigration: 'None',
+          databaseSchemaName: `missing_${uuid().replaceAll('-', '')}`,
+        },
+        processors: [{ ...dummyProcessor, id: uuid(), isActive: true }],
+        resilience: {
+          retryOptions: {
+            retries: 2,
+            minTimeout: 0,
+            onRetry: (error) => retried.push(error),
+          },
+        },
+      });
+
+      try {
+        await assertThrowsAsync(() => consumer.start());
+      } finally {
+        await consumer.close();
+      }
+
+      assertEqual(2, retried.length);
+    },
+  );
+
+  void it(
+    'stops at once on a read that cannot succeed',
+    withDeadline,
+    async () => {
+      const consumer = postgreSQLEventStoreConsumer({
+        connectionString,
+        schema: {
+          autoMigration: 'None',
+          databaseSchemaName: `missing_${uuid().replaceAll('-', '')}`,
+        },
+        processors: [{ ...dummyProcessor, id: uuid(), isActive: true }],
+      });
+
+      try {
+        await assertThrowsAsync(() => consumer.start());
+      } finally {
+        await consumer.close();
+      }
+    },
+  );
+
+  // TODO: Make it a regular test once dumbo maps a refused connection to ConnectionError: https://github.com/event-driven-io/Pongo/issues/239
+  void it.fails(
+    'retries a read while the database is unreachable',
+    withDeadline,
+    async () => {
+      const retried: unknown[] = [];
+      const consumer = postgreSQLEventStoreConsumer({
+        connectionString: 'postgresql://postgres:postgres@127.0.0.1:1/postgres',
+        schema: { autoMigration: 'None' },
+        processors: [{ ...dummyProcessor, id: uuid(), isActive: true }],
+        resilience: {
+          retryOptions: {
+            ...DefaultConsumerReadRetryOptions,
+            forever: false,
+            retries: 2,
+            minTimeout: 0,
+            onRetry: (error) => retried.push(error),
+          },
+        },
+      });
+
+      try {
+        await assertThrowsAsync(() => consumer.start());
+      } finally {
+        await consumer.close();
+      }
+
+      assertEqual(2, retried.length);
+    },
+  );
 
   void describe('started consumer', () => {
     let consumer: PostgreSQLEventStoreConsumer;

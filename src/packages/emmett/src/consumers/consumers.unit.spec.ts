@@ -6,7 +6,7 @@ import {
 } from '@event-driven-io/almanac';
 import { describe, expectTypeOf, it, vi } from 'vitest';
 import { MessageSourceCaughtUp } from '../eventStore/events';
-import { EmmettError } from '../errors';
+import { EmmettError, TransientError, ValidationError } from '../errors';
 import {
   ProcessorCheckpoint,
   type AnyMessageProcessor,
@@ -39,6 +39,7 @@ import type {
   RecordedMessage,
 } from '../typing';
 import { consumer, type MessageConsumerSetup } from './consumers';
+import { DefaultConsumerReadRetryOptions } from './consumerReadRetry';
 import type {
   MessageSource,
   MessageSourceMessage,
@@ -113,6 +114,44 @@ const testSource = (
     },
   };
 };
+
+type ReadStep = { messages: MessageSourceMessage[]; error?: Error };
+
+const sourceFailingReads = (
+  steps: ReadStep[],
+): {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  source: MessageSource<any, any>;
+  reads: CurrentMessageProcessorPosition[];
+} => {
+  const reads: CurrentMessageProcessorPosition[] = [];
+
+  return {
+    reads,
+    source: {
+      read: async function* (readOptions) {
+        const step = steps[reads.length] ?? steps[steps.length - 1]!;
+        reads.push(readOptions.from);
+
+        await Promise.resolve();
+        yield* step.messages;
+
+        if (step.error) throw step.error;
+
+        await new Promise<void>((resolve) => {
+          if (readOptions.signal.aborted) return resolve();
+          readOptions.signal.addEventListener('abort', () => resolve(), {
+            once: true,
+          });
+        });
+      },
+      readLastMessageCheckpoint: () => Promise.resolve(null),
+      close: () => Promise.resolve(),
+    },
+  };
+};
+
+const fastRetries = { ...DefaultConsumerReadRetryOptions, minTimeout: 0 };
 
 type TestProcessorState = {
   handled: RecordedMessage[][];
@@ -847,6 +886,147 @@ void describe('consumer', () => {
   });
 });
 
+void describe('consumer reading the source again', () => {
+  void it('reads again from the last message it got after a read failed with a transient error', async () => {
+    const { source, reads } = sourceFailingReads([
+      { messages: [messageAt('1')], error: new TransientError('Lost') },
+      { messages: [messageAt('2'), caughtUpAt('2')] },
+    ]);
+    const { processor, state } = testProcessor('a');
+
+    await testConsumer({
+      source,
+      processors: [processor],
+      until: { noMessagesLeft: true },
+      resilience: { retryOptions: fastRetries },
+    }).start();
+
+    assertDeepEqual(reads, [
+      'BEGINNING',
+      { lastCheckpoint: ProcessorCheckpoint('1') },
+    ]);
+    assertDeepEqual(
+      state.handled.flat().map(({ metadata }) => metadata.checkpoint),
+      [ProcessorCheckpoint('1'), ProcessorCheckpoint('2')],
+    );
+  });
+
+  void it('reads again after a read failed with a transient error without any configuration', async () => {
+    const { source, reads } = sourceFailingReads([
+      { messages: [], error: new TransientError('Lost') },
+      { messages: [messageAt('1'), caughtUpAt('1')] },
+    ]);
+    const { processor } = testProcessor('a');
+
+    await testConsumer({
+      source,
+      processors: [processor],
+      until: { noMessagesLeft: true },
+    }).start();
+
+    assertEqual(reads.length, 2);
+  });
+
+  void it('stops with the error of a read that failed with an error that cannot clear', async () => {
+    const failure = new ValidationError('Invalid query');
+    const { source, reads } = sourceFailingReads([
+      { messages: [], error: failure },
+    ]);
+    const { processor } = testProcessor('a');
+
+    await assertRejects(
+      testConsumer({
+        source,
+        processors: [processor],
+        resilience: { retryOptions: fastRetries },
+      }).start(),
+      failure,
+    );
+
+    assertEqual(reads.length, 1);
+  });
+
+  void it('starts again after the start failed with a transient error', async () => {
+    const { processor, state } = testProcessor('a');
+    const start = processor.start;
+    let starts = 0;
+    processor.start = (context) =>
+      ++starts === 1
+        ? Promise.reject(new TransientError('Lost'))
+        : start(context);
+
+    await testConsumer({
+      source: testSource([messageAt('1'), caughtUpAt('1')]).source,
+      processors: [processor],
+      until: { noMessagesLeft: true },
+      resilience: { retryOptions: fastRetries },
+    }).start();
+
+    assertEqual(starts, 2);
+    assertEqual(state.handled.flat().length, 1);
+  });
+
+  void it('fails the start at once on an error that cannot clear', async () => {
+    const failure = new ValidationError('Invalid');
+    const { processor } = testProcessor('a');
+    processor.start = () => Promise.reject(failure);
+
+    await assertRejects(
+      testConsumer({
+        source: testSource([]).source,
+        processors: [processor],
+        resilience: { retryOptions: fastRetries },
+      }).start(),
+      failure,
+    );
+  });
+
+  void it('closes a processor whose init succeeded on a retry when stopped', async () => {
+    const { processor, state } = testProcessor('a');
+    const init = processor.init;
+    let inits = 0;
+    processor.init = (context) =>
+      ++inits === 1
+        ? Promise.reject(new TransientError('Lost'))
+        : init(context);
+
+    await testConsumer({
+      source: testSource([messageAt('1'), caughtUpAt('1')]).source,
+      processors: [processor],
+      until: { noMessagesLeft: true },
+      resilience: { retryOptions: fastRetries },
+    }).start();
+
+    assertEqual(state.closes, 2);
+  });
+
+  void it('stops waiting for the next read when stopped', async () => {
+    const { source, reads } = sourceFailingReads([
+      { messages: [], error: new TransientError('Lost') },
+    ]);
+    const { processor } = testProcessor('a');
+    const consumer = testConsumer({
+      source,
+      processors: [processor],
+      resilience: {
+        retryOptions: {
+          ...DefaultConsumerReadRetryOptions,
+          minTimeout: 60_000,
+        },
+      },
+    });
+
+    const started = consumer.start();
+    await consumer.whenStarted();
+    await vi.waitFor(() => assertEqual(reads.length, 1));
+
+    await consumer.stop();
+    await started;
+
+    assertEqual(reads.length, 1);
+  });
+});
+
 void describe('consumer observability', () => {
   const given = ObservabilitySpec.for();
   const A = EmmettAttributes;
@@ -1043,6 +1223,166 @@ void describe('consumer observability', () => {
           })
           .loggedCount(1),
       );
+  });
+
+  void it('a read that will be retried logs a warning with the attempt in its own span', async () => {
+    const failure = new TransientError('Lost');
+    const { source } = sourceFailingReads([
+      { messages: [], error: failure },
+      { messages: [caughtUpAt('0')] },
+    ]);
+
+    await given((config) =>
+      testConsumer({
+        consumerId: 'orders-consumer',
+        source,
+        processors: [testProcessor('a').processor],
+        until: { noMessagesLeft: true },
+        resilience: { retryOptions: fastRetries },
+        observability: config,
+      }),
+    )
+      .when((consumer) => consumer.start())
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed(S.consumer.readRetry)
+          .hasNoError()
+          .hasAttributes({
+            [A.consumer.id]: 'orders-consumer',
+            [A.consumer.processorCount]: 1,
+          })
+          .logged('warn', 'Consumer retrying: read failed', {
+            [A.consumer.id]: 'orders-consumer',
+            [A.consumer.retryAttempt]: 1,
+          })
+          .loggedCount(1);
+      });
+  });
+
+  void it('a start that will be retried logs a warning with the attempt in the start span', async () => {
+    const { processor } = testProcessor('a');
+    const start = processor.start;
+    let starts = 0;
+    processor.start = (context) =>
+      ++starts === 1
+        ? Promise.reject(new TransientError('Lost'))
+        : start(context);
+
+    await given((config) =>
+      testConsumer({
+        consumerId: 'orders-consumer',
+        source: testSource([caughtUpAt('0')]).source,
+        processors: [processor],
+        until: { noMessagesLeft: true },
+        resilience: { retryOptions: fastRetries },
+        observability: config,
+      }),
+    )
+      .when((consumer) => consumer.start())
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed(S.consumer.start)
+          .hasNoError()
+          .logged('warn', 'Consumer retrying: start failed', {
+            [A.consumer.id]: 'orders-consumer',
+            [A.consumer.retryAttempt]: 1,
+          })
+          .loggedCount(1);
+      });
+  });
+
+  void it('closing a consumer opens an emmett.consumer.close span with a child span per step, each logged before it runs', async () => {
+    await given((config) =>
+      testConsumer({
+        consumerId: 'orders-consumer',
+        source: testSource([]).source,
+        processors: [testProcessor('a').processor],
+        hooks: { onClose: () => Promise.resolve() },
+        observability: config,
+      }),
+    )
+      .when(() => Promise.resolve())
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed(S.consumer.close)
+          .hasNoError()
+          .hasAttributes({ [A.consumer.id]: 'orders-consumer' })
+          .logged('debug', 'Closing consumer source', {
+            [A.consumer.id]: 'orders-consumer',
+          })
+          .logged('debug', 'Running consumer onClose hook', {
+            [A.consumer.id]: 'orders-consumer',
+          });
+        spans
+          .hasSingleSpanNamed(S.consumer.closeSource)
+          .hasParentSpanNamed(S.consumer.close);
+        spans
+          .hasSingleSpanNamed(S.consumer.onClose)
+          .hasParentSpanNamed(S.consumer.close);
+      });
+  });
+
+  void it('each read of the source logs where it started, how it ended and what it delivered', async () => {
+    const failure = new TransientError('Lost');
+    const { source } = sourceFailingReads([
+      { messages: [messageAt('1')], error: failure },
+      { messages: [caughtUpAt('1')] },
+    ]);
+
+    await given((config) =>
+      testConsumer({
+        consumerId: 'orders-consumer',
+        source,
+        processors: [testProcessor('a').processor],
+        until: { noMessagesLeft: true },
+        resilience: { retryOptions: fastRetries },
+        observability: config,
+      }),
+    )
+      .when(async (consumer, config) => {
+        await consumer.start();
+        return config.tracer.spans
+          .filter((span) => span.name === S.consumer.read)
+          .flatMap((span) =>
+            span.logs.map((log) => ({
+              level: log.metadata.level,
+              body: log.data.body,
+              from: log.data.attributes?.[A.consumer.readFrom],
+              end: log.data.attributes?.[A.consumer.readEnd],
+              messages: log.data.attributes?.[A.consumer.readMessages],
+              hasDuration:
+                typeof log.data.attributes?.[A.consumer.readDuration] ===
+                'number',
+              error: log.data.error,
+            })),
+          );
+      })
+      .then(({ result: readLogs, spans }) => {
+        spans
+          .haveSpansNamed(S.consumer.read)
+          .hasCount(2)
+          .haveAttributes({ [A.consumer.id]: 'orders-consumer' });
+        assertDeepEqual(readLogs, [
+          {
+            level: 'debug',
+            body: 'Consumer stopped reading source',
+            from: 'BEGINNING',
+            end: 'failed',
+            messages: 1,
+            hasDuration: true,
+            error: failure,
+          },
+          {
+            level: 'debug',
+            body: 'Consumer stopped reading source',
+            from: '1',
+            end: 'stopped',
+            messages: 0,
+            hasDuration: true,
+            error: undefined,
+          },
+        ]);
+      });
   });
 
   void it('starting an already running consumer logs at debug', async () => {

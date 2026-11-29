@@ -106,7 +106,7 @@ Setup runs through requests too, so you assert only the responses. Here we open 
 `EventStoreBehaviours` has these behaviours ready to use:
 
 - `conflictsOnTheNextAppends()`: after `times(count)`, the next `count` appends throw `ExpectedVersionConflictError` with the expected version of the append.
-- `failsOnTheNextCalls()`: after `times(count, error?)`, the next `count` calls of any method throw the error, by default one that says the store is unavailable.
+- `failsOnTheNextCalls()`: after `times(count, error?)`, the next `count` calls of any method throw the error, by default a `TransientError` that says the store is unavailable.
 - `failsTransiently({ random?, error? })`: fails a call every two to four calls, never twice in a row, as an unstable connection does. Pass `random` to get the same failures on every run.
 
 `setup` appends without the behaviours, so the given part of a test never fails.
@@ -125,7 +125,7 @@ For the consumer, `EventStoreBehaviours` has these behaviours:
 
 - `deliversTwice()`: after `times(count)`, the source delivers each of the next `count` messages twice, with the copy right after the original.
 - `deliversLate({ delayInMs })`: after `times(count)`, the source holds each of the next `count` messages for `delayInMs` before it delivers it. The messages after it wait too, because the source keeps the order.
-- `failsOnTheNextReads()`: after `times(count, error?)`, the next `count` reads of the source throw the error, by default one that says the source is unavailable. The consumer stops with that error.
+- `failsOnTheNextReads()`: after `times(count, error?)`, the next `count` reads of the source throw the error. By default, it's a `TransientError` that says the source is unavailable, so the consumer [reads again](/guides/error-handling#consumer-resilience). Pass an error with another status, such as a `ValidationError`, to see the consumer stop with it.
 - `failsOnTheNextCheckpoints()`: after `times(count, error?)`, the next `count` checkpoint stores throw the error. On PostgreSQL and SQLite, the transaction then rolls back what the batch appended.
 - `recordsDeliveries()`: changes nothing. Its `messages` holds what the source delivered to the processors, as the behaviours listed before it changed it.
 

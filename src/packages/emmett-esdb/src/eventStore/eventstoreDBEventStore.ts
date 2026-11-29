@@ -357,15 +357,15 @@ export const getEventStoreDBEventStore = (
 
     streamExists: async (streamName: string): Promise<StreamExistsResult> => {
       try {
-        for await (const resolvedEvent of eventStore.readStream(streamName)) {
-          const { event } = resolvedEvent;
+        let exists = false;
 
-          if (!event) continue;
-
-          return true;
+        for await (const { event } of eventStore.readStream(streamName, {
+          maxCount: 1,
+        })) {
+          if (event) exists = true;
         }
 
-        return false;
+        return exists;
       } catch (error) {
         if (error instanceof StreamNotFoundError) {
           return false;

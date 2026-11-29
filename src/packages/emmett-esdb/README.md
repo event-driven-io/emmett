@@ -255,7 +255,7 @@ import type { AsyncRetryOptions } from '@event-driven-io/emmett';
 const consumer = eventStoreDBEventStoreConsumer({
   connectionString: 'esdb://localhost:2113?tls=false',
   resilience: {
-    resubscribeOptions: {
+    retryOptions: {
       forever: true,
       minTimeout: 100,
       factor: 1.5,
@@ -330,14 +330,14 @@ function eventStoreDBEventStoreConsumer<MessageType>(
 
 **Options:**
 
-| Property                        | Type                                 | Description                                        |
-| ------------------------------- | ------------------------------------ | -------------------------------------------------- |
-| `connectionString`              | `string`                             | EventStoreDB connection string                     |
-| `client`                        | `EventStoreDBClient`                 | Alternative: provide client directly               |
-| `from`                          | `EventStoreDBEventStoreConsumerType` | Stream to subscribe to (`$all` or specific stream) |
-| `processors`                    | `MessageProcessor[]`                 | Pre-configured processors                          |
-| `pulling.batchSize`             | `number`                             | Messages per batch (default: 100)                  |
-| `resilience.resubscribeOptions` | `AsyncRetryOptions`                  | Retry configuration                                |
+| Property                  | Type                                 | Description                                        |
+| ------------------------- | ------------------------------------ | -------------------------------------------------- |
+| `connectionString`        | `string`                             | EventStoreDB connection string                     |
+| `client`                  | `EventStoreDBClient`                 | Alternative: provide client directly               |
+| `from`                    | `EventStoreDBEventStoreConsumerType` | Stream to subscribe to (`$all` or specific stream) |
+| `processors`              | `MessageProcessor[]`                 | Pre-configured processors                          |
+| `pulling.batchSize`       | `number`                             | Messages per batch (default: 100)                  |
+| `resilience.retryOptions` | `AsyncRetryOptions`                  | Retry configuration                                |
 
 **Consumer Methods:**
 

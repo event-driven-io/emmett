@@ -5,7 +5,6 @@ import {
   type AnyEvent,
   type AnyMessage,
   type AnyRecordedMessageMetadata,
-  type AsyncRetryOptions,
   type InMemoryProcessor,
   type InMemoryProjectorOptions,
   type Message,
@@ -42,9 +41,6 @@ export type EventStoreDBEventStoreConsumerConfig<
   pulling?: {
     batchSize?: number;
     batchDeadlineInMs?: number;
-  };
-  resilience?: {
-    resubscribeOptions?: AsyncRetryOptions;
   };
 };
 
@@ -153,7 +149,6 @@ export const eventStoreDBEventStoreConsumer = <
         client,
         from: options.from,
         batchSize: options.pulling?.batchSize,
-        resilience: options.resilience,
       });
 
   const workflowProcessorFactory: EventStoreDBWorkflowProcessorFactory<

@@ -43,6 +43,7 @@ export const EmmettAttributes = {
     checkpointBefore: 'emmett.processor.checkpoint.before',
     checkpointAfter: 'emmett.processor.checkpoint.after',
     retryAttempt: 'emmett.processor.retry.attempt',
+    retryDecision: 'emmett.processor.retry.decision',
     batch: {
       checkpoint: {
         first: 'emmett.processor.batch.checkpoint.first',
@@ -69,6 +70,11 @@ export const EmmettAttributes = {
     id: 'emmett.consumer.id',
     batchSize: 'emmett.consumer.batch_size',
     processorCount: 'emmett.consumer.processor_count',
+    retryAttempt: 'emmett.consumer.retry.attempt',
+    readFrom: 'emmett.consumer.read.from',
+    readEnd: 'emmett.consumer.read.end',
+    readMessages: 'emmett.consumer.read.messages',
+    readDuration: 'emmett.consumer.read.duration',
     delivery: {
       processorId: 'emmett.consumer.delivery.processor_id',
     },
@@ -115,6 +121,11 @@ export const EmmettSpans = {
   consumer: {
     start: 'emmett.consumer.start',
     stop: 'emmett.consumer.stop',
+    readRetry: 'emmett.consumer.read_retry',
+    read: 'emmett.consumer.read',
+    close: 'emmett.consumer.close',
+    closeSource: 'emmett.consumer.close_source',
+    onClose: 'emmett.consumer.hooks.on_close',
   },
   eventStore: {
     onAfterCommit: 'emmett.eventstore.hooks.on_after_commit',

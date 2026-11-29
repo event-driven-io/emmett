@@ -3,6 +3,7 @@ import { describe, it } from 'vitest';
 import {
   ConcurrencyError,
   IllegalStateError,
+  isTransientError,
   ValidationError,
 } from '../errors';
 import {
@@ -206,8 +207,6 @@ const handleCommand = CommandHandler<ShoppingCart, ShoppingCartEvent>({
   evolve,
   initialState,
 });
-
-class TransientDatabaseConnectionError extends Error {}
 
 void describe('Command Handler', () => {
   const eventStore = getInMemoryEventStore();
@@ -551,15 +550,14 @@ void describe('Command Handler', () => {
         retries: 5,
         minTimeout: 50,
         factor: 2,
-        shouldRetryError: (error) =>
-          error instanceof TransientDatabaseConnectionError,
+        shouldRetryError: isTransientError,
       },
     });
     // #endregion custom-retry
 
     const failures = EventStoreBehaviours.failsOnTheNextCalls();
     const store = WrapEventStore(eventStore, { behaviours: [failures] });
-    failures.times(1, new TransientDatabaseConnectionError());
+    failures.times(1);
 
     const { newEvents } = await handle(store, shoppingCartId, (state) =>
       addProductItem(command, state),

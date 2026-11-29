@@ -1,4 +1,5 @@
 import { v4 as uuid } from 'uuid';
+import { EmmettError } from '../../errors';
 import { beforeEach, describe, it } from 'vitest';
 import {
   assertDeepEqual,
@@ -742,7 +743,10 @@ void describe('In-memory event store workflow processor', () => {
         }
       };
 
-      checkpointFailures.times(1);
+      checkpointFailures.times(
+        1,
+        new EmmettError('The process stopped before storing the checkpoint'),
+      );
 
       await processUntilLaterPayment();
       await processUntilLaterPayment();

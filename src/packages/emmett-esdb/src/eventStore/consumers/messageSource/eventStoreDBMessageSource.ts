@@ -4,9 +4,10 @@ import {
   ProcessorCheckpoint,
   subscriptionMessageSource,
   type AnyMessage,
-  type AsyncRetryOptions,
   type Message,
+  TransientError,
   type MessageSource,
+  type SubscribeOptions,
 } from '@event-driven-io/emmett';
 import type { EventStoreDBClient, ResolvedEvent } from '@eventstore/db-client';
 import {
@@ -17,18 +18,15 @@ import type { EventStoreDBEventStoreConsumerType } from '../eventStoreDBEventSto
 import { observeSubscriptionEvents as observeSubscriptionNotifications } from './esdbSubscriptiEvents';
 import {
   DefaultEventStoreDBEventStoreProcessorBatchSize,
-  EventStoreDBResubscribeDefaultOptions,
   readLastCommittedMessageCheckpoint,
   subscribe,
+  toEventStoreDBReadError,
 } from './esdbSubscription';
 
 export type EventStoreDBMessageSourceOptions = {
   client: EventStoreDBClient;
   from?: EventStoreDBEventStoreConsumerType;
   batchSize?: number;
-  resilience?: {
-    resubscribeOptions?: AsyncRetryOptions;
-  };
 };
 
 export const eventStoreDBMessageSource = <
@@ -37,73 +35,16 @@ export const eventStoreDBMessageSource = <
   client,
   from,
   batchSize,
-  resilience,
 }: EventStoreDBMessageSourceOptions): MessageSource<
   MessageType,
   EventStoreDBReadEventMetadata
 > => {
-  const resubscribeOptions = resilience?.resubscribeOptions ?? {
-    ...EventStoreDBResubscribeDefaultOptions,
-    shouldRetryResult: () => true,
-  };
-
   return subscriptionMessageSource<MessageType, EventStoreDBReadEventMetadata>({
-    subscribe: async function* ({ from: startFrom, signal }) {
-      const subscription = subscribe(client, from, startFrom);
-      const notifications = observeSubscriptionNotifications(
-        subscription,
-        signal,
-      );
-
-      let lastCheckpoint: ProcessorCheckpoint | null = null;
-
+    subscribe: async function* (options) {
       try {
-        while (
-          !notifications.confirmed &&
-          !notifications.ended &&
-          !notifications.failure &&
-          !signal.aborted
-        ) {
-          await notifications.waitForNotification();
-        }
-
-        while (!signal.aborted) {
-          const resolvedEvent =
-            subscription.read() as ResolvedEvent<MessageType> | null;
-
-          if (resolvedEvent) {
-            if (!resolvedEvent.event) {
-              continue;
-            }
-
-            const message = mapFromESDBEvent<MessageType>(resolvedEvent, from);
-
-            lastCheckpoint = getCheckpoint(message);
-            yield message;
-            continue;
-          }
-
-          const failure = notifications.failure;
-
-          if (failure) {
-            throw failure;
-          }
-
-          if (notifications.ended) {
-            return;
-          }
-
-          if (notifications.takeCaughtUp()) {
-            yield MessageSourceCaughtUp(
-              lastCheckpoint ?? ProcessorCheckpoint('0'),
-            );
-            continue;
-          }
-
-          await notifications.waitForNotification();
-        }
-      } finally {
-        await notifications.dispose();
+        yield* readSubscription(options);
+      } catch (error) {
+        throw toEventStoreDBReadError(error);
       }
     },
 
@@ -111,6 +52,69 @@ export const eventStoreDBMessageSource = <
       (await readLastCommittedMessageCheckpoint(client, from)) ?? null,
 
     batchSize: batchSize ?? DefaultEventStoreDBEventStoreProcessorBatchSize,
-    resilience: resubscribeOptions,
   });
+
+  async function* readSubscription({
+    from: startFrom,
+    signal,
+  }: SubscribeOptions) {
+    const subscription = subscribe(client, from, startFrom);
+    const notifications = observeSubscriptionNotifications(
+      subscription,
+      signal,
+    );
+
+    let lastCheckpoint: ProcessorCheckpoint | null = null;
+
+    try {
+      while (
+        !notifications.confirmed &&
+        !notifications.ended &&
+        !notifications.failure &&
+        !signal.aborted
+      ) {
+        await notifications.waitForNotification();
+      }
+
+      while (!signal.aborted) {
+        const resolvedEvent =
+          subscription.read() as ResolvedEvent<MessageType> | null;
+
+        if (resolvedEvent) {
+          if (!resolvedEvent.event) {
+            continue;
+          }
+
+          const message = mapFromESDBEvent<MessageType>(resolvedEvent, from);
+
+          lastCheckpoint = getCheckpoint(message);
+          yield message;
+          continue;
+        }
+
+        const failure = notifications.failure;
+
+        if (failure) {
+          throw failure;
+        }
+
+        if (notifications.ended) {
+          throw new TransientError(
+            'The subscription ended while the consumer was still reading',
+          );
+        }
+
+        if (notifications.takeCaughtUp()) {
+          yield MessageSourceCaughtUp(
+            lastCheckpoint ?? ProcessorCheckpoint('0'),
+          );
+          continue;
+        }
+
+        await notifications.waitForNotification();
+      }
+    } finally {
+      await notifications.dispose();
+    }
+  }
 };

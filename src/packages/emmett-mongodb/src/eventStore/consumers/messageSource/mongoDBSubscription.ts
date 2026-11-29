@@ -1,14 +1,18 @@
 import {
   EmmettError,
   type AnyMessage,
-  type AsyncRetryOptions,
+  TransientError,
   type CurrentMessageProcessorPosition,
   type Event,
   type Message,
   type ReadEvent,
   type RecordedMessageMetadata,
 } from '@event-driven-io/emmett';
-import type { ChangeStream } from 'mongodb';
+import {
+  MongoNetworkError,
+  MongoServerSelectionError,
+  type ChangeStream,
+} from 'mongodb';
 import {
   Timestamp,
   type ChangeStreamInsertDocument,
@@ -124,25 +128,11 @@ export const oplogChangeToTailCheckpoint = (
 const REGEXP =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
 
-const databaseUnavailableErrorMessages = [
-  'getaddrinfo ENOTFOUND not-existing',
-  'getaddrinfo EAI_AGAIN not-existing',
-  'Topology is closed',
-];
-
-export const isDatabaseUnavailableError = (error: unknown) => {
-  return (
-    error instanceof Error &&
-    databaseUnavailableErrorMessages.indexOf(error.message) !== -1
-  );
-};
-
-export const MongoDBResubscribeDefaultOptions: AsyncRetryOptions = {
-  forever: true,
-  minTimeout: 100,
-  factor: 1.5,
-  shouldRetryError: (error) => !isDatabaseUnavailableError(error),
-};
+export const toMongoDBReadError = (error: unknown): unknown =>
+  error instanceof MongoNetworkError ||
+  error instanceof MongoServerSelectionError
+    ? new TransientError({ message: error.message, cause: error })
+    : error;
 
 export const parseSemVer = (value: string = '') => {
   const versions = REGEXP.exec(value);

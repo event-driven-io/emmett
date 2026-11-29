@@ -11,6 +11,7 @@ import {
   type AnyMessageProcessorFactory,
   type ProcessorFactoryDefaults,
   ConsumerStartPositions,
+  type CurrentMessageProcessorPosition,
   type MessageProcessor,
   type ProcessorCheckpoint,
   type RegisterMessageProcessor,
@@ -40,6 +41,11 @@ import type {
   MessageSource,
   MessageSourceMessage,
 } from './messageSources/messageSource';
+import {
+  readWithRetry,
+  withRetry,
+  type MessageConsumerResilienceOptions,
+} from './consumerReadRetry';
 import {
   consumerCollector,
   consumerObservability,
@@ -74,6 +80,7 @@ export type MessageConsumerOptions<
   defaultTimeout?: number;
   processorDefaults?: { retry?: MessageHandlerRetryOptions };
   behaviours?: EventStoreBehaviour[];
+  resilience?: MessageConsumerResilienceOptions;
 };
 
 export type MessageConsumer<
@@ -312,6 +319,7 @@ export const consumer = <
         for (const processor of processors) {
           try {
             await processor.init(context);
+            closedDuringInit.delete(processor.id);
           } catch (error) {
             failedProcessorId = processor.id;
             closedDuringInit.add(processor.id);
@@ -336,6 +344,55 @@ export const consumer = <
 
         isInitialized = true;
       },
+    );
+
+  const logRead = (
+    body: string,
+    attributes: Record<string, unknown>,
+    error?: unknown,
+  ) =>
+    void collector.lifecycleScope(
+      EmmettSpans.consumer.read,
+      lifecycleContext(),
+      (readScope) => {
+        readScope.log(
+          LogEvent(
+            'emmett.consumer.read',
+            {
+              body,
+              ...(error !== undefined ? { error: error as Error } : {}),
+              attributes: {
+                [EmmettAttributes.consumer.id]: consumerId,
+                ...attributes,
+              },
+            },
+            { level: 'debug' },
+          ),
+        );
+        return Promise.resolve();
+      },
+    );
+
+  const positionOf = (from: CurrentMessageProcessorPosition): string =>
+    typeof from === 'string' ? from : from.lastCheckpoint;
+
+  const retryLog = (
+    event: string,
+    body: string,
+    error: unknown,
+    attempt: number,
+  ) =>
+    LogEvent(
+      event,
+      {
+        body,
+        error: error as Error,
+        attributes: {
+          [EmmettAttributes.consumer.id]: consumerId,
+          [EmmettAttributes.consumer.retryAttempt]: attempt,
+        },
+      },
+      { level: 'warn' },
     );
 
   const stop = async () => {
@@ -433,15 +490,32 @@ export const consumer = <
                 spanId: startScope.context.spanId,
               };
 
-              if (!isInitialized) await init(startScope);
+              return withRetry(
+                async () => {
+                  if (!isInitialized) await init(startScope);
 
-              return ConsumerStartPositions.resolve({
-                processors,
-                handlerContext: {},
-                scope: withObservabilityScope(startScope),
-                readLastMessageCheckpoint: () =>
-                  source.readLastMessageCheckpoint(),
-              });
+                  return ConsumerStartPositions.resolve({
+                    processors,
+                    handlerContext: {},
+                    scope: withObservabilityScope(startScope),
+                    readLastMessageCheckpoint: () =>
+                      source.readLastMessageCheckpoint(),
+                  });
+                },
+                {
+                  signal: controller.signal,
+                  retryOptions: options.resilience?.retryOptions,
+                  onRetry: (error, attempt) =>
+                    startScope.log(
+                      retryLog(
+                        'emmett.consumer.start.retry',
+                        'Consumer retrying: start failed',
+                        error,
+                        attempt,
+                      ),
+                    ),
+                },
+              );
             },
           );
 
@@ -486,10 +560,38 @@ export const consumer = <
           startedAwaiter.resolve();
 
           const batches = FusionStreams.from(
-            source.read({
+            readWithRetry(source, {
               from: startPositions.earliestPosition,
               batchSize,
               signal: controller.signal,
+              retryOptions: options.resilience?.retryOptions,
+              onReadEnded: ({ from, end, messages, durationMs, error }) =>
+                logRead(
+                  'Consumer stopped reading source',
+                  {
+                    [EmmettAttributes.consumer.readFrom]: positionOf(from),
+                    [EmmettAttributes.consumer.readEnd]: end,
+                    [EmmettAttributes.consumer.readMessages]: messages,
+                    [EmmettAttributes.consumer.readDuration]: durationMs,
+                  },
+                  end === 'failed' ? error : undefined,
+                ),
+              onRetry: (error, attempt) =>
+                void collector.lifecycleScope(
+                  EmmettSpans.consumer.readRetry,
+                  lifecycleContext(),
+                  (retryScope) => {
+                    retryScope.log(
+                      retryLog(
+                        'emmett.consumer.read.retry',
+                        'Consumer retrying: read failed',
+                        error,
+                        attempt,
+                      ),
+                    );
+                    return Promise.resolve();
+                  },
+                ),
             }),
             { signal: controller.signal },
           ).chunk({
@@ -558,10 +660,34 @@ export const consumer = <
       return start;
     },
     stop,
-    close: async () => {
-      await stop();
-      if (source.close) await source.close();
-      if (hooks?.onClose) await hooks.onClose();
-    },
+    close: () =>
+      collector.lifecycleScope(
+        EmmettSpans.consumer.close,
+        lifecycleContext(),
+        async (closeScope) => {
+          await stop();
+
+          const consumerIds = { [EmmettAttributes.consumer.id]: consumerId };
+
+          if (source.close) {
+            closeScope.log(
+              LogEvent.debug(consumerIds, 'Closing consumer source'),
+            );
+            await closeScope.scope(EmmettSpans.consumer.closeSource, () =>
+              Promise.resolve(source.close?.()),
+            );
+          }
+
+          const onClose = hooks?.onClose;
+          if (onClose) {
+            closeScope.log(
+              LogEvent.debug(consumerIds, 'Running consumer onClose hook'),
+            );
+            await closeScope.scope(EmmettSpans.consumer.onClose, () =>
+              Promise.resolve(onClose()),
+            );
+          }
+        },
+      ),
   };
 };

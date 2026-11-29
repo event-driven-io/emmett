@@ -4,7 +4,6 @@ import {
   type AnyEvent,
   type AnyMessage,
   type AnyRecordedMessageMetadata,
-  type AsyncRetryOptions,
   type Message,
   type MessageConsumer,
   type MessageConsumerOptions,
@@ -37,9 +36,6 @@ export type MongoDBEventStoreConsumerConfig<
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ConsumerMessageType extends Message = any,
 > = MessageConsumerOptions<ConsumerMessageType> & {
-  resilience?: {
-    resubscribeOptions?: AsyncRetryOptions;
-  };
   pulling?: {
     batchSize?: number;
     batchDeadlineInMs?: number;
@@ -173,7 +169,6 @@ export const mongoDBEventStoreConsumer = <
             : undefined,
         batchSize: options.pulling?.batchSize,
         pullingFrequencyInMs: options.pulling?.pullingFrequencyInMs,
-        resilience: options.resilience,
       });
 
   const workflowProcessorFactory: MongoDBWorkflowProcessorFactory<
