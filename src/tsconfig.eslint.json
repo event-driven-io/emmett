@@ -1,6 +1,7 @@
 {
   "extends": "./tsconfig.json",
   "include": [
+    "./vitest.otel.ts",
     "./packages/**/*.ts",
     "./docs/**/*.ts",
     "./docs/**/*.mts",
