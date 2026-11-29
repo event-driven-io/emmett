@@ -180,6 +180,89 @@ export function testAggregateStream(
   });
 }
 
+export function testReadStream(
+  eventStoreFactory: EventStoreFactory,
+  options: TestOptions = {
+    getInitialIndex: () => 1n,
+  },
+) {
+  describe('readStream', () => {
+    let eventStore: EventStore;
+    const productItem: PricedProductItem = {
+      productId: 'p123',
+      quantity: 10,
+      price: 3,
+    };
+
+    beforeAll(async () => {
+      eventStore = await eventStoreFactory();
+    });
+
+    afterAll(async () => {
+      const teardownHook = options.teardownHook;
+      if (teardownHook) await teardownHook();
+    });
+
+    const streamWithThreeEvents = async () => {
+      const streamName = uuid();
+      await eventStore.appendToStream<ShoppingCartEvent>(streamName, [
+        { type: 'ProductItemAdded', data: { productItem } },
+        { type: 'ProductItemAdded', data: { productItem } },
+        { type: 'ProductItemAdded', data: { productItem } },
+      ]);
+      return streamName;
+    };
+
+    it(`Returns the version of the whole stream when reading only part of it`, async () => {
+      const streamName = await streamWithThreeEvents();
+      const first = options.getInitialIndex();
+
+      const result = await eventStore.readStream(streamName, {
+        from: first + 1n,
+        to: first + 1n,
+      });
+
+      assertEqual(result.events.length, 1);
+      assertEqual(result.events[0]!.metadata.streamPosition, first + 1n);
+      assertEqual(result.currentStreamVersion, first + 2n);
+      assertTrue(result.streamExists);
+    });
+
+    it(`Returns the version of the whole stream when reading a limited number of events`, async () => {
+      const streamName = await streamWithThreeEvents();
+      const first = options.getInitialIndex();
+
+      const result = await eventStore.readStream(streamName, {
+        from: first,
+        maxCount: 1n,
+      });
+
+      assertEqual(result.events[0]!.metadata.streamPosition, first);
+      assertEqual(result.currentStreamVersion, first + 2n);
+    });
+
+    it(`Says the stream exists when the part read holds no events`, async () => {
+      const streamName = await streamWithThreeEvents();
+      const first = options.getInitialIndex();
+
+      const result = await eventStore.readStream(streamName, {
+        from: first + 10n,
+      });
+
+      assertEqual(result.events.length, 0);
+      assertEqual(result.currentStreamVersion, first + 2n);
+      assertTrue(result.streamExists);
+    });
+
+    it(`Says a stream without events does not exist`, async () => {
+      const result = await eventStore.readStream(uuid());
+
+      assertEqual(result.events.length, 0);
+      assertFalse(result.streamExists);
+    });
+  });
+}
+
 export function testCommandHandling(
   eventStoreFactory: EventStoreFactory,
   options: TestOptions = {

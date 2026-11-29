@@ -16,6 +16,7 @@ import { v4 as uuid } from 'uuid';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   testAggregateStream,
+  testReadStream,
   testAppendToStream,
   testCommandHandling,
   testConsumerBehaviours,
@@ -82,6 +83,10 @@ describe('PostgreSQLEventStore', () => {
   });
 
   testAggregateStream(eventStoreFactory, {
+    getInitialIndex: () => 1n,
+  });
+
+  testReadStream(eventStoreFactory, {
     getInitialIndex: () => 1n,
   });
 

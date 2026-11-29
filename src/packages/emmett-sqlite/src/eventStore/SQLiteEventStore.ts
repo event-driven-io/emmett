@@ -433,7 +433,9 @@ export const getSQLiteEventStore = <
           }
 
           return {
-            currentStreamVersion: currentStreamVersion,
+            currentStreamVersion:
+              result.events[result.events.length - 1]?.metadata
+                .streamPosition ?? SQLiteEventStoreDefaultStreamVersion,
             state,
             streamExists: result.streamExists,
           };

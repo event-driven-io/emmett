@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { afterAll, describe, expect, inject } from 'vitest';
 import {
   testAggregateStream,
+  testReadStream,
   testAppendToStream,
   testCommandHandling,
   testConsumerBehaviours,
@@ -41,6 +42,10 @@ describe.each(['COLLECTION_PER_STREAM_TYPE', 'SINGLE_COLLECTION'] as const)(
     });
 
     testAggregateStream(eventStoreFactory, {
+      getInitialIndex: () => 1n,
+    });
+
+    testReadStream(eventStoreFactory, {
       getInitialIndex: () => 1n,
     });
 

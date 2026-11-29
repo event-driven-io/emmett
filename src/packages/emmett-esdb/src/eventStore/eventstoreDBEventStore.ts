@@ -35,6 +35,8 @@ import {
 import type { EventStoreDBClient } from '@eventstore/db-client';
 import {
   ANY,
+  BACKWARDS,
+  END,
   STREAM_EXISTS as ESDB_STREAM_EXISTS,
   NO_STREAM,
   StreamNotFoundError,
@@ -96,6 +98,27 @@ export interface EventStoreDBEventStore extends EventStore<EventStoreDBReadEvent
 
 export type EventStoreDBEventStoreOptions = {
   observability?: EventStoreObservabilityConfig;
+};
+
+const readStreamRevision = async (
+  eventStore: EventStoreDBClient,
+  streamName: string,
+): Promise<bigint | null> => {
+  let revision: bigint | null = null;
+
+  try {
+    for await (const { event } of eventStore.readStream(streamName, {
+      direction: BACKWARDS,
+      fromRevision: END,
+      maxCount: 1,
+    })) {
+      if (event) revision = event.revision;
+    }
+  } catch (error) {
+    if (!(error instanceof StreamNotFoundError)) throw error;
+  }
+
+  return revision;
 };
 
 export const getEventStoreDBEventStore = (
@@ -237,22 +260,36 @@ export const getEventStoreDBEventStore = (
 
               currentStreamVersion = event.revision;
             }
+          } catch (error) {
+            if (!(error instanceof StreamNotFoundError)) throw error;
+
             return {
               currentStreamVersion,
-              events,
-              streamExists: true,
+              events: [],
+              streamExists: false,
             };
-          } catch (error) {
-            if (error instanceof StreamNotFoundError) {
-              return {
-                currentStreamVersion,
-                events: [],
-                streamExists: false,
-              };
-            }
-
-            throw error;
           }
+
+          const readsPart =
+            options?.from !== undefined ||
+            options?.to !== undefined ||
+            options?.maxCount !== undefined;
+
+          if (!readsPart)
+            return { currentStreamVersion, events, streamExists: true };
+
+          const streamRevision = await readStreamRevision(
+            eventStore,
+            streamName,
+          );
+
+          return streamRevision !== null
+            ? {
+                currentStreamVersion: streamRevision,
+                events,
+                streamExists: true,
+              }
+            : { currentStreamVersion, events: [], streamExists: false };
         },
         options?.observability,
       ),
