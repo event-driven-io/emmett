@@ -347,11 +347,34 @@ void describe('WrapEventStore', () => {
       }
     };
 
-    void it('delivers the next message twice to the processors', async () => {
+    void it('records the messages the source delivers', async () => {
+      const deliveries = EventStoreBehaviours.recordsDeliveries();
+      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+        behaviours: [deliveries],
+      });
+      const consumer = eventStore.consumer<SomethingHappened>();
+      consumer.reactor({ processorId: uuid(), eachMessage: () => {} });
+
+      await consuming(consumer, async () => {
+        await eventStore.appendToStream('stream-25', [
+          happened('first'),
+          happened('second'),
+        ]);
+        await consumer.whenCaughtUp();
+      });
+
+      assertDeepEqual(
+        deliveries.messages.map(({ data }) => data),
+        [{ something: 'first' }, { something: 'second' }],
+      );
+    });
+
+    void it('skips a message delivered twice in a processor with checkpoints', async () => {
       // #region delivers-twice
       const redelivery = EventStoreBehaviours.deliversTwice();
+      const deliveries = EventStoreBehaviours.recordsDeliveries();
       const eventStore = WrapEventStore(getInMemoryEventStore(), {
-        behaviours: [redelivery],
+        behaviours: [redelivery, deliveries],
       });
       const handled: string[] = [];
       const consumer = eventStore.consumer<SomethingHappened>();
@@ -376,16 +399,18 @@ void describe('WrapEventStore', () => {
       ]);
       await consumer.whenCaughtUp();
 
-      assertDeepEqual(handled, ['first', 'first', 'second']);
+      assertEqual(deliveries.messages.length, 3);
+      assertDeepEqual(handled, ['first', 'second']);
       // #endregion delivers-twice
     });
 
-    void it('delivers the next message twice also with the behaviours given to the consumer', async () => {
+    void it('skips a message delivered twice also with the behaviours given to the consumer', async () => {
       const redelivery = EventStoreBehaviours.deliversTwice();
+      const deliveries = EventStoreBehaviours.recordsDeliveries();
       const eventStore = getInMemoryEventStore();
       const handled: string[] = [];
       const consumer = eventStore.consumer<SomethingHappened>({
-        behaviours: [redelivery],
+        behaviours: [redelivery, deliveries],
       });
       consumer.reactor({
         processorId: uuid(),
@@ -401,7 +426,8 @@ void describe('WrapEventStore', () => {
         await consumer.whenCaughtUp();
       });
 
-      assertDeepEqual(handled, ['first', 'first']);
+      assertEqual(deliveries.messages.length, 2);
+      assertDeepEqual(handled, ['first']);
     });
 
     void it('fails the next reads of the consumer with the given error', async () => {

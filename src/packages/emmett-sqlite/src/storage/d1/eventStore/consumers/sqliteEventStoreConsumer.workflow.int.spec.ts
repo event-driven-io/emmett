@@ -5,6 +5,7 @@ import {
   assertDeepEqual,
   assertEqual,
   assertThatArray,
+  EventStoreBehaviours,
   WorkflowHandler,
   workflowOutputHandler,
   workflowStreamName,
@@ -437,6 +438,60 @@ void describe('SQLite event store workflow processor', () => {
   );
 
   void it(
+    'runs decide once when the consumer delivers the same message twice (separateInputInboxFromProcessing: true)',
+    withDeadline,
+    async () => {
+      const paymentId = uuid();
+      const laterPaymentId = uuid();
+
+      await handlePaymentCapture(eventStore, {
+        type: 'PaymentAuthorized',
+        data: { paymentId, amount: 100 },
+        metadata: { messageId: uuid() },
+      });
+      await handlePaymentCapture(eventStore, {
+        type: 'PaymentAuthorized',
+        data: { paymentId: laterPaymentId, amount: 100 },
+        metadata: { messageId: uuid() },
+      });
+
+      const redelivery = EventStoreBehaviours.deliversTwice();
+      const consumer = sqliteEventStoreConsumer({
+        driver: d1EventStoreDriver,
+        database,
+        behaviours: [redelivery],
+      });
+
+      consumer.workflowProcessor<
+        PaymentAuthorized,
+        PaymentCapture,
+        CapturePayment
+      >({
+        ...paymentCaptureOptions,
+        processorId: uuid(),
+        stopAfter: (message) => message.data.paymentId === laterPaymentId,
+      });
+
+      redelivery.times(1);
+
+      try {
+        await consumer.start();
+      } finally {
+        await consumer.close();
+      }
+
+      const { events } = await eventStore.readStream(
+        workflowStreamName({
+          workflowName: 'PaymentCaptureWorkflow',
+          workflowId: paymentId,
+        }),
+      );
+
+      assertEqual(1, events.filter((e) => e.type === 'CapturePayment').length);
+    },
+  );
+
+  void it(
     'does not run decide again when outputs were appended but the checkpoint was not stored (useCausationIdForIdempotencyCheck: true)',
     withDeadline,
     async () => {
@@ -454,10 +509,15 @@ void describe('SQLite event store workflow processor', () => {
         metadata: { messageId: uuid() },
       });
 
-      const processUntilLaterPayment = async (processorId: string) => {
+      const processorId = uuid();
+      const checkpointFailures =
+        EventStoreBehaviours.failsOnTheNextCheckpoints();
+
+      const processUntilLaterPayment = async () => {
         const consumer = sqliteEventStoreConsumer({
           driver: d1EventStoreDriver,
           database,
+          behaviours: [checkpointFailures],
         });
 
         consumer.workflowProcessor<
@@ -478,8 +538,10 @@ void describe('SQLite event store workflow processor', () => {
         }
       };
 
-      await processUntilLaterPayment(uuid());
-      await processUntilLaterPayment(uuid());
+      checkpointFailures.times(1);
+
+      await processUntilLaterPayment();
+      await processUntilLaterPayment();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
