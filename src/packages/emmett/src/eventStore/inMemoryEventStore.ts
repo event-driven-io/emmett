@@ -166,7 +166,7 @@ export const getInMemoryEventStore = (
           InMemoryEventStoreDefaultStreamVersion,
         );
 
-        const from = Number(readOptions?.from ?? 0);
+        const from = Math.max(Number(readOptions?.from ?? 0n) - 1, 0);
         const to = Number(
           readOptions?.to ??
             (readOptions?.maxCount
@@ -232,7 +232,9 @@ export const getInMemoryEventStore = (
           const state = events.reduce((s, e) => evolve(s, e), initialState());
 
           return {
-            currentStreamVersion: BigInt(events.length),
+            currentStreamVersion:
+              events[events.length - 1]?.metadata.streamPosition ??
+              InMemoryEventStoreDefaultStreamVersion,
             state,
             streamExists: result.streamExists,
           };
