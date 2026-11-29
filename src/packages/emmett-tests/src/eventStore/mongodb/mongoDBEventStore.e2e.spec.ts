@@ -5,6 +5,7 @@ import {
   testAggregateStream,
   testAppendToStream,
   testCommandHandling,
+  testConsumerBehaviours,
   testConsumerSchemaVersion,
   testSchemaVersion,
   testStreamExists,
@@ -69,5 +70,7 @@ describe.each(['COLLECTION_PER_STREAM_TYPE', 'SINGLE_COLLECTION'] as const)(
         globalPosition: expect.any(String) as unknown,
       },
     });
+
+    testConsumerBehaviours(eventStoreFactory);
   },
 );

@@ -18,6 +18,7 @@ import {
   testAggregateStream,
   testAppendToStream,
   testCommandHandling,
+  testConsumerBehaviours,
   testConsumerSchemaVersion,
   testSchemaVersion,
   testStreamExists,
@@ -110,6 +111,8 @@ describe('PostgreSQLEventStore', () => {
     getInitialIndex: () => 1n,
     storeMetadata,
   });
+
+  testConsumerBehaviours(eventStoreFactory);
 
   void it('should append events correctly using appendEvent function', async () => {
     const productItem: PricedProductItem = {

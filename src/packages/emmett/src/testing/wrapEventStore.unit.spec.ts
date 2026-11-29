@@ -1,5 +1,10 @@
-import { describe, it } from 'vitest';
+import { v7 as uuid } from 'uuid';
+import { describe, it, onTestFinished, vi } from 'vitest';
 import { CommandHandler } from '../commandHandling';
+import {
+  DefaultConsumerBatchDeadlineInMs,
+  type MessageConsumer,
+} from '../consumers';
 import { EmmettError } from '../errors';
 import {
   getInMemoryEventStore,
@@ -12,6 +17,7 @@ import {
 import type { Event } from '../typing';
 import {
   assertDeepEqual,
+  assertEqual,
   assertMatches,
   assertThrowsAsync,
 } from './assertions';
@@ -318,6 +324,192 @@ void describe('WrapEventStore', () => {
       await eventStore.appendToStream('stream-10', [event]);
 
       assertDeepEqual(appends, [['stream-10', [event]]]);
+    });
+  });
+
+  void describe('consumer behaviours', () => {
+    const happened = (something: string): SomethingHappened => ({
+      type: 'Did',
+      data: { something },
+    });
+
+    const consuming = async (
+      consumer: MessageConsumer,
+      steps: () => Promise<void>,
+    ) => {
+      const started = consumer.start();
+      try {
+        await consumer.whenStarted();
+        await steps();
+      } finally {
+        await consumer.close();
+        await started;
+      }
+    };
+
+    void it('delivers the next message twice to the processors', async () => {
+      // #region delivers-twice
+      const redelivery = EventStoreBehaviours.deliversTwice();
+      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+        behaviours: [redelivery],
+      });
+      const handled: string[] = [];
+      const consumer = eventStore.consumer<SomethingHappened>();
+      consumer.reactor({
+        processorId: uuid(),
+        eachMessage: (message) => {
+          handled.push(message.data.something);
+        },
+      });
+
+      const consuming = consumer.start();
+      onTestFinished(async () => {
+        await consumer.close();
+        await consuming;
+      });
+      await consumer.whenStarted();
+
+      redelivery.times(1);
+      await eventStore.appendToStream('stream-20', [
+        happened('first'),
+        happened('second'),
+      ]);
+      await consumer.whenCaughtUp();
+
+      assertDeepEqual(handled, ['first', 'first', 'second']);
+      // #endregion delivers-twice
+    });
+
+    void it('delivers the next message twice also with the behaviours given to the consumer', async () => {
+      const redelivery = EventStoreBehaviours.deliversTwice();
+      const eventStore = getInMemoryEventStore();
+      const handled: string[] = [];
+      const consumer = eventStore.consumer<SomethingHappened>({
+        behaviours: [redelivery],
+      });
+      consumer.reactor({
+        processorId: uuid(),
+        eachMessage: (message) => {
+          handled.push(message.data.something);
+        },
+      });
+
+      redelivery.times(1);
+
+      await consuming(consumer, async () => {
+        await eventStore.appendToStream('stream-21', [happened('first')]);
+        await consumer.whenCaughtUp();
+      });
+
+      assertDeepEqual(handled, ['first', 'first']);
+    });
+
+    void it('fails the next reads of the consumer with the given error', async () => {
+      const readFailures = EventStoreBehaviours.failsOnTheNextReads();
+      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+        behaviours: [readFailures],
+      });
+      const unavailable = new EmmettError('The source is unavailable');
+      const consumer = eventStore.consumer<SomethingHappened>();
+      consumer.reactor({ processorId: uuid(), eachMessage: () => {} });
+
+      readFailures.times(1, unavailable);
+
+      await assertThrowsAsync(
+        () => consumer.start(),
+        (error) => error === unavailable,
+      );
+    });
+
+    void it('handles the message again when storing its checkpoint failed', async () => {
+      const checkpointFailures =
+        EventStoreBehaviours.failsOnTheNextCheckpoints();
+      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+        behaviours: [checkpointFailures],
+      });
+      const handled: string[] = [];
+      const consumer = eventStore.consumer<SomethingHappened>();
+      consumer.reactor({
+        processorId: uuid(),
+        retry: { retries: 1, minTimeout: 1, factor: 1 },
+        eachMessage: (message) => {
+          handled.push(message.data.something);
+        },
+      });
+
+      checkpointFailures.times(1);
+
+      await consuming(consumer, async () => {
+        await eventStore.appendToStream('stream-22', [happened('first')]);
+        await consumer.whenCaughtUp();
+      });
+
+      assertDeepEqual(handled, ['first', 'first']);
+    });
+
+    void it('makes the appends of a reactor conflict until it retries enough', async () => {
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+        behaviours: [conflicts],
+      });
+      let attempts = 0;
+      const consumer = eventStore.consumer<SomethingHappened>();
+      consumer.reactor({
+        processorId: uuid(),
+        canHandle: ['Did'],
+        retry: { onVersionConflict: 1 },
+        eachMessage: async (message, context) => {
+          if (message.metadata.streamName !== 'stream-23') return;
+          attempts++;
+          await context.session.messageStore.appendToStream('reactions-23', [
+            message,
+          ]);
+        },
+      });
+
+      conflicts.times(1);
+
+      await consuming(consumer, async () => {
+        await eventStore.setup('stream-23', [happened('first')]);
+        await consumer.whenCaughtUp();
+      });
+
+      const { events } = await eventStore.readStream('reactions-23');
+      assertEqual(attempts, 2);
+      assertEqual(events.length, 1);
+    });
+
+    void it('delivers the next message late', async () => {
+      vi.useFakeTimers();
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const lateDelivery = EventStoreBehaviours.deliversLate({
+        delayInMs: 1000,
+      });
+      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+        behaviours: [lateDelivery],
+      });
+      const handled: string[] = [];
+      const consumer = eventStore.consumer<SomethingHappened>();
+      consumer.reactor({
+        processorId: uuid(),
+        eachMessage: (message) => {
+          handled.push(message.data.something);
+        },
+      });
+
+      lateDelivery.times(1);
+
+      await consuming(consumer, async () => {
+        await eventStore.appendToStream('stream-24', [happened('first')]);
+
+        await vi.advanceTimersByTimeAsync(999);
+        assertDeepEqual(handled, []);
+
+        await vi.advanceTimersByTimeAsync(1 + DefaultConsumerBatchDeadlineInMs);
+        assertDeepEqual(handled, ['first']);
+      });
     });
   });
 });

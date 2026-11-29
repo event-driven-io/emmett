@@ -23,6 +23,10 @@ import {
   mergeObservability,
 } from '../observability';
 import { FusionStreams } from '../streaming';
+import {
+  withSourceBehaviours,
+  type EventStoreBehaviour,
+} from '../eventStore/eventStoreBehaviour';
 import type {
   AnyEvent,
   AnyReadEventMetadata,
@@ -69,6 +73,7 @@ export type MessageConsumerOptions<
   until?: MessageConsumerUntilCondition;
   defaultTimeout?: number;
   processorDefaults?: { retry?: MessageHandlerRetryOptions };
+  behaviours?: EventStoreBehaviour[];
 };
 
 export type MessageConsumer<
@@ -224,7 +229,8 @@ export const consumer = <
   ProjectorFactory,
   WorkflowProcessorFactory
 > => {
-  const { source, batchSize, batchDeadlineInMs, hooks, until } = options;
+  const { batchSize, batchDeadlineInMs, hooks, until } = options;
+  const source = withSourceBehaviours(options.source, options.behaviours);
 
   const processors: NonNullable<typeof options.processors> = [];
 
@@ -278,6 +284,7 @@ export const consumer = <
       processorOptions.observability,
     ),
     retry: processorOptions.retry ?? options.processorDefaults?.retry,
+    behaviours: processorOptions.behaviours ?? options.behaviours,
   });
 
   // A processor that fails to initialise is closed there and then, so the

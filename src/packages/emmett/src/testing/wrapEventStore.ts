@@ -1,3 +1,7 @@
+import type {
+  MessageConsumerOptions,
+  MessageSourceMessage,
+} from '../consumers';
 import { EmmettError } from '../errors';
 import {
   canCreateEventStoreSession,
@@ -14,30 +18,21 @@ import {
   type ReadStreamOptions,
   type ReadStreamResult,
 } from '../eventStore';
+import { MessageSourceControlMessage } from '../eventStore/events';
 import type { Event, EventMetaDataOf } from '../typing';
+import { delayOrAbort } from '../utils';
+import {
+  forwardingMissingMembers,
+  withStoreBehaviours,
+  type EventStoreBehaviour,
+} from '../eventStore/eventStoreBehaviour';
 
 export type TestEventStream<EventType extends Event = Event> = [
   string,
   EventType[],
 ];
 
-export type EventStoreBehaviour = {
-  decorate: <Store extends EventStore>(eventStore: Store) => Store;
-};
-
-const forwardingMissingMembers = <Decorated extends object>(
-  decorated: Decorated,
-  eventStore: object,
-): Decorated =>
-  new Proxy(decorated, {
-    get: (target, property, receiver): unknown => {
-      if (property in target) return Reflect.get(target, property, receiver);
-
-      const member: unknown = Reflect.get(eventStore, property);
-      return typeof member === 'function' ? member.bind(eventStore) : member;
-    },
-    has: (target, property) => property in target || property in eventStore,
-  });
+export type { EventStoreBehaviour } from '../eventStore/eventStoreBehaviour';
 
 const failsCalls = (
   nextFailure: () => Error | undefined,
@@ -62,8 +57,49 @@ const failsCalls = (
   };
 };
 
+const failuresOnTheNextCalls = (defaultFailure: () => Error) => {
+  let failures = 0;
+  let failure: Error | undefined;
+
+  return {
+    nextFailure: (): Error | undefined => {
+      if (failures === 0) return undefined;
+
+      failures--;
+      return failure ?? defaultFailure();
+    },
+    times: (count: number, error?: Error) => {
+      failures = count;
+      failure = error;
+    },
+  };
+};
+
+const onTheNextMessages = () => {
+  let messages = 0;
+
+  return {
+    isNext: (message: MessageSourceMessage): boolean => {
+      if (messages === 0 || MessageSourceControlMessage.is(message))
+        return false;
+
+      messages--;
+      return true;
+    },
+    times: (count: number) => {
+      messages = count;
+    },
+  };
+};
+
 const storeUnavailable = () =>
   new EmmettError('The event store is unavailable');
+
+const sourceUnavailable = () =>
+  new EmmettError('The message source is unavailable');
+
+const checkpointsUnavailable = () =>
+  new EmmettError('The checkpoint store is unavailable');
 
 export const EventStoreBehaviours = {
   conflictsOnTheNextAppends: (): EventStoreBehaviour & {
@@ -97,21 +133,9 @@ export const EventStoreBehaviours = {
   failsOnTheNextCalls: (): EventStoreBehaviour & {
     times: (count: number, error?: Error) => void;
   } => {
-    let failures = 0;
-    let failure: Error | undefined;
+    const { nextFailure, times } = failuresOnTheNextCalls(storeUnavailable);
 
-    return {
-      ...failsCalls(() => {
-        if (failures === 0) return undefined;
-
-        failures--;
-        return failure ?? storeUnavailable();
-      }),
-      times: (count, error) => {
-        failures = count;
-        failure = error;
-      },
-    };
+    return { ...failsCalls(nextFailure), times };
   },
 
   failsTransiently: (
@@ -127,6 +151,89 @@ export const EventStoreBehaviours = {
       callsUntilFailure = nextGap();
       return options.error ?? storeUnavailable();
     });
+  },
+
+  deliversTwice: (): EventStoreBehaviour & {
+    times: (count: number) => void;
+  } => {
+    const { isNext, times } = onTheNextMessages();
+
+    return {
+      decorateSource: (source) => ({
+        ...source,
+        read: async function* (options) {
+          for await (const message of source.read(options)) {
+            yield message;
+            if (isNext(message)) yield message;
+          }
+        },
+      }),
+      times,
+    };
+  },
+
+  deliversLate: (options: {
+    delayInMs: number;
+  }): EventStoreBehaviour & { times: (count: number) => void } => {
+    const { isNext, times } = onTheNextMessages();
+
+    return {
+      decorateSource: (source) => ({
+        ...source,
+        read: async function* (readOptions) {
+          for await (const message of source.read(readOptions)) {
+            if (isNext(message))
+              await delayOrAbort(options.delayInMs, readOptions.signal);
+            yield message;
+          }
+        },
+      }),
+      times,
+    };
+  },
+
+  failsOnTheNextReads: (): EventStoreBehaviour & {
+    times: (count: number, error?: Error) => void;
+  } => {
+    const { nextFailure, times } = failuresOnTheNextCalls(sourceUnavailable);
+
+    return {
+      decorateSource: (source) => ({
+        ...source,
+        read: (options) => {
+          const failure = nextFailure();
+          if (!failure) return source.read(options);
+
+          return {
+            [Symbol.asyncIterator]: () => ({
+              next: () => Promise.reject(failure),
+            }),
+          };
+        },
+      }),
+      times,
+    };
+  },
+
+  failsOnTheNextCheckpoints: (): EventStoreBehaviour & {
+    times: (count: number, error?: Error) => void;
+  } => {
+    const { nextFailure, times } = failuresOnTheNextCalls(
+      checkpointsUnavailable,
+    );
+
+    return {
+      decorateCheckpoints: (checkpoints) => ({
+        ...checkpoints,
+        store: (options, context) => {
+          const failure = nextFailure();
+          return failure
+            ? Promise.reject(failure)
+            : checkpoints.store(options, context);
+        },
+      }),
+      times,
+    };
   },
 };
 
@@ -157,11 +264,7 @@ const wrapEventStore = <Store extends EventStore>(
   appendedEvents: Map<string, TestEventStream>,
   behaviours: EventStoreBehaviour[],
 ): EventStoreWrapper<Store> => {
-  const decorated = behaviours.reduce(
-    (store, behaviour) =>
-      forwardingMissingMembers(behaviour.decorate(store), store),
-    eventStore,
-  );
+  const decorated = withStoreBehaviours(eventStore, behaviours);
 
   const wrapped = forwardingMissingMembers(
     {
@@ -226,6 +329,14 @@ const wrapEventStore = <Store extends EventStore>(
     },
     decorated,
   );
+
+  Object.assign(wrapped, {
+    consumer: (options?: MessageConsumerOptions) =>
+      decorated.consumer({
+        ...options,
+        behaviours: [...behaviours, ...(options?.behaviours ?? [])],
+      }),
+  });
 
   if (canCreateEventStoreSession(eventStore))
     Object.assign(

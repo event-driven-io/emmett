@@ -19,7 +19,13 @@ import {
   withOperationScope,
 } from '../observability';
 import type { ProjectionDefinition } from '../projections';
+import type { EventStore } from '../eventStore/eventStore';
 import type { JSONSerializationOptions } from '../serialization';
+import {
+  withCheckpointBehaviours,
+  withStoreBehaviours,
+  type EventStoreBehaviour,
+} from '../eventStore/eventStoreBehaviour';
 import {
   defaultTag,
   type AnyEvent,
@@ -261,6 +267,7 @@ export type AnyMessageProcessorFactory<
 export type ProcessorFactoryDefaults = {
   observability?: EmmettObservabilityConfig;
   retry?: MessageHandlerRetryOptions;
+  behaviours?: EventStoreBehaviour[];
 };
 
 export const withMessageProcessorFactory = <
@@ -348,6 +355,7 @@ export type BaseMessageProcessorOptions<
   hooks?: ProcessorHooks<HandlerContext>;
   lock?: ProcessorLockOptions<HandlerContext>;
   retry?: MessageHandlerRetryOptions;
+  behaviours?: EventStoreBehaviour[];
 } & JSONSerializationOptions & {
     observability?: ProcessorObservabilityConfig;
   };
@@ -501,6 +509,32 @@ const withScopedMessageStore = <HandlerContext>(
   };
 };
 
+const isEventStore = (
+  store: AppendingMessageStore,
+): store is AppendingMessageStore & EventStore =>
+  'aggregateStream' in store &&
+  'readStream' in store &&
+  'streamExists' in store &&
+  'consumer' in store;
+
+const withSessionStoreBehaviours = <HandlerContext>(
+  context: HandlerContext,
+  behaviours: EventStoreBehaviour[] | undefined,
+): HandlerContext => {
+  if (!behaviours?.length || !appendsThroughItsSession(context)) return context;
+
+  const { session } = context;
+  if (!isEventStore(session.messageStore)) return context;
+
+  return {
+    ...context,
+    session: {
+      ...session,
+      messageStore: withStoreBehaviours(session.messageStore, behaviours),
+    },
+  };
+};
+
 export const defaultProcessorVersion = 1;
 
 const defaultProcessorRetries = 10;
@@ -574,15 +608,25 @@ export const reactor = <
     canHandle,
     stopAfter,
     retry,
+    behaviours,
   } = options;
 
   const retryOptions = fromMessageHandlerRetryOptions(retry);
   const retries = retriesOf(retryOptions);
 
   const checkpointer =
-    checkpoints === 'DISABLED'
-      ? inMemoryCheckpointer<MessageType, MessageMetadataType, HandlerContext>()
-      : checkpoints;
+    checkpoints === undefined
+      ? undefined
+      : withCheckpointBehaviours(
+          checkpoints === 'DISABLED'
+            ? inMemoryCheckpointer<
+                MessageType,
+                MessageMetadataType,
+                HandlerContext
+              >()
+            : checkpoints,
+          behaviours,
+        );
 
   const collector = processorCollector(processorObservability(options));
   const processorIds = {
@@ -946,7 +990,7 @@ export const reactor = <
           let batchResult: BatchMessageHandlerResult;
           try {
             batchResult = await eachBatch(unhandledMessages, {
-              ...context,
+              ...withSessionStoreBehaviours(context, behaviours),
               observabilityScope: scope,
             });
           } catch (err) {
