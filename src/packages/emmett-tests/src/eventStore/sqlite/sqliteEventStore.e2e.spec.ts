@@ -12,6 +12,7 @@ import {
   testAggregateStream,
   testAppendToStream,
   testCommandHandling,
+  testConsumerBehaviours,
   testConsumerSchemaVersion,
   testSchemaVersion,
   testStreamExists,
@@ -71,4 +72,6 @@ describe('SQLiteEventStore', () => {
     storeMetadata,
     teardownHook,
   });
+
+  testConsumerBehaviours(eventStoreFactory, { teardownHook });
 });

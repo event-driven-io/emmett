@@ -115,7 +115,20 @@ To add your own behaviour, return a store with the methods you change:
 
 <<< @./../packages/emmett/src/testing/wrapEventStore.unit.spec.ts#custom-behaviour
 
-The behaviours reach the store you pass to a command handler or an API specification. They do not yet reach the processors that you start from `eventStore.consumer()` on the wrapped store.
+**The behaviours reach the consumer too.** Start it from `eventStore.consumer()` on the wrapped store, and the behaviours apply to its message source, to the checkpoints of its processors, and to the store that its reactors and workflows get in `context.session.messageStore`. A test can then show what a processor does when a message comes twice:
+
+<<< @./../packages/emmett/src/testing/wrapEventStore.unit.spec.ts#delivers-twice
+
+For the consumer, `EventStoreBehaviours` has these behaviours:
+
+- `deliversTwice()`: after `times(count)`, the source delivers each of the next `count` messages twice, with the copy right after the original.
+- `deliversLate({ delayInMs })`: after `times(count)`, the source holds each of the next `count` messages for `delayInMs` before it delivers it. The messages after it wait too, because the source keeps the order.
+- `failsOnTheNextReads()`: after `times(count, error?)`, the next `count` reads of the source throw the error, by default one that says the source is unavailable. The consumer stops with that error.
+- `failsOnTheNextCheckpoints()`: after `times(count, error?)`, the next `count` checkpoint stores throw the error. On PostgreSQL and SQLite, the transaction then rolls back what the batch appended.
+
+The store behaviours reach the appends that a reactor makes, so `conflictsOnTheNextAppends` tests a reactor's `retry: { onVersionConflict }`.
+
+A consumer that you create yourself, for example one that reads your own message source, takes the same list in its `behaviours` option, such as `sqliteEventStoreConsumer({ fileName, behaviours: [redelivery] })`. A processor that you build yourself and register with `consumer.reactor(processor)` gets no behaviours from the consumer, so pass them in its own `behaviours` option.
 
 ## Test Projections {#projections}
 

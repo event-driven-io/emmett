@@ -7,6 +7,7 @@ import {
   assertTrue,
   command,
   CommandHandler,
+  EmmettError,
   event,
   EventStoreBehaviours,
   ExpectedVersionConflictError,
@@ -1222,6 +1223,131 @@ export function testConsumerSchemaVersion(
           metadata: recordedMetadata(streamName, 0n),
         },
       ]);
+    });
+  });
+}
+
+export function testConsumerBehaviours(
+  eventStoreFactory: EventStoreFactory,
+  options?: { teardownHook?: () => Promise<void> },
+) {
+  describe('Consumer behaviours', () => {
+    let eventStore: EventStore;
+
+    beforeAll(async () => {
+      eventStore = await eventStoreFactory();
+    });
+
+    afterAll(async () => {
+      const teardownHook = options?.teardownHook;
+      if (teardownHook) await teardownHook();
+    });
+
+    const productAdded = (productId: string) =>
+      event<ProductItemAdded>('ProductItemAdded', {
+        productItem: { productId, quantity: 1, price: 3 },
+      });
+
+    const consumeNewMessages = async (
+      wrapped: EventStore,
+      streamName: string,
+      steps: () => Promise<void>,
+    ): Promise<string[]> => {
+      const consumer = wrapped.consumer<ProductItemAdded>();
+      const handled: string[] = [];
+
+      consumer.reactor(
+        reactor<ProductItemAdded>({
+          processorId: randomUUID(),
+          checkpoints: 'DISABLED',
+          startFrom: 'END',
+          eachMessage: (message) => {
+            if (message.metadata.streamName === streamName)
+              handled.push(message.data.productItem.productId);
+          },
+        }),
+      );
+
+      const consumerPromise = consumer.start();
+      try {
+        await consumer.whenStarted();
+        await steps();
+        await consumer.whenCaughtUp();
+      } finally {
+        await consumer.close();
+        await consumerPromise;
+      }
+
+      return handled;
+    };
+
+    it('Delivers the next message twice to a consumer', async () => {
+      const redelivery = EventStoreBehaviours.deliversTwice();
+      const wrapped = WrapEventStore(eventStore, { behaviours: [redelivery] });
+      const streamName = randomUUID();
+
+      const handled = await consumeNewMessages(
+        wrapped,
+        streamName,
+        async () => {
+          redelivery.times(1);
+          await wrapped.appendToStream(streamName, [
+            productAdded('first'),
+            productAdded('second'),
+          ]);
+        },
+      );
+
+      assertDeepEqual(handled, ['first', 'first', 'second']);
+    });
+
+    it('Waits for a message delivered late before the consumer caught up', async () => {
+      const lateDelivery = EventStoreBehaviours.deliversLate({
+        delayInMs: 200,
+      });
+      const wrapped = WrapEventStore(eventStore, {
+        behaviours: [lateDelivery],
+      });
+      const streamName = randomUUID();
+
+      const handled = await consumeNewMessages(
+        wrapped,
+        streamName,
+        async () => {
+          lateDelivery.times(1);
+          await wrapped.appendToStream(streamName, [productAdded('first')]);
+        },
+      );
+
+      assertDeepEqual(handled, ['first']);
+    });
+
+    it('Stops the consumer with the error of its failed read', async () => {
+      const readFailures = EventStoreBehaviours.failsOnTheNextReads();
+      const wrapped = WrapEventStore(eventStore, {
+        behaviours: [readFailures],
+      });
+      const unavailable = new EmmettError('The source is unavailable');
+      const consumer = wrapped.consumer();
+      consumer.reactor(
+        reactor({
+          processorId: randomUUID(),
+          checkpoints: 'DISABLED',
+          startFrom: 'END',
+          eachMessage: () => {},
+        }),
+      );
+
+      readFailures.times(1, unavailable);
+
+      try {
+        await assertThrowsAsync(
+          () => consumer.start(),
+          (error) => error === unavailable,
+        );
+      } finally {
+        await consumer.close();
+      }
     });
   });
 }

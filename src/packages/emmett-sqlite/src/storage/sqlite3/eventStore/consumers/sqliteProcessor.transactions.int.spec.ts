@@ -9,6 +9,7 @@ import {
   assertTrue,
   EmmettAttributes,
   EmmettMetrics,
+  EventStoreBehaviours,
   projections,
   WorkflowHandler,
   workflowStreamName,
@@ -233,6 +234,116 @@ void describe('SQLite processor transaction handling', () => {
       }
     },
   );
+  void it(
+    'rolls back the appends of the batch when storing its checkpoint failed',
+    withDeadline,
+    async () => {
+      // Given
+      const id = uuid();
+      const processorId = `checkpoint-failing-${id}`;
+      const sideEffectStream = `side-effect-${id}`;
+      const checkpointFailures =
+        EventStoreBehaviours.failsOnTheNextCheckpoints();
+
+      const pool = sqlite3Pool({ fileName, serializer: JSONSerializer });
+      const consumer = sqliteEventStoreConsumer({
+        driver: sqlite3EventStoreDriver,
+        fileName,
+        behaviours: [checkpointFailures],
+      });
+
+      consumer.reactor<Event<'Triggered', { id: string }>>({
+        processorId,
+        canHandle: ['Triggered'],
+        eachMessage: async (_message, context) => {
+          await context.session.messageStore.appendToStream(sideEffectStream, [
+            { type: 'SideEffect', data: {} },
+          ]);
+        },
+      });
+
+      await eventStore.appendToStream(`trigger-${id}`, [
+        { type: 'Triggered', data: { id } },
+      ]);
+
+      checkpointFailures.times(1);
+
+      // When
+      try {
+        await consumer.start();
+      } finally {
+        await consumer.close();
+      }
+
+      // Then
+      try {
+        const checkpoint = await readProcessorCheckpoint(pool.execute, {
+          processorId,
+        });
+        assertEqual(null, checkpoint.lastProcessedCheckpoint);
+        assertEqual(
+          0,
+          (await eventStore.readStream(sideEffectStream)).events.length,
+        );
+      } finally {
+        await pool.close();
+      }
+    },
+  );
+
+  void it(
+    'retries a reactor whose append in the processing transaction conflicted',
+    withDeadline,
+    async () => {
+      // Given
+      const id = uuid();
+      const sideEffectStream = `side-effect-${id}`;
+      let attempts = 0;
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+
+      const consumer = sqliteEventStoreConsumer({
+        driver: sqlite3EventStoreDriver,
+        fileName,
+        behaviours: [conflicts],
+      });
+
+      consumer.reactor<Event<'Triggered', { id: string }>>({
+        processorId: `conflicting-${id}`,
+        canHandle: ['Triggered'],
+        retry: { onVersionConflict: 1 },
+        stopAfter: (message) => message.data.id === id,
+        eachMessage: async (message, context) => {
+          attempts++;
+          await context.session.messageStore.appendToStream(sideEffectStream, [
+            { type: 'SideEffect', data: { id: message.data.id } },
+          ]);
+        },
+      });
+
+      await eventStore.appendToStream(`trigger-${id}`, [
+        { type: 'Triggered', data: { id } },
+      ]);
+
+      conflicts.times(1);
+
+      // When
+      try {
+        await consumer.start();
+      } finally {
+        await consumer.close();
+      }
+
+      // Then
+      assertEqual(2, attempts);
+      assertDeepEqual(
+        (await eventStore.readStream(sideEffectStream)).events.map(
+          ({ data }) => data,
+        ),
+        [{ id }],
+      );
+    },
+  );
+
   void it(
     'handles the rolled back batch again when the consumer starts again',
     withDeadline,

@@ -4,6 +4,7 @@ import {
   testAggregateStream,
   testAppendToStream,
   testCommandHandling,
+  testConsumerBehaviours,
   testConsumerSchemaVersion,
   testSchemaVersion,
   testStreamExists,
@@ -40,6 +41,8 @@ describe('InMemoryEventStore', () => {
     getInitialIndex: () => 1n,
     storeMetadata,
   });
+
+  testConsumerBehaviours(() => Promise.resolve(getInMemoryEventStore()));
 
   // void it('Successful subscription and processing of events', async () => {
   //   const eventStore = getInMemoryEventStore();

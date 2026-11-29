@@ -20,6 +20,7 @@ import {
   testAggregateStream,
   testAppendToStream,
   testCommandHandling,
+  testConsumerBehaviours,
   testConsumerSchemaVersion,
   testSchemaVersion,
   testStreamExists,
@@ -81,6 +82,8 @@ describe('EventStoreDBEventStore', () => {
     getInitialIndex: () => 0n,
     storeMetadata,
   });
+
+  testConsumerBehaviours(eventStoreFactory, { teardownHook });
 
   it('records observability spans while appending with ESDB storage', async () => {
     const container = await getSharedEventStoreDBTestContainer();

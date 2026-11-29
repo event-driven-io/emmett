@@ -1,8 +1,10 @@
-import { dumbo, SQL, type Dumbo } from '@event-driven-io/dumbo';
+import { dumbo, type Dumbo } from '@event-driven-io/dumbo';
 import {
   assertDeepEqual,
   assertEqual,
+  EventStoreBehaviours,
   projections,
+  WrapEventStore,
   type Event,
 } from '@event-driven-io/emmett';
 import { postgreSQLProjection } from '../projections';
@@ -16,6 +18,10 @@ import {
   getPostgreSQLEventStore,
   type PostgresEventStore,
 } from '../postgreSQLEventStore';
+import {
+  PostgreSQLEventStoreCheckpoint,
+  readProcessorCheckpoint,
+} from '../schema';
 import { postgreSQLEventStoreConsumer } from './postgreSQLEventStoreConsumer';
 import { pgDumboDriver } from '@event-driven-io/dumbo/pg';
 import { pgEventStoreDriver } from '../../pg';
@@ -85,10 +91,8 @@ void describe('PostgreSQL processor transaction handling', () => {
             { type: 'GuestCheckedOut', data: { guestId: event.data.guestId } },
           ]);
 
-          const seen = await observerPool.execute.query<{ count: number }>(
-            SQL`SELECT COUNT(*)::int AS count FROM emt_messages WHERE stream_id = ${reactionStream}`,
-          );
-          visibleToOtherConnectionsDuringHandling.push(seen.rows[0]!.count);
+          const seen = await eventStore.readStream(reactionStream);
+          visibleToOtherConnectionsDuringHandling.push(seen.events.length);
         },
       });
 
@@ -102,10 +106,8 @@ void describe('PostgreSQL processor transaction handling', () => {
       assertEqual(1, visibleToOtherConnectionsDuringHandling.length);
       assertEqual(0, visibleToOtherConnectionsDuringHandling[0]);
 
-      const committed = await observerPool.execute.query<{ count: number }>(
-        SQL`SELECT COUNT(*)::int AS count FROM emt_messages WHERE stream_id = ${reactionStream}`,
-      );
-      assertEqual(1, committed.rows[0]!.count);
+      const committed = await eventStore.readStream(reactionStream);
+      assertEqual(1, committed.events.length);
     },
   );
 
@@ -145,22 +147,124 @@ void describe('PostgreSQL processor transaction handling', () => {
       }
 
       // Then
-      const reactions = await observerPool.execute.query<{ count: number }>(
-        SQL`SELECT COUNT(*)::int AS count FROM emt_messages WHERE stream_id = ${reactionStream}`,
-      );
-      assertEqual(0, reactions.rows[0]!.count);
+      const reactions = await eventStore.readStream(reactionStream);
+      assertEqual(0, reactions.events.length);
 
-      const checkpoints = await observerPool.execute.query<{
-        last_processed_checkpoint: string;
-      }>(
-        SQL`SELECT last_processed_checkpoint FROM emt_processors WHERE processor_id = ${processorId}`,
+      const { lastProcessedCheckpoint } = await readProcessorCheckpoint(
+        observerPool.execute,
+        { processorId },
       );
       assertEqual(
-        '0000000000000000000',
-        checkpoints.rows[0]?.last_processed_checkpoint,
+        PostgreSQLEventStoreCheckpoint.toProcessorCheckpoint(
+          PostgreSQLEventStoreCheckpoint.default,
+        ),
+        lastProcessedCheckpoint,
       );
     },
   );
+  void it(
+    'rolls back the appends of the batch when storing its checkpoint failed',
+    withDeadline,
+    async () => {
+      // Given
+      const guestId = uuid();
+      const reactionStream = `reaction-${guestId}`;
+      const processorId = uuid();
+      const checkpointFailures =
+        EventStoreBehaviours.failsOnTheNextCheckpoints();
+      const wrapped = WrapEventStore(eventStore, {
+        behaviours: [checkpointFailures],
+      });
+
+      await eventStore.appendToStream(`guestStay-${guestId}`, [
+        { type: 'GuestCheckedIn', data: { guestId } },
+      ]);
+
+      const consumer = wrapped.consumer();
+      consumer.reactor<GuestStayEvent>({
+        processorId,
+        canHandle: ['GuestCheckedIn'],
+        eachMessage: async (event, context) => {
+          await context.session.messageStore.appendToStream(reactionStream, [
+            { type: 'GuestCheckedOut', data: { guestId: event.data.guestId } },
+          ]);
+        },
+      });
+
+      checkpointFailures.times(1);
+
+      // When
+      try {
+        await consumer.start();
+      } finally {
+        await consumer.close();
+      }
+
+      // Then
+      const reactions = await eventStore.readStream(reactionStream);
+      assertEqual(0, reactions.events.length);
+
+      const { lastProcessedCheckpoint } = await readProcessorCheckpoint(
+        observerPool.execute,
+        { processorId },
+      );
+      assertEqual(
+        PostgreSQLEventStoreCheckpoint.toProcessorCheckpoint(
+          PostgreSQLEventStoreCheckpoint.default,
+        ),
+        lastProcessedCheckpoint,
+      );
+    },
+  );
+
+  void it(
+    'retries a reactor whose append in the processing transaction conflicted',
+    withDeadline,
+    async () => {
+      // Given
+      const guestId = uuid();
+      const reactionStream = `reaction-${guestId}`;
+      let attempts = 0;
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+      const wrapped = WrapEventStore(eventStore, { behaviours: [conflicts] });
+
+      await eventStore.appendToStream(`guestStay-${guestId}`, [
+        { type: 'GuestCheckedIn', data: { guestId } },
+      ]);
+
+      const consumer = wrapped.consumer();
+      consumer.reactor<GuestStayEvent>({
+        processorId: uuid(),
+        canHandle: ['GuestCheckedIn'],
+        retry: { onVersionConflict: 1 },
+        stopAfter: (event) => event.data.guestId === guestId,
+        eachMessage: async (event, context) => {
+          attempts++;
+          await context.session.messageStore.appendToStream(reactionStream, [
+            { type: 'GuestCheckedOut', data: { guestId: event.data.guestId } },
+          ]);
+        },
+      });
+
+      conflicts.times(1);
+
+      // When
+      try {
+        await consumer.start();
+      } finally {
+        await consumer.close();
+      }
+
+      // Then
+      const { events } = await eventStore.readStream(reactionStream);
+      assertEqual(2, attempts);
+      assertDeepEqual(
+        events.map(({ data }) => data),
+        [{ guestId }],
+      );
+    },
+  );
+
   void it(
     'handles the rolled back batch again when the consumer starts again',
     withDeadline,
