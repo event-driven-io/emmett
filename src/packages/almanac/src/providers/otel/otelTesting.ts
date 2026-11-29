@@ -1,4 +1,5 @@
 import { JSONSerializer } from '../../serialization/json';
+import { context, logs, metrics, propagation, trace } from '@opentelemetry/api';
 import type { SpanStatusCode } from '@opentelemetry/api';
 import type { SeverityNumber } from '@opentelemetry/api';
 import type { ReadableLogRecord } from '@opentelemetry/sdk-logs';
@@ -355,6 +356,19 @@ const otelLogs = (logs: ReadableLogRecord[]): OtelLogCollectionAssertions => {
     },
   };
   return self;
+};
+
+/**
+ * Clears the providers registered with the global OpenTelemetry API, so a test
+ * can register its own. The API keeps the first registration and ignores later
+ * ones, so a test that relies on its providers must clear the globals first.
+ */
+export const resetOtelGlobals = (): void => {
+  trace.disable();
+  context.disable();
+  propagation.disable();
+  metrics.disable();
+  logs.disable();
 };
 
 export const otelAssertions = {

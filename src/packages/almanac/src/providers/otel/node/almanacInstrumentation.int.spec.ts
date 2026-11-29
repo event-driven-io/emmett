@@ -1,9 +1,10 @@
+import { resetOtelGlobals } from '../otelTesting';
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import {
   InMemorySpanExporter,
   SimpleSpanProcessor,
 } from '@opentelemetry/sdk-trace';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   currentDefaultObservability,
   mergeWithDefaultObservability,
@@ -14,6 +15,10 @@ import { AlmanacInstrumentation } from '../almanacInstrumentation';
 import { otelAssertions } from '../otelTesting';
 
 describe('AlmanacInstrumentation with NodeSDK', () => {
+  beforeAll(() => {
+    resetOtelGlobals();
+  });
+
   const exporter = new InMemorySpanExporter();
   let sdk: NodeSDK | undefined;
 

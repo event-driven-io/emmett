@@ -1,3 +1,4 @@
+import { resetOtelGlobals } from '@event-driven-io/almanac/otel';
 import { otelAssertions } from '@event-driven-io/almanac/otel';
 import {
   currentDefaultObservability,
@@ -35,6 +36,7 @@ describe('EmmettInstrumentation integration', () => {
   });
 
   beforeAll(() => {
+    resetOtelGlobals();
     const contextManager = new AsyncLocalStorageContextManager();
     contextManager.enable();
     context.setGlobalContextManager(contextManager);

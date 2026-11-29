@@ -1,3 +1,4 @@
+import { resetOtelGlobals } from './otelTesting';
 import { context, trace } from '@opentelemetry/api';
 import { logs } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
@@ -29,6 +30,7 @@ describe('OTel observability with an application-owned SDK', () => {
   });
 
   beforeAll(() => {
+    resetOtelGlobals();
     const contextManager = new AsyncLocalStorageContextManager();
     contextManager.enable();
     context.setGlobalContextManager(contextManager);

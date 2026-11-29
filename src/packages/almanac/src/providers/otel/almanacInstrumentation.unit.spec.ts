@@ -1,3 +1,4 @@
+import { resetOtelGlobals } from './otelTesting';
 import { trace } from '@opentelemetry/api';
 import {
   TracerProvider,
@@ -22,6 +23,7 @@ describe('AlmanacInstrumentation', () => {
   });
 
   beforeAll(() => {
+    resetOtelGlobals();
     trace.setGlobalTracerProvider(globalProvider);
   });
 

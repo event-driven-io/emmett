@@ -1,3 +1,4 @@
+import { resetOtelGlobals } from './otelTesting';
 import { SpanStatusCode, context, trace } from '@opentelemetry/api';
 import { SeverityNumber, logs } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
@@ -30,6 +31,7 @@ describe('otelTracer integration', () => {
   });
 
   beforeAll(() => {
+    resetOtelGlobals();
     const contextManager = new AsyncLocalStorageContextManager();
     contextManager.enable();
     context.setGlobalContextManager(contextManager);

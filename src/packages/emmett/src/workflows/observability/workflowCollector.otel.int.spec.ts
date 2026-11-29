@@ -1,4 +1,5 @@
-import { context, trace } from '@opentelemetry/api';
+import { resetOtelGlobals } from '@event-driven-io/almanac/otel';
+import { context, ROOT_CONTEXT, trace } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import {
   TracerProvider,
@@ -25,6 +26,7 @@ describe('workflowCollector with OTel', () => {
   });
 
   beforeAll(() => {
+    resetOtelGlobals();
     const contextManager = new AsyncLocalStorageContextManager();
     contextManager.enable();
     context.setGlobalContextManager(contextManager);
@@ -85,13 +87,15 @@ describe('workflowCollector with OTel', () => {
       observability: { tracer: otelTracer('emmett-event-store-test') },
     });
 
-    await store.appendToStream('orders-1', [
-      { type: 'OrderPlaced', data: { orderId: 'orders-1' } },
-    ]);
-    await store.readStream('orders-1');
-    await store.aggregateStream<{ orders: number }, Event>('orders-1', {
-      initialState: () => ({ orders: 0 }),
-      evolve: (state: { orders: number }) => ({ orders: state.orders + 1 }),
+    await context.with(ROOT_CONTEXT, async () => {
+      await store.appendToStream('orders-1', [
+        { type: 'OrderPlaced', data: { orderId: 'orders-1' } },
+      ]);
+      await store.readStream('orders-1');
+      await store.aggregateStream<{ orders: number }, Event>('orders-1', {
+        initialState: () => ({ orders: 0 }),
+        evolve: (state: { orders: number }) => ({ orders: state.orders + 1 }),
+      });
     });
 
     const spans = exporter.getFinishedSpans();

@@ -8,6 +8,15 @@ const sourceResolve = {
   },
 };
 
+export const openTelemetry = {
+  experimental: {
+    openTelemetry: {
+      enabled: process.env.OTEL_EXPORTER_OTLP_ENDPOINT !== undefined,
+      sdkPath: new URL('./vitest.otel.ts', import.meta.url).pathname,
+    },
+  },
+};
+
 export default defineConfig({
   ...sourceResolve,
   test: {
@@ -21,6 +30,7 @@ export default defineConfig({
       '**/dist/**',
       '**/lib/**',
     ],
+    ...openTelemetry,
     hookTimeout: 30_000,
     testTimeout: 30_000,
     ...localMaxWorkers,
@@ -41,6 +51,7 @@ export const containersShared = defineConfig({
       '**/dist/**',
       '**/lib/**',
     ],
+    ...openTelemetry,
     hookTimeout: 60_000,
     testTimeout: 30_000,
     ...localMaxWorkers,

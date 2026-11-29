@@ -1,4 +1,7 @@
-import { testObservabilityContextGenerator } from '@event-driven-io/almanac';
+import {
+  noopTracer,
+  testObservabilityContextGenerator,
+} from '@event-driven-io/almanac';
 import { v4 as uuid } from 'uuid';
 import { describe, expectTypeOf, it } from 'vitest';
 import { inMemoryMessageSource } from '../../consumers';
@@ -340,6 +343,7 @@ void describe('In-memory event store consumer with injected message source', () 
     const spanId = uuid();
     const messageStore = getInMemoryEventStore({
       observability: {
+        tracer: noopTracer(),
         contextGenerator: testObservabilityContextGenerator({
           traceIds: uuid(),
           spanIds: uuid(),
@@ -353,6 +357,7 @@ void describe('In-memory event store consumer with injected message source', () 
     const processor = inMemoryReactor<GuestStayEvent>({
       processorId,
       observability: {
+        tracer: noopTracer(),
         contextGenerator: testObservabilityContextGenerator({
           traceIds: traceId,
           spanIds: spanId,
@@ -477,6 +482,7 @@ void describe('In-memory event store consumer with injected message source', () 
       const spanId = uuid();
       const messageStore = getInMemoryEventStore({
         observability: {
+          tracer: noopTracer(),
           contextGenerator: testObservabilityContextGenerator({
             traceIds: uuid(),
             spanIds: uuid(),
@@ -497,6 +503,7 @@ void describe('In-memory event store consumer with injected message source', () 
         ...workflowOptions,
         processorId: uuid(),
         observability: {
+          tracer: noopTracer(),
           contextGenerator: testObservabilityContextGenerator({
             traceIds: traceId,
             spanIds: spanId,

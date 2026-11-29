@@ -76,6 +76,8 @@ Available test suites:
 - `npm run test:e2e`: run the end-to-end usage scenarios.
 - `npm test`: run the unit, integration, and end-to-end test suites.
 
+To find out why a test fails, hangs or runs slowly, look at its traces before guessing. Start the collector with `docker compose -f docker-compose.observability.yml up -d` from `src`, run the test with `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318`, and query Tempo through Grafana at <http://localhost:3000> for the service `emmett-tests`. Spans nest under the test's `vitest.test.runner.run.test` span. A step that hangs has no span, because spans are exported when they end.
+
 Type-level tests use Vitest's `expectTypeOf` inside the regular `*.unit.spec.ts` files (see `packages/emmett/src/errors/errors.unit.spec.ts`). `npm run build:ts` checks them. Use `// @ts-expect-error` only for calls that must not compile. Do not add separate type test files, configs or scripts.
 
 ## Verification
