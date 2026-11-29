@@ -18,6 +18,7 @@ import { v4 as uuid } from 'uuid';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   testAggregateStream,
+  testReadStream,
   testAppendToStream,
   testCommandHandling,
   testConsumerBehaviours,
@@ -48,6 +49,11 @@ describe('EventStoreDBEventStore', () => {
   };
 
   testAggregateStream(eventStoreFactory, {
+    teardownHook,
+    getInitialIndex: () => 0n,
+  });
+
+  testReadStream(eventStoreFactory, {
     teardownHook,
     getInitialIndex: () => 0n,
   });

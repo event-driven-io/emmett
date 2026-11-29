@@ -2,6 +2,7 @@ import { getInMemoryEventStore } from '@event-driven-io/emmett';
 import { describe, expect } from 'vitest';
 import {
   testAggregateStream,
+  testReadStream,
   testAppendToStream,
   testCommandHandling,
   testConsumerBehaviours,
@@ -16,6 +17,8 @@ import {
 
 describe('InMemoryEventStore', () => {
   testAggregateStream(() => Promise.resolve(getInMemoryEventStore()));
+
+  testReadStream(() => Promise.resolve(getInMemoryEventStore()));
 
   testAppendToStream(() => Promise.resolve(getInMemoryEventStore()));
 

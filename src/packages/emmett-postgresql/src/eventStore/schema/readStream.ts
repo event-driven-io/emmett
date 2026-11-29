@@ -15,7 +15,12 @@ import {
 } from '@event-driven-io/emmett';
 import { PostgreSQLEventStoreDefaultStreamVersion } from '../postgreSQLEventStore';
 import { PostgreSQLEventStoreCheckpoint } from './readMessagesBatch';
-import { defaultTag, messagesTable, tableReference } from './typing';
+import {
+  defaultTag,
+  messagesTable,
+  streamsTable,
+  tableReference,
+} from './typing';
 
 type ReadStreamSqlResult<EventType extends Event> = {
   stream_position: string;
@@ -101,16 +106,36 @@ export const readStream = async <
       },
     );
 
-  return events.length > 0
-    ? {
-        currentStreamVersion:
-          events[events.length - 1]!.metadata.streamPosition,
-        events,
-        streamExists: true,
-      }
+  const readsPart =
+    options?.from !== undefined ||
+    options?.to !== undefined ||
+    options?.maxCount !== undefined;
+
+  const currentStreamVersion = readsPart
+    ? await readStreamVersion(execute, streamId, options)
+    : events.length > 0
+      ? events[events.length - 1]!.metadata.streamPosition
+      : null;
+
+  return currentStreamVersion !== null
+    ? { currentStreamVersion, events, streamExists: true }
     : {
         currentStreamVersion: PostgreSQLEventStoreDefaultStreamVersion,
         events: [],
         streamExists: false,
       };
+};
+
+const readStreamVersion = async (
+  execute: SQLExecutor,
+  streamId: string,
+  options?: { partition?: string; databaseSchemaName?: string },
+): Promise<bigint | null> => {
+  const { rows } = await execute.query<{ stream_position: string }>(
+    SQL`SELECT stream_position
+         FROM ${tableReference(options?.databaseSchemaName, streamsTable.name)}
+         WHERE stream_id = ${streamId} AND partition = ${options?.partition ?? defaultTag} AND is_archived = FALSE`,
+  );
+
+  return rows[0] ? BigInt(rows[0].stream_position) : null;
 };

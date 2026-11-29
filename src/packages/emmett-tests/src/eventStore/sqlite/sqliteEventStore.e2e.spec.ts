@@ -10,6 +10,7 @@ import { describe, expect } from 'vitest';
 import { deleteSQLiteDatabaseFiles } from '../../testing/sqliteTestDatabase';
 import {
   testAggregateStream,
+  testReadStream,
   testAppendToStream,
   testCommandHandling,
   testConsumerBehaviours,
@@ -39,6 +40,11 @@ describe('SQLiteEventStore', () => {
   };
 
   testAggregateStream(eventStoreFactory, {
+    getInitialIndex: () => 1n,
+    teardownHook,
+  });
+
+  testReadStream(eventStoreFactory, {
     getInitialIndex: () => 1n,
     teardownHook,
   });

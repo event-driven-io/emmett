@@ -86,6 +86,8 @@ const { events } = await eventStore.readStream('stream-1', {
 });
 ```
 
+When you read only part of a stream, `currentStreamVersion` is still the version of the whole stream, and `streamExists` says whether the stream has any events, even if the part you read has none. So you can append with `expectedStreamVersion: currentStreamVersion` after reading any part of the stream.
+
 ### appendToStream
 
 Appends events to the end of a stream.

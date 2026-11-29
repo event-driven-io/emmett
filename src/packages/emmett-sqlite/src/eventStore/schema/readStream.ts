@@ -13,7 +13,12 @@ import {
   type ReadStreamResult,
 } from '@event-driven-io/emmett';
 import { SQLiteEventStoreDefaultStreamVersion } from '../SQLiteEventStore';
-import { defaultTag, messagesTable, tableReference } from './typing';
+import {
+  defaultTag,
+  messagesTable,
+  streamsTable,
+  tableReference,
+} from './typing';
 
 type ReadStreamSqlResult = {
   stream_position: string;
@@ -94,16 +99,36 @@ export const readStream = async <
       return upcastRecordedMessage(event, options?.schema?.versioning);
     });
 
-  return messages.length > 0
-    ? {
-        currentStreamVersion:
-          messages[messages.length - 1]!.metadata.streamPosition,
-        events: messages,
-        streamExists: true,
-      }
+  const readsPart =
+    options.from !== undefined ||
+    options.to !== undefined ||
+    options.maxCount !== undefined;
+
+  const currentStreamVersion = readsPart
+    ? await readStreamVersion(execute, streamId, options)
+    : messages.length > 0
+      ? messages[messages.length - 1]!.metadata.streamPosition
+      : null;
+
+  return currentStreamVersion !== null
+    ? { currentStreamVersion, events: messages, streamExists: true }
     : {
         currentStreamVersion: SQLiteEventStoreDefaultStreamVersion,
         events: [],
         streamExists: false,
       };
+};
+
+const readStreamVersion = async (
+  execute: SQLExecutor,
+  streamId: string,
+  options: { partition?: string; databaseSchemaName?: string },
+): Promise<bigint | null> => {
+  const { rows } = await execute.query<{ stream_position: string | number }>(
+    SQL`SELECT stream_position
+        FROM ${tableReference(options.databaseSchemaName, streamsTable.name)}
+        WHERE stream_id = ${streamId} AND partition = ${options.partition ?? defaultTag} AND is_archived = FALSE`,
+  );
+
+  return rows[0] ? BigInt(rows[0].stream_position) : null;
 };

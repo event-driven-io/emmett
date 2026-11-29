@@ -647,7 +647,9 @@ export function getPostgreSQLEventStore(
           }
 
           return {
-            currentStreamVersion: currentStreamVersion,
+            currentStreamVersion:
+              result.events[result.events.length - 1]?.metadata
+                .streamPosition ?? PostgreSQLEventStoreDefaultStreamVersion,
             state,
             streamExists: result.streamExists,
           };
