@@ -5,7 +5,9 @@ import {
   EmmettError,
   EmmettErrorTypeId,
   IllegalStateError,
+  isTransientError,
   NotFoundError,
+  TransientError,
   ValidationError,
 } from '.';
 import {
@@ -193,6 +195,26 @@ void describe('built-in Emmett errors', () => {
     assertEqual(error.cause, cause);
     assertDeepEqual(error.details, details);
     assertTrue(error instanceof IllegalStateError);
+  });
+
+  void it('TransientError carries code, cause and details', () => {
+    const error = new TransientError({
+      message: 'Connection lost',
+      code: 'CONNECTION_LOST',
+      cause,
+      details,
+    });
+
+    assertEqual(error.status, EmmettError.Codes.ServiceUnavailable);
+    assertEqual(error.message, 'Connection lost');
+    assertEqual(error.code, 'CONNECTION_LOST');
+    assertEqual(error.cause, cause);
+    assertDeepEqual(error.details, details);
+    assertTrue(error instanceof TransientError);
+  });
+
+  void it('TransientError has a default code', () => {
+    assertEqual(new TransientError().code, 'EMT_ERR_TRANSIENT');
   });
 
   void it('NotFoundError carries code, cause and details', () => {
@@ -525,5 +547,14 @@ void describe('EmmettError.isInstanceOf', () => {
     assertFalse(EmmettError.isInstanceOf({ status: '404' }));
     assertFalse(EmmettError.isInstanceOf(null));
     assertFalse(EmmettError.isInstanceOf('error'));
+  });
+
+  void it('matches a transient error by its status, also from other libraries', () => {
+    assertTrue(isTransientError(new TransientError('Connection lost')));
+    assertTrue(
+      isTransientError({ status: EmmettError.Codes.ServiceUnavailable }),
+    );
+    assertFalse(isTransientError(new ValidationError('Invalid dates')));
+    assertFalse(isTransientError(new Error('Plain')));
   });
 });

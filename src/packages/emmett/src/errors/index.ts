@@ -34,6 +34,7 @@ const defaultCodes: Record<number, string> = {
   403: 'EMT_ERR_ILLEGAL_STATE',
   404: 'EMT_ERR_NOT_FOUND',
   412: 'EMT_ERR_CONCURRENCY',
+  503: 'EMT_ERR_TRANSIENT',
 };
 
 export class EmmettError extends Error {
@@ -43,6 +44,7 @@ export class EmmettError extends Error {
     NotFoundError: 404,
     ConcurrencyError: 412,
     InternalServerError: 500,
+    ServiceUnavailable: 503,
   };
 
   public status: number;
@@ -181,6 +183,27 @@ export class ConcurrencyInMemoryDatabaseError extends EmmettError {
     Object.setPrototypeOf(this, ConcurrencyInMemoryDatabaseError.prototype);
   }
 }
+
+export class TransientError extends EmmettError {
+  constructor(options?: string | Omit<EmmettErrorOptions, 'status'>) {
+    const { message, ...rest } = isString(options)
+      ? { message: options }
+      : (options ?? {});
+    super({
+      ...rest,
+      status: EmmettError.Codes.ServiceUnavailable,
+      message:
+        message ??
+        `Transient error ocurred during Emmett processing, retrying might succeed`,
+    });
+
+    // 👇️ because we are extending a built-in class
+    Object.setPrototypeOf(this, TransientError.prototype);
+  }
+}
+
+export const isTransientError = (error: unknown): boolean =>
+  EmmettError.isInstanceOf(error, EmmettError.Codes.ServiceUnavailable);
 
 export class ValidationError extends EmmettError {
   constructor(options?: string | Omit<EmmettErrorOptions, 'status'>) {

@@ -2,6 +2,7 @@ import { dumbo, type Dumbo } from '@event-driven-io/dumbo';
 import {
   assertDeepEqual,
   assertEqual,
+  EmmettError,
   EventStoreBehaviours,
   projections,
   WrapEventStore,
@@ -191,7 +192,10 @@ void describe('PostgreSQL processor transaction handling', () => {
         },
       });
 
-      checkpointFailures.times(1);
+      checkpointFailures.times(
+        1,
+        new EmmettError('The process stopped before storing the checkpoint'),
+      );
 
       // When
       try {

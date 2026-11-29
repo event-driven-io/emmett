@@ -67,6 +67,11 @@ describe('EmmettSpans', () => {
       consumer: {
         start: 'emmett.consumer.start',
         stop: 'emmett.consumer.stop',
+        readRetry: 'emmett.consumer.read_retry',
+        read: 'emmett.consumer.read',
+        close: 'emmett.consumer.close',
+        closeSource: 'emmett.consumer.close_source',
+        onClose: 'emmett.consumer.hooks.on_close',
       },
       eventStore: {
         onAfterCommit: 'emmett.eventstore.hooks.on_after_commit',

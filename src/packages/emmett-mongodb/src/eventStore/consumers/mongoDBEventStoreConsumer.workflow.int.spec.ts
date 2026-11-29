@@ -2,6 +2,7 @@ import {
   assertDeepEqual,
   assertEqual,
   assertThatArray,
+  EmmettError,
   EventStoreBehaviours,
   WorkflowHandler,
   workflowOutputHandler,
@@ -537,7 +538,10 @@ void describe('MongoDB event store workflow processor', () => {
         }
       };
 
-      checkpointFailures.times(1);
+      checkpointFailures.times(
+        1,
+        new EmmettError('The process stopped before storing the checkpoint'),
+      );
 
       await processUntilLaterPayment();
       await processUntilLaterPayment();

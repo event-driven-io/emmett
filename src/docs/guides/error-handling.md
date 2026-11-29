@@ -86,7 +86,7 @@ A version conflict is not the only transient failure. A read model briefly unrea
 
 <<< @./../packages/emmett/src/commandHandling/handleCommand.unit.spec.ts#custom-retry{8}
 
-The predicate runs on each thrown error: return `true` and the attempt repeats under the given `retries` and backoff, return `false` and the error unwinds straight away. Match the types you know are transient, here a `DatabaseConnectionError` from your own infrastructure, and let a `ValidationError` or `IllegalStateError` fall through. The wider it reaches, the more paths re-run the decision, so the same purity caution holds.
+The predicate runs on each thrown error: return `true` and the attempt repeats under the given `retries` and backoff, return `false` and the error unwinds straight away. `isTransientError` matches the errors that can clear: those with status 503, such as Emmett's `TransientError` and the transient database errors that the event stores report. A `ValidationError` or `IllegalStateError` falls through. The wider it reaches, the more paths re-run the decision, so the same purity caution holds.
 
 ## Never Throw in Asynchronous Event Handlers {#no-throw-async}
 
@@ -104,7 +104,7 @@ Returning nothing accepts the message and moves on. See [Workflows & Sagas](/gui
 
 ### Retry a Transient Failure in a Processor {#processor-retry}
 
-Some failures in a processor clear on their own: a broker that is down for a minute, a database that is briefly unreachable. Turning them into failure events would record an outage as a business fact, and stopping the processor leaves it stopped until someone restarts it. Set `retry` instead, with the same `AsyncRetryOptions` that command handlers take:
+Some failures in a processor clear on their own: a broker that is down for a minute, a database that is briefly unreachable. Turning them into failure events would record an outage as a business fact, and stopping the processor leaves it stopped until someone restarts it. By default, a processor handles a batch again when it failed with a transient error, one with status 503: up to three times, 100 ms apart and half as long again each time. Any other error stops it at once. Set `retry` to change that, with the same `AsyncRetryOptions` that command handlers take:
 
 ```ts
 const consumer = eventStore.consumer({
@@ -130,6 +130,42 @@ consumer.reactor({
 When a handler throws or returns `STOP` with an error, the processor waits, then handles the whole batch again. On PostgreSQL and SQLite, the failed attempt was rolled back, so each attempt starts from the checkpoint before the batch. The wait happens outside the transaction, so on SQLite the database is free for other writers during the back-off. Stores that can't roll back (in-memory, MongoDB, EventStoreDB, D1) keep the writes of the messages that succeeded, and the next attempt continues from the failing message. A failed attempt that will be retried logs a warning, `emmett.processor.message.retry` or `emmett.processor.batch.retry`, with the attempt number in `emmett.processor.retry.attempt`. After the last attempt, the processor logs the usual `exception` error and stops, as it does without a policy. All attempts of a batch stay in one `processor.handle` span. Closing the processor ends the retries.
 
 Handlers already need to tolerate redelivery, as processing is at-least-once. A retry makes that more frequent, so make the handler idempotent, and use `shouldRetryError` to retry only the errors that can clear, as for [command handlers](#retry).
+
+### Retry a Failed Read of the Store {#consumer-resilience}
+
+A consumer reads the event store in a loop and hands what it reads to its processors. When a read fails, for instance because the database restarted or the connection dropped, the consumer waits and reads again from the last message it got. The processors skip what they already handled, so they get each message once the store is back. `retry` on a processor covers a failing handler; this covers the read before it.
+
+The consumer retries only errors that can clear: those with status 503, such as Emmett's `TransientError`. Each store marks its own errors that way:
+
+- PostgreSQL and SQLite: the transient database errors that dumbo reports, such as a lost connection, a server shutdown, a deadlock, a serialization failure, or a busy or locked database.
+- MongoDB: network errors and a server that can't be reached.
+- EventStoreDB: an unavailable database, a timeout, a change of the cluster leader, and a subscription that ends while the consumer reads.
+
+Any other error, such as a missing table, a failed login or a closed client, would fail the same way on every read, so it stops the consumer at once. A message source that you write yourself gets the same treatment: throw `TransientError` for a failure that a later read can get past.
+
+By default, the consumer retries forever. Before the first retry, it waits 100 ms, then half as long again before each next one, never longer than 10 s. Each wait is stretched at random, up to twice as long, so that many consumers don't hit the database at the same moment when it comes back. A read that delivers a message starts the waits again from the beginning. Each retry logs a warning, `emmett.consumer.read.retry`, with the attempt number in `emmett.consumer.retry.attempt`, in an `emmett.consumer.read_retry` span.
+
+Set `resilience.retryOptions` on the consumer to change it, with the same `AsyncRetryOptions` that `retry` takes:
+
+```ts
+const consumer = postgreSQLEventStoreConsumer({
+  driver: pgEventStoreDriver,
+  connectionString,
+  resilience: {
+    retryOptions: {
+      ...DefaultConsumerReadRetryOptions,
+      forever: false,
+      retries: 20,
+    },
+  },
+});
+```
+
+Your `retryOptions` replace the default as a whole, so spread `DefaultConsumerReadRetryOptions` to keep its error check and waits. Once the retries run out, the consumer stops with the error of the last read.
+
+The consumer retries its start the same way. Before the first read, it initialises its processors and reads their checkpoints, and a database that isn't up yet fails those too. The consumer retries them with the same `resilience.retryOptions` and logs each attempt as `emmett.consumer.start.retry`, so an application that starts before its database keeps trying instead of failing.
+
+A batch that a processor is handling when the database goes away fails in the processor, not in the read, and so does storing its checkpoint. The processor's own [retry](#processor-retry) covers that: it retries transient errors by default.
 
 ### Never Reject an Event in a Projection {#projection-errors}
 

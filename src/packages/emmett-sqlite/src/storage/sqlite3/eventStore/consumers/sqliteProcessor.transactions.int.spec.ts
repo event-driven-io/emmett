@@ -266,7 +266,10 @@ void describe('SQLite processor transaction handling', () => {
         { type: 'Triggered', data: { id } },
       ]);
 
-      checkpointFailures.times(1);
+      checkpointFailures.times(
+        1,
+        new EmmettError('The process stopped before storing the checkpoint'),
+      );
 
       // When
       try {

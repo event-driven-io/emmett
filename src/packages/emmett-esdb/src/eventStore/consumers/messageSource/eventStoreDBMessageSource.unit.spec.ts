@@ -4,8 +4,8 @@ import {
   assertRejects,
   assertTrue,
   getCheckpoint,
+  isTransientError,
   MessageSourceCaughtUp,
-  NoRetries,
   ProcessorCheckpoint,
   type Event,
   type RecordedMessage,
@@ -245,13 +245,10 @@ void describe('eventStoreDBMessageSource', () => {
     assertTrue(subscription.destroyed);
   });
 
-  void it('can stop after a connection failure without reconnecting', async () => {
+  void it('fails the read with the error of the subscription and closes it', async () => {
     const subscription = fakeSubscription();
     const { client, subscriptions } = fakeClient(subscription);
-    const source = eventStoreDBMessageSource<Tested>({
-      client,
-      resilience: { resubscribeOptions: NoRetries },
-    });
+    const source = eventStoreDBMessageSource<Tested>({ client });
     const controller = new AbortController();
     const failure = new Error('connection closed');
 
@@ -271,5 +268,27 @@ void describe('eventStoreDBMessageSource', () => {
     assertEqual(1, subscriptions());
     assertEqual(1, subscription.unsubscribes);
     assertTrue(subscription.destroyed);
+  });
+
+  void it('fails the read with a transient error when the subscription ends while reading', async () => {
+    const subscription = fakeSubscription();
+    const { client } = fakeClient(subscription);
+    const source = eventStoreDBMessageSource<Tested>({ client });
+    const controller = new AbortController();
+
+    subscription.push(resolvedEvent(1));
+
+    await assertRejects(
+      (async () => {
+        for await (const _message of source.read({
+          from: 'BEGINNING',
+          signal: controller.signal,
+        }))
+          subscription.push(null);
+      })(),
+      isTransientError,
+    );
+
+    assertEqual(1, subscription.unsubscribes);
   });
 });

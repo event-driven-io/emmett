@@ -1,13 +1,17 @@
 import {
   parseBigIntProcessorCheckpoint,
-  type AsyncRetryOptions,
+  TransientError,
   type CurrentMessageProcessorPosition,
 } from '@event-driven-io/emmett';
 import type { EventStoreDBClient } from '@eventstore/db-client';
 import {
+  DeadlineExceededError,
   END,
   excludeSystemEvents,
+  NotLeaderError,
   START,
+  TimeoutError,
+  UnavailableError,
   type AllStreamSubscription,
   type StreamSubscription,
 } from '@eventstore/db-client';
@@ -57,16 +61,10 @@ export const subscribe = (
         fromRevision: toStreamPosition(startFrom),
       });
 
-export const isDatabaseUnavailableError = (error: unknown) =>
-  error instanceof Error &&
-  'type' in error &&
-  error.type === 'unavailable' &&
-  'code' in error &&
-  error.code === 14;
-
-export const EventStoreDBResubscribeDefaultOptions: AsyncRetryOptions = {
-  forever: true,
-  minTimeout: 100,
-  factor: 1.5,
-  shouldRetryError: (error) => !isDatabaseUnavailableError(error),
-};
+export const toEventStoreDBReadError = (error: unknown): unknown =>
+  error instanceof UnavailableError ||
+  error instanceof TimeoutError ||
+  error instanceof DeadlineExceededError ||
+  error instanceof NotLeaderError
+    ? new TransientError({ message: error.message, cause: error })
+    : error;

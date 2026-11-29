@@ -1,13 +1,15 @@
 import { v7 as uuid } from 'uuid';
 import { beforeEach, describe, it, onTestFinished } from 'vitest';
-import { EmmettError } from '../errors';
+import { EmmettError, TransientError } from '../errors';
 import { ExpectedVersionConflictError } from '../eventStore';
 import {
   assertDeepEqual,
   assertEqual,
+  assertFalse,
   assertMatches,
   assertOk,
   assertRejects,
+  assertTrue,
 } from '../testing';
 import { heapUsedAfterCollecting } from '../testing/garbageCollection.testHelpers';
 import type {
@@ -753,6 +755,99 @@ void describe('Processors', () => {
         lastSuccessfulMessage: handled,
       });
       assertEqual(processor.isActive, false);
+    });
+
+    void it('handles a message again after it failed with a transient error by default', async () => {
+      let attempts = 0;
+      const processor = reactor<TestEvent>({
+        processorId: uuid(),
+        checkpoints: 'DISABLED',
+        eachMessage: () =>
+          ++attempts === 1
+            ? Promise.reject(new TransientError('Lost'))
+            : Promise.resolve(),
+      });
+
+      await processor.start({});
+      onTestFinished(() => processor.close());
+
+      const result = await processor.handle([recordedAt(1n)], {});
+
+      assertEqual(attempts, 2);
+      assertEqual(result, undefined);
+      assertTrue(processor.isActive);
+    });
+
+    void it('stops after three retries of a transient error by default', async () => {
+      let attempts = 0;
+      const failure = new TransientError('Lost');
+      const processor = reactor<TestEvent>({
+        processorId: uuid(),
+        checkpoints: 'DISABLED',
+        eachMessage: () => {
+          attempts++;
+          return Promise.reject(failure);
+        },
+      });
+
+      await processor.start({});
+      onTestFinished(() => processor.close());
+
+      await processor.handle([recordedAt(1n)], {});
+
+      assertEqual(attempts, 4);
+      assertFalse(processor.isActive);
+    });
+
+    void it('does not retry an error that cannot clear by default', async () => {
+      let attempts = 0;
+      const processor = reactor<TestEvent>({
+        processorId: uuid(),
+        checkpoints: 'DISABLED',
+        eachMessage: () => {
+          attempts++;
+          return Promise.reject(new EmmettError('boom'));
+        },
+      });
+
+      await processor.start({});
+      onTestFinished(() => processor.close());
+
+      await processor.handle([recordedAt(1n)], {});
+
+      assertEqual(attempts, 1);
+    });
+
+    void it('reads its checkpoint again only before a retry', async () => {
+      let reads = 0;
+      const checkpoints: Checkpointer<
+        TestEvent,
+        ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
+      > = {
+        read: () => {
+          reads++;
+          return Promise.resolve({ lastCheckpoint: null });
+        },
+        store: (options) =>
+          Promise.resolve({
+            success: true,
+            newCheckpoint: bigIntProcessorCheckpoint(
+              options.message.metadata.globalPosition,
+            ),
+          }),
+      };
+      const processor = reactor({
+        processorId: uuid(),
+        checkpoints,
+        eachMessage: () => Promise.reject(new EmmettError('boom')),
+      });
+
+      await processor.start({});
+      onTestFinished(() => processor.close());
+
+      await processor.handle([recordedAt(1n)], {});
+
+      assertEqual(reads, 1);
     });
 
     void it('handles only messages after the resolved checkpoint', async () => {
