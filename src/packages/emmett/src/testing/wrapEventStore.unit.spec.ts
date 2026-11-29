@@ -20,7 +20,9 @@ import {
   assertEqual,
   assertMatches,
   assertThrowsAsync,
+  assertTrue,
 } from './assertions';
+import { seededRandom } from './seededRandom';
 import {
   EventStoreBehaviours,
   WrapEventStore,
@@ -367,6 +369,85 @@ void describe('WrapEventStore', () => {
         deliveries.messages.map(({ data }) => data),
         [{ something: 'first' }, { something: 'second' }],
       );
+    });
+
+    const deliveriesOf = async (
+      behaviour: EventStoreBehaviour,
+      streamName: string,
+      count: number,
+    ) => {
+      const deliveries = EventStoreBehaviours.recordsDeliveries();
+      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+        behaviours: [behaviour, deliveries],
+      });
+      const consumer = eventStore.consumer<SomethingHappened>();
+      consumer.reactor({ processorId: uuid(), eachMessage: () => {} });
+
+      await consuming(consumer, async () => {
+        await eventStore.appendToStream(
+          streamName,
+          Array.from({ length: count }, (_, index) => happened(`${index + 1}`)),
+        );
+        await consumer.whenCaughtUp();
+      });
+
+      return deliveries.messages.map(
+        ({ data }) => (data as SomethingHappened['data']).something,
+      );
+    };
+
+    void it('delivers a message twice every two to four messages when given random', async () => {
+      const delivered = await deliveriesOf(
+        EventStoreBehaviours.deliversTwice({ random: () => 0 }),
+        'stream-30',
+        6,
+      );
+
+      assertDeepEqual(delivered, ['1', '2', '2', '3', '4', '4', '5', '6', '6']);
+    });
+
+    void it('delivers the same messages twice for the same seed', async () => {
+      const run = (streamName: string) =>
+        deliveriesOf(
+          EventStoreBehaviours.deliversTwice({ random: seededRandom(42) }),
+          streamName,
+          20,
+        );
+
+      const first = await run('stream-31');
+      const second = await run('stream-32');
+
+      assertDeepEqual(first, second);
+      assertTrue(first.length > 20);
+    });
+
+    void it('holds a message back every two to four messages when given random', async () => {
+      const handledAt: number[] = [];
+      const lateDelivery = EventStoreBehaviours.deliversLate({
+        delayInMs: 100,
+        random: () => 0,
+      });
+      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+        behaviours: [lateDelivery],
+      });
+      const consumer = eventStore.consumer<SomethingHappened>();
+      consumer.reactor({
+        processorId: uuid(),
+        eachMessage: () => {
+          handledAt.push(Date.now());
+        },
+      });
+
+      await consuming(consumer, async () => {
+        await eventStore.appendToStream('stream-33', [
+          happened('1'),
+          happened('2'),
+        ]);
+        await consumer.whenCaughtUp();
+      });
+
+      assertEqual(handledAt.length, 2);
+      assertTrue(handledAt[1]! - handledAt[0]! >= 90);
     });
 
     void it('skips a message delivered twice in a processor with checkpoints', async () => {
