@@ -107,7 +107,7 @@ Setup runs through requests too, so you assert only the responses. Here we open 
 
 - `conflictsOnTheNextAppends()`: after `times(count)`, the next `count` appends throw `ExpectedVersionConflictError` with the expected version of the append.
 - `failsOnTheNextCalls()`: after `times(count, error?)`, the next `count` calls of any method throw the error, by default a `TransientError` that says the store is unavailable.
-- `failsTransiently({ random?, error? })`: fails a call every two to four calls, never twice in a row, as an unstable connection does. Pass `random` to get the same failures on every run.
+- `failsTransiently({ random?, error? })`: fails a call every two to four calls, never twice in a row, as an unstable connection does. Pass `random: seededRandom(seed)` to get the same failures on every run.
 
 `setup` appends without the behaviours, so the given part of a test never fails.
 
@@ -123,11 +123,13 @@ A duplicate that reaches your handler comes from a restart: the handler's result
 
 For the consumer, `EventStoreBehaviours` has these behaviours:
 
-- `deliversTwice()`: after `times(count)`, the source delivers each of the next `count` messages twice, with the copy right after the original.
-- `deliversLate({ delayInMs })`: after `times(count)`, the source holds each of the next `count` messages for `delayInMs` before it delivers it. The messages after it wait too, because the source keeps the order.
+- `deliversTwice({ random? })`: after `times(count)`, the source delivers each of the next `count` messages twice, with the copy right after the original. With `random`, it also delivers a message twice every two to four messages.
+- `deliversLate({ delayInMs, random? })`: after `times(count)`, the source holds each of the next `count` messages for `delayInMs` before it delivers it. The messages after it wait too, because the source keeps the order. With `random`, it also holds a message back every two to four messages.
 - `failsOnTheNextReads()`: after `times(count, error?)`, the next `count` reads of the source throw the error. By default, it's a `TransientError` that says the source is unavailable, so the consumer [reads again](/guides/error-handling#consumer-resilience). Pass an error with another status, such as a `ValidationError`, to see the consumer stop with it.
 - `failsOnTheNextCheckpoints()`: after `times(count, error?)`, the next `count` checkpoint stores throw the error. On PostgreSQL and SQLite, the transaction then rolls back what the batch appended.
 - `recordsDeliveries()`: changes nothing. Its `messages` holds what the source delivered to the processors, as the behaviours listed before it changed it.
+
+Faults at random find cases that fixed ones miss, but a failure is only worth something if you can run it again. Give the random behaviours `seededRandom(seed)` instead of leaving them on `Math.random`: the same seed gives the same faults in the same places on every run, so a failing seed is a test you can debug. Log or name the seed in the test, so a failure tells you which one to rerun.
 
 The store behaviours reach the appends that a reactor makes, so `conflictsOnTheNextAppends` tests a reactor's `retry: { onVersionConflict }`.
 

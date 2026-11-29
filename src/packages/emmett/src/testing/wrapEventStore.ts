@@ -75,13 +75,26 @@ const failuresOnTheNextCalls = (defaultFailure: () => Error) => {
   };
 };
 
-const onTheNextMessages = () => {
+const everyTwoToFour = (random: () => number) => {
+  const nextGap = () => 2 + Math.floor(random() * 3);
+  let untilHit = nextGap();
+
+  return (): boolean => {
+    if (--untilHit > 0) return false;
+
+    untilHit = nextGap();
+    return true;
+  };
+};
+
+const onTheNextMessages = (random?: () => number) => {
   let messages = 0;
+  const isRandomHit = random ? everyTwoToFour(random) : () => false;
 
   return {
     isNext: (message: MessageSourceMessage): boolean => {
-      if (messages === 0 || MessageSourceControlMessage.is(message))
-        return false;
+      if (MessageSourceControlMessage.is(message)) return false;
+      if (messages === 0) return isRandomHit();
 
       messages--;
       return true;
@@ -141,22 +154,19 @@ export const EventStoreBehaviours = {
   failsTransiently: (
     options: { random?: () => number; error?: Error } = {},
   ): EventStoreBehaviour => {
-    const random = options.random ?? Math.random;
-    const nextGap = () => 2 + Math.floor(random() * 3);
-    let callsUntilFailure = nextGap();
+    const isHit = everyTwoToFour(options.random ?? Math.random);
 
-    return failsCalls(() => {
-      if (--callsUntilFailure > 0) return undefined;
-
-      callsUntilFailure = nextGap();
-      return options.error ?? storeUnavailable();
-    });
+    return failsCalls(() =>
+      isHit() ? (options.error ?? storeUnavailable()) : undefined,
+    );
   },
 
-  deliversTwice: (): EventStoreBehaviour & {
+  deliversTwice: (
+    options: { random?: () => number } = {},
+  ): EventStoreBehaviour & {
     times: (count: number) => void;
   } => {
-    const { isNext, times } = onTheNextMessages();
+    const { isNext, times } = onTheNextMessages(options.random);
 
     return {
       decorateSource: (source) => ({
@@ -174,8 +184,9 @@ export const EventStoreBehaviours = {
 
   deliversLate: (options: {
     delayInMs: number;
+    random?: () => number;
   }): EventStoreBehaviour & { times: (count: number) => void } => {
-    const { isNext, times } = onTheNextMessages();
+    const { isNext, times } = onTheNextMessages(options.random);
 
     return {
       decorateSource: (source) => ({
