@@ -2,10 +2,12 @@ import { getMongoDBEventStore } from '@event-driven-io/emmett-mongodb';
 import { randomUUID } from 'crypto';
 import { afterAll, describe, expect, inject } from 'vitest';
 import {
+  testAggregateStream,
   testAppendToStream,
   testCommandHandling,
   testConsumerSchemaVersion,
   testSchemaVersion,
+  testStreamExists,
   type EventStoreFactory,
 } from '../features';
 
@@ -37,9 +39,15 @@ describe.each(['COLLECTION_PER_STREAM_TYPE', 'SINGLE_COLLECTION'] as const)(
       for (const eventStore of eventStores) await eventStore.close();
     });
 
+    testAggregateStream(eventStoreFactory, {
+      getInitialIndex: () => 1n,
+    });
+
     testAppendToStream(eventStoreFactory);
 
     testCommandHandling(eventStoreFactory);
+
+    testStreamExists(eventStoreFactory);
 
     const streamMetadata = {
       correlationId: expect.any(String) as unknown,

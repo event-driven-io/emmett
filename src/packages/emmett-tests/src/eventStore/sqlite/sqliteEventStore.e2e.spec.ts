@@ -9,10 +9,12 @@ import { v4 as uuid } from 'uuid';
 import { describe, expect } from 'vitest';
 import { deleteSQLiteDatabaseFiles } from '../../testing/sqliteTestDatabase';
 import {
+  testAggregateStream,
   testAppendToStream,
   testCommandHandling,
   testConsumerSchemaVersion,
   testSchemaVersion,
+  testStreamExists,
   type EventStoreFactory,
 } from '../features';
 
@@ -35,12 +37,19 @@ describe('SQLiteEventStore', () => {
     deleteSQLiteDatabaseFiles(fileName);
   };
 
+  testAggregateStream(eventStoreFactory, {
+    getInitialIndex: () => 1n,
+    teardownHook,
+  });
+
   testAppendToStream(eventStoreFactory, { teardownHook });
 
   testCommandHandling(eventStoreFactory, {
     getInitialIndex: () => 1n,
     teardownHook,
   });
+
+  testStreamExists(eventStoreFactory, { teardownHook });
 
   const storeMetadata = {
     correlationId: expect.any(String) as unknown,

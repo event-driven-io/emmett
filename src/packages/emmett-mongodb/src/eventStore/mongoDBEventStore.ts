@@ -279,20 +279,10 @@ class MongoDBEventStoreImplementation implements MongoDBEventStore, Closeable {
           streamName: { $eq: streamName },
         };
 
-        const eventsSliceArr: number[] = [];
-
-        if (options && 'from' in options) {
-          eventsSliceArr.push(Number(options.from));
-        } else {
-          eventsSliceArr.push(0);
-        }
-
-        if (options && 'to' in options) {
-          eventsSliceArr.push(Number(options.to));
-        }
-
-        const eventsSlice =
-          eventsSliceArr.length > 1 ? { $slice: eventsSliceArr } : 1;
+        const from = options?.from;
+        const to =
+          options?.to ??
+          (options?.maxCount ? (from ?? 0n) + options.maxCount : undefined);
 
         const stream = await collection.findOne<
           WithId<Pick<EventStream<EventPayloadType>, 'metadata' | 'messages'>>
@@ -300,7 +290,7 @@ class MongoDBEventStoreImplementation implements MongoDBEventStore, Closeable {
           useBigInt64: true,
           projection: {
             metadata: 1,
-            messages: eventsSlice,
+            messages: 1,
           },
         });
 
@@ -318,8 +308,14 @@ class MongoDBEventStoreImplementation implements MongoDBEventStore, Closeable {
           MongoDBEventStoreDefaultStreamVersion,
         );
 
+        const messages = stream.messages.filter(
+          ({ metadata: { streamPosition } }) =>
+            (from === undefined || streamPosition >= from) &&
+            (to === undefined || streamPosition <= to),
+        );
+
         const events = upcastRecordedMessages(
-          stream.messages.map((message) => ({
+          messages.map((message) => ({
             ...message,
             kind: message.kind ?? 'Event',
             schemaVersion: resolveSchemaVersion(message.schemaVersion),
@@ -369,7 +365,9 @@ class MongoDBEventStoreImplementation implements MongoDBEventStore, Closeable {
         const state = stream.events.reduce(evolve, initialState());
         return {
           state,
-          currentStreamVersion: stream.currentStreamVersion,
+          currentStreamVersion:
+            stream.events[stream.events.length - 1]?.metadata.streamPosition ??
+            MongoDBEventStoreDefaultStreamVersion,
           streamExists: stream.streamExists,
         };
       },

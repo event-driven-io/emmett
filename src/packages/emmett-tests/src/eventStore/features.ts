@@ -144,6 +144,39 @@ export function testAggregateStream(
         });
       });
     }
+
+    it(`When called with 'from' and 'to' reads only the events in between`, async () => {
+      // Given
+      const productItem: PricedProductItem = {
+        productId: 'p123',
+        quantity: 10,
+        price: 3,
+      };
+      const shoppingCartId = uuid();
+
+      await eventStore.appendToStream<ShoppingCartEvent>(shoppingCartId, [
+        { type: 'ProductItemAdded', data: { productItem } },
+        { type: 'ProductItemAdded', data: { productItem } },
+        { type: 'ProductItemAdded', data: { productItem } },
+      ]);
+
+      // when
+      const result = await eventStore.aggregateStream(shoppingCartId, {
+        evolve,
+        initialState,
+        read: {
+          from: options.getInitialIndex() + 1n,
+          to: options.getInitialIndex() + 1n,
+        },
+      });
+
+      // then
+      assertEqual(result.currentStreamVersion, options.getInitialIndex() + 1n);
+      assertDeepEqual(result.state, {
+        productItems: [productItem],
+        totalAmount: 30,
+      });
+    });
   });
 }
 
