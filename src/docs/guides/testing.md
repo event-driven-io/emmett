@@ -115,9 +115,11 @@ To add your own behaviour, return a store with the methods you change:
 
 <<< @./../packages/emmett/src/testing/wrapEventStore.unit.spec.ts#custom-behaviour
 
-**The behaviours reach the consumer too.** Start it from `eventStore.consumer()` on the wrapped store, and the behaviours apply to its message source, to the checkpoints of its processors, and to the store that its reactors and workflows get in `context.session.messageStore`. A test can then show what a processor does when a message comes twice:
+**The behaviours reach the consumer too.** Start it from `eventStore.consumer()` on the wrapped store, and the behaviours apply to its message source, to the checkpoints of its processors, and to the store that its reactors and workflows get in `context.session.messageStore`. A test can then show what a processor does when a message comes twice. A processor with checkpoints skips a message at or below one it already handled, so it handles the copy only once. `recordsDeliveries()` shows that the copy came:
 
 <<< @./../packages/emmett/src/testing/wrapEventStore.unit.spec.ts#delivers-twice
+
+A duplicate that reaches your handler comes from a restart: the handler's results were stored, but the checkpoint was not. Test that with `failsOnTheNextCheckpoints()`, then start the consumer again with the same `processorId`.
 
 For the consumer, `EventStoreBehaviours` has these behaviours:
 
@@ -125,6 +127,7 @@ For the consumer, `EventStoreBehaviours` has these behaviours:
 - `deliversLate({ delayInMs })`: after `times(count)`, the source holds each of the next `count` messages for `delayInMs` before it delivers it. The messages after it wait too, because the source keeps the order.
 - `failsOnTheNextReads()`: after `times(count, error?)`, the next `count` reads of the source throw the error, by default one that says the source is unavailable. The consumer stops with that error.
 - `failsOnTheNextCheckpoints()`: after `times(count, error?)`, the next `count` checkpoint stores throw the error. On PostgreSQL and SQLite, the transaction then rolls back what the batch appended.
+- `recordsDeliveries()`: changes nothing. Its `messages` holds what the source delivered to the processors, as the behaviours listed before it changed it.
 
 The store behaviours reach the appends that a reactor makes, so `conflictsOnTheNextAppends` tests a reactor's `retry: { onVersionConflict }`.
 

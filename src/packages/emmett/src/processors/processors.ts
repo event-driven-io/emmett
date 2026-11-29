@@ -118,6 +118,23 @@ export const wasMessageHandled = <
   );
 };
 
+const skippingHandledMessages = <
+  MessageType extends AnyMessage,
+  MessageMetadataType extends AnyReadEventMetadata,
+>(
+  messages: RecordedMessage<MessageType, MessageMetadataType>[],
+  checkpoint: ProcessorCheckpoint | null,
+): RecordedMessage<MessageType, MessageMetadataType>[] => {
+  let lastHandled = checkpoint;
+
+  return messages.filter((message) => {
+    if (wasMessageHandled(message, lastHandled)) return false;
+
+    lastHandled = getCheckpoint(message) ?? lastHandled;
+    return true;
+  });
+};
+
 export type MessageProcessorStartFrom =
   | CurrentMessageProcessorPosition
   /** @deprecated omit `startFrom` instead */
@@ -958,9 +975,11 @@ export const reactor = <
     try {
       const result = await processingScope(
         async (context) => {
-          const messagesAboveCheckpoint = messages.filter(
-            (message) => !wasMessageHandled(message, lastCheckpoint),
-          );
+          const messagesAboveCheckpoint = checkpointer
+            ? skippingHandledMessages(messages, lastCheckpoint)
+            : messages.filter(
+                (message) => !wasMessageHandled(message, lastCheckpoint),
+              );
 
           const upcastedMessages = messagesAboveCheckpoint
             .map((message) =>

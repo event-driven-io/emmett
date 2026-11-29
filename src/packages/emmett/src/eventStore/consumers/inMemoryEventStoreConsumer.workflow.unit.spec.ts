@@ -1,6 +1,11 @@
 import { v4 as uuid } from 'uuid';
 import { beforeEach, describe, it } from 'vitest';
-import { assertDeepEqual, assertEqual, assertThatArray } from '../../testing';
+import {
+  assertDeepEqual,
+  assertEqual,
+  assertThatArray,
+  EventStoreBehaviours,
+} from '../../testing';
 import type { Command, Event } from '../../typing';
 import {
   WorkflowHandler,
@@ -641,6 +646,56 @@ void describe('In-memory event store workflow processor', () => {
   );
 
   void it(
+    'runs decide once when the consumer delivers the same message twice (separateInputInboxFromProcessing: true)',
+    withDeadline,
+    async () => {
+      const paymentId = uuid();
+      const laterPaymentId = uuid();
+
+      await handlePaymentCapture(eventStore, {
+        type: 'PaymentAuthorized',
+        data: { paymentId, amount: 100 },
+        metadata: { messageId: uuid() },
+      });
+      await handlePaymentCapture(eventStore, {
+        type: 'PaymentAuthorized',
+        data: { paymentId: laterPaymentId, amount: 100 },
+        metadata: { messageId: uuid() },
+      });
+
+      const redelivery = EventStoreBehaviours.deliversTwice();
+      const consumer = eventStore.consumer({ behaviours: [redelivery] });
+
+      consumer.workflowProcessor<
+        PaymentAuthorized,
+        PaymentCapture,
+        CapturePayment
+      >({
+        ...paymentCaptureOptions,
+        processorId: uuid(),
+        stopAfter: (message) => message.data.paymentId === laterPaymentId,
+      });
+
+      redelivery.times(1);
+
+      try {
+        await consumer.start();
+      } finally {
+        await consumer.close();
+      }
+
+      const { events } = await eventStore.readStream(
+        workflowStreamName({
+          workflowName: 'PaymentCaptureWorkflow',
+          workflowId: paymentId,
+        }),
+      );
+
+      assertEqual(1, events.filter((e) => e.type === 'CapturePayment').length);
+    },
+  );
+
+  void it(
     'does not run decide again when outputs were appended but the checkpoint was not stored (useCausationIdForIdempotencyCheck: true)',
     withDeadline,
     async () => {
@@ -658,8 +713,14 @@ void describe('In-memory event store workflow processor', () => {
         metadata: { messageId: uuid() },
       });
 
-      const processUntilLaterPayment = async (processorId: string) => {
-        const consumer = eventStore.consumer();
+      const processorId = uuid();
+      const checkpointFailures =
+        EventStoreBehaviours.failsOnTheNextCheckpoints();
+
+      const processUntilLaterPayment = async () => {
+        const consumer = eventStore.consumer({
+          behaviours: [checkpointFailures],
+        });
 
         // #region workflow-causation-idempotency
         consumer.workflowProcessor<
@@ -681,8 +742,10 @@ void describe('In-memory event store workflow processor', () => {
         }
       };
 
-      await processUntilLaterPayment(uuid());
-      await processUntilLaterPayment(uuid());
+      checkpointFailures.times(1);
+
+      await processUntilLaterPayment();
+      await processUntilLaterPayment();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({

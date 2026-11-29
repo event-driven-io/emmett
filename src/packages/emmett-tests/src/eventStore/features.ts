@@ -1281,10 +1281,13 @@ export function testConsumerBehaviours(
       return handled;
     };
 
-    it('Delivers the next message twice to a consumer', async () => {
+    it('Skips a message the consumer delivers twice', async () => {
       const redelivery = EventStoreBehaviours.deliversTwice();
-      const wrapped = WrapEventStore(eventStore, { behaviours: [redelivery] });
       const streamName = randomUUID();
+      const deliveries = EventStoreBehaviours.recordsDeliveries();
+      const wrapped = WrapEventStore(eventStore, {
+        behaviours: [redelivery, deliveries],
+      });
 
       const handled = await consumeNewMessages(
         wrapped,
@@ -1298,7 +1301,13 @@ export function testConsumerBehaviours(
         },
       );
 
-      assertDeepEqual(handled, ['first', 'first', 'second']);
+      assertEqual(
+        deliveries.messages.filter(
+          ({ metadata }) => metadata.streamName === streamName,
+        ).length,
+        3,
+      );
+      assertDeepEqual(handled, ['first', 'second']);
     });
 
     it('Waits for a message delivered late before the consumer caught up', async () => {

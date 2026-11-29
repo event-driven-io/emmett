@@ -19,7 +19,7 @@ import {
   type ReadStreamResult,
 } from '../eventStore';
 import { MessageSourceControlMessage } from '../eventStore/events';
-import type { Event, EventMetaDataOf } from '../typing';
+import type { Event, EventMetaDataOf, RecordedMessage } from '../typing';
 import { delayOrAbort } from '../utils';
 import {
   forwardingMissingMembers,
@@ -233,6 +233,26 @@ export const EventStoreBehaviours = {
         },
       }),
       times,
+    };
+  },
+
+  recordsDeliveries: (): EventStoreBehaviour & {
+    messages: RecordedMessage[];
+  } => {
+    const messages: RecordedMessage[] = [];
+
+    return {
+      decorateSource: (source) => ({
+        ...source,
+        read: async function* (options) {
+          for await (const message of source.read(options)) {
+            if (!MessageSourceControlMessage.is(message))
+              messages.push(message);
+            yield message;
+          }
+        },
+      }),
+      messages,
     };
   },
 };

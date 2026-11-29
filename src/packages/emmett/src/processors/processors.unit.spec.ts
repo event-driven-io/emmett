@@ -795,6 +795,64 @@ void describe('Processors', () => {
       assertDeepEqual(handledMessages[0], recordedEvents[2]);
       assertDeepEqual(handledMessages[1], recordedEvents[3]);
     });
+
+    const recordedAt = (
+      position: bigint,
+    ): RecordedMessage<
+      TestEvent,
+      ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
+    > => ({
+      type: 'test',
+      data: { counter: Number(position) },
+      kind: 'Event',
+      schemaVersion: 1,
+      metadata: {
+        streamName: 'test-stream',
+        messageId: uuid(),
+        checkpoint: bigIntProcessorCheckpoint(position),
+        globalPosition: position,
+        streamPosition: position,
+      },
+    });
+
+    void it('handles a message delivered twice in one batch once when it has checkpoints', async () => {
+      const handledCounters: number[] = [];
+      const processor = reactor<TestEvent>({
+        processorId: uuid(),
+        checkpoints: 'DISABLED',
+        eachMessage: (message) => {
+          handledCounters.push(message.data.counter);
+          return Promise.resolve();
+        },
+      });
+      const first = recordedAt(1n);
+
+      await processor.start({});
+      onTestFinished(() => processor.close());
+
+      await processor.handle([first, first, recordedAt(2n)], {});
+
+      assertDeepEqual(handledCounters, [1, 2]);
+    });
+
+    void it('handles every delivery of a message delivered twice in one batch when it has no checkpoints', async () => {
+      const handledCounters: number[] = [];
+      const processor = reactor<TestEvent>({
+        processorId: uuid(),
+        eachMessage: (message) => {
+          handledCounters.push(message.data.counter);
+          return Promise.resolve();
+        },
+      });
+      const first = recordedAt(1n);
+
+      await processor.start({});
+      onTestFinished(() => processor.close());
+
+      await processor.handle([first, first, recordedAt(2n)], {});
+
+      assertDeepEqual(handledCounters, [1, 1, 2]);
+    });
   });
 
   void describe('waiting until a processor catches up to appended messages', () => {
