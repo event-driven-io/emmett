@@ -1,4 +1,7 @@
-import { testObservabilityContextGenerator } from '@event-driven-io/almanac';
+import {
+  noopTracer,
+  testObservabilityContextGenerator,
+} from '@event-driven-io/almanac';
 import { describe, expect, it } from 'vitest';
 import { getInMemoryEventStore } from './inMemoryEventStore';
 
@@ -38,6 +41,7 @@ describe('inMemoryEventStore observability context', () => {
   it('a direct append self-instruments the observability id set onto persisted events', async () => {
     const eventStore = getInMemoryEventStore({
       observability: {
+        tracer: noopTracer(),
         contextGenerator: testObservabilityContextGenerator({
           traceIds: 'trace-1',
           spanIds: 'span-1',

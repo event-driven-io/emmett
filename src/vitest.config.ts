@@ -1,10 +1,11 @@
 import { defineConfig } from 'vitest/config';
-import { localMaxWorkers } from './vitest.shared.ts';
+import { localMaxWorkers, openTelemetry } from './vitest.shared.ts';
 
 export default defineConfig({
   test: {
     exclude: ['**/lib/**', '**/dist/**'],
     ...localMaxWorkers,
+    ...openTelemetry,
     projects: [
       'packages/almanac',
       'packages/emmett',

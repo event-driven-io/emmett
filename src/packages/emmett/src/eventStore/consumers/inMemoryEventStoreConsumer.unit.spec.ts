@@ -1,4 +1,7 @@
-import { testObservabilityContextGenerator } from '@event-driven-io/almanac';
+import {
+  noopTracer,
+  testObservabilityContextGenerator,
+} from '@event-driven-io/almanac';
 import { v4 as uuid } from 'uuid';
 import { afterEach, beforeEach, describe, expectTypeOf, it, vi } from 'vitest';
 import type { EmmettError } from '../../errors';
@@ -1119,6 +1122,7 @@ void describe('In-memory event store consumer', () => {
         const processorTrace = { traceId: uuid(), spanId: uuid() };
         const store = getInMemoryEventStore({
           observability: {
+            tracer: noopTracer(),
             contextGenerator: testObservabilityContextGenerator({
               traceIds: uuid(),
               spanIds: uuid(),
@@ -1136,6 +1140,7 @@ void describe('In-memory event store consumer', () => {
           separateInputInboxFromProcessing: true,
           processorId: uuid(),
           observability: {
+            tracer: noopTracer(),
             contextGenerator: testObservabilityContextGenerator({
               traceIds: processorTrace.traceId,
               spanIds: processorTrace.spanId,
@@ -1149,6 +1154,7 @@ void describe('In-memory event store consumer', () => {
             ...workflowOptions,
             separateInputInboxFromProcessing: true,
             observability: {
+              tracer: noopTracer(),
               contextGenerator: testObservabilityContextGenerator({
                 traceIds: handlerTrace.traceId,
                 spanIds: handlerTrace.spanId,

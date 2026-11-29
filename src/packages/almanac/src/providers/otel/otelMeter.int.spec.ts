@@ -1,3 +1,4 @@
+import { resetOtelGlobals } from './otelTesting';
 import {
   AggregationTemporality,
   InMemoryMetricExporter,
@@ -19,6 +20,7 @@ describe('otelMeter integration', () => {
   const provider = new MeterProvider({ readers: [reader] });
 
   beforeAll(() => {
+    resetOtelGlobals();
     metrics.setGlobalMeterProvider(provider);
   });
 

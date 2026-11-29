@@ -1,3 +1,4 @@
+import { resetOtelGlobals } from './otelTesting';
 import { context, trace } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import {
@@ -31,6 +32,7 @@ describe('AlmanacInstrumentation integration', () => {
   });
 
   beforeAll(() => {
+    resetOtelGlobals();
     const contextManager = new AsyncLocalStorageContextManager();
     contextManager.enable();
     context.setGlobalContextManager(contextManager);

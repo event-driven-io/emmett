@@ -1,3 +1,4 @@
+import { resetOtelGlobals } from './otelTesting';
 import {
   TracerProvider,
   InMemorySpanExporter,
@@ -28,6 +29,7 @@ describe('otelTracer', () => {
   });
 
   beforeAll(() => {
+    resetOtelGlobals();
     trace.setGlobalTracerProvider(provider);
     logs.setGlobalLoggerProvider(loggerProvider);
   });
