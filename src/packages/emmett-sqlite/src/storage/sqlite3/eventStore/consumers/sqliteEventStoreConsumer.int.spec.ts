@@ -111,8 +111,7 @@ void describe('SQLite event store consumer', () => {
     }
   });
 
-  // TODO: Make it a regular test once dumbo stops mapping SQLITE_NOTADB as transient: https://github.com/event-driven-io/Pongo/issues/240
-  void it.fails('stops at once when the file is not a database', async () => {
+  void it('stops at once when the file is not a database', async () => {
     const fileName = join(tmpdir(), `${uuid()}.db`);
     await writeFile(fileName, 'This file holds text, not a SQLite database.');
     onTestFinished(() => rm(fileName, { force: true }));

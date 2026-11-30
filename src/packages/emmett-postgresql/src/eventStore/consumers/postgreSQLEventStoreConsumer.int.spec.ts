@@ -1,3 +1,4 @@
+import { DumboError } from '@event-driven-io/dumbo';
 import type { EmmettError } from '@event-driven-io/emmett';
 import {
   assertEqual,
@@ -133,8 +134,11 @@ void describe('PostgreSQL event store consumer', () => {
           (error) => {
             // TODO: Wrap it with Emmett error internally
             return (
-              'code' in error &&
-              (error.code === 'EAI_AGAIN' || error.code === 'ENOTFOUND')
+              DumboError.isInstanceOf(error) &&
+              error.innerError instanceof Error &&
+              'code' in error.innerError &&
+              (error.innerError.code === 'EAI_AGAIN' ||
+                error.innerError.code === 'ENOTFOUND')
             );
           },
         );
@@ -281,8 +285,7 @@ void describe('PostgreSQL event store consumer', () => {
     },
   );
 
-  // TODO: Make it a regular test once dumbo maps a refused connection to ConnectionError: https://github.com/event-driven-io/Pongo/issues/239
-  void it.fails(
+  void it(
     'retries a read while the database is unreachable',
     withDeadline,
     async () => {
