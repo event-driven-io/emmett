@@ -128,6 +128,14 @@ void describe('PostgreSQL event store consumer', () => {
         const consumerToNotExistingServer = postgreSQLEventStoreConsumer({
           connectionString: connectionStringToNotExistingDB,
           processors: [dummyProcessor],
+          resilience: {
+            retryOptions: {
+              ...DefaultConsumerReadRetryOptions,
+              forever: false,
+              retries: 2,
+              minTimeout: 0,
+            },
+          },
         });
         await assertThrowsAsync(
           () => consumerToNotExistingServer.start(),
