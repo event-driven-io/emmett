@@ -11,14 +11,17 @@ import {
   type RecordedMessageMetadataWithoutGlobalPosition,
   type WorkflowProcessorContext,
 } from '@event-driven-io/emmett';
-import type { MongoClient, MongoClientOptions } from 'mongodb';
+import type { MongoClient } from 'mongodb';
 import {
   getMongoDBEventStore,
   type MongoDBEventStore,
   type MongoDBEventStoreConnectionOptions,
 } from '../mongoDBEventStore';
 import { mongoDBClient } from '../mongoDBClient';
-import type { MongoDBEventStoreStorageOptions } from '../storage';
+import {
+  storageDatabaseName,
+  type MongoDBEventStoreStorageOptions,
+} from '../storage';
 import { mongoDBMessageSource } from './messageSource';
 import {
   changeStreamReactor,
@@ -54,18 +57,7 @@ export type MongoDBConsumerOptions<
   >;
   storage?: MongoDBEventStoreStorageOptions;
   messageStore?: MongoDBEventStore;
-} & (
-    | {
-        connectionString: string;
-        clientOptions?: MongoClientOptions;
-        client?: never;
-      }
-    | {
-        client: MongoClient;
-        connectionString?: never;
-        clientOptions?: never;
-      }
-  );
+} & MongoDBEventStoreConnectionOptions;
 
 export type MongoDBReactorFactory<
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -166,10 +158,7 @@ export const mongoDBEventStoreConsumer = <
     ? { ...options.source, close: () => Promise.resolve() }
     : mongoDBMessageSource<ConsumerMessageType>({
         client,
-        dbName:
-          typeof options.storage === 'object'
-            ? options.storage.databaseName
-            : undefined,
+        dbName: storageDatabaseName(options.storage),
         batchSize: options.pulling?.batchSize,
         pullingFrequencyInMs: options.pulling?.pullingFrequencyInMs,
       });
