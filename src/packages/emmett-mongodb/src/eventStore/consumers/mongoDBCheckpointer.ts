@@ -4,19 +4,10 @@ import {
   getCheckpoint,
 } from '@event-driven-io/emmett';
 import type { MongoClient } from 'mongodb';
+import { storageDatabaseName } from '../storage';
 import { compareTwoCheckpoints } from './messageSource';
-import type {
-  MongoDBCheckpointer,
-  MongoDBProcessorHandlerContext,
-} from './mongoDBProcessor';
+import type { MongoDBCheckpointer } from './mongoDBProcessor';
 import { DefaultProcessorCheckpointCollectionName, defaultTag } from './types';
-
-const storageDatabaseName = (
-  context: MongoDBProcessorHandlerContext,
-): string | undefined =>
-  typeof context.storage === 'object'
-    ? context.storage.databaseName
-    : undefined;
 
 export const mongoDBCheckpointer = <
   MessageType extends Message = Message,
@@ -24,7 +15,7 @@ export const mongoDBCheckpointer = <
   read: async (options, context) => {
     const result = await readProcessorCheckpoint(context.session.client, {
       ...options,
-      databaseName: storageDatabaseName(context),
+      databaseName: storageDatabaseName(context.storage),
     });
 
     return { lastCheckpoint: result?.lastCheckpoint };
@@ -38,7 +29,7 @@ export const mongoDBCheckpointer = <
       processorId: options.processorId,
       partition: options.partition,
       version: options.version || 0,
-      dbName: storageDatabaseName(context),
+      dbName: storageDatabaseName(context.storage),
     });
 
     return result.success

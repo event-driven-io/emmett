@@ -50,6 +50,11 @@ export type MongoDBEventStoreStorageOptions =
   | MongoDBEventStoreCollectionPerStreamTypeStorageOptions
   | MongoDBEventStoreCustomStorageOptions;
 
+export const storageDatabaseName = (
+  storage: MongoDBEventStoreStorageOptions | undefined,
+): string | undefined =>
+  typeof storage === 'object' ? storage.databaseName : undefined;
+
 export const DefaultMongoDBEventStoreStorageOptions =
   'COLLECTION_PER_STREAM_TYPE';
 
@@ -74,8 +79,7 @@ const resolveCollectionAndDatabase = <T extends StreamType>(
         typeof options === 'object'
           ? (options.collectionName ?? DefaultMongoDBEventStoreCollectionName)
           : DefaultMongoDBEventStoreCollectionName,
-      databaseName:
-        typeof options === 'object' ? options.databaseName : undefined,
+      databaseName: storageDatabaseName(options),
     };
   } else if (
     options === 'COLLECTION_PER_STREAM_TYPE' ||
@@ -84,8 +88,7 @@ const resolveCollectionAndDatabase = <T extends StreamType>(
   ) {
     return {
       collectionName: toStreamCollectionName(streamType),
-      databaseName:
-        typeof options === 'object' ? options.databaseName : undefined,
+      databaseName: storageDatabaseName(options),
     };
   } else {
     const result = options.collectionFor(streamType);
