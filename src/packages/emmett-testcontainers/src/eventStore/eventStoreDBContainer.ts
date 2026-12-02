@@ -1,8 +1,3 @@
-import {
-  consoleLogger,
-  InProcessLock,
-  LogEvent,
-} from '@event-driven-io/emmett';
 import { EventStoreDBClient } from '@eventstore/db-client';
 import {
   AbstractStartedContainer,
@@ -11,11 +6,17 @@ import {
   type StartedTestContainer,
 } from 'testcontainers';
 import type { Environment } from 'testcontainers/build/types';
+import { sharedContainer, type SharedContainer } from '../sharedContainer';
+
+declare global {
+  var emmettSharedEventStoreDBTestContainer:
+    SharedContainer<StartedEventStoreDBContainer> | undefined;
+}
 
 export const EVENTSTOREDB_PORT = 2113;
 export const EVENTSTOREDB_IMAGE_NAME = 'eventstore/eventstore';
-export const EVENTSTOREDB_IMAGE_TAG = '24.10.0-bookworm-slim';
-export const EVENTSTOREDB_ARM64_IMAGE_TAG = '24.10.0-alpha-arm64v8';
+export const EVENTSTOREDB_IMAGE_TAG = '24.10.17-bookworm-slim';
+export const EVENTSTOREDB_ARM64_IMAGE_TAG = '24.10.17-alpha-arm64v8';
 
 export const EVENTSTOREDB_DEFAULT_IMAGE = `${EVENTSTOREDB_IMAGE_NAME}:${process.arch !== 'arm64' ? EVENTSTOREDB_IMAGE_TAG : EVENTSTOREDB_ARM64_IMAGE_TAG}`;
 
@@ -97,55 +98,29 @@ export class StartedEventStoreDBContainer extends AbstractStartedContainer {
   }
 }
 
-let container: EventStoreDBContainer | null = null;
-let startedContainer: StartedEventStoreDBContainer | null = null;
-let startedCount = 0;
-const log = consoleLogger();
-const lock = InProcessLock();
+export const getEventStoreDBContainer = (
+  options: EventStoreDBContainerOptions & { image?: string } = {},
+) => new EventStoreDBContainer(options.image, options);
 
-export const getSharedEventStoreDBTestContainer = () =>
-  lock.withAcquire(
-    async () => {
-      if (startedContainer) {
-        startedCount++;
-        return startedContainer;
-      }
+export const getEventStoreDBStartedContainer = (
+  options: EventStoreDBContainerOptions & { image?: string } = {},
+) => getEventStoreDBContainer(options).start();
 
-      if (!container)
-        container = new EventStoreDBContainer(EVENTSTOREDB_DEFAULT_IMAGE);
-
-      startedContainer = await container.start();
-      startedCount++;
-
-      container.withLogConsumer((stream) =>
-        stream
-          .on('data', (line) => log(LogEvent.info(String(line))))
-          .on('err', (line) => log(LogEvent.error(String(line))))
-          .on('end', () => log(LogEvent.info('Stream closed'))),
-      );
-
-      return startedContainer;
+const sharedEventStoreDB = sharedContainer(
+  {
+    get: () => globalThis.emmettSharedEventStoreDBTestContainer,
+    set: (shared) => {
+      globalThis.emmettSharedEventStoreDBTestContainer = shared;
     },
-    { lockId: 'SharedEventStoreDBTestContainer' },
-  );
+  },
+  () => getEventStoreDBStartedContainer(),
+);
+
+export const getSharedEventStoreDBTestContainer = sharedEventStoreDB.acquire;
 
 export const getSharedTestEventStoreDBClient = async () => {
   return (await getSharedEventStoreDBTestContainer()).getClient();
 };
 
-export const releaseSharedEventStoreDBTestContainer = () =>
-  lock.withAcquire(
-    async () => {
-      const containerToStop = startedContainer;
-      if (containerToStop && --startedCount === 0) {
-        try {
-          startedContainer = null;
-          container = null;
-          await containerToStop.stop();
-        } catch {
-          /* do nothing */
-        }
-      }
-    },
-    { lockId: 'SharedEventStoreDBTestContainer' },
-  );
+export const releaseSharedEventStoreDBTestContainer =
+  sharedEventStoreDB.release;

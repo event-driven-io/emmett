@@ -1,6 +1,6 @@
 import type { Event } from '@event-driven-io/emmett';
 import { pongoSingleStreamProjection } from '@event-driven-io/emmett-postgresql';
-import { getPostgreSQLStartedContainer } from '@event-driven-io/emmett-testcontainers';
+import { getPostgreSQLStartedContainer } from '@event-driven-io/emmett-testcontainers/postgresql';
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { v4 as uuid } from 'uuid';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';

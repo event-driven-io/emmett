@@ -52,7 +52,7 @@ export const containersShared = defineConfig({
       '**/lib/**',
     ],
     ...openTelemetry,
-    hookTimeout: 60_000,
+    hookTimeout: 300_000,
     testTimeout: 30_000,
     ...localMaxWorkers,
   },

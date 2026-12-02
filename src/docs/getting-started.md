@@ -849,9 +849,9 @@ $ yarn add @testcontainers/postgresql
 $ bun add @testcontainers/postgresql
 ```
 
-::: info EventStoreDB testing
+::: tip Emmett's Testcontainers helpers
 
-Emmett provides the package with additional test containers like the one for [EventStoreDB](https://developers.eventstore.com/). If you're using EventStoreDB, install [emmett-testcontainers](https://www.npmjs.com/package/@event-driven-io/emmett-testcontainers) and get the test container for it.
+As your test suite grows, starting a new container in each test file makes your tests slower. The [emmett-testcontainers](https://www.npmjs.com/package/@event-driven-io/emmett-testcontainers) package helps with that. It's optimised for sharing containers between tests, so the database starts once for the whole test run. It has helpers for PostgreSQL, MongoDB and EventStoreDB. Read more in [Testing](/guides/testing#e2e-container).
 
 :::
 

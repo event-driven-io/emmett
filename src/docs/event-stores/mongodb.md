@@ -250,12 +250,13 @@ const recentEvents = await eventsCollection
 
 ```typescript
 import { MongoDBProjectionSpec } from '@event-driven-io/emmett-mongodb';
+import { getMongoDBStartedContainer } from '@event-driven-io/emmett-testcontainers/mongodb';
 
 describe('Cart Summary Projection', () => {
   let given: MongoDBProjectionSpec<ShoppingCartEvent>;
 
   beforeAll(async () => {
-    const container = await new MongoDBContainer().start();
+    const container = await getMongoDBStartedContainer();
 
     given = MongoDBProjectionSpec.for({
       projection: cartSummaryProjection,

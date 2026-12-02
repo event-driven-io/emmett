@@ -3,10 +3,8 @@ import {
   getPostgreSQLEventStore,
   pongoSingleStreamProjection,
 } from '@event-driven-io/emmett-postgresql';
-import {
-  PostgreSqlContainer,
-  type StartedPostgreSqlContainer,
-} from '@testcontainers/postgresql';
+import { getPostgreSQLStartedContainer } from '@event-driven-io/emmett-testcontainers/postgresql';
+import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { pongoClient, type PongoClient } from '@event-driven-io/pongo';
 import { pgDriver } from '@event-driven-io/pongo/pg';
 import { v4 as uuid } from 'uuid';
@@ -49,7 +47,7 @@ void describe('PostgreSQL consumer', () => {
   let pongo: PongoClient;
 
   beforeAll(async () => {
-    postgres = await new PostgreSqlContainer('postgres:15-alpine').start();
+    postgres = await getPostgreSQLStartedContainer();
     connectionString = postgres.getConnectionUri();
     pongo = pongoClient({
       connectionString,

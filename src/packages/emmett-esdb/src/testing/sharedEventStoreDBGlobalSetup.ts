@@ -1,17 +1,19 @@
 import {
-  EventStoreDBContainer,
+  getEventStoreDBStartedContainer,
+  getSharedEventStoreDBTestContainer,
+  releaseSharedEventStoreDBTestContainer,
   type StartedEventStoreDBContainer,
 } from '@event-driven-io/emmett-testcontainers/esdb';
 import type { TestProject } from 'vitest/node';
 
-let containers: StartedEventStoreDBContainer[] = [];
+let otherServer: StartedEventStoreDBContainer | undefined;
 
 export const setup = async (project: TestProject): Promise<void> => {
-  const [shared, otherServer] = await Promise.all([
-    new EventStoreDBContainer().start(),
-    new EventStoreDBContainer().start(),
+  const [shared, other] = await Promise.all([
+    getSharedEventStoreDBTestContainer(),
+    getEventStoreDBStartedContainer(),
   ]);
-  containers = [shared, otherServer];
+  otherServer = other;
 
   project.provide(
     'sharedEventStoreDBConnectionString',
@@ -19,11 +21,14 @@ export const setup = async (project: TestProject): Promise<void> => {
   );
   project.provide(
     'otherEventStoreDBServerConnectionString',
-    otherServer.getConnectionString(),
+    other.getConnectionString(),
   );
 };
 
 export const teardown = async (): Promise<void> => {
-  await Promise.all(containers.map((container) => container.stop()));
-  containers = [];
+  await Promise.all([
+    releaseSharedEventStoreDBTestContainer(),
+    otherServer?.stop(),
+  ]);
+  otherServer = undefined;
 };

@@ -249,14 +249,18 @@ const client = new EventStoreDBClient(
 ## Testing with TestContainers
 
 ```typescript
-import { getEventStoreDBTestContainer } from '@event-driven-io/emmett-testcontainers/esdb';
+import {
+  getEventStoreDBStartedContainer,
+  type StartedEventStoreDBContainer,
+} from '@event-driven-io/emmett-testcontainers/esdb';
+import type { EventStoreDBClient } from '@eventstore/db-client';
 
 describe('EventStoreDB Tests', () => {
   let container: StartedEventStoreDBContainer;
   let client: EventStoreDBClient;
 
   beforeAll(async () => {
-    container = await getEventStoreDBTestContainer().start();
+    container = await getEventStoreDBStartedContainer();
     client = container.getClient();
   });
 

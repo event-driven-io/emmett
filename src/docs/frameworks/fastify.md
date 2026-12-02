@@ -301,7 +301,7 @@ describe('Shopping Cart API (PostgreSQL)', () => {
   let app: FastifyInstance;
 
   beforeAll(async () => {
-    postgres = await new PostgreSqlContainer().start();
+    postgres = await getPostgreSQLStartedContainer();
     const eventStore = getPostgreSQLEventStore(postgres.getConnectionUri());
 
     app = getFastifyApp({
