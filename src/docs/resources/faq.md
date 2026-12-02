@@ -402,8 +402,10 @@ _Related: [GitHub Issue #267 comments](https://github.com/event-driven-io/emmett
 
 These integrations are being explored. For now:
 
-- **Vercel:** Use connection pooling (Prisma Data Proxy or similar)
+- **Vercel:** Use the pooled connection string of your PostgreSQL provider. Emmett connects with `pg`, so it needs a regular PostgreSQL connection string. A proxy made for one ORM client will not work.
 - **Supabase:** Use direct PostgreSQL connection string
+
+The PostgreSQL event store keeps its advisory locks inside transactions and polls for new messages instead of using `LISTEN`. Because of that, it also runs through a connection pooler in transaction mode. This was checked on Prisma Postgres with both the direct and the pooled connection string: schema setup, appends with expected version checks, inline projections and consumers gave the same results on both.
 
 See [GitHub Issue #94](https://github.com/event-driven-io/emmett/issues/94) for Vercel and [GitHub Issue #93](https://github.com/event-driven-io/emmett/issues/93) for Supabase updates.
 
