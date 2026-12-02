@@ -217,8 +217,32 @@ function bundleBoundaryScenarios() {
     {
       packageName: 'emmett-testcontainers' as const,
       entry: 'index',
-      forbiddenDependency: /^@eventstore\/db-client$/,
-      forbiddenSource: /^(?:eventStore\/|esdb\.ts$)/,
+      forbiddenDependency:
+        /^(?:@eventstore\/db-client|@testcontainers\/(?:postgresql|mongodb))$/,
+      forbiddenSource:
+        /^(?:eventStore\/|postgresql\/|mongodb\/|(?:esdb|postgresql|mongodb)\.ts$)/,
+    },
+    {
+      packageName: 'emmett-testcontainers' as const,
+      entry: 'postgresql',
+      forbiddenDependency:
+        /^(?:@eventstore\/db-client|@testcontainers\/mongodb)$/,
+      forbiddenSource: /^(?:eventStore\/|mongodb\/|(?:esdb|mongodb)\.ts$)/,
+    },
+    {
+      packageName: 'emmett-testcontainers' as const,
+      entry: 'mongodb',
+      forbiddenDependency:
+        /^(?:@eventstore\/db-client|@testcontainers\/postgresql)$/,
+      forbiddenSource:
+        /^(?:eventStore\/|postgresql\/|(?:esdb|postgresql)\.ts$)/,
+    },
+    {
+      packageName: 'emmett-testcontainers' as const,
+      entry: 'esdb',
+      forbiddenDependency: /^@testcontainers\/(?:postgresql|mongodb)$/,
+      forbiddenSource:
+        /^(?:postgresql\/|mongodb\/|(?:postgresql|mongodb)\.ts$)/,
     },
   ];
 }

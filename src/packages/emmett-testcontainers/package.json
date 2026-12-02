@@ -39,6 +39,26 @@
         "default": "./dist/index.cjs"
       }
     },
+    "./postgresql": {
+      "import": {
+        "types": "./dist/postgresql.d.ts",
+        "default": "./dist/postgresql.js"
+      },
+      "require": {
+        "types": "./dist/postgresql.d.cts",
+        "default": "./dist/postgresql.cjs"
+      }
+    },
+    "./mongodb": {
+      "import": {
+        "types": "./dist/mongodb.d.ts",
+        "default": "./dist/mongodb.js"
+      },
+      "require": {
+        "types": "./dist/mongodb.d.cts",
+        "default": "./dist/mongodb.cjs"
+      }
+    },
     "./esdb": {
       "import": {
         "types": "./dist/esdb.d.ts",
@@ -52,6 +72,12 @@
   },
   "typesVersions": {
     "*": {
+      "postgresql": [
+        "./dist/postgresql.d.ts"
+      ],
+      "mongodb": [
+        "./dist/mongodb.d.ts"
+      ],
       "esdb": [
         "./dist/esdb.d.ts"
       ]
@@ -64,19 +90,27 @@
     "dist"
   ],
   "dependencies": {
-    "@testcontainers/mongodb": "^12.2.1",
-    "@testcontainers/postgresql": "^12.2.1",
     "testcontainers": "^12.2.1"
   },
   "devDependencies": {
-    "@eventstore/db-client": "^6.2.1"
+    "@eventstore/db-client": "^6.2.1",
+    "@testcontainers/mongodb": "^12.2.1",
+    "@testcontainers/postgresql": "^12.2.1"
   },
   "peerDependencies": {
     "@event-driven-io/emmett": "0.43.0-rc.3",
-    "@eventstore/db-client": "^6.2.1"
+    "@eventstore/db-client": "^6.2.1",
+    "@testcontainers/mongodb": "^12.2.1",
+    "@testcontainers/postgresql": "^12.2.1"
   },
   "peerDependenciesMeta": {
     "@eventstore/db-client": {
+      "optional": true
+    },
+    "@testcontainers/mongodb": {
+      "optional": true
+    },
+    "@testcontainers/postgresql": {
       "optional": true
     }
   }

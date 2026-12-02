@@ -1,6 +1,11 @@
 import { defineConfig, type UserConfig } from 'tsdown';
 
-const entries = ['src/index.ts', 'src/esdb.ts'];
+const entries = [
+  'src/index.ts',
+  'src/postgresql.ts',
+  'src/mongodb.ts',
+  'src/esdb.ts',
+];
 
 const sharedConfig = {
   fixedExtension: false,

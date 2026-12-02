@@ -1,2 +1,1 @@
-export * from './mongodb';
-export * from './postgresql';
+export * from './sharedContainer';

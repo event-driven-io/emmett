@@ -3,10 +3,8 @@ import { pgDumboDriver } from '@event-driven-io/dumbo/pg';
 import { assertEqual, type Event } from '@event-driven-io/emmett';
 import { getPostgreSQLEventStore } from '@event-driven-io/emmett-postgresql';
 import { pgEventStoreDriver } from '@event-driven-io/emmett-postgresql/pg';
-import {
-  PostgreSqlContainer,
-  type StartedPostgreSqlContainer,
-} from '@testcontainers/postgresql';
+import { getPostgreSQLStartedContainer } from '@event-driven-io/emmett-testcontainers/postgresql';
+import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { v4 as uuid } from 'uuid';
 import { afterAll, beforeAll, describe, it } from 'vitest';
 
@@ -22,7 +20,7 @@ void describe('PostgreSQL event store sessions', () => {
   let connectionString: string;
 
   beforeAll(async () => {
-    postgres = await new PostgreSqlContainer('postgres:15-alpine').start();
+    postgres = await getPostgreSQLStartedContainer();
     connectionString = postgres.getConnectionUri();
   });
 

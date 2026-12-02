@@ -1,4 +1,4 @@
-import { getPostgreSQLStartedContainer } from '@event-driven-io/emmett-testcontainers';
+import { getPostgreSQLStartedContainer } from '@event-driven-io/emmett-testcontainers/postgresql';
 import { randomUUID } from 'crypto';
 import pg from 'pg';
 import { inject } from 'vitest';

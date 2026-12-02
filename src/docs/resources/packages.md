@@ -170,10 +170,8 @@ npm install -D @event-driven-io/emmett-testcontainers
 
 **Features:**
 
-- Pre-configured containers for PostgreSQL, MongoDB, EventStoreDB
-- Docker Compose integration
-- Automatic cleanup
-- CI/CD optimized
+- PostgreSQL, MongoDB and EventStoreDB containers with the versions Emmett is tested against, each from its own entry: `/postgresql` needs `@testcontainers/postgresql`, `/mongodb` needs `@testcontainers/mongodb`, and `/esdb` needs `@eventstore/db-client`
+- Shared containers that your test runner's global setup starts once for the whole test run
 
 📦 [npm](https://www.npmjs.com/package/@event-driven-io/emmett-testcontainers) · [GitHub](https://github.com/event-driven-io/emmett/tree/main/src/packages/emmett-testcontainers)
 
@@ -221,7 +219,7 @@ npm install @event-driven-io/emmett \
             @event-driven-io/emmett-postgresql \
             @event-driven-io/emmett-expressjs
 
-npm install -D @event-driven-io/emmett-testcontainers
+npm install -D @event-driven-io/emmett-testcontainers @testcontainers/postgresql
 ```
 
 ### API with EventStoreDB
@@ -241,7 +239,7 @@ npm install @event-driven-io/emmett \
             @event-driven-io/emmett-mongodb \
             @event-driven-io/emmett-expressjs
 
-npm install -D @event-driven-io/emmett-testcontainers
+npm install -D @event-driven-io/emmett-testcontainers @testcontainers/mongodb
 ```
 
 ## Related Projects

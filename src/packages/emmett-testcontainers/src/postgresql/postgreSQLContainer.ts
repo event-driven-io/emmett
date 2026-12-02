@@ -1,4 +1,13 @@
-import { PostgreSqlContainer } from '@testcontainers/postgresql';
+import {
+  PostgreSqlContainer,
+  type StartedPostgreSqlContainer,
+} from '@testcontainers/postgresql';
+import { sharedContainer, type SharedContainer } from '../sharedContainer';
+
+declare global {
+  var emmettSharedPostgreSQLTestContainer:
+    SharedContainer<StartedPostgreSqlContainer> | undefined;
+}
 
 export const getPostgreSQLContainer = (
   options: { version: string } = { version: '18.1' },
@@ -12,3 +21,17 @@ export const getPostgreSQLStartedContainer = async (
   const container = getPostgreSQLContainer(options);
   return container.start();
 };
+
+const sharedPostgreSQL = sharedContainer(
+  {
+    get: () => globalThis.emmettSharedPostgreSQLTestContainer,
+    set: (shared) => {
+      globalThis.emmettSharedPostgreSQLTestContainer = shared;
+    },
+  },
+  () => getPostgreSQLStartedContainer(),
+);
+
+export const getSharedPostgreSQLTestContainer = sharedPostgreSQL.acquire;
+
+export const releaseSharedPostgreSQLTestContainer = sharedPostgreSQL.release;

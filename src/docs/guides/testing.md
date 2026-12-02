@@ -85,6 +85,8 @@ Spin up PostgreSQL in a throwaway container with [TestContainers](https://node.t
 
 <<< @/snippets/gettingStarted/webApi/apiBDDE2EGiven.ts#test-container
 
+To start one container for the whole test run instead of one per test file, use the [shared containers from emmett-testcontainers](https://github.com/event-driven-io/emmett/tree/main/src/packages/emmett-testcontainers#share-containers-across-the-whole-test-run) in your test runner's global setup. They're available for PostgreSQL, MongoDB and EventStoreDB.
+
 ### Point the specification at it {#e2e-spec}
 
 It's the same `getApplication` as before, now backed by the container's store. That's the nice part: you're re-running a known slice against real infrastructure, not writing it twice.
@@ -203,7 +205,7 @@ The decision is reading the wall clock instead of an injected time. Route time t
 
 ### The Suite Is Slow {#troubleshooting-containers}
 
-A container is starting per test. Start one in `beforeAll`, reuse it, and give each test a fresh stream id instead. Close the store and stop the container in `afterAll` so connections get released.
+A container is starting per test. Start one in `beforeAll`, reuse it, and give each test a fresh stream id instead. Close the store and stop the container in `afterAll` so connections get released. If every test file still starts its own, [share one container for the whole run](#e2e-container).
 
 ### A Consumer Test Hangs or Times Out {#troubleshooting-consumer-hang}
 

@@ -1,8 +1,8 @@
 import 'dotenv/config';
 
+import { getPostgreSQLStartedContainer } from '@event-driven-io/emmett-testcontainers/postgresql';
 import type { Event, ReadEvent } from '@event-driven-io/emmett';
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
-import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import { randomUUID } from 'node:crypto';
 import { getPostgreSQLEventStore, type PostgresEventStore } from '..';
 import { pgEventStoreDriver, type PgEventStoreDriverOptions } from '../pg';
@@ -16,7 +16,7 @@ import { postgresEventStoreAppender } from './messageBatchAppender';
 let postgres: StartedPostgreSqlContainer = undefined!;
 
 if (!process.env.BENCHMARK_POSTGRESQL_CONNECTION_STRING)
-  postgres = await new PostgreSqlContainer('postgres').start();
+  postgres = await getPostgreSQLStartedContainer();
 
 const connectionString =
   process.env.BENCHMARK_POSTGRESQL_CONNECTION_STRING ??
