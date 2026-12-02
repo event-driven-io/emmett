@@ -1,5 +1,7 @@
 import type {
+  AnyMessageHandlerContext,
   MessageHandlerContext,
+  OnReactorCloseHook,
   MessageProcessor,
   ProcessorHooks,
 } from '@event-driven-io/emmett';
@@ -20,6 +22,8 @@ import {
   type SingleMessageHandlerResult,
   type WorkflowProcessorContext,
   type WorkflowProcessorOptions,
+  deepEquals,
+  EmmettError,
   getProcessorInstanceId,
   getWorkflowId,
   noopScope,
@@ -28,18 +32,19 @@ import {
   reactor,
   workflowProcessor,
 } from '@event-driven-io/emmett';
-import { MongoClient } from 'mongodb';
+import type { MongoClient } from 'mongodb';
 import {
   getMongoDBEventStore,
   type MongoDBEventStore,
   type MongoDBEventStoreConnectionOptions,
 } from '../mongoDBEventStore';
+import { mongoDBClient } from '../mongoDBClient';
 import type { MongoDBEventStoreStorageOptions } from '../storage';
 import { mongoDBCheckpointer } from './mongoDBCheckpointer';
 import type { MongoDBChangeStreamMessageMetadata } from './mongoDBEventStoreConsumer';
 
 type MongoDBConnectionOptions = {
-  connectionOptions: MongoDBEventStoreConnectionOptions;
+  connectionOptions?: MongoDBEventStoreConnectionOptions;
   storage?: MongoDBEventStoreStorageOptions;
 };
 
@@ -48,6 +53,7 @@ export type MongoDBProcessorHandlerContext = MessageHandlerContext<
   {
     client: MongoClient;
     messageStore: MongoDBEventStore;
+    connectionOptions?: MongoDBEventStoreConnectionOptions;
   }
 >;
 
@@ -102,16 +108,96 @@ export type MongoDBWorkflowProcessorOptions<
 > &
   MongoDBConnectionOptions;
 
-const mongoDBProcessingScope = (options: {
-  client: MongoClient;
+const isSameConnection = (
+  processorConnection: MongoDBEventStoreConnectionOptions | undefined,
+  consumerSession:
+    Partial<MongoDBProcessorHandlerContext['session']> | undefined,
+): boolean => {
+  if (!processorConnection) return true;
+
+  if (processorConnection.client)
+    return processorConnection.client === consumerSession?.client;
+
+  const consumerConnection = consumerSession?.connectionOptions;
+
+  return (
+    consumerConnection?.connectionString ===
+      processorConnection.connectionString &&
+    deepEquals(
+      consumerConnection.clientOptions,
+      processorConnection.clientOptions,
+    )
+  );
+};
+
+const mongoDBProcessorConnection = (options: {
   processorId: string;
+  connectionOptions: MongoDBEventStoreConnectionOptions | undefined;
+  storage: MongoDBEventStoreStorageOptions | undefined;
+}) => {
+  const { connectionOptions } = options;
+  const processorClient = connectionOptions
+    ? mongoDBClient(connectionOptions)
+    : undefined;
+  let ownMessageStore: MongoDBEventStore | undefined;
+
+  const session = (
+    partialContext: PartialHandlerContext<MongoDBProcessorHandlerContext>,
+  ): MongoDBProcessorHandlerContext['session'] => {
+    const consumerSession = partialContext.session;
+    const sameConnection = isSameConnection(connectionOptions, consumerSession);
+    const client = sameConnection
+      ? consumerSession?.client
+      : processorClient?.client;
+
+    if (!client)
+      throw new EmmettError(
+        `MongoDB processor '${options.processorId}' is missing a client. Pass connectionOptions or register it in a consumer`,
+      );
+
+    const sameStorage =
+      options.storage === undefined ||
+      deepEquals(options.storage, partialContext.storage);
+
+    const messageStore =
+      sameConnection && sameStorage && consumerSession?.messageStore
+        ? consumerSession.messageStore
+        : (ownMessageStore ??= getMongoDBEventStore({
+            client,
+            storage: options.storage ?? partialContext.storage,
+          }));
+
+    return {
+      client,
+      messageStore,
+      connectionOptions: sameConnection
+        ? consumerSession?.connectionOptions
+        : connectionOptions,
+    };
+  };
+
+  const onClose = <Context extends AnyMessageHandlerContext>(
+    hook: OnReactorCloseHook<Context> | undefined,
+  ): OnReactorCloseHook<Context> | undefined =>
+    processorClient
+      ? async (context) => {
+          try {
+            if (hook) await hook(context);
+          } finally {
+            await processorClient.close();
+          }
+        }
+      : hook;
+
+  return { session, onClose };
+};
+
+type MongoDBProcessorConnection = ReturnType<typeof mongoDBProcessorConnection>;
+
+const mongoDBProcessingScope = (options: {
+  connection: MongoDBProcessorConnection;
   storage: MongoDBEventStoreStorageOptions | undefined;
 }): MessageProcessingScope<MongoDBProcessorHandlerContext> => {
-  const messageStore = getMongoDBEventStore({
-    client: options.client,
-    storage: options.storage,
-  });
-
   const processingScope: MessageProcessingScope<
     MongoDBProcessorHandlerContext
   > = async <Result = SingleMessageHandlerResult>(
@@ -124,10 +210,9 @@ const mongoDBProcessingScope = (options: {
       ...partialContext,
       session: {
         ...partialContext.session,
-        client: options.client,
-        messageStore,
+        ...options.connection.session(partialContext),
       },
-      storage: options.storage,
+      storage: options.storage ?? partialContext.storage,
       observabilityScope: partialContext?.observabilityScope ?? noopScope,
     });
   };
@@ -136,14 +221,9 @@ const mongoDBProcessingScope = (options: {
 };
 
 const mongoDBWorkflowProcessingScope = (options: {
-  client: MongoClient;
+  connection: MongoDBProcessorConnection;
   storage: MongoDBEventStoreStorageOptions | undefined;
 }): MessageProcessingScope<MongoDBWorkflowProcessorHandlerContext> => {
-  const messageStore = getMongoDBEventStore({
-    client: options.client,
-    storage: options.storage,
-  });
-
   const processingScope: MessageProcessingScope<
     MongoDBWorkflowProcessorHandlerContext
   > = async <Result = SingleMessageHandlerResult>(
@@ -156,10 +236,9 @@ const mongoDBWorkflowProcessingScope = (options: {
       ...partialContext,
       session: {
         ...partialContext.session,
-        client: options.client,
-        messageStore,
+        ...options.connection.session(partialContext),
       },
-      storage: options.storage,
+      storage: options.storage ?? partialContext.storage,
       observabilityScope: partialContext?.observabilityScope ?? noopScope,
     });
   };
@@ -185,18 +264,6 @@ export const mongoDBWorkflowProcessor = <
     StoredMessage
   >,
 ): MongoDBProcessor<Input | Output> => {
-  const connectionOptions = options.connectionOptions || {};
-  const isOwnClient = !(
-    'client' in connectionOptions && connectionOptions.client
-  );
-  const client =
-    'client' in connectionOptions && connectionOptions.client
-      ? connectionOptions.client
-      : new MongoClient(
-          connectionOptions.connectionString,
-          connectionOptions.clientOptions,
-        );
-
   const {
     processorId = getWorkflowId({
       workflowName: options.workflow.name ?? 'unknown',
@@ -206,17 +273,15 @@ export const mongoDBWorkflowProcessor = <
     partition = defaultProcessorPartition,
   } = options;
 
+  const connection = mongoDBProcessorConnection({
+    processorId,
+    connectionOptions: options.connectionOptions,
+    storage: options.storage,
+  });
+
   const hooks: ProcessorHooks<HandlerContext> = {
     ...(options.hooks ?? {}),
-    onClose: isOwnClient
-      ? async (context) => {
-          try {
-            if (options.hooks?.onClose) await options.hooks.onClose(context);
-          } finally {
-            await client.close();
-          }
-        }
-      : options.hooks?.onClose,
+    onClose: connection.onClose(options.hooks?.onClose),
   };
 
   return workflowProcessor({
@@ -227,7 +292,7 @@ export const mongoDBWorkflowProcessor = <
     partition,
     hooks,
     processingScope: mongoDBWorkflowProcessingScope({
-      client,
+      connection,
       storage: options.storage,
     }) as unknown as MessageProcessingScope<HandlerContext>,
     checkpoints:
@@ -244,23 +309,16 @@ export const mongoDBWorkflowProcessor = <
 export const mongoDBProjector = <EventType extends Event = Event>(
   options: MongoDBProjectorOptions<EventType>,
 ): MongoDBProcessor<EventType> => {
-  const { connectionOptions } = options;
+  const connection = mongoDBProcessorConnection({
+    processorId: options.processorId ?? `projection:${options.projection.name}`,
+    connectionOptions: options.connectionOptions,
+    storage: options.storage,
+  });
   const hooks = {
     onInit: options.hooks?.onInit,
     onStart: options.hooks?.onStart,
-    onClose: options.hooks?.onClose,
+    onClose: connection.onClose(options.hooks?.onClose),
   };
-  // TODO: This should be eventually moved to the mongoDBProcessingScope
-  // In the similar way as it's made in the postgresql processor
-  // So creating client only if it's needed and different than consumer is passing
-  // through handler context
-  const client =
-    'client' in connectionOptions && connectionOptions.client
-      ? connectionOptions.client
-      : new MongoClient(
-          connectionOptions.connectionString,
-          connectionOptions.clientOptions,
-        );
 
   return projector<
     EventType,
@@ -270,9 +328,7 @@ export const mongoDBProjector = <EventType extends Event = Event>(
     ...options,
     hooks,
     processingScope: mongoDBProcessingScope({
-      client,
-      processorId:
-        options.processorId ?? `projection:${options.projection.name}`,
+      connection,
       storage: options.storage,
     }),
 
@@ -288,26 +344,22 @@ export const changeStreamReactor = <
 >(
   options: MongoDBProcessorOptions<MessageType>,
 ): MongoDBProcessor<MessageType> => {
-  const connectionOptions = options.connectionOptions || {};
-  const client =
-    'client' in connectionOptions && connectionOptions.client
-      ? connectionOptions.client
-      : new MongoClient(
-          connectionOptions.connectionString,
-          connectionOptions.clientOptions,
-        );
+  const connection = mongoDBProcessorConnection({
+    processorId: options.processorId,
+    connectionOptions: options.connectionOptions,
+    storage: options.storage,
+  });
 
   const hooks = {
     onStart: options.hooks?.onStart,
-    onClose: options.hooks?.onClose,
+    onClose: connection.onClose(options.hooks?.onClose),
   };
 
   return reactor({
     ...options,
     hooks,
     processingScope: mongoDBProcessingScope({
-      client,
-      processorId: options.processorId,
+      connection,
       storage: options.storage,
     }),
     checkpoints:

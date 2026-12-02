@@ -1,6 +1,8 @@
 import {
   assertEqual,
   assertFalse,
+  assertThrowsAsync,
+  EmmettError,
   assertThatArray,
   inMemoryMessageSource,
   inMemoryReactor,
@@ -30,20 +32,11 @@ import {
   type MongoDBEventStoreConsumer,
 } from './mongoDBEventStoreConsumer';
 import {
+  changeStreamReactor,
+  mongoDBProjector,
   mongoDBWorkflowProcessor,
   type MongoDBProcessorHandlerContext,
 } from './mongoDBProcessor';
-
-vi.mock('./mongoDBProcessor', async (importOriginal) => {
-  const actual = await importOriginal<{
-    mongoDBWorkflowProcessor: typeof mongoDBWorkflowProcessor;
-  }>();
-
-  return {
-    ...actual,
-    mongoDBWorkflowProcessor: vi.fn(actual.mongoDBWorkflowProcessor),
-  };
-});
 
 type NumberRecorded = Event<'NumberRecorded', { number: number }>;
 
@@ -184,34 +177,6 @@ void describe('mongoDB event store consumer', () => {
     await consumer.close();
   });
 
-  void it('passes its resolved client to the workflow processor', async () => {
-    const workflowProcessor = vi.mocked(mongoDBWorkflowProcessor);
-    workflowProcessor.mockClear();
-    const consumer = mongoDBEventStoreConsumer<
-      GroupCheckoutInput | GroupCheckoutOutput
-    >({
-      connectionString,
-    });
-
-    try {
-      consumer.workflowProcessor<
-        GroupCheckoutInput,
-        GroupCheckout,
-        GroupCheckoutOutput
-      >({
-        ...workflowProcessorOptions,
-      });
-
-      assertEqual(1, workflowProcessor.mock.calls.length);
-      assertEqual(
-        true,
-        'client' in workflowProcessor.mock.calls[0]![0].connectionOptions,
-      );
-    } finally {
-      await consumer.close();
-    }
-  });
-
   void it('is exposed from the package root', () => {
     assertEqual(typeof packageRootConsumer, 'function');
   });
@@ -252,6 +217,86 @@ void describe('mongoDB workflow processor client ownership', () => {
       close.mockRestore();
       await client.close();
     }
+  });
+});
+
+void describe('mongoDB reactor and projector client ownership', () => {
+  void it('reactor closes the client it creates from a connection string', async () => {
+    const close = vi.spyOn(MongoClient.prototype, 'close').mockResolvedValue();
+
+    try {
+      const processor = changeStreamReactor<NumberRecorded>({
+        processorId: uuid(),
+        connectionOptions: { connectionString },
+        eachMessage: () => {},
+      });
+
+      await processor.close();
+
+      assertEqual(1, close.mock.calls.length);
+    } finally {
+      close.mockRestore();
+    }
+  });
+
+  void it('projector closes the client it creates from a connection string', async () => {
+    const close = vi.spyOn(MongoClient.prototype, 'close').mockResolvedValue();
+
+    try {
+      const processor = mongoDBProjector<NumberRecorded>({
+        processorId: uuid(),
+        connectionOptions: { connectionString },
+        projection: {
+          name: uuid(),
+          canHandle: ['NumberRecorded'],
+          handle: () => {},
+        },
+      });
+
+      await processor.close();
+
+      assertEqual(1, close.mock.calls.length);
+    } finally {
+      close.mockRestore();
+    }
+  });
+
+  void it('reactor leaves an injected client to its owner', async () => {
+    const client = new MongoClient(connectionString);
+    const close = vi.spyOn(client, 'close').mockResolvedValue();
+
+    try {
+      const processor = changeStreamReactor<NumberRecorded>({
+        processorId: uuid(),
+        connectionOptions: { client },
+        eachMessage: () => {},
+      });
+
+      await processor.close();
+
+      assertEqual(0, close.mock.calls.length);
+    } finally {
+      close.mockRestore();
+      await client.close();
+    }
+  });
+});
+
+void describe('mongoDB processor without a client', () => {
+  void it('fails to start when it has no connection and no consumer passes a client', async () => {
+    const processorId = uuid();
+    const processor = changeStreamReactor<NumberRecorded>({
+      processorId,
+      eachMessage: () => {},
+    });
+
+    await assertThrowsAsync(
+      () => processor.start({}),
+      (error) =>
+        error instanceof EmmettError &&
+        error.message ===
+          `MongoDB processor '${processorId}' is missing a client. Pass connectionOptions or register it in a consumer`,
+    );
   });
 });
 

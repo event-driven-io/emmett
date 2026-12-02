@@ -2,6 +2,7 @@ import { ObservabilitySpec } from '@event-driven-io/almanac';
 import {
   assertDeepEqual,
   assertEqual,
+  assertFalse,
   asyncRetry,
   bigIntProcessorCheckpoint,
   delay,
@@ -11,7 +12,9 @@ import {
   type Event,
   type ProcessorCheckpoint,
   type RecordedMessage,
+  testObservabilityContextGenerator,
 } from '@event-driven-io/emmett';
+import { EventStoreDBContainer } from '@event-driven-io/emmett-testcontainers/esdb';
 import { BACKWARDS, END } from '@eventstore/db-client';
 import { v4 as uuid } from 'uuid';
 import { beforeAll, describe, it, vi } from 'vitest';
@@ -29,6 +32,7 @@ import {
   type EventStoreDBEventStoreConsumerType,
   type EventStoreDBReactorFactoryOptions,
 } from './eventStoreDBEventStoreConsumer';
+import { eventStoreDBReactor } from './eventStoreDBProcessor';
 
 const withDeadline = { timeout: 30000 };
 
@@ -152,6 +156,148 @@ void describe('EventStoreDB event store started consumer', () => {
                 [EmmettAttributes.processor.id]: processorId,
               });
           });
+      },
+    );
+
+    void it(
+      'reactor appending through the session message store uses the observability of the store that created the consumer',
+      withDeadline,
+      async () => {
+        const { streamName, lastEventGlobalPosition } =
+          await appendGuestCheckedIn();
+        const orderStreamName = `order-${uuid()}`;
+        const storeMessageId = uuid();
+        const store = getEventStoreDBEventStore(eventStoreDB.getClient(), {
+          observability: {
+            contextGenerator: testObservabilityContextGenerator({
+              traceIds: 'store-trace',
+              spanIds: 'store-span',
+              messageIds: storeMessageId,
+            }),
+          },
+        });
+
+        const consumer = store.consumer({ from: { stream: streamName } });
+        consumer.reactor<GuestStayEvent>({
+          processorId: uuid(),
+          stopAfter: (event) =>
+            event.metadata.globalPosition === lastEventGlobalPosition,
+          eachMessage: async (event, context) => {
+            await context.session.messageStore.appendToStream(orderStreamName, [
+              { type: 'GuestCheckedOut', data: event.data },
+            ]);
+          },
+        });
+
+        try {
+          await consumer.start();
+        } finally {
+          await consumer.close();
+        }
+
+        const { events } = await eventStore.readStream(orderStreamName);
+        assertEqual(storeMessageId, events[0]?.metadata.messageId);
+      },
+    );
+
+    void it(
+      'reactor with its own client appends through its own store, not the store that created the consumer',
+      withDeadline,
+      async () => {
+        const { streamName, lastEventGlobalPosition } =
+          await appendGuestCheckedIn();
+        const orderStreamName = `order-${uuid()}`;
+        const storeMessageId = uuid();
+        const reactorClient = eventStoreDB.getClient();
+        const store = getEventStoreDBEventStore(eventStoreDB.getClient(), {
+          observability: {
+            contextGenerator: testObservabilityContextGenerator({
+              traceIds: 'store-trace',
+              spanIds: 'store-span',
+              messageIds: storeMessageId,
+            }),
+          },
+        });
+
+        const consumer = store.consumer({ from: { stream: streamName } });
+        consumer.reactor(
+          eventStoreDBReactor<GuestStayEvent>({
+            processorId: uuid(),
+            client: reactorClient,
+            stopAfter: (event) =>
+              event.metadata.globalPosition === lastEventGlobalPosition,
+            eachMessage: async (event, context) => {
+              await context.session.messageStore.appendToStream(
+                orderStreamName,
+                [{ type: 'GuestCheckedOut', data: event.data }],
+              );
+            },
+          }),
+        );
+
+        try {
+          await consumer.start();
+        } finally {
+          await consumer.close();
+          await reactorClient.dispose();
+        }
+
+        const { events } = await eventStore.readStream(orderStreamName);
+        assertEqual(1, events.length);
+        assertFalse(events[0]?.metadata.messageId === storeMessageId);
+      },
+    );
+
+    void it(
+      'reactor connected to another server appends there, not to the server of the consumer',
+      { timeout: 120000 },
+      async () => {
+        const reactorServer = await new EventStoreDBContainer().start();
+        const reactorClient = reactorServer.getClient();
+        const reactorStore = getEventStoreDBEventStore(reactorClient);
+        const { streamName, lastEventGlobalPosition } =
+          await appendGuestCheckedIn();
+        const orderStreamName = `order-${uuid()}`;
+
+        try {
+          const consumer = eventStoreDBEventStoreConsumer({
+            connectionString,
+            from: { stream: streamName },
+          });
+          consumer.reactor(
+            eventStoreDBReactor<GuestStayEvent>({
+              processorId: uuid(),
+              client: reactorClient,
+              stopAfter: (event) =>
+                event.metadata.globalPosition === lastEventGlobalPosition,
+              eachMessage: async (event, context) => {
+                await context.session.messageStore.appendToStream(
+                  orderStreamName,
+                  [{ type: 'GuestCheckedOut', data: event.data }],
+                );
+              },
+            }),
+          );
+
+          try {
+            await consumer.start();
+          } finally {
+            await consumer.close();
+          }
+
+          const { events: onConsumerServer } =
+            await eventStore.readStream(orderStreamName);
+          const { events: onReactorServer } =
+            await reactorStore.readStream(orderStreamName);
+          assertDeepEqual(onConsumerServer, []);
+          assertDeepEqual(
+            onReactorServer.map(({ type }) => type),
+            ['GuestCheckedOut'],
+          );
+        } finally {
+          await reactorClient.dispose();
+          await reactorServer.stop();
+        }
       },
     );
 

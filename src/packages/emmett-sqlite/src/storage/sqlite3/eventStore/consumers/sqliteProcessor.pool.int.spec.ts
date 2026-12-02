@@ -1,6 +1,7 @@
 import { dumbo, type Dumbo } from '@event-driven-io/dumbo';
 import { sqlite3DumboDriver } from '@event-driven-io/dumbo/sqlite3';
 import {
+  assertDeepEqual,
   assertEqual,
   assertFalse,
   assertTrue,
@@ -19,11 +20,16 @@ import {
   getSQLiteEventStore,
   type SQLiteEventStore,
 } from '../../../../eventStore/SQLiteEventStore';
-import { sqliteEventStoreConsumer } from '../../../../eventStore/consumers/sqliteEventStoreConsumer';
+import {
+  sqliteEventStoreConsumer,
+  type SQLiteEventStoreConsumer,
+} from '../../../../eventStore/consumers/sqliteEventStoreConsumer';
+import type { SQLiteProcessorConnectionOptions } from '../../../../eventStore/consumers/sqliteProcessor';
 
 const withDeadline = { timeout: 30000 };
 
 type GuestCheckedIn = Event<'GuestCheckedIn', { guestId: string }>;
+type GuestCheckedOut = Event<'GuestCheckedOut', { guestId: string }>;
 
 void describe('SQLite processor pool', () => {
   const testDatabasePath = path.dirname(fileURLToPath(import.meta.url));
@@ -130,6 +136,136 @@ void describe('SQLite processor pool', () => {
       assertEqual(handled, 1);
       assertTrue(seenPool !== undefined);
       assertFalse(seenPool === consumerPool);
+    },
+  );
+
+  const appendedThroughMessageStore = async (options: {
+    consumer: (
+      messageStore: SQLiteEventStore,
+    ) => SQLiteEventStoreConsumer<GuestCheckedIn, SQLite3EventStoreDriver>;
+    processorConnection: SQLiteProcessorConnectionOptions<SQLite3EventStoreDriver>;
+  }) => {
+    const guestId = uuid();
+    const streamName = `guestStay-${guestId}`;
+    const orderStreamName = `order-${uuid()}`;
+    const committedInConsumerStore: string[] = [];
+    let seenPool: Dumbo | undefined;
+    const store = getSQLiteEventStore({
+      driver: sqlite3EventStoreDriver,
+      fileName,
+      hooks: {
+        onBeforeCommit: (messages) => {
+          committedInConsumerStore.push(
+            ...messages.map((message) => message.metadata.streamName),
+          );
+        },
+      },
+    });
+
+    await eventStore.appendToStream<GuestCheckedIn>(streamName, [
+      { type: 'GuestCheckedIn', data: { guestId } },
+    ]);
+
+    const consumer = options.consumer(store);
+    consumer.reactor<GuestCheckedIn>({
+      processorId: uuid(),
+      startFrom: 'BEGINNING',
+      canHandle: ['GuestCheckedIn'],
+      connectionOptions: options.processorConnection,
+      eachMessage: async (message, context) => {
+        if (message.metadata.streamName !== streamName) return;
+
+        seenPool = context.session.pool;
+        await context.session.messageStore.appendToStream<GuestCheckedOut>(
+          orderStreamName,
+          [{ type: 'GuestCheckedOut', data: message.data }],
+        );
+      },
+    });
+
+    try {
+      await consumer.start();
+    } finally {
+      await consumer.close();
+      await store.close();
+    }
+
+    return { guestId, orderStreamName, committedInConsumerStore, seenPool };
+  };
+
+  void it(
+    'appends through its own message store when the processor has connection options of another database',
+    withDeadline,
+    async () => {
+      const { guestId, orderStreamName, committedInConsumerStore } =
+        await appendedThroughMessageStore({
+          consumer: (store) =>
+            store.consumer<GuestCheckedIn>({
+              stopWhen: { noMessagesLeft: true },
+            }),
+          processorConnection: { fileName: otherFileName },
+        });
+
+      const { events } =
+        await otherEventStore.readStream<GuestCheckedOut>(orderStreamName);
+      assertDeepEqual(
+        events.map(({ type, data }) => ({ type, data })),
+        [{ type: 'GuestCheckedOut', data: { guestId } }],
+      );
+      assertDeepEqual(committedInConsumerStore, []);
+    },
+  );
+
+  void it(
+    'uses the consumer pool and appends through the consumer message store when the processor has the consumer pool',
+    withDeadline,
+    async () => {
+      const consumerPool = dumbo({
+        driver: sqlite3DumboDriver,
+        fileName,
+        transactionOptions: { allowNestedTransactions: true },
+      });
+
+      try {
+        const { orderStreamName, committedInConsumerStore, seenPool } =
+          await appendedThroughMessageStore({
+            consumer: (messageStore) =>
+              sqliteEventStoreConsumer<GuestCheckedIn, SQLite3EventStoreDriver>(
+                {
+                  driver: sqlite3EventStoreDriver,
+                  pool: consumerPool,
+                  messageStore,
+                  stopWhen: { noMessagesLeft: true },
+                },
+              ),
+            processorConnection: { pool: consumerPool },
+          });
+
+        assertTrue(seenPool === consumerPool);
+        assertDeepEqual(committedInConsumerStore, [orderStreamName]);
+      } finally {
+        await consumerPool.close();
+      }
+    },
+  );
+
+  void it(
+    'appends through the consumer message store when the processor has the file name of the consumer',
+    withDeadline,
+    async () => {
+      const { orderStreamName, committedInConsumerStore } =
+        await appendedThroughMessageStore({
+          consumer: (messageStore) =>
+            sqliteEventStoreConsumer<GuestCheckedIn, SQLite3EventStoreDriver>({
+              driver: sqlite3EventStoreDriver,
+              fileName,
+              messageStore,
+              stopWhen: { noMessagesLeft: true },
+            }),
+          processorConnection: { fileName },
+        });
+
+      assertDeepEqual(committedInConsumerStore, [orderStreamName]);
     },
   );
 

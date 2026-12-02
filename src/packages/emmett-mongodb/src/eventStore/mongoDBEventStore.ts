@@ -30,16 +30,17 @@ import {
   type ReadStreamResult,
   type StreamExistsResult,
 } from '@event-driven-io/emmett';
-import {
+import type {
+  Collection,
+  Document,
+  Filter,
   MongoClient,
-  type Collection,
-  type Document,
-  type Filter,
-  type MongoClientOptions,
-  type Sort,
-  type UpdateFilter,
-  type WithId,
+  MongoClientOptions,
+  Sort,
+  UpdateFilter,
+  WithId,
 } from 'mongodb';
+import { mongoDBClient } from './mongoDBClient';
 import {
   mongoDBEventStoreConsumer,
   type MongoDBEventStoreConsumer,
@@ -213,7 +214,7 @@ class MongoDBEventStoreImplementation implements MongoDBEventStore, Closeable {
   private readonly inlineProjections: MongoDBInlineProjectionDefinition[];
   private readonly collector: ReturnType<typeof eventStoreCollector>;
   private readonly observability: ReturnType<typeof eventStoreObservability>;
-  private shouldManageClientLifetime: boolean;
+  private readonly closeClient: () => Promise<void>;
   private isClosed: boolean = false;
   private storage: MongoDBEventStoreStorage;
   private options: MongoDBEventStoreOptions;
@@ -223,11 +224,9 @@ class MongoDBEventStoreImplementation implements MongoDBEventStore, Closeable {
     this.options = options;
     this.observability = eventStoreObservability(options);
     this.collector = eventStoreCollector(this.observability);
-    this.client =
-      'client' in options && options.client
-        ? options.client
-        : new MongoClient(options.connectionString, options.clientOptions);
-    this.shouldManageClientLifetime = !('client' in options);
+    const { client, close } = mongoDBClient(options);
+    this.client = client;
+    this.closeClient = close;
     this.storage = mongoDBEventStoreStorage({
       storage: options.storage,
       getConnectedClient: () => this.getConnectedClient(),
@@ -572,9 +571,8 @@ class MongoDBEventStoreImplementation implements MongoDBEventStore, Closeable {
     if (this.isClosed) return Promise.resolve();
 
     this.isClosed = true;
-    if (!this.shouldManageClientLifetime) return Promise.resolve();
 
-    return this.client.close();
+    return this.closeClient();
   };
 
   private async findOneInlineProjection<Doc extends Document>(
