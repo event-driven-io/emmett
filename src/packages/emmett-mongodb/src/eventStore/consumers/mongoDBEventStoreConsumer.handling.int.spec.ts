@@ -14,10 +14,9 @@ import {
   type RecordedMessage,
   type RecordedMessageMetadataWithGlobalPosition,
 } from '@event-driven-io/emmett';
-import { getMongoDBStartedContainer } from '@event-driven-io/emmett-testcontainers';
 import { MongoClient } from 'mongodb';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, describe, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, inject, it, vi } from 'vitest';
 import {
   sharedMongoDBDatabase,
   type SharedMongoDBDatabase,
@@ -2016,11 +2015,13 @@ void describe('MongoDB event store started consumer', () => {
 
     void it(
       'MongoDB reactor connected to another server appends there, not to the server of the consumer',
-      { timeout: 120000 },
+      withDeadline,
       async () => {
-        const reactorServer = await getMongoDBStartedContainer();
+        const reactorServerConnectionString = inject(
+          'otherMongoDBServerConnectionString',
+        );
         const reactorStore = getMongoDBEventStore({
-          connectionString: reactorServer.getConnectionString(),
+          connectionString: reactorServerConnectionString,
           clientOptions: { directConnection: true },
         });
         const guestId = uuid();
@@ -2039,7 +2040,7 @@ void describe('MongoDB event store started consumer', () => {
           consumer.reactor<GuestStayEvent>({
             processorId: uuid(),
             connectionOptions: {
-              connectionString: reactorServer.getConnectionString(),
+              connectionString: reactorServerConnectionString,
               clientOptions: { directConnection: true },
             },
             eachMessage: async (message, context) => {
@@ -2072,7 +2073,6 @@ void describe('MongoDB event store started consumer', () => {
           );
         } finally {
           await reactorStore.close();
-          await reactorServer.stop();
         }
       },
     );

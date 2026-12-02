@@ -183,7 +183,7 @@ void describe('PostgreSQL processor pool', () => {
   };
 
   void it(
-    'appends through its own message store when the processor has connection options of another database',
+    'appends through its own message store when the processor has connection options of another server',
     withDeadline,
     async () => {
       const { guestId, orderStreamName, committedInConsumerStore } =

@@ -5,6 +5,7 @@ import { inject } from 'vitest';
 declare module 'vitest' {
   export interface ProvidedContext {
     sharedMongoDBConnectionString: string;
+    otherMongoDBServerConnectionString: string;
   }
 }
 
