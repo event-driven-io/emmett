@@ -109,4 +109,4 @@ Report which verification commands were run, whether they passed, and why any re
 ## Coding guide
 
 - Use the module pattern with functions, closures, and object literals instead of classes.
-- Never use `Reflect.setPrototypeOf` or `Object.setPrototypeOf`. To pass on members of a wrapped object, use `forwardingMissingMembers`.
+- Never use `Reflect.setPrototypeOf` or `Object.setPrototypeOf`.

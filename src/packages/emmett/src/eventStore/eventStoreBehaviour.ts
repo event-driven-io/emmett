@@ -25,30 +25,12 @@ export type EventStoreBehaviour = {
   ) => Checkpointer<MessageType, MessageMetadataType, HandlerContext>;
 };
 
-export const forwardingMissingMembers = <Decorated extends object>(
-  decorated: Decorated,
-  decoratedObject: object,
-): Decorated =>
-  new Proxy(decorated, {
-    get: (target, property, receiver): unknown => {
-      if (property in target) return Reflect.get(target, property, receiver);
-
-      const member: unknown = Reflect.get(decoratedObject, property);
-      return typeof member === 'function'
-        ? member.bind(decoratedObject)
-        : member;
-    },
-    has: (target, property) =>
-      property in target || property in decoratedObject,
-  });
-
 export const withStoreBehaviours = <Store extends EventStore>(
   eventStore: Store,
   behaviours: EventStoreBehaviour[] = [],
 ): Store =>
   behaviours.reduce(
-    (store, { decorate }) =>
-      decorate ? forwardingMissingMembers(decorate(store), store) : store,
+    (store, { decorate }) => (decorate ? decorate(store) : store),
     eventStore,
   );
 
@@ -61,9 +43,7 @@ export const withSourceBehaviours = <
 ): MessageSource<MessageType, MessageMetadataType> =>
   behaviours.reduce(
     (source, { decorateSource }) =>
-      decorateSource
-        ? forwardingMissingMembers(decorateSource(source), source)
-        : source,
+      decorateSource ? decorateSource(source) : source,
     messageSource,
   );
 
@@ -77,11 +57,6 @@ export const withCheckpointBehaviours = <
 ): Checkpointer<MessageType, MessageMetadataType, HandlerContext> =>
   behaviours.reduce(
     (checkpoints, { decorateCheckpoints }) =>
-      decorateCheckpoints
-        ? forwardingMissingMembers(
-            decorateCheckpoints(checkpoints),
-            checkpoints,
-          )
-        : checkpoints,
+      decorateCheckpoints ? decorateCheckpoints(checkpoints) : checkpoints,
     checkpointer,
   );

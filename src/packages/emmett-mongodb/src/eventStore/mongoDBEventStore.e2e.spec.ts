@@ -10,9 +10,11 @@ import {
   assertIsNotNull,
   assertTrue,
   EmmettAttributes,
+  EventStoreBehaviours,
   MessagingSystemName,
   projections,
   STREAM_DOES_NOT_EXIST,
+  WrapEventStore,
   type Event,
 } from '@event-driven-io/emmett';
 import { MongoClient, type Collection } from 'mongodb';
@@ -491,6 +493,29 @@ void describe('MongoDBEventStore', () => {
     assertTrue(stream.streamExists);
     assertEqual(expectedStreamVersion, stream.currentStreamVersion);
     assertEqual(expectedNumEvents, stream.events.length);
+  });
+
+  void it('wrapped with a behaviour, reads the streams it appends and finds that they exist', async () => {
+    const productItem: PricedProductItem = {
+      productId: '123',
+      quantity: 10,
+      price: 3,
+    };
+    const streamName = toStreamName('shopping_cart', uuid());
+    const wrapped = WrapEventStore(eventStore, {
+      behaviours: [EventStoreBehaviours.conflictsOnTheNextAppends()],
+    });
+
+    await wrapped.appendToStream<ShoppingCartEvent>(streamName, [
+      { type: 'ProductItemAdded', data: { productItem } },
+    ]);
+
+    const { events } = await wrapped.readStream<ShoppingCartEvent>(streamName);
+    assertDeepEqual(
+      events.map(({ type, data }) => ({ type, data })),
+      [{ type: 'ProductItemAdded', data: { productItem } }],
+    );
+    assertTrue(await wrapped.streamExists(streamName));
   });
 
   void describe('upcasting', () => {
