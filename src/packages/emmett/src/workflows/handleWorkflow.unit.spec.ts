@@ -1,7 +1,16 @@
 import { ObservabilitySpec } from '@event-driven-io/almanac';
 import { describe, expect, it } from 'vitest';
-import { getInMemoryEventStore } from '../eventStore';
-import { EmmettError } from '../errors';
+import {
+  getInMemoryEventStore,
+  isExpectedVersionConflictError,
+  STREAM_DOES_NOT_EXIST,
+} from '../eventStore';
+import { EmmettError, isTransientError } from '../errors';
+import {
+  assertThrowsAsync,
+  EventStoreBehaviours,
+  WrapEventStore,
+} from '../testing';
 import type { Command } from '../typing';
 import { WorkflowHandler, workflowStreamName } from './handleWorkflow';
 import {
@@ -34,6 +43,40 @@ describe('WorkflowHandler', () => {
     const result = await handle(eventStore, input);
 
     expect(result.newMessages).toEqual([]);
+  });
+
+  it('reports a conflict on the version it read as transient, as handling the input again on fresh state can pass', async () => {
+    const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+    const store = WrapEventStore(getInMemoryEventStore(), {
+      behaviours: [conflicts],
+    });
+    conflicts.times(1);
+    const handle = WorkflowHandler(workflowOptions);
+
+    await assertThrowsAsync(
+      () => handle(store, input),
+      (error) =>
+        isExpectedVersionConflictError(error) &&
+        isTransientError(error) &&
+        error.current === 0n &&
+        error.expected === STREAM_DOES_NOT_EXIST,
+    );
+  });
+
+  it('reports a conflict on an explicit expectedStreamVersion as not transient, as it fails the same way on every attempt', async () => {
+    const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+    const store = WrapEventStore(getInMemoryEventStore(), {
+      behaviours: [conflicts],
+    });
+    conflicts.times(1);
+    const handle = WorkflowHandler(workflowOptions);
+
+    await assertThrowsAsync(
+      () =>
+        handle(store, input, { expectedStreamVersion: STREAM_DOES_NOT_EXIST }),
+      (error) =>
+        isExpectedVersionConflictError(error) && !isTransientError(error),
+    );
   });
 
   it('runs no invocation hooks for a message without a workflow id', async () => {

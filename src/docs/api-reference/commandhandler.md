@@ -205,11 +205,11 @@ The handler keeps no deduplication store and no idempotency key; idempotence com
 
 A decision throws to reject a command; the handler appends nothing and propagates the error unchanged. A version conflict is thrown by the append.
 
-| Error                                               | Code  | Raised when                                                                |
-| --------------------------------------------------- | ----- | -------------------------------------------------------------------------- |
-| `ValidationError`                                   | `400` | The command carries invalid input.                                         |
-| `IllegalStateError`                                 | `403` | The command is not valid for the current state.                            |
-| `ExpectedVersionConflictError` (`ConcurrencyError`) | `412` | The stream moved on; carries `expected` and `current` versions as strings. |
+| Error                                               | Code  | Raised when                                                                                   |
+| --------------------------------------------------- | ----- | --------------------------------------------------------------------------------------------- |
+| `ValidationError`                                   | `400` | The command carries invalid input.                                                            |
+| `IllegalStateError`                                 | `403` | The command is not valid for the current state.                                               |
+| `ExpectedVersionConflictError` (`ConcurrencyError`) | `412` | The stream moved on; carries the `expected` stream version and the `current` stream position. |
 
 <<< @./../packages/emmett/src/commandHandling/handleCommand.unit.spec.ts#business-error
 

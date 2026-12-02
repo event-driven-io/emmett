@@ -86,7 +86,7 @@ A version conflict is not the only transient failure. A read model briefly unrea
 
 <<< @./../packages/emmett/src/commandHandling/handleCommand.unit.spec.ts#custom-retry{8}
 
-The predicate runs on each thrown error: return `true` and the attempt repeats under the given `retries` and backoff, return `false` and the error unwinds straight away. `isTransientError` matches the errors that can clear: those with status 503, such as Emmett's `TransientError` and the transient database errors that the event stores report. A `ValidationError` or `IllegalStateError` falls through. The wider it reaches, the more paths re-run the decision, so the same purity caution holds.
+The predicate runs on each thrown error: return `true` and the attempt repeats under the given `retries` and backoff, return `false` and the error unwinds straight away. `isTransientError` matches the errors that can clear: those with status 503, such as Emmett's `TransientError` and the transient database errors that the event stores report, and a version conflict on the version that the command handler or workflow read itself. A conflict on an `expectedStreamVersion` you passed fails the same way every time, so it falls through, as do a `ValidationError` and an `IllegalStateError`. The wider it reaches, the more paths re-run the decision, so the same purity caution holds.
 
 ## Never Throw in Asynchronous Event Handlers {#no-throw-async}
 
@@ -104,7 +104,7 @@ Returning nothing accepts the message and moves on. See [Workflows & Sagas](/gui
 
 ### Retry a Transient Failure in a Processor {#processor-retry}
 
-Some failures in a processor clear on their own: a broker that is down for a minute, a database that is briefly unreachable. Turning them into failure events would record an outage as a business fact, and stopping the processor leaves it stopped until someone restarts it. By default, a processor handles a batch again when it failed with a transient error, one with status 503: up to three times, 100 ms apart and half as long again each time. Any other error stops it at once. Set `retry` to change that, with the same `AsyncRetryOptions` that command handlers take:
+Some failures in a processor clear on their own: a broker that is down for a minute, a database that is briefly unreachable. Turning them into failure events would record an outage as a business fact, and stopping the processor leaves it stopped until someone restarts it. By default, a processor handles a batch again when it failed with a transient error: one with status 503, or a version conflict that a command handler or workflow got on the version it read itself, as handling the message again on fresh state can pass. It does that up to three times, 100 ms apart and half as long again each time. Any other error stops it at once. Set `retry` to change that, with the same `AsyncRetryOptions` that command handlers take:
 
 ```ts
 const consumer = eventStore.consumer({

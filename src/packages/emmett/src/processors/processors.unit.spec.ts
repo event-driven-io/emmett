@@ -1,13 +1,19 @@
 import { v7 as uuid } from 'uuid';
 import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { EmmettError, TransientError } from '../errors';
-import { ExpectedVersionConflictError } from '../eventStore';
+import { CommandHandler } from '../commandHandling';
+import {
+  ExpectedVersionConflictError,
+  getInMemoryEventStore,
+} from '../eventStore';
 import {
   assertDeepEqual,
   assertEqual,
   assertFalse,
   assertMatches,
   assertOk,
+  EventStoreBehaviours,
+  WrapEventStore,
   assertRejects,
   assertTrue,
 } from '../testing';
@@ -797,6 +803,60 @@ void describe('Processors', () => {
 
       assertEqual(attempts, 4);
       assertFalse(processor.isActive);
+    });
+
+    void it('handles a message again after its command handler conflicted on the version it read, by default', async () => {
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+        behaviours: [conflicts],
+      });
+      conflicts.times(1);
+      const handleCommand = CommandHandler<number, TestEvent>({
+        evolve: (state, event) => state + event.data.counter,
+        initialState: () => 0,
+      });
+      const streamName = `counter-${uuid()}`;
+      const processor = reactor<TestEvent>({
+        processorId: uuid(),
+        checkpoints: 'DISABLED',
+        eachMessage: async (received) => {
+          await handleCommand(eventStore, streamName, () => ({
+            type: 'test',
+            data: received.data,
+          }));
+        },
+      });
+
+      await processor.start({});
+      onTestFinished(() => processor.close());
+
+      const result = await processor.handle([recordedAt(1n)], {});
+
+      const { state } = await eventStore.aggregateStream(streamName, {
+        evolve: (state: number, event: TestEvent) => state + event.data.counter,
+        initialState: () => 0,
+      });
+      assertEqual(result, undefined);
+      assertEqual(state, 1);
+    });
+
+    void it('does not retry a version conflict on an explicit expected version by default', async () => {
+      let attempts = 0;
+      const processor = reactor<TestEvent>({
+        processorId: uuid(),
+        checkpoints: 'DISABLED',
+        eachMessage: () => {
+          attempts++;
+          return Promise.reject(new ExpectedVersionConflictError(1n, 0n));
+        },
+      });
+
+      await processor.start({});
+      onTestFinished(() => processor.close());
+
+      await processor.handle([recordedAt(1n)], {});
+
+      assertEqual(attempts, 1);
     });
 
     void it('does not retry an error that cannot clear by default', async () => {

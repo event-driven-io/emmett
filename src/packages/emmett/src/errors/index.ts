@@ -143,10 +143,13 @@ const statusOf = (error: unknown): number | undefined => {
   return undefined;
 };
 
-export class ConcurrencyError extends EmmettError {
+export class ConcurrencyError<
+  Current = string | undefined,
+  Expected = string,
+> extends EmmettError {
   constructor(
-    public current: string | undefined,
-    public expected: string,
+    public current: Current,
+    public expected: Expected,
     options?: string | Omit<EmmettErrorOptions, 'status'>,
   ) {
     const { message, ...rest } = isString(options)
@@ -157,7 +160,7 @@ export class ConcurrencyError extends EmmettError {
       status: EmmettError.Codes.ConcurrencyError,
       message:
         message ??
-        `Expected version ${expected.toString()} does not match current ${current?.toString()}`,
+        `Expected version ${String(expected)} does not match current ${String(current)}`,
     });
 
     // 👇️ because we are extending a built-in class
@@ -203,7 +206,10 @@ export class TransientError extends EmmettError {
 }
 
 export const isTransientError = (error: unknown): boolean =>
-  EmmettError.isInstanceOf(error, EmmettError.Codes.ServiceUnavailable);
+  EmmettError.isInstanceOf(error, EmmettError.Codes.ServiceUnavailable) ||
+  (EmmettError.isInstanceOf(error, EmmettError.Codes.ConcurrencyError) &&
+    'transient' in error &&
+    error.transient === true);
 
 export class ValidationError extends EmmettError {
   constructor(options?: string | Omit<EmmettErrorOptions, 'status'>) {
