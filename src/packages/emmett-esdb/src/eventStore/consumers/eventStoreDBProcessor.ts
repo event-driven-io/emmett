@@ -83,7 +83,14 @@ export type EventStoreDBReactorOptions<
 const eventStoreDBProcessingScope = (options: {
   client: EventStoreDBClient;
 }): MessageProcessingScope<EventStoreDBProcessorHandlerContext> => {
-  const messageStore = getEventStoreDBEventStore(options.client);
+  let ownMessageStore: EventStoreDBEventStore | undefined;
+
+  const messageStoreFor = (
+    session: PartialHandlerContext<EventStoreDBProcessorHandlerContext>['session'],
+  ): EventStoreDBEventStore =>
+    session?.messageStore && session.client === options.client
+      ? session.messageStore
+      : (ownMessageStore ??= getEventStoreDBEventStore(options.client));
 
   const processingScope: MessageProcessingScope<
     EventStoreDBProcessorHandlerContext
@@ -98,7 +105,7 @@ const eventStoreDBProcessingScope = (options: {
       session: {
         ...partialContext.session,
         client: options.client,
-        messageStore,
+        messageStore: messageStoreFor(partialContext.session),
       },
       observabilityScope: partialContext?.observabilityScope ?? noopScope,
     });

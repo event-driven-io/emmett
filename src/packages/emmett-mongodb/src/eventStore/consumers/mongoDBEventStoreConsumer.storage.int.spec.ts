@@ -689,6 +689,92 @@ void describe('MongoDB event store consumer with a custom database name', () => 
     assertDeepEqual(inCustomDatabase, []);
   });
 
+  void it(
+    'reactor with its own storage and no connection appends through the client of the consumer into its storage',
+    withDeadline,
+    async () => {
+      const streamName = `shopping_cart-shoppingCart:${uuid()}`;
+      const orderStreamName = `order-${uuid()}`;
+      const sessionClients: MongoClient[] = [];
+      await appendProductItem(customStore, streamName);
+
+      const consumer = customStore.consumer();
+      consumer.reactor<ProductItemAdded>({
+        processorId: uuid(),
+        storage: otherStorage,
+        eachMessage: async (message, context) => {
+          if (message.metadata.streamName !== streamName) return;
+
+          sessionClients.push(context.session.client);
+          await context.session.messageStore.appendToStream<ProductItemAdded>(
+            orderStreamName,
+            [{ type: 'ProductItemAdded', data: message.data }],
+          );
+        },
+        stopAfter: isHandledEvent(streamName),
+      });
+
+      try {
+        await consumer.start();
+      } finally {
+        await consumer.close();
+      }
+
+      const { actual, expected } = await appendedEvents(
+        otherStore,
+        streamName,
+        orderStreamName,
+      );
+      assertEqual(sessionClients.length, 1);
+      assertOk(sessionClients[0] === client);
+      assertDeepEqual(actual, expected);
+    },
+  );
+
+  void it(
+    'projector without its own connection stores its checkpoint through the client of the consumer',
+    withDeadline,
+    async () => {
+      const streamName = `shopping_cart-shoppingCart:${uuid()}`;
+      const processorId = uuid();
+      const handledCheckpoints: (ProcessorCheckpoint | null | undefined)[] = [];
+      await appendProductItem(customStore, streamName);
+
+      const consumer = customStore.consumer();
+      consumer.projector<ProductItemAdded>({
+        processorId,
+        projection: {
+          name: uuid(),
+          canHandle: ['ProductItemAdded'],
+          handle: (events) => {
+            handledCheckpoints.push(
+              ...events
+                .filter((event) => event.metadata.streamName === streamName)
+                .map((event) => event.metadata.checkpoint),
+            );
+          },
+        },
+        stopAfter: isHandledEvent(streamName),
+      });
+
+      try {
+        await consumer.start();
+      } finally {
+        await consumer.close();
+      }
+
+      const inCustomDatabase = await readProcessorCheckpoint(client, {
+        processorId,
+        databaseName: customDatabase.databaseName,
+      });
+      assertEqual(handledCheckpoints.length, 1);
+      assertOk(handledCheckpoints[0]);
+      assertDeepEqual(inCustomDatabase, {
+        lastCheckpoint: handledCheckpoints[0],
+      });
+    },
+  );
+
   void it('caller-given projector storage wins', withDeadline, async () => {
     const streamName = `shopping_cart-shoppingCart:${uuid()}`;
     const processorId = uuid();

@@ -31,6 +31,7 @@ import type {
 import {
   defaultProcessorPartition,
   defaultProcessorVersion,
+  deepEquals,
   EmmettError,
   getProcessorInstanceId,
   getProjectorId,
@@ -212,12 +213,21 @@ const sqliteProcessingScope = <
   ) => {
     const session = partialContext?.session;
 
-    const { pool, connectionOptions } = processorPool
-      ? {
+    const sameConnectionAsConsumer =
+      !processorPool ||
+      processorPool === session?.pool ||
+      (processorConnectionOptions !== null &&
+        deepEquals<unknown>(
+          processorConnectionOptions,
+          session?.connectionOptions,
+        ));
+
+    const { pool, connectionOptions } = sameConnectionAsConsumer
+      ? { pool: session?.pool, connectionOptions: session?.connectionOptions }
+      : {
           pool: processorPool,
           connectionOptions: processorConnectionOptions ?? undefined,
-        }
-      : { pool: session?.pool, connectionOptions: session?.connectionOptions };
+        };
 
     if (!pool)
       throw new EmmettError(
@@ -253,8 +263,12 @@ const sqliteProcessingScope = <
           observabilityScope: partialContext?.observabilityScope ?? noopScope,
         });
 
-      const result = session?.messageStore
-        ? await session.messageStore.withSession(
+      const consumerMessageStore = sameConnectionAsConsumer
+        ? session?.messageStore
+        : undefined;
+
+      const result = consumerMessageStore
+        ? await consumerMessageStore.withSession(
             ({ eventStore }) => handle(eventStore),
             { transaction: sqliteTransaction },
           )

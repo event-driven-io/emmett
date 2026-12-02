@@ -14,6 +14,7 @@ import {
   type RecordedMessage,
   type RecordedMessageMetadataWithGlobalPosition,
 } from '@event-driven-io/emmett';
+import { getMongoDBStartedContainer } from '@event-driven-io/emmett-testcontainers';
 import { MongoClient } from 'mongodb';
 import { v4 as uuid } from 'uuid';
 import { afterAll, beforeAll, describe, it, vi } from 'vitest';
@@ -24,10 +25,12 @@ import {
 import {
   getMongoDBEventStore,
   type MongoDBEventStore,
+  type MongoDBEventStoreConnectionOptions,
 } from '../mongoDBEventStore';
 import {
   mongoDBEventStoreConsumer,
   type MongoDBChangeStreamMessageMetadata,
+  type MongoDBEventStoreConsumer,
 } from './mongoDBEventStoreConsumer';
 import type {
   MongoDBProcessorOptions,
@@ -1722,6 +1725,159 @@ void describe('MongoDB event store started consumer', () => {
       };
     };
 
+    const appendedThroughConsumerStore = async (options: {
+      consumer: (
+        store: MongoDBEventStore,
+      ) => MongoDBEventStoreConsumer<GuestStayEvent>;
+      reactorConnection?: (
+        client: MongoClient,
+      ) => MongoDBEventStoreConnectionOptions;
+    }) => {
+      const client = new MongoClient(connectionString, {
+        directConnection: true,
+      });
+      const guestId = uuid();
+      const streamName = `guestStay-${guestId}`;
+      const orderStreamName = `order-${uuid()}`;
+      const committed: string[] = [];
+      const sessionConnections: (
+        MongoDBEventStoreConnectionOptions | undefined
+      )[] = [];
+
+      try {
+        await eventStore.appendToStream<GuestStayEvent>(streamName, [
+          { type: 'GuestCheckedIn', data: { guestId } },
+        ]);
+        const store = getMongoDBEventStore({
+          client,
+          hooks: {
+            onAfterCommit: (events) => {
+              committed.push(
+                ...events.map((event) => event.metadata.streamName),
+              );
+            },
+          },
+        });
+
+        const consumer = options.consumer(store);
+        consumer.reactor<GuestStayEvent>({
+          processorId: uuid(),
+          connectionOptions: options.reactorConnection?.(client),
+          eachMessage: async (message, context) => {
+            if (message.metadata.streamName !== streamName) return;
+
+            sessionConnections.push(context.session.connectionOptions);
+            await context.session.messageStore.appendToStream<GuestStayEvent>(
+              orderStreamName,
+              [{ type: 'GuestCheckedOut', data: message.data }],
+            );
+          },
+          stopAfter: (event) =>
+            event.metadata.streamName === streamName &&
+            event.metadata.streamPosition === 1n,
+        });
+
+        try {
+          await consumer.start();
+        } finally {
+          await consumer.close();
+        }
+
+        const { events } =
+          await eventStore.readStream<GuestStayEvent>(orderStreamName);
+
+        return {
+          committed,
+          orderStreamName,
+          appended: events.map(({ type, data }) => ({ type, data })),
+          guestId,
+          sessionConnections,
+        };
+      } finally {
+        await client.close();
+      }
+    };
+
+    void it(
+      'MongoDB reactor without its own connection appends through the store that created the consumer and runs its hooks',
+      withDeadline,
+      async () => {
+        const { committed, orderStreamName } =
+          await appendedThroughConsumerStore({
+            consumer: (store) => store.consumer(),
+          });
+
+        assertDeepEqual(committed, [orderStreamName]);
+      },
+    );
+
+    void it(
+      'MongoDB reactor with the client of the consumer appends through the store that created the consumer and runs its hooks',
+      withDeadline,
+      async () => {
+        const { committed, orderStreamName } =
+          await appendedThroughConsumerStore({
+            consumer: (store) => store.consumer(),
+            reactorConnection: (client) => ({ client }),
+          });
+
+        assertDeepEqual(committed, [orderStreamName]);
+      },
+    );
+
+    void it(
+      'MongoDB reactor with the connection string and client options of the consumer appends through the store of the consumer and runs its hooks',
+      withDeadline,
+      async () => {
+        const { committed, orderStreamName } =
+          await appendedThroughConsumerStore({
+            consumer: (messageStore) =>
+              mongoDBEventStoreConsumer({
+                connectionString,
+                clientOptions: { directConnection: true },
+                messageStore,
+              }),
+            reactorConnection: () => ({
+              connectionString,
+              clientOptions: { directConnection: true },
+            }),
+          });
+
+        assertDeepEqual(committed, [orderStreamName]);
+      },
+    );
+
+    void it(
+      'MongoDB reactor with the connection string of the consumer but other client options appends through its own store',
+      withDeadline,
+      async () => {
+        const { committed, appended, guestId, sessionConnections } =
+          await appendedThroughConsumerStore({
+            consumer: (messageStore) =>
+              mongoDBEventStoreConsumer({
+                connectionString,
+                clientOptions: { directConnection: true },
+                messageStore,
+              }),
+            reactorConnection: () => ({
+              connectionString,
+              clientOptions: { directConnection: true, appName: 'reactor' },
+            }),
+          });
+
+        assertDeepEqual(committed, []);
+        assertDeepEqual(appended, [
+          { type: 'GuestCheckedOut', data: { guestId } },
+        ]);
+        assertDeepEqual(sessionConnections, [
+          {
+            connectionString,
+            clientOptions: { directConnection: true, appName: 'reactor' },
+          },
+        ]);
+      },
+    );
+
     void it(
       "MongoDB reactor appends through the session's message store",
       withDeadline,
@@ -1854,6 +2010,69 @@ void describe('MongoDB event store started consumer', () => {
         } finally {
           await reactorClient.close();
           await reactorDatabase.close();
+        }
+      },
+    );
+
+    void it(
+      'MongoDB reactor connected to another server appends there, not to the server of the consumer',
+      { timeout: 120000 },
+      async () => {
+        const reactorServer = await getMongoDBStartedContainer();
+        const reactorStore = getMongoDBEventStore({
+          connectionString: reactorServer.getConnectionString(),
+          clientOptions: { directConnection: true },
+        });
+        const guestId = uuid();
+        const streamName = `guestStay-${guestId}`;
+        const orderStreamName = `order-${uuid()}`;
+
+        try {
+          await eventStore.appendToStream<GuestStayEvent>(streamName, [
+            { type: 'GuestCheckedIn', data: { guestId } },
+          ]);
+
+          const consumer = mongoDBEventStoreConsumer({
+            connectionString,
+            clientOptions: { directConnection: true },
+          });
+          consumer.reactor<GuestStayEvent>({
+            processorId: uuid(),
+            connectionOptions: {
+              connectionString: reactorServer.getConnectionString(),
+              clientOptions: { directConnection: true },
+            },
+            eachMessage: async (message, context) => {
+              if (message.metadata.streamName !== streamName) return;
+
+              await context.session.messageStore.appendToStream<GuestStayEvent>(
+                orderStreamName,
+                [{ type: 'GuestCheckedOut', data: message.data }],
+              );
+            },
+            stopAfter: (event) =>
+              event.metadata.streamName === streamName &&
+              event.metadata.streamPosition === 1n,
+          });
+
+          try {
+            await consumer.start();
+          } finally {
+            await consumer.close();
+          }
+
+          const { events: onConsumerServer } =
+            await eventStore.readStream<GuestStayEvent>(orderStreamName);
+          const { events: onReactorServer } =
+            await reactorStore.readStream<GuestStayEvent>(orderStreamName);
+          assertDeepEqual(onConsumerServer, []);
+          assertDeepEqual(
+            onReactorServer.map(({ type, data }) => ({ type, data })),
+            [{ type: 'GuestCheckedOut', data: { guestId } }],
+          );
+        } finally {
+          await reactorStore.close();
+          await reactorServer.stop();
         }
       },
     );

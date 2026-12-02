@@ -115,7 +115,7 @@ To add your own behaviour, return a store with the methods you change:
 
 <<< @./../packages/emmett/src/testing/wrapEventStore.unit.spec.ts#custom-behaviour
 
-**The behaviours reach the consumer too.** Start it from `eventStore.consumer()` on the wrapped store, and the behaviours apply to its message source, to the checkpoints of its processors, and to the store that its reactors and workflows get in `context.session.messageStore`. A test can then show what a processor does when a message comes twice. A processor with checkpoints skips a message at or below one it already handled, so it handles the copy only once. `recordsDeliveries()` shows that the copy came:
+**The behaviours reach the consumer too.** Start it from `eventStore.consumer()` on the wrapped store, and the behaviours apply to its message source, to the checkpoints of its processors, and to the store that its reactors and workflows get in `context.session.messageStore`. A processor with a connection of its own, different from the consumer's, gets its own store, so the behaviours don't reach its appends. A test can then show what a processor does when a message comes twice. A processor with checkpoints skips a message at or below one it already handled, so it handles the copy only once. `recordsDeliveries()` shows that the copy came:
 
 <<< @./../packages/emmett/src/testing/wrapEventStore.unit.spec.ts#delivers-twice
 

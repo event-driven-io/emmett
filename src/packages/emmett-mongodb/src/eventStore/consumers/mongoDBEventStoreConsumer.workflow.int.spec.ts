@@ -253,6 +253,163 @@ void describe('MongoDB event store workflow processor', () => {
   );
 
   void it(
+    'appends through the store that created the consumer and runs its hooks',
+    withDeadline,
+    async () => {
+      const groupCheckoutId = uuid();
+      const workflowStream = workflowStreamName({
+        workflowName: 'GroupCheckoutWorkflow',
+        workflowId: groupCheckoutId,
+      });
+      const committed: string[] = [];
+      const client = new MongoClient(connectionString, {
+        directConnection: true,
+      });
+
+      try {
+        const store = getMongoDBEventStore({
+          client,
+          hooks: {
+            onAfterCommit: (events) => {
+              committed.push(
+                ...events.map((event) => event.metadata.streamName),
+              );
+            },
+          },
+        });
+
+        const consumer = store.consumer();
+        consumer.workflowProcessor<
+          GroupCheckoutInput,
+          GroupCheckout,
+          GroupCheckoutOutput
+        >({
+          ...workflowProcessorOptions,
+          separateInputInboxFromProcessing: true,
+          stopAfter: (message) =>
+            message.type === 'GroupCheckoutInitiated' &&
+            message.data.groupCheckoutId === groupCheckoutId,
+        });
+
+        try {
+          const consumerPromise = consumer.start();
+
+          await handleWorkflowWithSeparateInbox(eventStore, {
+            type: 'InitiateGroupCheckout',
+            kind: 'Command',
+            data: {
+              groupCheckoutId,
+              clerkId: 'clerk-1',
+              guestStayAccountIds: [uuid()],
+              now: new Date(),
+            },
+          });
+
+          await consumerPromise;
+        } finally {
+          await consumer.close();
+        }
+
+        assertDeepEqual(
+          committed.filter((streamName) => streamName === workflowStream),
+          [workflowStream, workflowStream],
+        );
+      } finally {
+        await client.close();
+      }
+    },
+  );
+
+  void it(
+    'with its own client to another database appends its output there, not through the store that created the consumer',
+    withDeadline,
+    async () => {
+      const groupCheckoutId = uuid();
+      const workflowStream = workflowStreamName({
+        workflowName: 'GroupCheckoutWorkflow',
+        workflowId: groupCheckoutId,
+      });
+      const committed: string[] = [];
+      const consumerClient = new MongoClient(connectionString, {
+        directConnection: true,
+      });
+      const workflowDatabase = sharedMongoDBDatabase();
+      const workflowClient = new MongoClient(
+        workflowDatabase.connectionString,
+        { directConnection: true },
+      );
+      const workflowStore = getMongoDBEventStore({ client: workflowClient });
+
+      try {
+        const store = getMongoDBEventStore({
+          client: consumerClient,
+          hooks: {
+            onAfterCommit: (events) => {
+              committed.push(
+                ...events.map((event) => event.metadata.streamName),
+              );
+            },
+          },
+        });
+
+        const consumer = store.consumer();
+        consumer.workflowProcessor<
+          GroupCheckoutInput,
+          GroupCheckout,
+          GroupCheckoutOutput
+        >({
+          ...workflowProcessorOptions,
+          connectionOptions: { client: workflowClient },
+          separateInputInboxFromProcessing: true,
+          stopAfter: (message) =>
+            message.type === 'GroupCheckoutInitiated' &&
+            message.data.groupCheckoutId === groupCheckoutId,
+        });
+
+        try {
+          const consumerPromise = consumer.start();
+
+          await handleWorkflowWithSeparateInbox(eventStore, {
+            type: 'InitiateGroupCheckout',
+            kind: 'Command',
+            data: {
+              groupCheckoutId,
+              clerkId: 'clerk-1',
+              guestStayAccountIds: [uuid()],
+              now: new Date(),
+            },
+          });
+
+          await consumerPromise;
+        } finally {
+          await consumer.close();
+        }
+
+        const { events: inConsumerDatabase } =
+          await eventStore.readStream(workflowStream);
+        const { events: inWorkflowDatabase } =
+          await workflowStore.readStream(workflowStream);
+        assertDeepEqual(
+          committed.filter((streamName) => streamName === workflowStream),
+          [],
+        );
+        assertDeepEqual(
+          inConsumerDatabase.map(({ type }) => type),
+          ['GroupCheckoutWorkflow:InitiateGroupCheckout'],
+        );
+        assertDeepEqual(
+          inWorkflowDatabase.map(({ type }) => type),
+          ['GroupCheckoutInitiated', 'CheckOut'],
+        );
+      } finally {
+        await consumerClient.close();
+        await workflowClient.close();
+        await workflowDatabase.close();
+      }
+    },
+  );
+
+  void it(
     'stores the input, then appends the outputs of its decision (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {

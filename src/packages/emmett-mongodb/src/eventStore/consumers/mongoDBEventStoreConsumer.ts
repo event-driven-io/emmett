@@ -11,11 +11,13 @@ import {
   type RecordedMessageMetadataWithoutGlobalPosition,
   type WorkflowProcessorContext,
 } from '@event-driven-io/emmett';
-import { MongoClient, type MongoClientOptions } from 'mongodb';
+import type { MongoClient, MongoClientOptions } from 'mongodb';
 import {
   getMongoDBEventStore,
   type MongoDBEventStore,
+  type MongoDBEventStoreConnectionOptions,
 } from '../mongoDBEventStore';
+import { mongoDBClient } from '../mongoDBClient';
 import type { MongoDBEventStoreStorageOptions } from '../storage';
 import { mongoDBMessageSource } from './messageSource';
 import {
@@ -105,16 +107,13 @@ export type MongoDBWorkflowProcessorFactory<
     WorkflowProcessorContext,
   StoredMessage extends AnyEvent | AnyCommand = Output,
 >(
-  options: Omit<
-    MongoDBWorkflowProcessorOptions<
-      Input,
-      State,
-      Output,
-      MetaDataType,
-      HandlerContext,
-      StoredMessage
-    >,
-    'connectionOptions'
+  options: MongoDBWorkflowProcessorOptions<
+    Input,
+    State,
+    Output,
+    MetaDataType,
+    HandlerContext,
+    StoredMessage
   >,
 ) => MongoDBProcessor<Input | Output>;
 
@@ -142,10 +141,14 @@ export const mongoDBEventStoreConsumer = <
 >(
   options: MongoDBConsumerOptions<ConsumerMessageType>,
 ): MongoDBEventStoreConsumer<ConsumerMessageType> => {
-  const isOwnClient = !options.client;
-  const client =
-    options.client ??
-    new MongoClient(options.connectionString, options.clientOptions);
+  const { client, close: closeClient } = mongoDBClient(options);
+
+  const connectionOptions: MongoDBEventStoreConnectionOptions = options.client
+    ? { client: options.client }
+    : {
+        connectionString: options.connectionString,
+        clientOptions: options.clientOptions,
+      };
 
   const messageStore =
     options.messageStore ??
@@ -173,12 +176,7 @@ export const mongoDBEventStoreConsumer = <
 
   const workflowProcessorFactory: MongoDBWorkflowProcessorFactory<
     ConsumerMessageType
-  > = (processorOptions) =>
-    mongoDBWorkflowProcessor({
-      ...processorOptions,
-      connectionOptions: { client },
-      storage: processorOptions.storage ?? options.storage,
-    });
+  > = (processorOptions) => mongoDBWorkflowProcessor(processorOptions);
 
   const messageConsumer = consumer<
     ConsumerMessageType,
@@ -190,24 +188,18 @@ export const mongoDBEventStoreConsumer = <
   >({
     ...options,
     source,
-    reactorFactory: (processorOptions) =>
-      changeStreamReactor({
-        ...processorOptions,
-        storage: processorOptions.storage ?? options.storage,
-      }),
-    projectorFactory: (processorOptions) =>
-      mongoDBProjector({
-        ...processorOptions,
-        storage: processorOptions.storage ?? options.storage,
-      }),
+    reactorFactory: changeStreamReactor,
+    projectorFactory: mongoDBProjector,
     workflowProcessorFactory,
     batchSize: options.pulling?.batchSize,
     batchDeadlineInMs: options.pulling?.batchDeadlineInMs,
-    scope: (handler) => handler({ session: { client, messageStore } }),
+    scope: (handler) =>
+      handler({
+        storage: options.storage,
+        session: { client, messageStore, connectionOptions },
+      }),
     hooks: {
-      onClose: async () => {
-        if (isOwnClient) await client.close();
-      },
+      onClose: closeClient,
     },
   });
 
