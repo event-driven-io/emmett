@@ -14,10 +14,9 @@ import {
   type RecordedMessage,
   testObservabilityContextGenerator,
 } from '@event-driven-io/emmett';
-import { EventStoreDBContainer } from '@event-driven-io/emmett-testcontainers/esdb';
-import { BACKWARDS, END } from '@eventstore/db-client';
+import { BACKWARDS, END, EventStoreDBClient } from '@eventstore/db-client';
 import { v4 as uuid } from 'uuid';
-import { beforeAll, describe, it, vi } from 'vitest';
+import { beforeAll, describe, inject, it, vi } from 'vitest';
 import {
   getSharedEventStoreDB,
   type SharedEventStoreDB,
@@ -107,17 +106,17 @@ void describe('EventStoreDB event store started consumer', () => {
     await waitForProjectionToCommit(from, result.lastEventGlobalPosition);
   };
 
+  const appendGuestCheckedIn = async () => {
+    const streamName = `guestStay-${uuid()}`;
+    const { lastEventGlobalPosition } = await eventStore.appendToStream(
+      streamName,
+      [{ type: 'GuestCheckedIn', data: { guestId: uuid() } }],
+    );
+    return { streamName, lastEventGlobalPosition };
+  };
+
   void describe('observability', () => {
     const given = ObservabilitySpec.for();
-
-    const appendGuestCheckedIn = async () => {
-      const streamName = `guestStay-${uuid()}`;
-      const { lastEventGlobalPosition } = await eventStore.appendToStream(
-        streamName,
-        [{ type: 'GuestCheckedIn', data: { guestId: uuid() } }],
-      );
-      return { streamName, lastEventGlobalPosition };
-    };
 
     void it(
       'processor lifecycle logs and spans reach the configured observability',
@@ -249,11 +248,56 @@ void describe('EventStoreDB event store started consumer', () => {
     );
 
     void it(
-      'reactor connected to another server appends there, not to the server of the consumer',
-      { timeout: 120000 },
+      'a consumer with no observability configured logs nothing',
+      withDeadline,
       async () => {
-        const reactorServer = await new EventStoreDBContainer().start();
-        const reactorClient = reactorServer.getClient();
+        const { streamName, lastEventGlobalPosition } =
+          await appendGuestCheckedIn();
+        const outputs = [
+          vi.spyOn(console, 'log').mockImplementation(() => {}),
+          vi.spyOn(console, 'info').mockImplementation(() => {}),
+          vi.spyOn(console, 'warn').mockImplementation(() => {}),
+          vi.spyOn(console, 'error').mockImplementation(() => {}),
+          vi.spyOn(console, 'debug').mockImplementation(() => {}),
+          vi.spyOn(process.stdout, 'write').mockImplementation(() => true),
+          vi.spyOn(process.stderr, 'write').mockImplementation(() => true),
+        ];
+        let calls: number | undefined;
+
+        try {
+          const consumer = eventStoreDBEventStoreConsumer({
+            connectionString,
+            from: { stream: streamName },
+          });
+          consumer.reactor<GuestStayEvent>({
+            processorId: uuid(),
+            stopAfter: (event) =>
+              event.metadata.globalPosition === lastEventGlobalPosition,
+            eachMessage: () => {},
+          });
+          try {
+            await consumer.start();
+          } finally {
+            await consumer.close();
+          }
+          calls = outputs.reduce((sum, o) => sum + o.mock.calls.length, 0);
+        } finally {
+          outputs.forEach((o) => o.mockRestore());
+        }
+
+        assertEqual(calls, 0);
+      },
+    );
+  });
+
+  void describe('message store', () => {
+    void it(
+      'reactor connected to another server appends there, not to the server of the consumer',
+      withDeadline,
+      async () => {
+        const reactorClient = EventStoreDBClient.connectionString(
+          inject('otherEventStoreDBServerConnectionString'),
+        );
         const reactorStore = getEventStoreDBEventStore(reactorClient);
         const { streamName, lastEventGlobalPosition } =
           await appendGuestCheckedIn();
@@ -296,50 +340,7 @@ void describe('EventStoreDB event store started consumer', () => {
           );
         } finally {
           await reactorClient.dispose();
-          await reactorServer.stop();
         }
-      },
-    );
-
-    void it(
-      'a consumer with no observability configured logs nothing',
-      withDeadline,
-      async () => {
-        const { streamName, lastEventGlobalPosition } =
-          await appendGuestCheckedIn();
-        const outputs = [
-          vi.spyOn(console, 'log').mockImplementation(() => {}),
-          vi.spyOn(console, 'info').mockImplementation(() => {}),
-          vi.spyOn(console, 'warn').mockImplementation(() => {}),
-          vi.spyOn(console, 'error').mockImplementation(() => {}),
-          vi.spyOn(console, 'debug').mockImplementation(() => {}),
-          vi.spyOn(process.stdout, 'write').mockImplementation(() => true),
-          vi.spyOn(process.stderr, 'write').mockImplementation(() => true),
-        ];
-        let calls: number | undefined;
-
-        try {
-          const consumer = eventStoreDBEventStoreConsumer({
-            connectionString,
-            from: { stream: streamName },
-          });
-          consumer.reactor<GuestStayEvent>({
-            processorId: uuid(),
-            stopAfter: (event) =>
-              event.metadata.globalPosition === lastEventGlobalPosition,
-            eachMessage: () => {},
-          });
-          try {
-            await consumer.start();
-          } finally {
-            await consumer.close();
-          }
-          calls = outputs.reduce((sum, o) => sum + o.mock.calls.length, 0);
-        } finally {
-          outputs.forEach((o) => o.mockRestore());
-        }
-
-        assertEqual(calls, 0);
       },
     );
   });

@@ -2,18 +2,26 @@ import { getMongoDBStartedContainer } from '@event-driven-io/emmett-testcontaine
 import type { StartedMongoDBContainer } from '@testcontainers/mongodb';
 import type { TestProject } from 'vitest/node';
 
-let container: StartedMongoDBContainer | undefined;
+let containers: StartedMongoDBContainer[] = [];
 
 export const setup = async (project: TestProject): Promise<void> => {
-  container = await getMongoDBStartedContainer();
+  const [shared, otherServer] = await Promise.all([
+    getMongoDBStartedContainer(),
+    getMongoDBStartedContainer(),
+  ]);
+  containers = [shared, otherServer];
 
   project.provide(
     'sharedMongoDBConnectionString',
-    container.getConnectionString(),
+    shared.getConnectionString(),
+  );
+  project.provide(
+    'otherMongoDBServerConnectionString',
+    otherServer.getConnectionString(),
   );
 };
 
 export const teardown = async (): Promise<void> => {
-  await container?.stop();
-  container = undefined;
+  await Promise.all(containers.map((container) => container.stop()));
+  containers = [];
 };
