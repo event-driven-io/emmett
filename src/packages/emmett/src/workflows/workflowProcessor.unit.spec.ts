@@ -7,13 +7,18 @@ import { describe, it } from 'vitest';
 import { EmmettError } from '../errors';
 import { getInMemoryEventStore } from '../eventStore';
 import {
+  assertDeepEqual,
   assertEqual,
   assertFalse,
   assertMatches,
   assertOk,
   assertThatArray,
 } from '../testing';
-import type { RecordedMessage } from '../typing';
+import type {
+  AnyRecordedMessageMetadata,
+  Event,
+  RecordedMessage,
+} from '../typing';
 import { isString } from '../validation';
 import {
   defaultProcessingMessageProcessingScope,
@@ -23,6 +28,7 @@ import { WorkflowHandler, workflowStreamName } from './handleWorkflow';
 import {
   workflowOptions,
   type CheckOut,
+  type GroupCheckout,
   type GroupCheckoutInput,
   type GroupCheckoutOutput,
   type GuestCheckedOut,
@@ -906,8 +912,9 @@ void describe('Workflow Processor', () => {
       assertMatches(result, { type: 'STOP' });
     });
 
-    void it('output handler returned message feeds back to decide and completes the workflow', async () => {
-      // Given
+    const checkOutAnsweredByOutputHandler = async (
+      separateInputInboxFromProcessing: boolean,
+    ) => {
       const eventStore = getInMemoryEventStore();
       const groupCheckoutId = randomUUID();
       const guestStayAccountId = randomUUID();
@@ -919,7 +926,7 @@ void describe('Workflow Processor', () => {
 
       const processor = workflowProcessor({
         ...workflowOptions,
-        separateInputInboxFromProcessing: true,
+        separateInputInboxFromProcessing,
         outputHandler: workflowOutputHandler<
           GroupCheckoutInput,
           GroupCheckoutOutput,
@@ -937,7 +944,6 @@ void describe('Workflow Processor', () => {
         }),
       });
 
-      // Seed the stream with a Pending state (one guest awaiting checkout)
       await handleWorkflow(eventStore, {
         type: 'InitiateGroupCheckout',
         kind: 'Command',
@@ -951,51 +957,132 @@ void describe('Workflow Processor', () => {
 
       await processor.start({ session: { messageStore: eventStore } });
 
-      // Step 1: output handler intercepts CheckOut and appends GuestCheckedOut to the stream
-      const checkOutOutput = recordedOutput<CheckOut>(
-        {
-          type: 'CheckOut',
-          kind: 'Command',
-          data: { guestStayAccountId, groupCheckoutId },
-        },
-        streamName,
+      await processor.handle(
+        [
+          recordedOutput<CheckOut>(
+            {
+              type: 'CheckOut',
+              kind: 'Command',
+              data: { guestStayAccountId, groupCheckoutId },
+            },
+            streamName,
+          ),
+        ],
+        { session: { messageStore: eventStore } },
       );
-      await processor.handle([checkOutOutput], {
+
+      const { events } = await eventStore.readStream<GuestCheckedOut>(
+        streamName,
+        { from: 4n },
+      );
+      const answer = events[0]!;
+
+      return {
+        deliverAnswer: () =>
+          processor.handle([answer], {
+            session: { messageStore: eventStore },
+          }),
+        storedTypes: async () =>
+          (await eventStore.readStream(streamName)).events.map((e) => e.type),
+      };
+    };
+
+    void it.each([true, false])(
+      'stores the output handler answer once and decides on it when it is delivered, with separateInputInboxFromProcessing: %s',
+      async (separateInputInboxFromProcessing) => {
+        // Given
+        const { deliverAnswer, storedTypes } =
+          await checkOutAnsweredByOutputHandler(
+            separateInputInboxFromProcessing,
+          );
+
+        // When
+        await deliverAnswer();
+
+        // Then
+        assertDeepEqual(await storedTypes(), [
+          'GroupCheckoutWorkflow:InitiateGroupCheckout',
+          'GroupCheckoutInitiated',
+          'CheckOut',
+          'GuestCheckedOut',
+          'GroupCheckoutCompleted',
+        ]);
+      },
+    );
+
+    void it.each([true, false])(
+      'decides on a redelivered output handler answer only once, with separateInputInboxFromProcessing: %s',
+      async (separateInputInboxFromProcessing) => {
+        // Given
+        const { deliverAnswer, storedTypes } =
+          await checkOutAnsweredByOutputHandler(
+            separateInputInboxFromProcessing,
+          );
+        await deliverAnswer();
+
+        // When
+        await deliverAnswer();
+
+        // Then
+        assertDeepEqual(await storedTypes(), [
+          'GroupCheckoutWorkflow:InitiateGroupCheckout',
+          'GroupCheckoutInitiated',
+          'CheckOut',
+          'GuestCheckedOut',
+          'GroupCheckoutCompleted',
+        ]);
+      },
+    );
+
+    void it('copies an input marked as input in another stream into its inbox with the prefix, in separated inbox mode', async () => {
+      // Given
+      const eventStore = getInMemoryEventStore();
+      const groupCheckoutId = randomUUID();
+      const otherStreamName = `other-workflow-${randomUUID()}`;
+      await eventStore.appendToStream<
+        Event<'GuestCheckedOut', GuestCheckedOut['data'], { input: boolean }>
+      >(otherStreamName, [
+        {
+          type: 'GuestCheckedOut',
+          data: {
+            guestStayAccountId: randomUUID(),
+            checkedOutAt: new Date(),
+            groupCheckoutId,
+          },
+          metadata: { input: true },
+        },
+      ]);
+      const {
+        events: [inputFromOtherStream],
+      } = await eventStore.readStream<GuestCheckedOut>(otherStreamName);
+
+      const processor = workflowProcessor<
+        GroupCheckoutInput,
+        GroupCheckout,
+        GroupCheckoutOutput,
+        AnyRecordedMessageMetadata
+      >({
+        ...workflowOptions,
+        separateInputInboxFromProcessing: true,
+      });
+      await processor.start({ session: { messageStore: eventStore } });
+
+      // When
+      await processor.handle([inputFromOtherStream!], {
         session: { messageStore: eventStore },
       });
 
-      let { events } = await eventStore.readStream(streamName);
-      const appendedGuestCheckedOut = events[events.length - 1]!;
-      assertEqual(appendedGuestCheckedOut.type, 'GuestCheckedOut');
-
-      // Step 2: GuestCheckedOut arrives: first hop stores GroupCheckoutWorkflow:GuestCheckedOut
-      await processor.handle(
-        [
-          appendedGuestCheckedOut as unknown as RecordedMessage<GroupCheckoutInput>,
-        ],
-        { session: { messageStore: eventStore } },
-      );
-
-      ({ events } = await eventStore.readStream(streamName));
-      const prefixedGuestCheckedOut = events[events.length - 1]!;
-      assertEqual(
-        prefixedGuestCheckedOut.type,
-        'GroupCheckoutWorkflow:GuestCheckedOut',
-      );
-
-      // Step 3: second hop: decide sees Pending state and produces GroupCheckoutCompleted
-      await processor.handle(
-        [
-          prefixedGuestCheckedOut as unknown as RecordedMessage<GroupCheckoutInput>,
-        ],
-        { session: { messageStore: eventStore } },
-      );
-
       // Then
-      ({ events } = await eventStore.readStream(streamName));
-      assertThatArray(events.map((e) => e.type)).containsElements([
-        'GroupCheckoutCompleted',
-      ]);
+      const { events } = await eventStore.readStream(
+        workflowStreamName({
+          workflowName: 'GroupCheckoutWorkflow',
+          workflowId: groupCheckoutId,
+        }),
+      );
+      assertDeepEqual(
+        events.map((e) => e.type),
+        ['GroupCheckoutWorkflow:GuestCheckedOut'],
+      );
     });
 
     void it('router response is appended to the workflow stream, derived from getWorkflowId', async () => {
