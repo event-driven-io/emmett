@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { ObservabilitySpec } from '@event-driven-io/almanac';
 import { describe, expect, it } from 'vitest';
 import {
@@ -11,7 +12,7 @@ import {
   EventStoreBehaviours,
   WrapEventStore,
 } from '../testing';
-import type { Command } from '../typing';
+import type { Command, Event } from '../typing';
 import { WorkflowHandler, workflowStreamName } from './handleWorkflow';
 import {
   workflowOptions,
@@ -149,4 +150,94 @@ describe('WorkflowHandler', () => {
       ),
     ).toBe(false);
   });
+
+  it.each([true, false])(
+    'counts an output handler answer once in a stream that also holds its prefixed copy, with separateInputInboxFromProcessing: %s',
+    async (separateInputInboxFromProcessing) => {
+      type CaptureRefused = Event<'CaptureRefused', { paymentId: string }>;
+      type RetryCapture = Command<'RetryCapture', { paymentId: string }>;
+      type PaymentFailed = Event<'PaymentFailed', { paymentId: string }>;
+      type StoredByEarlierVersion =
+        | Event<'CaptureRefused', { paymentId: string }, { input: boolean }>
+        | Event<
+            'payments:CaptureRefused',
+            { paymentId: string },
+            { input: boolean; originalMessageId: string; action: string }
+          >
+        | Event<'RetryCapture', { paymentId: string }, { action: string }>;
+
+      const eventStore = getInMemoryEventStore();
+      const paymentId = randomUUID();
+      const streamName = workflowStreamName({
+        workflowName: 'payments',
+        workflowId: paymentId,
+      });
+      const handle = WorkflowHandler<
+        CaptureRefused,
+        { refusals: number },
+        RetryCapture | PaymentFailed
+      >({
+        workflow: {
+          name: 'payments',
+          initialState: () => ({ refusals: 0 }),
+          evolve: (state, { type }) =>
+            type === 'CaptureRefused'
+              ? { refusals: state.refusals + 1 }
+              : state,
+          decide: ({ data }, { refusals }) =>
+            refusals === 0
+              ? [{ type: 'RetryCapture', data }]
+              : refusals === 1
+                ? [{ type: 'PaymentFailed', data }]
+                : [],
+        },
+        getWorkflowId: ({ data }) => data.paymentId,
+        inputs: { commands: [], events: ['CaptureRefused'] },
+        outputs: { commands: ['RetryCapture'], events: ['PaymentFailed'] },
+        separateInputInboxFromProcessing,
+      });
+
+      await eventStore.appendToStream<StoredByEarlierVersion>(streamName, [
+        {
+          type: 'CaptureRefused',
+          data: { paymentId },
+          metadata: { input: true },
+        },
+      ]);
+      const {
+        events: [firstRefusal],
+      } = await eventStore.readStream(streamName);
+      await eventStore.appendToStream<StoredByEarlierVersion>(streamName, [
+        {
+          type: 'payments:CaptureRefused',
+          data: { paymentId },
+          metadata: {
+            input: true,
+            originalMessageId: firstRefusal!.metadata.messageId,
+            action: 'Received',
+          },
+        },
+        {
+          type: 'RetryCapture',
+          data: { paymentId },
+          metadata: { action: 'Sent' },
+        },
+        {
+          type: 'CaptureRefused',
+          data: { paymentId },
+          metadata: { input: true },
+        },
+      ]);
+      const { events } = await eventStore.readStream<CaptureRefused>(
+        streamName,
+        { from: 4n },
+      );
+
+      const result = await handle(eventStore, events[0]!);
+
+      expect(result.newMessages.map(({ type }) => type)).toEqual([
+        'PaymentFailed',
+      ]);
+    },
+  );
 });
