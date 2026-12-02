@@ -22,7 +22,6 @@ import { MessageSourceControlMessage } from '../eventStore/events';
 import type { Event, EventMetaDataOf, RecordedMessage } from '../typing';
 import { delayOrAbort } from '../utils';
 import {
-  forwardingMissingMembers,
   withStoreBehaviours,
   type EventStoreBehaviour,
 } from '../eventStore/eventStoreBehaviour';
@@ -297,69 +296,63 @@ const wrapEventStore = <Store extends EventStore>(
 ): EventStoreWrapper<Store> => {
   const decorated = withStoreBehaviours(eventStore, behaviours);
 
-  const wrapped = forwardingMissingMembers(
-    {
-      ...decorated,
-      aggregateStream<State, EventType extends Event>(
-        streamName: string,
-        options: AggregateStreamOptions<State, EventType>,
-      ): Promise<AggregateStreamResult<State>> {
-        return decorated.aggregateStream(streamName, options);
-      },
-
-      async readStream<EventType extends Event>(
-        streamName: string,
-        options?: ReadStreamOptions<EventType>,
-      ): Promise<
-        ReadStreamResult<
-          EventType,
-          EventStoreReadEventMetadata<Store> & EventMetaDataOf<EventType>
-        >
-      > {
-        return (await decorated.readStream(
-          streamName,
-          options,
-        )) as ReadStreamResult<
-          EventType,
-          EventStoreReadEventMetadata<Store> & EventMetaDataOf<EventType>
-        >;
-      },
-
-      appendToStream: async <EventType extends Event>(
-        streamName: string,
-        events: EventType[],
-        options?: AppendToStreamOptions<EventType>,
-      ): Promise<AppendToStreamResult> => {
-        const result = await decorated.appendToStream(
-          streamName,
-          events,
-          options,
-        );
-
-        const currentStream = appendedEvents.get(streamName) ?? [
-          streamName,
-          [],
-        ];
-
-        appendedEvents.set(streamName, [
-          streamName,
-          [...currentStream[1], ...events],
-        ]);
-
-        return result;
-      },
-
-      appendedEvents,
-
-      setup: async <EventType extends Event>(
-        streamName: string,
-        events: EventType[],
-      ): Promise<AppendToStreamResult> => {
-        return eventStore.appendToStream(streamName, events);
-      },
+  const wrapped = {
+    ...decorated,
+    aggregateStream<State, EventType extends Event>(
+      streamName: string,
+      options: AggregateStreamOptions<State, EventType>,
+    ): Promise<AggregateStreamResult<State>> {
+      return decorated.aggregateStream(streamName, options);
     },
-    decorated,
-  );
+
+    async readStream<EventType extends Event>(
+      streamName: string,
+      options?: ReadStreamOptions<EventType>,
+    ): Promise<
+      ReadStreamResult<
+        EventType,
+        EventStoreReadEventMetadata<Store> & EventMetaDataOf<EventType>
+      >
+    > {
+      return (await decorated.readStream(
+        streamName,
+        options,
+      )) as ReadStreamResult<
+        EventType,
+        EventStoreReadEventMetadata<Store> & EventMetaDataOf<EventType>
+      >;
+    },
+
+    appendToStream: async <EventType extends Event>(
+      streamName: string,
+      events: EventType[],
+      options?: AppendToStreamOptions<EventType>,
+    ): Promise<AppendToStreamResult> => {
+      const result = await decorated.appendToStream(
+        streamName,
+        events,
+        options,
+      );
+
+      const currentStream = appendedEvents.get(streamName) ?? [streamName, []];
+
+      appendedEvents.set(streamName, [
+        streamName,
+        [...currentStream[1], ...events],
+      ]);
+
+      return result;
+    },
+
+    appendedEvents,
+
+    setup: async <EventType extends Event>(
+      streamName: string,
+      events: EventType[],
+    ): Promise<AppendToStreamResult> => {
+      return eventStore.appendToStream(streamName, events);
+    },
+  };
 
   Object.assign(wrapped, {
     consumer: (options?: MessageConsumerOptions) =>

@@ -54,7 +54,6 @@ import {
 } from './projections';
 import {
   mongoDBEventStoreStorage,
-  type MongoDBEventStoreStorage,
   type MongoDBEventStoreStorageOptions,
 } from './storage';
 
@@ -209,511 +208,6 @@ export interface MongoDBEventStore extends EventStore<MongoDBReadEventMetadata> 
   ): MongoDBEventStoreConsumer<ConsumerMessageType>;
 }
 
-class MongoDBEventStoreImplementation implements MongoDBEventStore, Closeable {
-  private readonly client: MongoClient;
-  private readonly inlineProjections: MongoDBInlineProjectionDefinition[];
-  private readonly collector: ReturnType<typeof eventStoreCollector>;
-  private readonly observability: ReturnType<typeof eventStoreObservability>;
-  private readonly closeClient: () => Promise<void>;
-  private isClosed: boolean = false;
-  private storage: MongoDBEventStoreStorage;
-  private options: MongoDBEventStoreOptions;
-  public projections: ProjectionQueries<StreamType>;
-
-  constructor(options: MongoDBEventStoreOptions) {
-    this.options = options;
-    this.observability = eventStoreObservability(options);
-    this.collector = eventStoreCollector(this.observability);
-    const { client, close } = mongoDBClient(options);
-    this.client = client;
-    this.closeClient = close;
-    this.storage = mongoDBEventStoreStorage({
-      storage: options.storage,
-      getConnectedClient: () => this.getConnectedClient(),
-    });
-    this.inlineProjections = filterProjections(
-      'inline',
-      options.projections ?? [],
-    ) as MongoDBInlineProjectionDefinition[];
-
-    this.projections = {
-      inline: {
-        findOne: this.findOneInlineProjection.bind(this),
-        find: this.findInlineProjection.bind(this),
-        count: this.countInlineProjection.bind(this),
-      },
-    };
-  }
-
-  async readStream<
-    EventType extends Event,
-    EventPayloadType extends Event = EventType,
-  >(
-    streamName: StreamName,
-    options?: ReadStreamOptions<EventType, EventPayloadType>,
-  ): Promise<
-    Exclude<ReadStreamResult<EventType, MongoDBReadEventMetadata>, null>
-  > {
-    return this.readStreamFromMongoDB(streamName, options);
-  }
-
-  private async readStreamFromMongoDB<
-    EventType extends Event,
-    EventPayloadType extends Event = EventType,
-  >(
-    streamName: StreamName,
-    options?: ReadStreamOptions<EventType, EventPayloadType>,
-  ): Promise<
-    Exclude<ReadStreamResult<EventType, MongoDBReadEventMetadata>, null>
-  > {
-    return this.collector.instrumentRead(
-      streamName,
-      async () => {
-        const { streamType } = fromStreamName(streamName);
-        const expectedStreamVersion = options?.expectedStreamVersion;
-
-        const collection = await this.storage.collectionFor(streamType);
-
-        const filter = {
-          streamName: { $eq: streamName },
-        };
-
-        const from = options?.from;
-        const to =
-          options?.to ??
-          (options?.maxCount ? (from ?? 0n) + options.maxCount : undefined);
-
-        const stream = await collection.findOne<
-          WithId<Pick<EventStream<EventPayloadType>, 'metadata' | 'messages'>>
-        >(filter, {
-          useBigInt64: true,
-          projection: {
-            metadata: 1,
-            messages: 1,
-          },
-        });
-
-        if (!stream) {
-          return {
-            events: [],
-            currentStreamVersion: MongoDBEventStoreDefaultStreamVersion,
-            streamExists: false,
-          };
-        }
-
-        assertExpectedVersionMatchesCurrent(
-          stream.metadata.streamPosition,
-          expectedStreamVersion,
-          MongoDBEventStoreDefaultStreamVersion,
-        );
-
-        const messages = stream.messages.filter(
-          ({ metadata: { streamPosition } }) =>
-            (from === undefined || streamPosition >= from) &&
-            (to === undefined || streamPosition <= to),
-        );
-
-        const events = upcastRecordedMessages(
-          messages.map((message) => ({
-            ...message,
-            kind: message.kind ?? 'Event',
-            schemaVersion: resolveSchemaVersion(message.schemaVersion),
-            metadata: withoutSchemaVersion(message.metadata),
-          })),
-          options?.schema?.versioning,
-        );
-
-        return {
-          events,
-          currentStreamVersion: stream.metadata.streamPosition,
-          streamExists: true,
-        };
-      },
-      options?.observability,
-    );
-  }
-
-  async aggregateStream<
-    State,
-    EventType extends Event,
-    EventPayloadType extends Event = EventType,
-  >(
-    streamName: StreamName,
-    options: AggregateStreamOptions<
-      State,
-      EventType,
-      MongoDBReadEventMetadata,
-      EventPayloadType
-    >,
-  ): Promise<AggregateStreamResult<State>> {
-    return this.collector.instrumentAggregate(
-      streamName,
-      async (scope) => {
-        const stream = await this.readStreamFromMongoDB<
-          EventType,
-          EventPayloadType
-        >(streamName, {
-          ...(options?.read ?? {}),
-          observability: withOperationScope(
-            scope,
-            options?.read?.observability,
-          ),
-        });
-        const { evolve, initialState } = options;
-
-        const state = stream.events.reduce(evolve, initialState());
-        return {
-          state,
-          currentStreamVersion:
-            stream.events[stream.events.length - 1]?.metadata.streamPosition ??
-            MongoDBEventStoreDefaultStreamVersion,
-          streamExists: stream.streamExists,
-        };
-      },
-      options.observability,
-    );
-  }
-
-  async appendToStream<
-    EventType extends Event,
-    EventPayloadType extends Event = EventType,
-  >(
-    streamName: StreamName,
-    events: EventType[],
-    options?: AppendToStreamOptions<EventType, EventPayloadType>,
-  ): Promise<AppendToStreamResult> {
-    return this.collector.instrumentAppend(
-      streamName,
-      events,
-      async (scope) => {
-        const context = scope.context;
-        const { streamId, streamType } = fromStreamName(streamName);
-        const expectedStreamVersion = options?.expectedStreamVersion;
-
-        const collection = await this.storage.collectionFor(streamType);
-
-        const stream = await collection.findOne<
-          WithId<
-            Pick<EventStream<EventPayloadType>, 'metadata' | 'projections'>
-          >
-        >(
-          { streamName: { $eq: streamName } },
-          {
-            useBigInt64: true,
-            projection: {
-              'metadata.streamPosition': 1,
-              projections: 1,
-            },
-          },
-        );
-
-        const currentStreamVersion =
-          stream?.metadata.streamPosition ??
-          MongoDBEventStoreDefaultStreamVersion;
-
-        assertExpectedVersionMatchesCurrent(
-          currentStreamVersion,
-          expectedStreamVersion,
-          MongoDBEventStoreDefaultStreamVersion,
-        );
-
-        let streamOffset = currentStreamVersion;
-
-        const eventsToAppend: ReadEvent<
-          EventPayloadType,
-          MongoDBReadEventMetadata
-        >[] = events.map((event) => {
-          const messageId =
-            this.observability.contextGenerator.generateMessageId();
-          const metadata: MongoDBReadEventMetadata = {
-            messageId,
-            streamName,
-            streamPosition: ++streamOffset,
-            correlationId: context.correlationId,
-            causationId: context.causationId,
-            traceId: context.traceId,
-            spanId: context.spanId,
-          };
-          return downcastRecordedMessage(
-            {
-              type: event.type,
-              data: event.data,
-              kind: event.kind ?? 'Event',
-              schemaVersion: schemaVersionToAppend(
-                event.schemaVersion,
-                'metadata' in event ? event.metadata : undefined,
-              ),
-              metadata: {
-                ...metadata,
-                ...withoutSchemaVersion(
-                  'metadata' in event ? (event.metadata ?? {}) : {},
-                ),
-              },
-            } as ReadEvent<EventType, MongoDBReadEventMetadata>,
-            options?.schema?.versioning,
-          );
-        });
-
-        const now = new Date();
-        const updates: UpdateFilter<EventStream> = {
-          $push: { messages: { $each: eventsToAppend } },
-          $set: {
-            'metadata.updatedAt': now,
-            'metadata.streamPosition':
-              currentStreamVersion + BigInt(events.length),
-          },
-          $setOnInsert: {
-            streamName,
-            'metadata.streamId': streamId,
-            'metadata.streamType': streamType,
-            'metadata.createdAt': now,
-          },
-        };
-
-        if (this.inlineProjections.length > 0) {
-          await this.collector.instrumentInlineProjection(
-            streamName,
-            scope,
-            (observabilityScope) =>
-              handleInlineProjections({
-                readModels: stream?.projections ?? {},
-                streamId,
-                events: eventsToAppend,
-                projections: this.inlineProjections,
-                collection,
-                updates,
-                client: {},
-                observabilityScope,
-              }),
-          );
-        }
-
-        const updatedStream = await collection.updateOne(
-          {
-            streamName: { $eq: streamName },
-            'metadata.streamPosition': currentStreamVersion,
-          },
-          updates,
-          { useBigInt64: true, upsert: true },
-        );
-
-        if (!updatedStream) {
-          throw new ExpectedVersionConflictError(
-            currentStreamVersion,
-            options?.expectedStreamVersion ?? 0n,
-          );
-        }
-
-        await tryPublishMessagesAfterCommit<MongoDBEventStore>(
-          eventsToAppend,
-          { ...this.options.hooks, observabilityScope: scope },
-          // {
-          // TODO: same context as InlineProjectionHandlerContext for mongodb?
-          // },
-        );
-
-        return {
-          nextExpectedStreamVersion:
-            currentStreamVersion + BigInt(eventsToAppend.length),
-          createdNewStream:
-            currentStreamVersion === MongoDBEventStoreDefaultStreamVersion,
-        };
-      },
-      options?.observability,
-    );
-  }
-
-  async streamExists(streamName: StreamName): Promise<StreamExistsResult> {
-    const { streamType } = fromStreamName(streamName);
-
-    const collection = await this.storage.collectionFor(streamType);
-
-    const filter = {
-      streamName: { $eq: streamName },
-    };
-
-    const count = await collection.countDocuments(filter, {
-      useBigInt64: true,
-      limit: 1,
-    });
-
-    return Boolean(count > 0);
-  }
-
-  consumer = <ConsumerMessageType extends Message = AnyMessage>(
-    consumerOptions?: MongoDBEventStoreConsumerConfig<ConsumerMessageType>,
-  ): MongoDBEventStoreConsumer<ConsumerMessageType> =>
-    mongoDBEventStoreConsumer<ConsumerMessageType>({
-      ...consumerOptions,
-      observability: mergeObservability(
-        this.options.observability,
-        consumerOptions?.observability,
-      ),
-      client: this.client,
-      storage: this.options.storage,
-      messageStore: this,
-    });
-
-  collectionFor = async <EventType extends Event>(
-    streamType: StreamType,
-  ): Promise<Collection<EventStream<EventType>>> => {
-    return this.storage.collectionFor(streamType);
-  };
-
-  /**
-   * Gracefully cleans up managed resources by the MongoDBEventStore.
-   * It closes MongoDB client created for the provided connection string
-   * through event store options.
-   *
-   * @memberof Closeable
-   */
-  close = (): Promise<void> => {
-    if (this.isClosed) return Promise.resolve();
-
-    this.isClosed = true;
-
-    return this.closeClient();
-  };
-
-  private async findOneInlineProjection<Doc extends Document>(
-    streamFilter: SingleProjectionQueryStreamFilter<StreamType>,
-    projectionQuery?: Filter<MongoDBReadModel<Doc>>,
-  ) {
-    const { projectionName, streamName, streamType } =
-      parseSingleProjectionQueryStreamFilter(streamFilter);
-    const collection = await this.storage.collectionFor(streamType);
-    const query = prependMongoFilterWithProjectionPrefix<
-      Filter<MongoDBReadModel<Doc>> | undefined,
-      Filter<EventStream> | undefined
-    >(projectionQuery, `projections.${projectionName}`);
-
-    const filters: Filter<EventStream>[] = [
-      { [`projections.${projectionName}`]: { $exists: true } },
-    ];
-
-    if (query) {
-      filters.push(query);
-    }
-
-    if (streamName) {
-      filters.push({ streamName: { $eq: streamName } });
-    }
-
-    const result = await collection.findOne<{
-      projections: Record<typeof projectionName, MongoDBReadModel<Doc>>;
-    }>(
-      { $and: filters },
-      {
-        useBigInt64: true,
-        projection: { [`projections.${projectionName}`]: 1 },
-      },
-    );
-
-    return result?.projections?.[projectionName] ?? null;
-  }
-
-  private async findInlineProjection<Doc extends Document>(
-    streamFilter: MultiProjectionQueryStreamFilter<StreamType>,
-    projectionQuery?: Filter<MongoDBReadModel<Doc>>,
-    queryOptions?: MultiProjectionQueryOptions,
-  ) {
-    const parsedStreamFilter =
-      parseMultiProjectionQueryStreamFilter(streamFilter);
-    if (!parsedStreamFilter) return [];
-    const { projectionName, streamNames, streamType } = parsedStreamFilter;
-
-    const collection = await this.storage.collectionFor(streamType);
-    const prefix = `projections.${projectionName}`;
-    const projectionFilter = prependMongoFilterWithProjectionPrefix<
-      Filter<MongoDBReadModel<Doc>> | undefined,
-      Filter<EventStream> | undefined
-    >(projectionQuery, prefix);
-
-    const filters: Filter<EventStream>[] = [
-      { [`projections.${projectionName}`]: { $ne: null } },
-    ];
-
-    if (projectionFilter) {
-      filters.push(projectionFilter);
-    }
-
-    if (streamNames) {
-      filters.push({ streamName: { $in: streamNames } });
-    }
-
-    let query = collection.find<
-      EventStream & {
-        projections: Record<typeof projectionName, MongoDBReadModel<Doc>>;
-      }
-    >(
-      { $and: filters },
-      {
-        useBigInt64: true,
-        projection: { [`projections.${projectionName}`]: 1 },
-      },
-    );
-
-    if (queryOptions?.skip) {
-      query = query.skip(queryOptions.skip);
-    }
-
-    if (queryOptions?.limit) {
-      query = query.limit(queryOptions.limit);
-    }
-
-    if (queryOptions?.sort) {
-      const sort = prependMongoFilterWithProjectionPrefix<Sort>(
-        queryOptions.sort,
-        prefix,
-      );
-      query = query.sort(sort);
-    }
-
-    const streams = await query.toArray();
-
-    return streams
-      .map((s) => s.projections[projectionName])
-      .filter((p): p is MongoDBReadModel<Doc> => !!p);
-  }
-
-  private async countInlineProjection<Doc extends Document>(
-    streamFilter: MultiProjectionQueryStreamFilter<StreamType>,
-    projectionQuery?: Filter<MongoDBReadModel<Doc>>,
-  ) {
-    const parsedStreamFilter =
-      parseMultiProjectionQueryStreamFilter(streamFilter);
-    if (!parsedStreamFilter) return 0;
-    const { projectionName, streamNames, streamType } = parsedStreamFilter;
-
-    const collection = await this.storage.collectionFor(streamType);
-    const prefix = `projections.${projectionName}`;
-    const projectionFilter = prependMongoFilterWithProjectionPrefix<
-      Filter<MongoDBReadModel<Doc>> | undefined,
-      Filter<EventStream> | undefined
-    >(projectionQuery, prefix);
-
-    const filters: Filter<EventStream>[] = [
-      { [`projections.${projectionName}`]: { $ne: null } },
-    ];
-
-    if (projectionFilter) {
-      filters.push(projectionFilter);
-    }
-
-    if (streamNames) {
-      filters.push({ streamName: { $in: streamNames } });
-    }
-
-    const total = await collection.countDocuments({ $and: filters });
-    return total;
-  }
-
-  private getConnectedClient = async (): Promise<MongoClient> => {
-    if (!this.isClosed) await this.client.connect();
-    return this.client;
-  };
-}
-
 function parseSingleProjectionQueryStreamFilter<
   T extends StreamType = StreamType,
 >(streamFilter: SingleProjectionQueryStreamFilter<T>) {
@@ -833,15 +327,494 @@ export function getMongoDBEventStore(
 // Implementation signature covers both, using a union for `options`
 export function getMongoDBEventStore(
   options: MongoDBEventStoreOptions,
-): MongoDBEventStore | Closeable {
-  const impl = new MongoDBEventStoreImplementation(options);
+): MongoDBEventStore | (MongoDBEventStore & Closeable) {
+  const observability = eventStoreObservability(options);
+  const collector = eventStoreCollector(observability);
+  const { client, close: closeClient } = mongoDBClient(options);
+  const { hooks } = options;
+  let isClosed = false;
+
+  const getConnectedClient = async (): Promise<MongoClient> => {
+    if (!isClosed) await client.connect();
+    return client;
+  };
+
+  const storage = mongoDBEventStoreStorage({
+    storage: options.storage,
+    getConnectedClient,
+  });
+  const inlineProjections = filterProjections(
+    'inline',
+    options.projections ?? [],
+  ) as MongoDBInlineProjectionDefinition[];
+
+  const readStream = async <
+    EventType extends Event,
+    EventPayloadType extends Event = EventType,
+  >(
+    streamName: StreamName,
+    options?: ReadStreamOptions<EventType, EventPayloadType>,
+  ): Promise<
+    Exclude<ReadStreamResult<EventType, MongoDBReadEventMetadata>, null>
+  > => {
+    return collector.instrumentRead(
+      streamName,
+      async () => {
+        const { streamType } = fromStreamName(streamName);
+        const expectedStreamVersion = options?.expectedStreamVersion;
+
+        const collection = await storage.collectionFor(streamType);
+
+        const filter = {
+          streamName: { $eq: streamName },
+        };
+
+        const from = options?.from;
+        const to =
+          options?.to ??
+          (options?.maxCount ? (from ?? 0n) + options.maxCount : undefined);
+
+        const stream = await collection.findOne<
+          WithId<Pick<EventStream<EventPayloadType>, 'metadata' | 'messages'>>
+        >(filter, {
+          useBigInt64: true,
+          projection: {
+            metadata: 1,
+            messages: 1,
+          },
+        });
+
+        if (!stream) {
+          return {
+            events: [],
+            currentStreamVersion: MongoDBEventStoreDefaultStreamVersion,
+            streamExists: false,
+          };
+        }
+
+        assertExpectedVersionMatchesCurrent(
+          stream.metadata.streamPosition,
+          expectedStreamVersion,
+          MongoDBEventStoreDefaultStreamVersion,
+        );
+
+        const messages = stream.messages.filter(
+          ({ metadata: { streamPosition } }) =>
+            (from === undefined || streamPosition >= from) &&
+            (to === undefined || streamPosition <= to),
+        );
+
+        const events = upcastRecordedMessages(
+          messages.map((message) => ({
+            ...message,
+            kind: message.kind ?? 'Event',
+            schemaVersion: resolveSchemaVersion(message.schemaVersion),
+            metadata: withoutSchemaVersion(message.metadata),
+          })),
+          options?.schema?.versioning,
+        );
+
+        return {
+          events,
+          currentStreamVersion: stream.metadata.streamPosition,
+          streamExists: true,
+        };
+      },
+      options?.observability,
+    );
+  };
+
+  const aggregateStream = async <
+    State,
+    EventType extends Event,
+    EventPayloadType extends Event = EventType,
+  >(
+    streamName: StreamName,
+    options: AggregateStreamOptions<
+      State,
+      EventType,
+      MongoDBReadEventMetadata,
+      EventPayloadType
+    >,
+  ): Promise<AggregateStreamResult<State>> => {
+    return collector.instrumentAggregate(
+      streamName,
+      async (scope) => {
+        const stream = await readStream<EventType, EventPayloadType>(
+          streamName,
+          {
+            ...(options?.read ?? {}),
+            observability: withOperationScope(
+              scope,
+              options?.read?.observability,
+            ),
+          },
+        );
+        const { evolve, initialState } = options;
+
+        const state = stream.events.reduce(evolve, initialState());
+        return {
+          state,
+          currentStreamVersion:
+            stream.events[stream.events.length - 1]?.metadata.streamPosition ??
+            MongoDBEventStoreDefaultStreamVersion,
+          streamExists: stream.streamExists,
+        };
+      },
+      options.observability,
+    );
+  };
+
+  const appendToStream = async <
+    EventType extends Event,
+    EventPayloadType extends Event = EventType,
+  >(
+    streamName: StreamName,
+    events: EventType[],
+    options?: AppendToStreamOptions<EventType, EventPayloadType>,
+  ): Promise<AppendToStreamResult> => {
+    return collector.instrumentAppend(
+      streamName,
+      events,
+      async (scope) => {
+        const context = scope.context;
+        const { streamId, streamType } = fromStreamName(streamName);
+        const expectedStreamVersion = options?.expectedStreamVersion;
+
+        const collection = await storage.collectionFor(streamType);
+
+        const stream = await collection.findOne<
+          WithId<
+            Pick<EventStream<EventPayloadType>, 'metadata' | 'projections'>
+          >
+        >(
+          { streamName: { $eq: streamName } },
+          {
+            useBigInt64: true,
+            projection: {
+              'metadata.streamPosition': 1,
+              projections: 1,
+            },
+          },
+        );
+
+        const currentStreamVersion =
+          stream?.metadata.streamPosition ??
+          MongoDBEventStoreDefaultStreamVersion;
+
+        assertExpectedVersionMatchesCurrent(
+          currentStreamVersion,
+          expectedStreamVersion,
+          MongoDBEventStoreDefaultStreamVersion,
+        );
+
+        let streamOffset = currentStreamVersion;
+
+        const eventsToAppend: ReadEvent<
+          EventPayloadType,
+          MongoDBReadEventMetadata
+        >[] = events.map((event) => {
+          const messageId = observability.contextGenerator.generateMessageId();
+          const metadata: MongoDBReadEventMetadata = {
+            messageId,
+            streamName,
+            streamPosition: ++streamOffset,
+            correlationId: context.correlationId,
+            causationId: context.causationId,
+            traceId: context.traceId,
+            spanId: context.spanId,
+          };
+          return downcastRecordedMessage(
+            {
+              type: event.type,
+              data: event.data,
+              kind: event.kind ?? 'Event',
+              schemaVersion: schemaVersionToAppend(
+                event.schemaVersion,
+                'metadata' in event ? event.metadata : undefined,
+              ),
+              metadata: {
+                ...metadata,
+                ...withoutSchemaVersion(
+                  'metadata' in event ? (event.metadata ?? {}) : {},
+                ),
+              },
+            } as ReadEvent<EventType, MongoDBReadEventMetadata>,
+            options?.schema?.versioning,
+          );
+        });
+
+        const now = new Date();
+        const updates: UpdateFilter<EventStream> = {
+          $push: { messages: { $each: eventsToAppend } },
+          $set: {
+            'metadata.updatedAt': now,
+            'metadata.streamPosition':
+              currentStreamVersion + BigInt(events.length),
+          },
+          $setOnInsert: {
+            streamName,
+            'metadata.streamId': streamId,
+            'metadata.streamType': streamType,
+            'metadata.createdAt': now,
+          },
+        };
+
+        if (inlineProjections.length > 0) {
+          await collector.instrumentInlineProjection(
+            streamName,
+            scope,
+            (observabilityScope) =>
+              handleInlineProjections({
+                readModels: stream?.projections ?? {},
+                streamId,
+                events: eventsToAppend,
+                projections: inlineProjections,
+                collection,
+                updates,
+                client: {},
+                observabilityScope,
+              }),
+          );
+        }
+
+        const updatedStream = await collection.updateOne(
+          {
+            streamName: { $eq: streamName },
+            'metadata.streamPosition': currentStreamVersion,
+          },
+          updates,
+          { useBigInt64: true, upsert: true },
+        );
+
+        if (!updatedStream) {
+          throw new ExpectedVersionConflictError(
+            currentStreamVersion,
+            options?.expectedStreamVersion ?? 0n,
+          );
+        }
+
+        await tryPublishMessagesAfterCommit<MongoDBEventStore>(
+          eventsToAppend,
+          { ...hooks, observabilityScope: scope },
+          // {
+          // TODO: same context as InlineProjectionHandlerContext for mongodb?
+          // },
+        );
+
+        return {
+          nextExpectedStreamVersion:
+            currentStreamVersion + BigInt(eventsToAppend.length),
+          createdNewStream:
+            currentStreamVersion === MongoDBEventStoreDefaultStreamVersion,
+        };
+      },
+      options?.observability,
+    );
+  };
+
+  const streamExists = async (
+    streamName: StreamName,
+  ): Promise<StreamExistsResult> => {
+    const { streamType } = fromStreamName(streamName);
+
+    const collection = await storage.collectionFor(streamType);
+
+    const filter = {
+      streamName: { $eq: streamName },
+    };
+
+    const count = await collection.countDocuments(filter, {
+      useBigInt64: true,
+      limit: 1,
+    });
+
+    return Boolean(count > 0);
+  };
+
+  const findOneInlineProjection = async <Doc extends Document>(
+    streamFilter: SingleProjectionQueryStreamFilter<StreamType>,
+    projectionQuery?: Filter<MongoDBReadModel<Doc>>,
+  ) => {
+    const { projectionName, streamName, streamType } =
+      parseSingleProjectionQueryStreamFilter(streamFilter);
+    const collection = await storage.collectionFor(streamType);
+    const query = prependMongoFilterWithProjectionPrefix<
+      Filter<MongoDBReadModel<Doc>> | undefined,
+      Filter<EventStream> | undefined
+    >(projectionQuery, `projections.${projectionName}`);
+
+    const filters: Filter<EventStream>[] = [
+      { [`projections.${projectionName}`]: { $exists: true } },
+    ];
+
+    if (query) {
+      filters.push(query);
+    }
+
+    if (streamName) {
+      filters.push({ streamName: { $eq: streamName } });
+    }
+
+    const result = await collection.findOne<{
+      projections: Record<typeof projectionName, MongoDBReadModel<Doc>>;
+    }>(
+      { $and: filters },
+      {
+        useBigInt64: true,
+        projection: { [`projections.${projectionName}`]: 1 },
+      },
+    );
+
+    return result?.projections?.[projectionName] ?? null;
+  };
+
+  const findInlineProjection = async <Doc extends Document>(
+    streamFilter: MultiProjectionQueryStreamFilter<StreamType>,
+    projectionQuery?: Filter<MongoDBReadModel<Doc>>,
+    queryOptions?: MultiProjectionQueryOptions,
+  ) => {
+    const parsedStreamFilter =
+      parseMultiProjectionQueryStreamFilter(streamFilter);
+    if (!parsedStreamFilter) return [];
+    const { projectionName, streamNames, streamType } = parsedStreamFilter;
+
+    const collection = await storage.collectionFor(streamType);
+    const prefix = `projections.${projectionName}`;
+    const projectionFilter = prependMongoFilterWithProjectionPrefix<
+      Filter<MongoDBReadModel<Doc>> | undefined,
+      Filter<EventStream> | undefined
+    >(projectionQuery, prefix);
+
+    const filters: Filter<EventStream>[] = [
+      { [`projections.${projectionName}`]: { $ne: null } },
+    ];
+
+    if (projectionFilter) {
+      filters.push(projectionFilter);
+    }
+
+    if (streamNames) {
+      filters.push({ streamName: { $in: streamNames } });
+    }
+
+    let query = collection.find<
+      EventStream & {
+        projections: Record<typeof projectionName, MongoDBReadModel<Doc>>;
+      }
+    >(
+      { $and: filters },
+      {
+        useBigInt64: true,
+        projection: { [`projections.${projectionName}`]: 1 },
+      },
+    );
+
+    if (queryOptions?.skip) {
+      query = query.skip(queryOptions.skip);
+    }
+
+    if (queryOptions?.limit) {
+      query = query.limit(queryOptions.limit);
+    }
+
+    if (queryOptions?.sort) {
+      const sort = prependMongoFilterWithProjectionPrefix<Sort>(
+        queryOptions.sort,
+        prefix,
+      );
+      query = query.sort(sort);
+    }
+
+    const streams = await query.toArray();
+
+    return streams
+      .map((s) => s.projections[projectionName])
+      .filter((p): p is MongoDBReadModel<Doc> => !!p);
+  };
+
+  const countInlineProjection = async <Doc extends Document>(
+    streamFilter: MultiProjectionQueryStreamFilter<StreamType>,
+    projectionQuery?: Filter<MongoDBReadModel<Doc>>,
+  ) => {
+    const parsedStreamFilter =
+      parseMultiProjectionQueryStreamFilter(streamFilter);
+    if (!parsedStreamFilter) return 0;
+    const { projectionName, streamNames, streamType } = parsedStreamFilter;
+
+    const collection = await storage.collectionFor(streamType);
+    const prefix = `projections.${projectionName}`;
+    const projectionFilter = prependMongoFilterWithProjectionPrefix<
+      Filter<MongoDBReadModel<Doc>> | undefined,
+      Filter<EventStream> | undefined
+    >(projectionQuery, prefix);
+
+    const filters: Filter<EventStream>[] = [
+      { [`projections.${projectionName}`]: { $ne: null } },
+    ];
+
+    if (projectionFilter) {
+      filters.push(projectionFilter);
+    }
+
+    if (streamNames) {
+      filters.push({ streamName: { $in: streamNames } });
+    }
+
+    const total = await collection.countDocuments({ $and: filters });
+    return total;
+  };
+
+  const eventStore: MongoDBEventStore = {
+    projections: {
+      inline: {
+        findOne: findOneInlineProjection,
+        find: findInlineProjection,
+        count: countInlineProjection,
+      },
+    },
+    readStream,
+    aggregateStream,
+    appendToStream,
+    streamExists,
+    consumer: <ConsumerMessageType extends Message = AnyMessage>(
+      consumerOptions?: MongoDBEventStoreConsumerConfig<ConsumerMessageType>,
+    ): MongoDBEventStoreConsumer<ConsumerMessageType> =>
+      mongoDBEventStoreConsumer<ConsumerMessageType>({
+        ...consumerOptions,
+        observability: mergeObservability(
+          options.observability,
+          consumerOptions?.observability,
+        ),
+        client,
+        storage: options.storage,
+        messageStore: eventStore,
+      }),
+    collectionFor: <EventType extends Event>(
+      streamType: StreamType,
+    ): Promise<Collection<EventStream<EventType>>> =>
+      storage.collectionFor(streamType),
+  };
 
   // If a client is provided externally, we don't want to allow closing it
-  if ('client' in options && 'close' in impl) {
-    delete (impl as Partial<MongoDBEventStoreImplementation>).close;
-  }
+  if (options.client) return eventStore;
 
-  return impl;
+  return Object.assign(eventStore, {
+    /**
+     * Gracefully cleans up managed resources by the MongoDBEventStore.
+     * It closes MongoDB client created for the provided connection string
+     * through event store options.
+     *
+     * @memberof Closeable
+     */
+    close: (): Promise<void> => {
+      if (isClosed) return Promise.resolve();
+
+      isClosed = true;
+
+      return closeClient();
+    },
+  });
 }
 
 /**
