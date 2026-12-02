@@ -7,6 +7,8 @@ import {
 import { EmmettError } from '../errors';
 import {
   canCreateEventStoreSession,
+  ExpectedVersionConflictError,
+  isExpectedVersionConflictError,
   NO_CONCURRENCY_CHECK,
   nulloSessionFactory,
   STREAM_DOES_NOT_EXIST,
@@ -579,22 +581,39 @@ export const WorkflowHandler =
                 // 4. Append result to the stream
                 // correlation/causation propagate via the seeded workflow
                 // scope; trace/span come from the append span itself.
-                const appendResult = await eventStore.appendToStream(
-                  streamName,
-                  // TODO: Fix this cast
-                  messagesToAppend as unknown as Event[],
-                  {
-                    ...(handleOptions as AppendToStreamOptions<
-                      Event,
-                      StoredMessage & Event
-                    >),
-                    expectedStreamVersion,
-                    observability: withOperationScope(
-                      scope,
-                      handleOptions?.observability,
-                    ),
-                  },
-                );
+                const appendResult = await eventStore
+                  .appendToStream(
+                    streamName,
+                    // TODO: Fix this cast
+                    messagesToAppend as unknown as Event[],
+                    {
+                      ...(handleOptions as AppendToStreamOptions<
+                        Event,
+                        StoredMessage & Event
+                      >),
+                      expectedStreamVersion,
+                      observability: withOperationScope(
+                        scope,
+                        handleOptions?.observability,
+                      ),
+                    },
+                  )
+                  .catch((error: unknown) => {
+                    throw handleOptions?.expectedStreamVersion === undefined &&
+                      isExpectedVersionConflictError(error)
+                      ? new ExpectedVersionConflictError(
+                          error.current,
+                          expectedStreamVersion,
+                          {
+                            message: error.message,
+                            code: error.code,
+                            details: error.details,
+                            cause: error,
+                          },
+                          true,
+                        )
+                      : error;
+                  });
 
                 // 5. Return result with output messages only
                 collector.recordOutputs(scope, outputMessages);

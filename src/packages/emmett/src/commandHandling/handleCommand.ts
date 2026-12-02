@@ -1,5 +1,7 @@
 import {
   canCreateEventStoreSession,
+  ExpectedVersionConflictError,
+  isExpectedVersionConflictError,
   NO_CONCURRENCY_CHECK,
   nulloSessionFactory,
   STREAM_DOES_NOT_EXIST,
@@ -285,10 +287,8 @@ export const CommandHandler =
                 // correlation/causation propagate to the append via the scope
                 // (seeded on the command scope, inherited by the append child);
                 // trace/span come from the append span itself.
-                const appendResult = await eventStore.appendToStream(
-                  streamName,
-                  eventsToAppend,
-                  {
+                const appendResult = await eventStore
+                  .appendToStream(streamName, eventsToAppend, {
                     ...(appendOptionsFromHandle ?? {}),
                     ...(appendSchema ? { schema: appendSchema } : {}),
                     expectedStreamVersion,
@@ -296,8 +296,23 @@ export const CommandHandler =
                       scope,
                       appendOptionsFromHandle?.observability,
                     ),
-                  },
-                );
+                  })
+                  .catch((error: unknown) => {
+                    throw handleOptions?.expectedStreamVersion === undefined &&
+                      isExpectedVersionConflictError(error)
+                      ? new ExpectedVersionConflictError(
+                          error.current,
+                          expectedStreamVersion,
+                          {
+                            message: error.message,
+                            code: error.code,
+                            details: error.details,
+                            cause: error,
+                          },
+                          true,
+                        )
+                      : error;
+                  });
 
                 collector.recordEvents(scope, eventsToAppend, 'success');
                 collector.recordVersions(

@@ -9,6 +9,7 @@ import {
 import {
   ExpectedVersionConflictError,
   getInMemoryEventStore,
+  isExpectedVersionConflictError,
   STREAM_DOES_NOT_EXIST,
 } from '../eventStore';
 import {
@@ -633,6 +634,53 @@ void describe('Command Handler', () => {
       );
 
     await assertThrowsAsync(run, (error) => error instanceof ValidationError);
+  });
+
+  void describe('version conflicts', () => {
+    const command: AddProductItem = {
+      type: 'AddProductItem',
+      data: { productItem: { productId: '123', quantity: 10, price: 3 } },
+    };
+
+    void it('reports a conflict on the version it read as transient, as handling it again on fresh state can pass', async () => {
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+      const store = WrapEventStore(eventStore, { behaviours: [conflicts] });
+      conflicts.times(1);
+
+      const run = () =>
+        handleCommand(store, randomUUID(), (state) =>
+          addProductItem(command, state),
+        );
+
+      await assertThrowsAsync(
+        run,
+        (error) =>
+          isExpectedVersionConflictError(error) &&
+          isTransientError(error) &&
+          error.current === 0n &&
+          error.expected === STREAM_DOES_NOT_EXIST,
+      );
+    });
+
+    void it('reports a conflict on an explicit expectedStreamVersion as not transient, as it fails the same way on every attempt', async () => {
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+      const store = WrapEventStore(eventStore, { behaviours: [conflicts] });
+      conflicts.times(1);
+
+      const run = () =>
+        handleCommand(
+          store,
+          randomUUID(),
+          (state) => addProductItem(command, state),
+          { expectedStreamVersion: STREAM_DOES_NOT_EXIST },
+        );
+
+      await assertThrowsAsync(
+        run,
+        (error) =>
+          isExpectedVersionConflictError(error) && !isTransientError(error),
+      );
+    });
   });
 
   void describe('retries', () => {

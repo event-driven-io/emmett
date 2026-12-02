@@ -50,16 +50,20 @@ export const assertExpectedVersionMatchesCurrent = (
     throw new ExpectedVersionConflictError(current, expected);
 };
 
-export class ExpectedVersionConflictError extends ConcurrencyError {
+export class ExpectedVersionConflictError extends ConcurrencyError<
+  StreamPosition,
+  ExpectedStreamVersion
+> {
   constructor(
     current: StreamPosition,
     expected: ExpectedStreamVersion,
     options?: string | Omit<EmmettErrorOptions, 'status'>,
+    public readonly transient: boolean = false,
   ) {
     const { message, ...rest } = isString(options)
       ? { message: options }
       : (options ?? {});
-    super(current?.toString(), expected?.toString(), {
+    super(current, expected, {
       ...rest,
       code: rest.code ?? 'EMT_ERR_EXPECTED_VERSION_CONFLICT',
       message,

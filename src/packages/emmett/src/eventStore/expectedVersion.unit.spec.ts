@@ -1,8 +1,16 @@
 import { describe, expectTypeOf, it } from 'vitest';
-import { ConcurrencyError, EmmettError } from '../errors';
-import { assertDeepEqual, assertEqual, assertOk, assertTrue } from '../testing';
+import { ConcurrencyError, EmmettError, isTransientError } from '../errors';
+import {
+  assertDeepEqual,
+  assertEqual,
+  assertFalse,
+  assertOk,
+  assertTrue,
+} from '../testing';
+import type { StreamPosition } from '../typing';
 import {
   ExpectedVersionConflictError,
+  type ExpectedStreamVersion,
   NO_CONCURRENCY_CHECK,
   STREAM_DOES_NOT_EXIST,
   STREAM_EXISTS,
@@ -108,8 +116,8 @@ void describe('ExpectedVersionConflictError', () => {
     const error = new ExpectedVersionConflictError(1n, 2n);
 
     assertEqual(error.status, EmmettError.Codes.ConcurrencyError);
-    assertEqual(error.current, '1');
-    assertEqual(error.expected, '2');
+    assertEqual(error.current, 1n);
+    assertEqual(error.expected, 2n);
     assertEqual(error.message, 'Expected version 2 does not match current 1');
     assertTrue(error instanceof ConcurrencyError);
     assertTrue(isExpectedVersionConflictError(error));
@@ -144,6 +152,28 @@ void describe('ExpectedVersionConflictError', () => {
     assertEqual(error.code, 'BOOKING_CHANGED');
     assertEqual(error.cause, cause);
     assertDeepEqual(error.details, details);
+  });
+
+  void it('is not transient by default', () => {
+    const error = new ExpectedVersionConflictError(1n, 2n);
+
+    assertFalse(isTransientError(error));
+  });
+
+  void it('is transient when created as transient', () => {
+    const error = new ExpectedVersionConflictError(1n, 2n, undefined, true);
+
+    assertTrue(isTransientError(error));
+    assertTrue(isExpectedVersionConflictError(error));
+  });
+
+  void it('keeps the current version as a stream position and the expected version as an expected stream version', () => {
+    expectTypeOf<
+      ExpectedVersionConflictError['current']
+    >().toEqualTypeOf<StreamPosition>();
+    expectTypeOf<
+      ExpectedVersionConflictError['expected']
+    >().toEqualTypeOf<ExpectedStreamVersion>();
   });
 
   void it('accepts the same options as ConcurrencyError', () => {
