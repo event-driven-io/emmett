@@ -344,12 +344,11 @@ void describe('In-memory event store workflow processor', () => {
         );
 
         const eventTypes = events.map((e) => e.type);
-        assertThatArray(eventTypes).containsElements([
+        assertThatArray(eventTypes).containsExactlyElementsOf([
           'GroupCheckoutWorkflow:InitiateGroupCheckout',
           'GroupCheckoutInitiated',
           'CheckOut',
           'GuestCheckedOut',
-          'GroupCheckoutWorkflow:GuestCheckedOut',
           'GroupCheckoutCompleted',
         ]);
       } finally {
@@ -426,12 +425,13 @@ void describe('In-memory event store workflow processor', () => {
         );
 
         const eventTypes = events.map((e) => e.type);
-        assertThatArray(eventTypes).containsElements([
+        assertThatArray(eventTypes).containsExactlyInAnyOrder([
           'GroupCheckoutWorkflow:InitiateGroupCheckout',
           'GroupCheckoutInitiated',
           'CheckOut',
+          'CheckOut',
           'GuestCheckedOut',
-          'GroupCheckoutWorkflow:GuestCheckedOut',
+          'GuestCheckedOut',
           'GroupCheckoutCompleted',
         ]);
       } finally {

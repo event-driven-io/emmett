@@ -124,6 +124,21 @@ const originalMessageIdOf = (
     ? metadata.originalMessageId
     : undefined;
 
+const messageIdOf = (metadata: object | undefined): string | undefined =>
+  metadata && 'messageId' in metadata && typeof metadata.messageId === 'string'
+    ? metadata.messageId
+    : undefined;
+
+const isInputStoredIn = (
+  metadata: object | undefined,
+  streamName: string,
+): boolean =>
+  metadata !== undefined &&
+  'input' in metadata &&
+  metadata.input === true &&
+  'streamName' in metadata &&
+  metadata.streamName === streamName;
+
 const causationIdOf = (metadata: object | undefined): string | undefined =>
   metadata &&
   'causationId' in metadata &&
@@ -163,7 +178,6 @@ const createWrappedEvolve = <
 >(
   evolve: (state: State, event: WorkflowEvent<Input | Output>) => State,
   workflowName: string,
-  separateInputInboxFromProcessing: boolean,
   inputStreamPosition: bigint | undefined,
   useCausationIdForIdempotencyCheck: boolean,
 ) => {
@@ -175,15 +189,12 @@ const createWrappedEvolve = <
       Record<string, unknown> | undefined;
     const isInput = metadata?.input === true;
     const originalMessageId = isInput
-      ? originalMessageIdOf(metadata)
+      ? (originalMessageIdOf(metadata) ?? messageIdOf(metadata))
       : undefined;
 
-    // In separated inbox mode, inputs stored after the one being processed are still sitting in inbox
+    // Inputs stored from the one being processed onwards are still sitting in inbox
     const isWaitingInInbox =
-      separateInputInboxFromProcessing &&
-      isInput &&
-      (originalMessageId === undefined ||
-        !isStoredBefore(metadata, inputStreamPosition));
+      isInput && !isStoredBefore(metadata, inputStreamPosition);
     const isDuplicate =
       originalMessageId !== undefined &&
       state.processedInputIds.has(originalMessageId);
@@ -372,11 +383,14 @@ export const WorkflowHandler =
                 const hasWorkflowPrefix = messageType.startsWith(
                   `${workflowName}:`,
                 );
+                const isStoredInput =
+                  hasWorkflowPrefix ||
+                  isInputStoredIn(sourceMetadata, streamName);
 
                 // Separated inbox mode: store-only path (no prefix = external input)
                 if (
                   options.separateInputInboxFromProcessing &&
-                  !hasWorkflowPrefix
+                  !isStoredInput
                 ) {
                   const inputMetadata = createInputMetadata(
                     inputMessageId,
@@ -419,13 +433,12 @@ export const WorkflowHandler =
                 // Wrap the evolve and initialState for idempotency tracking
                 const wrappedInitialState =
                   createWrappedInitialState(initialState);
-                const inputStreamPosition = hasWorkflowPrefix
+                const inputStreamPosition = isStoredInput
                   ? streamPositionOf(sourceMetadata)
                   : undefined;
                 const wrappedEvolve = createWrappedEvolve(
                   evolve,
                   workflowName,
-                  options.separateInputInboxFromProcessing ?? false,
                   inputStreamPosition,
                   options.useCausationIdForIdempotencyCheck ?? false,
                 ) as (
@@ -470,7 +483,7 @@ export const WorkflowHandler =
 
                 // Idempotency: skip if this input was already processed
 
-                const originalMessageId = hasWorkflowPrefix
+                const originalMessageId = isStoredInput
                   ? (originalMessageIdOf(sourceMetadata) ?? inputMessageId)
                   : inputMessageId;
 
@@ -555,10 +568,9 @@ export const WorkflowHandler =
                   },
                 );
 
-                const messagesToAppend =
-                  options.separateInputInboxFromProcessing && hasWorkflowPrefix
-                    ? [...taggedOutputMessages] // input already in stream
-                    : [inputToStore, ...taggedOutputMessages]; // normal: store input + outputs
+                const messagesToAppend = isStoredInput
+                  ? [...taggedOutputMessages] // input already in stream
+                  : [inputToStore, ...taggedOutputMessages]; // normal: store input + outputs
 
                 // If there are no messages to append, return early with current state
                 if (messagesToAppend.length === 0) {
