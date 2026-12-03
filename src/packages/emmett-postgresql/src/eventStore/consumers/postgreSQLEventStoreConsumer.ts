@@ -72,6 +72,7 @@ export type PostgreSQLEventStoreConsumerConfig<
   };
   schema?: {
     autoMigration?: MigrationStyle | undefined;
+    components?: ReadonlyArray<AnySchemaComponent>;
     migrations?: SQLMigration[];
   } & EventStoreDatabaseSchemaOptions;
 } & JSONSerializationOptions;

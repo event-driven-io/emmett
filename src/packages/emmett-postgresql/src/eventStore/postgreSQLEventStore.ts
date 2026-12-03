@@ -1,4 +1,5 @@
 import {
+  dedupeMigrations,
   dumbo,
   fromDatabaseDriverType,
   getFormatter,
@@ -234,6 +235,7 @@ export type PostgresEventStoreOptions<
   observability?: EmmettObservabilityConfig;
   schema?: {
     autoMigration?: MigrationStyle;
+    components?: ReadonlyArray<AnySchemaComponent>;
     migrations?: SQLMigration[];
   } & EventStoreDatabaseSchemaOptions;
   hooks?: {
@@ -287,6 +289,7 @@ export type PostgresEventStoreConnectionStringOptions = {
   observability?: EmmettObservabilityConfig;
   schema?: {
     autoMigration?: MigrationStyle;
+    components?: ReadonlyArray<AnySchemaComponent>;
     migrations?: SQLMigration[];
   } & EventStoreDatabaseSchemaOptions;
   hooks?: {
@@ -562,10 +565,15 @@ export function getPostgreSQLEventStore(
     getFormatter(fromDatabaseDriverType(pool.driverType).databaseType).describe(
       [
         ...eventStoreSchemaSQL(options.schema),
-        ...projectionSchemaComponents(projections).flatMap((component) =>
-          component.migrations().flatMap(({ sqls }) => sqls),
-        ),
-        ...(options.schema?.migrations ?? []).flatMap(({ sqls }) => sqls),
+        ...dedupeMigrations([
+          ...projectionSchemaComponents(projections).flatMap((component) =>
+            component.migrations(),
+          ),
+          ...(options.schema?.components ?? []).flatMap((component) =>
+            component.migrations(),
+          ),
+          ...(options.schema?.migrations ?? []),
+        ]).flatMap(({ sqls }) => sqls),
       ],
       { serializer: JSONSerializer },
     );
@@ -755,6 +763,8 @@ export function getPostgreSQLEventStore(
         ...consumerOptions,
         schema: {
           ...consumerOptions?.schema,
+          components:
+            consumerOptions?.schema?.components ?? options.schema?.components,
           migrations:
             consumerOptions?.schema?.migrations ?? options.schema?.migrations,
           autoMigration:

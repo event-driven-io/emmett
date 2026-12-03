@@ -70,6 +70,7 @@ export type SQLiteEventStoreConsumerConfig<
   };
   schema?: {
     autoMigration?: MigrationStyle | undefined;
+    components?: ReadonlyArray<AnySchemaComponent>;
     migrations?: SQLMigration[];
   } & EventStoreDatabaseSchemaOptions;
 } & JSONSerializationOptions;

@@ -1,4 +1,5 @@
 import {
+  dedupeMigrations,
   dumbo,
   fromDatabaseDriverType,
   getFormatter,
@@ -182,6 +183,7 @@ export type SQLiteEventStoreOptions<
   observability?: EmmettObservabilityConfig;
   schema?: {
     autoMigration?: MigrationStyle;
+    components?: ReadonlyArray<AnySchemaComponent>;
     migrations?: SQLMigration[];
   } & EventStoreDatabaseSchemaOptions;
   hooks?: {
@@ -341,10 +343,15 @@ export const getSQLiteEventStore = <
     getFormatter(fromDatabaseDriverType(pool.driverType).databaseType).describe(
       [
         ...eventStoreSchemaSQL(options.schema),
-        ...projectionSchemaComponents(projections).flatMap((component) =>
-          component.migrations().flatMap(({ sqls }) => sqls),
-        ),
-        ...(options.schema?.migrations ?? []).flatMap(({ sqls }) => sqls),
+        ...dedupeMigrations([
+          ...projectionSchemaComponents(projections).flatMap((component) =>
+            component.migrations(),
+          ),
+          ...(options.schema?.components ?? []).flatMap((component) =>
+            component.migrations(),
+          ),
+          ...(options.schema?.migrations ?? []),
+        ]).flatMap(({ sqls }) => sqls),
       ],
       { serializer },
     );
@@ -549,6 +556,8 @@ export const getSQLiteEventStore = <
         ...consumerOptions,
         schema: {
           ...consumerOptions?.schema,
+          components:
+            consumerOptions?.schema?.components ?? options.schema?.components,
           migrations:
             consumerOptions?.schema?.migrations ?? options.schema?.migrations,
           autoMigration:

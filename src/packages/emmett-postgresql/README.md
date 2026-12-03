@@ -252,30 +252,55 @@ forwarded to Dumbo/Pongo when supplied.
 
 Use `schema.migrations` to manage application tables, indexes, or SQL data changes with the event store.
 
-```typescript
-import { SQL, sqlMigration } from '@event-driven-io/dumbo';
-import { getPostgreSQLEventStore } from '@event-driven-io/emmett-postgresql';
-import { pgEventStoreDriver } from '@event-driven-io/emmett-postgresql/pg';
+From the [schema test](src/eventStore/schema/eventStoreDatabaseSchema.unit.spec.ts):
 
+```typescript
+const migration = sqlMigration('app:settings:create', [
+  SQL`CREATE TABLE app_settings (id TEXT PRIMARY KEY, value TEXT)`,
+]);
 const eventStore = getPostgreSQLEventStore({
   driver: pgEventStoreDriver,
-  connectionString: 'postgresql://localhost/events',
-  schema: {
-    autoMigration: 'None',
-    migrations: [
-      sqlMigration('app:settings:create', [
-        SQL`CREATE TABLE app_settings (id TEXT PRIMARY KEY, value TEXT)`,
-      ]),
-    ],
-  },
+  connectionString: 'postgresql://localhost/test',
+  schema: { autoMigration: 'None', migrations: [migration] },
 });
-
-await eventStore.schema.migrate();
 ```
 
 Custom migrations run in array order after Emmett's built-in migrations and the migrations of projections registered in the event store. They use the configured migration history table. Give each migration a unique name and keep applied SQL unchanged; add another migration for each later change. Emmett rejects a changed migration hash.
 
 `CreateOrUpdate` applies pending custom migrations on the first operation. `EnsureMigrated` checks them and throws `PendingMigrationsError` if any are pending. `None` skips automatic migration and checks; an explicit `schema.migrate()` still applies them. Consumers created with `eventStore.consumer()` inherit the custom migrations.
+
+#### Schema Components
+
+Use `schema.components` to supply Dumbo tables, schemas, or nested component trees. This excerpt composes nested components and a final SQL migration:
+
+From the [schema test](src/eventStore/schema/eventStoreDatabaseSchema.unit.spec.ts):
+
+```typescript
+const first = sqlMigration('app:first', [
+  SQL`CREATE TABLE app_first (id TEXT PRIMARY KEY)`,
+]);
+const second = sqlMigration('app:second', [
+  SQL`CREATE TABLE app_second (id TEXT PRIMARY KEY)`,
+]);
+const last = sqlMigration('app:last', [
+  SQL`INSERT INTO app_second (id) SELECT id FROM app_first`,
+]);
+const components = Object.freeze([
+  schemaComponent('app:parent', {
+    components: [schemaComponent('app:first', { migrations: () => [first] })],
+  }),
+  schemaComponent('app:second', { migrations: () => [second] }),
+]);
+const eventStore = getPostgreSQLEventStore({
+  driver: pgEventStoreDriver,
+  connectionString: 'postgresql://localhost/test',
+  schema: { autoMigration: 'None', components, migrations: [last] },
+});
+```
+
+Components run in array order after the registered projection migrations and before `schema.migrations`. They use the same migration history, checks, and dry runs. Consumers created with `eventStore.consumer()` inherit them.
+
+Components retain their own database schema names; Emmett does not apply `schema.databaseSchemaName` to them.
 
 ### Setting Up Async Consumers
 
@@ -365,7 +390,7 @@ Creates a PostgreSQL event store instance.
 - `connectionString: string` - PostgreSQL connection string
 - `options?: PostgresEventStoreOptions`
   - `projections?: ProjectionRegistration[]` - Inline projections to register
-  - `schema?: { autoMigration?: MigrationStyle; migrations?: SQLMigration[]; databaseSchemaName?: string; projectionsDatabaseSchemaName?: string; migrationTable?: { schemaName?: string; tableName?: string } }` - Schema migration and PostgreSQL schema settings
+  - `schema?: { autoMigration?: MigrationStyle; components?: ReadonlyArray<AnySchemaComponent>; migrations?: SQLMigration[]; databaseSchemaName?: string; projectionsDatabaseSchemaName?: string; migrationTable?: { schemaName?: string; tableName?: string } }` - Schema migration and PostgreSQL schema settings
   - `connectionOptions?: PostgresEventStoreConnectionOptions` - Connection pool settings
 
 **Returns:** `PostgresEventStore`
