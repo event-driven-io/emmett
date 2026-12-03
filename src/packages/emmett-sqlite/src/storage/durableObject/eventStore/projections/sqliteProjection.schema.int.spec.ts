@@ -750,6 +750,260 @@ void describe('SQLite projection schema', () => {
     );
   });
 
+  void describe('custom event store migrations', () => {
+    const settingsTable = () => SQL.identifier('app_settings');
+    const messagesTable = () => SQL.identifier('emt_messages');
+    const projectionTable = () => SQL.identifier('custom_projection');
+    const dependencyTable = () => SQL.identifier('app_dependency');
+    const settingsExist = () => tableExists(pool.execute, 'app_settings');
+
+    void it(
+      'applies custom migrations after the event store and projection tables and skips them after reopening',
+      withDeadline,
+      async () => {
+        const migration = sqlMigration('app:settings:create', [
+          SQL`CREATE TABLE ${settingsTable()} (id TEXT PRIMARY KEY, value TEXT)`,
+          SQL`INSERT INTO ${settingsTable()} (id, value) SELECT 'initial', 'ready' WHERE (SELECT COUNT(*) FROM ${messagesTable()}) = 0 AND (SELECT COUNT(*) FROM ${projectionTable()}) = 0`,
+        ]);
+        const projection = sqliteRawSQLProjection<ProductItemAdded>({
+          name: 'custom_projection',
+          canHandle: ['ProductItemAdded'],
+          migrations: [
+            sqlMigration('app:projection:create', [
+              SQL`CREATE TABLE ${projectionTable()} (id TEXT PRIMARY KEY)`,
+            ]),
+          ],
+          evolve: () => SQL`SELECT 1`,
+        });
+        const first = eventStore({
+          schema: { autoMigration: 'None', migrations: [migration] },
+          projections: [{ type: 'inline', projection }],
+        });
+        try {
+          const result = await first.schema.migrate();
+          assertEqual('app:settings:create', result.applied.at(-1)?.name);
+        } finally {
+          await first.close();
+        }
+
+        const next = sqlMigration('app:settings:next', [
+          SQL`INSERT INTO ${settingsTable()} (id, value) VALUES ('next', 'ready')`,
+        ]);
+        const reopened = eventStore({
+          schema: { autoMigration: 'None', migrations: [migration, next] },
+        });
+        try {
+          const result = await reopened.schema.migrate();
+          assertEqual(1, result.applied.length);
+          assertEqual(next.name, result.applied[0]?.name);
+          assertTrue(
+            result.skipped.some(({ name }) => name === migration.name),
+          );
+          await reopened.schema.ensureMigrated();
+          assertEqual(
+            2,
+            await count(
+              pool.execute.query<{ count: number }>(
+                SQL`SELECT COUNT(*) AS count FROM ${settingsTable()}`,
+              ),
+            ),
+          );
+        } finally {
+          await reopened.close();
+        }
+      },
+    );
+
+    void it.each(['CreateOrUpdate', 'EnsureMigrated', 'None'] as const)(
+      'handles pending custom migrations on the first read with %s',
+      withDeadline,
+      async (autoMigration) => {
+        const provisioningStore = eventStore({
+          schema: { autoMigration: 'None' },
+        });
+        try {
+          await provisioningStore.schema.migrate();
+        } finally {
+          await provisioningStore.close();
+        }
+        const store = eventStore({
+          schema: { autoMigration, migrations: [createSettings()] },
+        });
+        try {
+          if (autoMigration === 'EnsureMigrated') {
+            await assertRejects(
+              store.readStream('missing'),
+              isCustomMigrationPending,
+            );
+          } else {
+            await store.readStream('missing');
+          }
+          assertEqual(
+            autoMigration === 'CreateOrUpdate',
+            await settingsExist(),
+          );
+        } finally {
+          await store.close();
+        }
+      },
+    );
+
+    void it(
+      'lists pending custom migrations in a diff dry run and applies them afterwards',
+      withDeadline,
+      async () => {
+        const migration = createSettings();
+        const store = eventStore({
+          schema: { autoMigration: 'None', migrations: [migration] },
+        });
+        try {
+          const pending = await store.schema.migrate({ dryRun: 'diff' });
+          assertTrue(
+            pending.applied.some(({ name }) => name === migration.name),
+          );
+          assertFalse(await settingsExist());
+          await assertRejects(
+            store.schema.ensureMigrated(),
+            isCustomMigrationPending,
+          );
+          await store.schema.migrate();
+          await store.schema.ensureMigrated();
+          assertTrue(await settingsExist());
+        } finally {
+          await store.close();
+        }
+      },
+    );
+
+    void it(
+      'rejects changing an already applied custom migration',
+      withDeadline,
+      async () => {
+        const migration = createSettings();
+        const first = eventStore({
+          schema: { autoMigration: 'None', migrations: [migration] },
+        });
+        try {
+          await first.schema.migrate();
+        } finally {
+          await first.close();
+        }
+        const store = eventStore({
+          schema: {
+            autoMigration: 'None',
+            migrations: [
+              sqlMigration(migration.name, [
+                SQL`CREATE TABLE ${settingsTable()} (id INTEGER PRIMARY KEY)`,
+              ]),
+            ],
+          },
+        });
+        try {
+          await assertRejects(
+            store.schema.migrate(),
+            (error) =>
+              error instanceof Error &&
+              error.message.includes('Migration hash mismatch'),
+          );
+        } finally {
+          await store.close();
+        }
+      },
+    );
+
+    void it(
+      'retries a failed custom migration without retaining its partial changes',
+      withDeadline,
+      async () => {
+        const store = eventStore({
+          schema: {
+            autoMigration: 'None',
+            migrations: [
+              sqlMigration('app:settings:create', [
+                SQL`CREATE TABLE ${settingsTable()} (id TEXT PRIMARY KEY, value TEXT)`,
+                SQL`INSERT INTO ${settingsTable()} (id) SELECT id FROM ${dependencyTable()}`,
+              ]),
+            ],
+          },
+        });
+        try {
+          await assertRejects(
+            store.schema.migrate(),
+            (error) =>
+              error instanceof Error &&
+              error.message.includes('app_dependency'),
+          );
+          assertFalse(await settingsExist());
+          await pool.execute.command(
+            SQL`CREATE TABLE ${dependencyTable()} (id TEXT PRIMARY KEY)`,
+          );
+          const result = await store.schema.migrate();
+          assertTrue(
+            result.applied.some(({ name }) => name === 'app:settings:create'),
+          );
+          assertTrue(await settingsExist());
+        } finally {
+          await store.close();
+        }
+      },
+    );
+
+    void it.each([
+      undefined,
+      'CreateOrUpdate',
+      'EnsureMigrated',
+      'None',
+    ] as const)(
+      'inherits custom migrations when a consumer starts with %s',
+      withDeadline,
+      async (autoMigration) => {
+        const provisioningStore = eventStore({
+          schema: { autoMigration: 'None' },
+        });
+        try {
+          await provisioningStore.schema.migrate();
+        } finally {
+          await provisioningStore.close();
+        }
+        const store = eventStore({
+          schema: { migrations: [createSettings()] },
+        });
+        const consumer = store.consumer({
+          stopWhen: { noMessagesLeft: true },
+          schema: { autoMigration },
+        });
+        consumer.reactor<ProductItemAdded>({
+          processorId: 'custom-migrations',
+          eachMessage: () => {},
+        });
+        try {
+          if (autoMigration === 'EnsureMigrated') {
+            await assertRejects(consumer.start(), isCustomMigrationPending);
+          } else {
+            await consumer.start();
+          }
+          assertEqual(
+            autoMigration === undefined || autoMigration === 'CreateOrUpdate',
+            await settingsExist(),
+          );
+        } finally {
+          await consumer.close();
+          await store.close();
+        }
+      },
+    );
+
+    const createSettings = () =>
+      sqlMigration('app:settings:create', [
+        SQL`CREATE TABLE ${settingsTable()} (id TEXT PRIMARY KEY, value TEXT)`,
+      ]);
+    const isCustomMigrationPending = (error: unknown) =>
+      error instanceof PendingMigrationsError &&
+      error.pendingMigrations.some(
+        ({ name }) => name === 'app:settings:create',
+      );
+  });
+
   const migrationNames = (): Promise<string[]> =>
     mapRows(
       pool.execute.query<{ name: string }>(

@@ -358,6 +358,37 @@ SQLite has no native schemas, so a schema name works differently than in Postgre
 
 The isolation comes from naming, not from a database object. You do not create anything before you use a schema name. A schema name cannot contain a `.`, because the `.` is what separates the prefix from the table name. A name that contains a `.` is rejected by Dumbo when it renders the SQL, not by Emmett when you configure the store, so the error appears on the first render and not at construction time. Changing or removing `databaseSchemaName` later leaves the old prefixed tables behind, and Emmett does not move existing data between prefixes.
 
+### Custom Migrations
+
+Use `schema.migrations` to manage application tables, indexes, or SQL data changes with the event store.
+
+```typescript
+import { SQL, sqlMigration } from '@event-driven-io/dumbo';
+import { getSQLiteEventStore } from '@event-driven-io/emmett-sqlite';
+import { sqlite3EventStoreDriver } from '@event-driven-io/emmett-sqlite/sqlite3';
+
+const eventStore = getSQLiteEventStore({
+  driver: sqlite3EventStoreDriver,
+  fileName: './events.db',
+  schema: {
+    autoMigration: 'None',
+    migrations: [
+      sqlMigration('app:settings:create', [
+        SQL`CREATE TABLE app_settings (id TEXT PRIMARY KEY, value TEXT)`,
+      ]),
+    ],
+  },
+});
+
+await eventStore.schema.migrate();
+```
+
+Custom migrations run in array order after Emmett's built-in migrations and the migrations of projections registered in the event store. They use the configured migration history table. Give each migration a unique name and keep applied SQL unchanged; add another migration for each later change. Emmett rejects a changed migration hash.
+
+`CreateOrUpdate` applies pending custom migrations on the first operation. `EnsureMigrated` checks them and throws `PendingMigrationsError` if any are pending. `None` skips automatic migration and checks; an explicit `schema.migrate()` still applies them. Consumers created with `eventStore.consumer()` inherit the custom migrations.
+
+The same option works with D1 and SQLite Durable Objects. On D1, each migration's SQL and history record commit together in one batch. If a later migration fails, earlier migrations remain applied; retrying skips them. D1 supports `dryRun: 'diff'`, but cannot roll back a transactional dry run.
+
 ### Using Shared In-Memory Database
 
 For testing scenarios where multiple connections need to share the same in-memory database:
@@ -402,15 +433,16 @@ function getSQLiteEventStore(
 
 **Options:**
 
-| Property                               | Type                                                   | Description                                                                    |
-| -------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| `fileName`                             | `string \| ':memory:' \| 'file::memory:?cache=shared'` | Database file path or in-memory identifier                                     |
-| `schema.autoMigration`                 | `'None' \| 'CreateOrUpdate'`                           | Schema creation mode (default: `'CreateOrUpdate'`)                             |
-| `schema.databaseSchemaName`            | `string`                                               | Schema name prefixed to the event-store tables                                 |
-| `schema.projectionsDatabaseSchemaName` | `string`                                               | Default schema for projection data (falls back to `databaseSchemaName`)        |
-| `schema.migrationTable`                | `{ schemaName?: string; tableName?: string }`          | Shared Dumbo migration table (`schemaName` falls back to `databaseSchemaName`) |
-| `projections`                          | `ProjectionRegistration[]`                             | Inline projections to register                                                 |
-| `hooks.onBeforeCommit`                 | `BeforeEventStoreCommitHandler`                        | Hook called before event commit                                                |
+| Property                               | Type                                                   | Description                                                                      |
+| -------------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| `fileName`                             | `string \| ':memory:' \| 'file::memory:?cache=shared'` | Database file path or in-memory identifier                                       |
+| `schema.autoMigration`                 | `'None' \| 'EnsureMigrated' \| 'CreateOrUpdate'`       | Schema creation mode (default: `'CreateOrUpdate'`)                               |
+| `schema.migrations`                    | `SQLMigration[]`                                       | Custom migrations applied after event store and registered projection migrations |
+| `schema.databaseSchemaName`            | `string`                                               | Schema name prefixed to the event-store tables                                   |
+| `schema.projectionsDatabaseSchemaName` | `string`                                               | Default schema for projection data (falls back to `databaseSchemaName`)          |
+| `schema.migrationTable`                | `{ schemaName?: string; tableName?: string }`          | Shared Dumbo migration table (`schemaName` falls back to `databaseSchemaName`)   |
+| `projections`                          | `ProjectionRegistration[]`                             | Inline projections to register                                                   |
+| `hooks.onBeforeCommit`                 | `BeforeEventStoreCommitHandler`                        | Hook called before event commit                                                  |
 
 ### SQLiteEventStore
 

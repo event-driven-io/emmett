@@ -6,6 +6,7 @@ import {
   type MigrationDryRun,
   type MigrationStyle,
   type RunSQLMigrationsResult,
+  type SQLMigration,
 } from '@event-driven-io/dumbo';
 import type { JSONSerializationOptions } from '@event-driven-io/emmett';
 import type { PostgresEventStoreOptions } from '../postgreSQLEventStore';
@@ -41,6 +42,7 @@ export * from './tables';
 export { schemaSQL };
 
 export type CreateEventStoreSchemaOptions = {
+  migrations?: SQLMigration[];
   dryRun?: MigrationDryRun | undefined;
   ignoreMigrationHashMismatch?: boolean | undefined;
   migrationTimeoutMS?: number | undefined;
@@ -48,12 +50,17 @@ export type CreateEventStoreSchemaOptions = {
   EventStoreDatabaseSchemaOptions;
 
 export const eventStoreSchemaComponent = (
-  options?: EventStoreDatabaseSchemaOptions,
+  options?: CreateEventStoreSchemaOptions,
   components?: ReadonlyArray<AnySchemaComponent>,
 ) =>
   schemaComponent('emt:eventStore', {
     migrations: () => eventStoreSchemaMigrationsFor(options),
-    components,
+    components: [
+      ...(components ?? []),
+      schemaComponent('emt:eventStore:custom', {
+        migrations: () => options?.migrations ?? [],
+      }),
+    ],
   });
 
 export type EventStoreSchemaMigrationOptions = {
