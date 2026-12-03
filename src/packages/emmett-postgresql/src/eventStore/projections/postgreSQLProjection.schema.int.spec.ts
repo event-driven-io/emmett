@@ -11,6 +11,7 @@ import {
 } from '@event-driven-io/dumbo';
 import { pgDumboDriver, type PgPool } from '@event-driven-io/dumbo/pg';
 import {
+  assertDeepEqual,
   assertEqual,
   assertFalse,
   assertRejects,
@@ -59,6 +60,51 @@ void describe('PostgreSQL projection schema', () => {
       console.log(error);
     }
   });
+
+  void it(
+    'populates a country codes table defined by an additional schema component',
+    withDeadline,
+    async () => {
+      const countryCodes = table('country_codes', {
+        columns: {
+          code: column('code', Text, { primaryKey: true }),
+          name: column('name', Text),
+        },
+      });
+      // #region postgresql-schema-components
+      const eventStore = getPostgreSQLEventStore({
+        driver: pgEventStoreDriver,
+        connectionString,
+        schema: {
+          autoMigration: 'None',
+          components: [countryCodes],
+          migrations: [
+            sqlMigration('country_codes:initial_data', [
+              SQL`INSERT INTO country_codes (code, name) VALUES ('PL', 'Poland'), ('DE', 'Germany')`,
+            ]),
+          ],
+        },
+      });
+      // #endregion postgresql-schema-components
+
+      try {
+        await eventStore.schema.migrate();
+        assertDeepEqual(
+          [
+            { code: 'DE', name: 'Germany' },
+            { code: 'PL', name: 'Poland' },
+          ],
+          (
+            await pool.execute.query<{ code: string; name: string }>(
+              SQL`SELECT code, name FROM country_codes ORDER BY code`,
+            )
+          ).rows,
+        );
+      } finally {
+        await eventStore.close();
+      }
+    },
+  );
 
   void it(
     'creates the Pongo collection of an async projection when the user migrates the event store schema',

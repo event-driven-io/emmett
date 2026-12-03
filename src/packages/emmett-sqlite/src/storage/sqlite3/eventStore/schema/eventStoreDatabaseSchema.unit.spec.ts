@@ -32,8 +32,8 @@ void describe('SQLite event store database schemas', () => {
 
   void it('includes custom migrations in the schema SQL and migration list', async () => {
     // #region sqlite-custom-migrations
-    const migration = sqlMigration('app:settings:create', [
-      SQL`CREATE TABLE app_settings (id TEXT PRIMARY KEY, value TEXT)`,
+    const migration = sqlMigration('country_codes:create', [
+      SQL`CREATE TABLE country_codes (code TEXT PRIMARY KEY, name TEXT)`,
     ]);
     const eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
@@ -54,7 +54,6 @@ void describe('SQLite event store database schemas', () => {
   });
 
   void it('includes nested schema components before custom SQL migrations in schema inspection', async () => {
-    // #region sqlite-schema-components
     const first = sqlMigration('app:first', [
       SQL`CREATE TABLE app_first (id TEXT PRIMARY KEY)`,
     ]);
@@ -77,7 +76,6 @@ void describe('SQLite event store database schemas', () => {
       fileName: InMemorySQLiteDatabase,
       schema: { autoMigration: 'None', components, migrations: [last] },
     });
-    // #endregion sqlite-schema-components
 
     try {
       assertDeepEqual(

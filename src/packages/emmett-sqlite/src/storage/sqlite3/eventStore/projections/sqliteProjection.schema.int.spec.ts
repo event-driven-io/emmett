@@ -16,6 +16,7 @@ import {
 } from '@event-driven-io/dumbo/sqlite3';
 import { sqliteTableName } from '@event-driven-io/dumbo/sqlite';
 import {
+  assertDeepEqual,
   assertEqual,
   assertFalse,
   assertRejects,
@@ -73,6 +74,51 @@ void describe('SQLite projection schema', () => {
       fileName,
       ...options,
     });
+
+  void it(
+    'populates a country codes table defined by an additional schema component',
+    withDeadline,
+    async () => {
+      const countryCodes = table('country_codes', {
+        columns: {
+          code: column('code', Text, { primaryKey: true }),
+          name: column('name', Text),
+        },
+      });
+      // #region sqlite-schema-components
+      const eventStore = getSQLiteEventStore({
+        driver: sqlite3EventStoreDriver,
+        fileName,
+        schema: {
+          autoMigration: 'None',
+          components: [countryCodes],
+          migrations: [
+            sqlMigration('country_codes:initial_data', [
+              SQL`INSERT INTO country_codes (code, name) VALUES ('PL', 'Poland'), ('DE', 'Germany')`,
+            ]),
+          ],
+        },
+      });
+      // #endregion sqlite-schema-components
+
+      try {
+        await eventStore.schema.migrate();
+        assertDeepEqual(
+          [
+            { code: 'DE', name: 'Germany' },
+            { code: 'PL', name: 'Poland' },
+          ],
+          (
+            await pool.execute.query<{ code: string; name: string }>(
+              SQL`SELECT code, name FROM country_codes ORDER BY code`,
+            )
+          ).rows,
+        );
+      } finally {
+        await eventStore.close();
+      }
+    },
+  );
 
   void it(
     'creates the Pongo collection of an async projection when the user migrates the event store schema',
