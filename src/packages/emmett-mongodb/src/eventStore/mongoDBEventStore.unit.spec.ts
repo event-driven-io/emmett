@@ -6,13 +6,60 @@ import {
   EmmettError,
   type ProjectionRegistration,
 } from '@event-driven-io/emmett';
-import type { MongoParseError } from 'mongodb';
-import { describe, it } from 'vitest';
+import { BSON, type MongoParseError } from 'mongodb';
+import { describe, expect, it } from 'vitest';
 import {
   getMongoDBEventStore,
+  prependMongoFilterWithProjectionPrefix,
   type MongoDBReadEventMetadata,
 } from './mongoDBEventStore';
 import type { MongoDBProjectionInlineHandlerContext } from './projections';
+
+void describe('Inline projection filters', () => {
+  void it.each([
+    new BSON.ObjectId(),
+    new BSON.Binary(new Uint8Array([1, 2, 3])),
+    BSON.Decimal128.fromString('12.34'),
+    BSON.Long.fromNumber(42),
+    new BSON.Timestamp({ t: 1, i: 2 }),
+    new BSON.BSONRegExp('test', 'i'),
+    new BSON.UUID(),
+    new Date('2026-01-01'),
+    /test/i,
+    Buffer.from([1, 2, 3]),
+    new Uint8Array([1, 2, 3]),
+  ])('should preserve filter values of type $constructor.name', (value) => {
+    const storedValue = BSON.serialize({ value });
+    const keys = Object.keys(value);
+    const result = prependMongoFilterWithProjectionPrefix(
+      { value },
+      'projections._default',
+    );
+
+    expect(result).toEqual({ 'projections._default.value': value });
+    expect(Object.values(result)[0]).toBe(value);
+    expect(Object.keys(value)).toEqual(keys);
+    expect(BSON.serialize({ value })).toEqual(storedValue);
+  });
+
+  void it('should preserve ObjectId values inside comparison and logical operators', () => {
+    const id = new BSON.ObjectId();
+    const result = prependMongoFilterWithProjectionPrefix(
+      {
+        $or: [{ id: { $eq: id } }, { id: { $in: [id] } }],
+      },
+      'projections._default',
+    );
+
+    expect(result).toEqual({
+      $or: [
+        { 'projections._default.id': { $eq: id } },
+        { 'projections._default.id': { $in: [id] } },
+      ],
+    });
+    expect(id.toHexString()).toMatch(/^[a-f0-9]{24}$/);
+  });
+});
 
 const createProjectionRegistration = (
   name?: string,

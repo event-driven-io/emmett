@@ -5,8 +5,9 @@ import {
   assertNotEqual,
   projections,
   STREAM_DOES_NOT_EXIST,
+  type Event,
 } from '@event-driven-io/emmett';
-import { MongoClient, type Collection } from 'mongodb';
+import { MongoClient, ObjectId, type Collection } from 'mongodb';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 import { v4 as uuid } from 'uuid';
 import {
@@ -79,6 +80,69 @@ void describe('MongoDBEventStore', () => {
   beforeEach(async () => {
     await collection.deleteMany({});
   });
+
+  void it.each(['findOne', 'find', 'count'] as const)(
+    'should query ObjectId projection fields using projections.inline.%s',
+    async (operation) => {
+      type ReferenceAssigned = Event<
+        'ReferenceAssigned',
+        { referenceId: ObjectId }
+      >;
+      const store = getMongoDBEventStore({
+        client,
+        projections: projections.inline([
+          mongoDBInlineProjection({
+            canHandle: ['ReferenceAssigned'],
+            evolve: (
+              _document: { referenceId: ObjectId } | null,
+              event: ReferenceAssigned,
+            ) => event.data,
+          }),
+        ]),
+      });
+      const referenceId = new ObjectId();
+      const streamName = toStreamName(streamType, uuid());
+
+      await store.appendToStream<ReferenceAssigned>(streamName, [
+        { type: 'ReferenceAssigned', data: { referenceId } },
+      ]);
+
+      const filter = {
+        $or: [
+          { referenceId: { $eq: referenceId } },
+          { referenceId: { $in: [referenceId] } },
+        ],
+      };
+
+      if (operation === 'findOne') {
+        const result = await store.projections.inline.findOne<{
+          referenceId: ObjectId;
+        }>({ streamName }, filter);
+
+        assertIsNotNull(result);
+        assertEqual(
+          result.referenceId.toHexString(),
+          referenceId.toHexString(),
+        );
+      } else if (operation === 'find') {
+        const results = await store.projections.inline.find<{
+          referenceId: ObjectId;
+        }>({ streamNames: [streamName] }, filter);
+
+        assertEqual(results.length, 1);
+        assertEqual(
+          results[0]!.referenceId.toHexString(),
+          referenceId.toHexString(),
+        );
+      } else {
+        const count = await store.projections.inline.count<{
+          referenceId: ObjectId;
+        }>({ streamNames: [streamName] }, filter);
+
+        assertEqual(count, 1);
+      }
+    },
+  );
 
   void it('should append events and add projection using appendEvent function', async () => {
     const shoppingCartId = uuid();
