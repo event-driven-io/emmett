@@ -81,6 +81,87 @@ void describe('MongoDBEventStore', () => {
     await collection.deleteMany({});
   });
 
+  void it.each(['sequential', 'concurrent'] as const)(
+    'should reuse one filter across projection queries with %s execution',
+    async (execution) => {
+      const streamName = toStreamName(streamType, uuid());
+
+      await eventStore.appendToStream<ShoppingCartEvent>(streamName, [
+        { type: 'ProductItemAdded', data: { productItem } },
+      ]);
+
+      const filter = {
+        $and: [
+          { productItemsCount: { $in: [10] } },
+          { totalAmount: { $gte: 30 } },
+        ],
+      };
+      const findOne = () =>
+        eventStore.projections.inline.findOne<ShoppingCartShortInfo>(
+          { streamName },
+          filter,
+        );
+      const find = () =>
+        eventStore.projections.inline.find<ShoppingCartShortInfo>(
+          { streamNames: [streamName] },
+          filter,
+        );
+      const count = () =>
+        eventStore.projections.inline.count<ShoppingCartShortInfo>(
+          { streamNames: [streamName] },
+          filter,
+        );
+
+      const [projection, found, total] =
+        execution === 'concurrent'
+          ? await Promise.all([findOne(), find(), count()])
+          : ([await findOne(), await find(), await count()] as const);
+
+      assertIsNotNull(projection);
+      assertEqual(projection.productItemsCount, 10);
+      assertEqual(projection.totalAmount, 30);
+      assertDeepEqual(found, [projection]);
+      assertEqual(total, 1);
+      assertDeepEqual(filter, {
+        $and: [
+          { productItemsCount: { $in: [10] } },
+          { totalAmount: { $gte: 30 } },
+        ],
+      });
+    },
+  );
+
+  void it('should reuse sort options across projection queries', async () => {
+    const firstStreamName = toStreamName(streamType, uuid());
+    const secondStreamName = toStreamName(streamType, uuid());
+
+    await eventStore.appendToStream<ShoppingCartEvent>(firstStreamName, [
+      { type: 'ProductItemAdded', data: { productItem } },
+    ]);
+    await eventStore.appendToStream<ShoppingCartEvent>(secondStreamName, [
+      { type: 'ProductItemAdded', data: { productItem } },
+      { type: 'ProductItemAdded', data: { productItem } },
+    ]);
+
+    const sort = { totalAmount: -1 } as const;
+    const queryOptions = { sort };
+
+    for (let i = 0; i < 2; i++) {
+      const found =
+        await eventStore.projections.inline.find<ShoppingCartShortInfo>(
+          { streamNames: [firstStreamName, secondStreamName] },
+          undefined,
+          queryOptions,
+        );
+
+      assertDeepEqual(
+        found.map((projection) => projection.totalAmount),
+        [60, 30],
+      );
+      assertDeepEqual(queryOptions, { sort: { totalAmount: -1 } });
+    }
+  });
+
   void it.each(['findOne', 'find', 'count'] as const)(
     'should query ObjectId projection fields using projections.inline.%s',
     async (operation) => {
