@@ -33,6 +33,17 @@ export const EmmettAttributes = {
   event: {
     type: 'emmett.event.type',
   },
+  projection: {
+    name: 'emmett.projection.name',
+    version: 'emmett.projection.version',
+    partition: 'emmett.projection.partition',
+    handlingType: 'emmett.projection.handling_type',
+    eventCount: 'emmett.projection.event_count',
+    lock: {
+      failureReason: 'emmett.projection.lock.failure_reason',
+      action: 'emmett.projection.lock.action',
+    },
+  },
   processor: {
     id: 'emmett.processor.id',
     instanceId: 'emmett.processor.instance_id',
@@ -88,6 +99,9 @@ export const EmmettMetrics = {
   event: {
     appendingCount: 'emmett.event.appending.count',
     readingCount: 'emmett.event.reading.count',
+  },
+  projection: {
+    lockNotAcquiredCount: 'emmett.projection.lock_not_acquired.count',
   },
   stream: {
     readingDuration: 'emmett.stream.reading.duration',

@@ -37,6 +37,7 @@ type GaugeAssertions = {
 
 export type MeterCollectionAssertions = {
   haveCounterNamed(name: string): CounterAssertions;
+  haveNoCounterNamed(name: string): void;
   haveHistogramNamed(name: string): HistogramAssertions;
   haveGaugeNamed(name: string): GaugeAssertions;
 };
@@ -173,6 +174,10 @@ const assertThatGauge = (
 export const assertThatMetrics = (
   meter: CollectingMeter,
 ): MeterCollectionAssertions => ({
+  haveNoCounterNamed(name) {
+    if (meter.counters.some((counter) => counter.name === name))
+      throw new Error(`Expected no counter named "${name}"`);
+  },
   haveCounterNamed(name) {
     const entries = meter.counters.filter((c) => c.name === name);
     if (entries.length === 0)

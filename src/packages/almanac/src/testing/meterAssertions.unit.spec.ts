@@ -1,0 +1,29 @@
+import { describe, expect, it } from 'vitest';
+import { collectingMeter } from './collectingMeter';
+import { assertThatMetrics } from './meterAssertions';
+
+describe('meterAssertions', () => {
+  it('accepts an absent counter when other counters have been recorded', () => {
+    // Given
+    const meter = collectingMeter();
+    meter.counter('events.appended').add(1);
+
+    // When / Then
+    assertThatMetrics(meter).haveNoCounterNamed(
+      'projections.lock_not_acquired',
+    );
+  });
+
+  it('rejects an absent-counter assertion when that counter has been recorded', () => {
+    // Given
+    const meter = collectingMeter();
+    meter.counter('projections.lock_not_acquired').add(1);
+
+    // When / Then
+    expect(() =>
+      assertThatMetrics(meter).haveNoCounterNamed(
+        'projections.lock_not_acquired',
+      ),
+    ).toThrow('Expected no counter named "projections.lock_not_acquired"');
+  });
+});

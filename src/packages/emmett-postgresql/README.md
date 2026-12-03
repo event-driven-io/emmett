@@ -172,7 +172,7 @@ await eventStore.appendToStream(
 
 ### Setting Up Inline Projections
 
-Inline projections execute within the append transaction for strong consistency.
+Inline projections update read models within the event append transaction.
 
 ```typescript
 import {
@@ -221,6 +221,32 @@ const eventStore = getPostgreSQLEventStore(connectionString, {
   projections: [{ type: 'inline', projection: shoppingCartDetailsProjection }],
 });
 ```
+
+#### Handling Projection Locks
+
+Rebuilding a projection can temporarily prevent inline updates. By default, Emmett skips a projection that cannot acquire its processing lock and still commits the events. Choose `onInlineLockNotAcquired: 'fail'` when your application needs the read models updated before an append succeeds:
+
+From the [projection lock test](./src/eventStore/projections/postgreSQLProjection.lock.int.spec.ts):
+
+```typescript
+const eventStore = getPostgreSQLEventStore({
+  driver: pgEventStoreDriver,
+  connectionString,
+  projections: {
+    register: [
+      ...projections.inline([shoppingCartSummary]),
+      ...projections.async([salesReport]),
+    ],
+    onInlineLockNotAcquired: 'fail',
+  },
+});
+```
+
+The setting applies to every inline projection in `register`. The existing registration array and `projections.inline()` helper remain supported. Async processors use their own lock settings.
+
+With `'fail'`, Emmett throws `InlineProjectionLockNotAcquiredError` and rolls back the events and projection writes from that append. Retry after the projection can process events again. Inactive projections follow the same setting; `details.reason` distinguishes `projection_inactive` from `lock_not_acquired`. Omitting the setting, or choosing `'skip'`, preserves the default behaviour.
+
+Configure Emmett observability to receive a warning for each skipped projection on the `eventStore.inlineProjection` span. The counter `emmett.projection.lock_not_acquired.count` records each refusal once per projection and append attempt, including rejected appends and retries. Alert on its increase with `emmett.projection.lock.action=skip` to detect skipped updates, or `fail` to detect rejected appends. Its attributes identify the projection, version, partition, and failure reason; stream IDs and event counts are kept out of metric labels.
 
 ### Configuring PostgreSQL Schemas
 
@@ -384,7 +410,7 @@ Creates a PostgreSQL event store instance.
 
 - `connectionString: string` - PostgreSQL connection string
 - `options?: PostgresEventStoreOptions`
-  - `projections?: ProjectionRegistration[]` - Inline projections to register
+  - `projections?: PostgreSQLProjectionsOptions` - Inline and async registrations, as an array or an advanced object with `register` and `onInlineLockNotAcquired`
   - `schema?: { autoMigration?: MigrationStyle; components?: ReadonlyArray<AnySchemaComponent>; migrations?: SQLMigration[]; databaseSchemaName?: string; projectionsDatabaseSchemaName?: string; migrationTable?: { schemaName?: string; tableName?: string } }` - Schema migration and PostgreSQL schema settings
   - `connectionOptions?: PostgresEventStoreConnectionOptions` - Connection pool settings
 
