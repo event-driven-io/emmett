@@ -182,6 +182,7 @@ export type SQLiteEventStoreOptions<
   observability?: EmmettObservabilityConfig;
   schema?: {
     autoMigration?: MigrationStyle;
+    migrations?: SQLMigration[];
   } & EventStoreDatabaseSchemaOptions;
   hooks?: {
     /**
@@ -343,6 +344,7 @@ export const getSQLiteEventStore = <
         ...projectionSchemaComponents(projections).flatMap((component) =>
           component.migrations().flatMap(({ sqls }) => sqls),
         ),
+        ...(options.schema?.migrations ?? []).flatMap(({ sqls }) => sqls),
       ],
       { serializer },
     );
@@ -547,6 +549,8 @@ export const getSQLiteEventStore = <
         ...consumerOptions,
         schema: {
           ...consumerOptions?.schema,
+          migrations:
+            consumerOptions?.schema?.migrations ?? options.schema?.migrations,
           autoMigration:
             consumerOptions?.schema?.autoMigration ??
             options.schema?.autoMigration,

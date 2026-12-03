@@ -248,6 +248,35 @@ falls back to `databaseSchemaName`.
 `schemaName` falls back to `databaseSchemaName`, and its `tableName` is
 forwarded to Dumbo/Pongo when supplied.
 
+### Custom Migrations
+
+Use `schema.migrations` to manage application tables, indexes, or SQL data changes with the event store.
+
+```typescript
+import { SQL, sqlMigration } from '@event-driven-io/dumbo';
+import { getPostgreSQLEventStore } from '@event-driven-io/emmett-postgresql';
+import { pgEventStoreDriver } from '@event-driven-io/emmett-postgresql/pg';
+
+const eventStore = getPostgreSQLEventStore({
+  driver: pgEventStoreDriver,
+  connectionString: 'postgresql://localhost/events',
+  schema: {
+    autoMigration: 'None',
+    migrations: [
+      sqlMigration('app:settings:create', [
+        SQL`CREATE TABLE app_settings (id TEXT PRIMARY KEY, value TEXT)`,
+      ]),
+    ],
+  },
+});
+
+await eventStore.schema.migrate();
+```
+
+Custom migrations run in array order after Emmett's built-in migrations and the migrations of projections registered in the event store. They use the configured migration history table. Give each migration a unique name and keep applied SQL unchanged; add another migration for each later change. Emmett rejects a changed migration hash.
+
+`CreateOrUpdate` applies pending custom migrations on the first operation. `EnsureMigrated` checks them and throws `PendingMigrationsError` if any are pending. `None` skips automatic migration and checks; an explicit `schema.migrate()` still applies them. Consumers created with `eventStore.consumer()` inherit the custom migrations.
+
 ### Setting Up Async Consumers
 
 ```typescript
@@ -336,7 +365,7 @@ Creates a PostgreSQL event store instance.
 - `connectionString: string` - PostgreSQL connection string
 - `options?: PostgresEventStoreOptions`
   - `projections?: ProjectionRegistration[]` - Inline projections to register
-  - `schema?: { autoMigration?: MigrationStyle; databaseSchemaName?: string; projectionsDatabaseSchemaName?: string; migrationTable?: { schemaName?: string; tableName?: string } }` - Schema migration and PostgreSQL schema settings
+  - `schema?: { autoMigration?: MigrationStyle; migrations?: SQLMigration[]; databaseSchemaName?: string; projectionsDatabaseSchemaName?: string; migrationTable?: { schemaName?: string; tableName?: string } }` - Schema migration and PostgreSQL schema settings
   - `connectionOptions?: PostgresEventStoreConnectionOptions` - Connection pool settings
 
 **Returns:** `PostgresEventStore`

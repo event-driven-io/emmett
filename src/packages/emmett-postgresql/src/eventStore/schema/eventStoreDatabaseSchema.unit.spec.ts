@@ -1,5 +1,4 @@
-import type { SQL } from '@event-driven-io/dumbo';
-import { JSONSerializer } from '@event-driven-io/dumbo';
+import { JSONSerializer, SQL, sqlMigration } from '@event-driven-io/dumbo';
 import { pgFormatter } from '@event-driven-io/dumbo/pg';
 import {
   assertDeepEqual,
@@ -19,6 +18,27 @@ import { pgEventStoreDriver } from '../../pg';
 void describe('PostgreSQL event store database schemas', () => {
   const describePostgreSQL = (sql: SQL | SQL[]): string =>
     pgFormatter.describe(sql, { serializer: JSONSerializer });
+
+  void it('includes custom migrations in the schema SQL and migration list', async () => {
+    const migration = sqlMigration('app:settings:create', [
+      SQL`CREATE TABLE app_settings (id TEXT PRIMARY KEY, value TEXT)`,
+    ]);
+    const eventStore = getPostgreSQLEventStore({
+      driver: pgEventStoreDriver,
+      connectionString: 'postgresql://localhost/test',
+      schema: { autoMigration: 'None', migrations: [migration] },
+    });
+
+    try {
+      assertEqual(eventStore.schema.migrations.at(-1), migration);
+      assertEqual(eventStore.schema.component.migrations().at(-1), migration);
+      assertTrue(
+        eventStore.schema.sql().endsWith(describePostgreSQL(migration.sqls)),
+      );
+    } finally {
+      await eventStore.close();
+    }
+  });
 
   void it('uses unqualified objects when the user does not configure database schemas', () => {
     const databaseSchema = eventStoreDatabaseSchema();

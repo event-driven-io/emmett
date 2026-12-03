@@ -259,6 +259,39 @@ the shared Dumbo migration table used by the event store and PostgreSQL
 projections. If `schemaName` is omitted, it falls back to
 `schema.databaseSchemaName`.
 
+### Custom Migrations
+
+Use `schema.migrations` for application tables, indexes, or SQL data changes that should run with the event store migrations:
+
+```typescript
+import { SQL, sqlMigration } from '@event-driven-io/dumbo';
+import { getPostgreSQLEventStore } from '@event-driven-io/emmett-postgresql';
+import { pgEventStoreDriver } from '@event-driven-io/emmett-postgresql/pg';
+
+const eventStore = getPostgreSQLEventStore({
+  driver: pgEventStoreDriver,
+  connectionString: 'postgresql://localhost/events',
+  schema: {
+    autoMigration: 'None',
+    migrations: [
+      sqlMigration('app:settings:create', [
+        SQL`CREATE TABLE app_settings (id TEXT PRIMARY KEY, value TEXT)`,
+      ]),
+    ],
+  },
+});
+
+await eventStore.schema.migrate();
+```
+
+Custom migrations run in array order after Emmett's built-in migrations and the migrations of projections registered in the event store. They use the configured migration history table. Give each migration a unique name and keep applied SQL unchanged; add another migration for each later change. Emmett rejects a changed migration hash.
+
+`CreateOrUpdate` applies pending custom migrations on the first operation. `EnsureMigrated` checks them and throws `PendingMigrationsError` if any are pending. `None` skips automatic migration and checks; an explicit `schema.migrate()` still applies them. Consumers created with `eventStore.consumer()` inherit the custom migrations.
+
+Custom migrations appear in `eventStore.schema.migrations`, `eventStore.schema.component`, and `eventStore.schema.sql()`. Use `schema.migrate({ dryRun: 'diff' })` to list pending migrations without applying them.
+
+Write SQL for the selected database. Emmett does not rewrite table references in custom SQL when you configure `databaseSchemaName`.
+
 ## Querying Read Models
 
 Use Pongo to query projection data:

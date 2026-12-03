@@ -232,7 +232,10 @@ export type PostgresEventStoreOptions<
     PostgreSQLProjectionHandlerContext<Driver>
   >[];
   observability?: EmmettObservabilityConfig;
-  schema?: { autoMigration?: MigrationStyle } & EventStoreDatabaseSchemaOptions;
+  schema?: {
+    autoMigration?: MigrationStyle;
+    migrations?: SQLMigration[];
+  } & EventStoreDatabaseSchemaOptions;
   hooks?: {
     /**
      * This hook will be called **BEFORE** event store schema is created
@@ -282,7 +285,10 @@ export type PostgresEventStoreConnectionStringOptions = {
     PostgreSQLProjectionHandlerContext<PgEventStoreDriver>
   >[];
   observability?: EmmettObservabilityConfig;
-  schema?: { autoMigration?: MigrationStyle } & EventStoreDatabaseSchemaOptions;
+  schema?: {
+    autoMigration?: MigrationStyle;
+    migrations?: SQLMigration[];
+  } & EventStoreDatabaseSchemaOptions;
   hooks?: {
     /**
      * This hook will be called **BEFORE** event store schema is created
@@ -559,6 +565,7 @@ export function getPostgreSQLEventStore(
         ...projectionSchemaComponents(projections).flatMap((component) =>
           component.migrations().flatMap(({ sqls }) => sqls),
         ),
+        ...(options.schema?.migrations ?? []).flatMap(({ sqls }) => sqls),
       ],
       { serializer: JSONSerializer },
     );
@@ -748,6 +755,8 @@ export function getPostgreSQLEventStore(
         ...consumerOptions,
         schema: {
           ...consumerOptions?.schema,
+          migrations:
+            consumerOptions?.schema?.migrations ?? options.schema?.migrations,
           autoMigration:
             consumerOptions?.schema?.autoMigration ??
             options.schema?.autoMigration,

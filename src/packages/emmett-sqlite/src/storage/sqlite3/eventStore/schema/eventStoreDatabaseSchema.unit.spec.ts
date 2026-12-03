@@ -1,5 +1,4 @@
-import type { SQL } from '@event-driven-io/dumbo';
-import { JSONSerializer } from '@event-driven-io/dumbo';
+import { JSONSerializer, SQL, sqlMigration } from '@event-driven-io/dumbo';
 import { sqliteFormatter } from '@event-driven-io/dumbo/sqlite';
 import { InMemorySQLiteDatabase } from '@event-driven-io/dumbo/sqlite3';
 import {
@@ -24,6 +23,27 @@ import { eventStoreSchemaMigrations } from '../../../../eventStore/schema/migrat
 void describe('SQLite event store database schemas', () => {
   const describeSQLite = (sql: SQL | SQL[]): string =>
     sqliteFormatter.describe(sql, { serializer: JSONSerializer });
+
+  void it('includes custom migrations in the schema SQL and migration list', async () => {
+    const migration = sqlMigration('app:settings:create', [
+      SQL`CREATE TABLE app_settings (id TEXT PRIMARY KEY, value TEXT)`,
+    ]);
+    const eventStore = getSQLiteEventStore({
+      driver: sqlite3EventStoreDriver,
+      fileName: InMemorySQLiteDatabase,
+      schema: { autoMigration: 'None', migrations: [migration] },
+    });
+
+    try {
+      assertEqual(eventStore.schema.migrations.at(-1), migration);
+      assertEqual(eventStore.schema.component.migrations().at(-1), migration);
+      assertTrue(
+        eventStore.schema.sql().endsWith(describeSQLite(migration.sqls)),
+      );
+    } finally {
+      await eventStore.close();
+    }
+  });
 
   void it('uses unprefixed objects when the user does not configure database schemas', () => {
     const databaseSchema = eventStoreDatabaseSchema();

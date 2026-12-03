@@ -6,6 +6,7 @@ import {
   type MigrationDryRun,
   type MigrationStyle,
   type RunSQLMigrationsResult,
+  type SQLMigration,
 } from '@event-driven-io/dumbo';
 import type {
   AnySQLiteEventStoreDriver,
@@ -36,18 +37,24 @@ export * from './tables';
 export * from './typing';
 
 export type CreateEventStoreSchemaOptions = {
+  migrations?: SQLMigration[];
   dryRun?: MigrationDryRun | undefined;
   ignoreMigrationHashMismatch?: boolean | undefined;
   migrationTimeoutMS?: number | undefined;
 } & EventStoreDatabaseSchemaOptions;
 
 export const eventStoreSchemaComponent = (
-  options?: EventStoreDatabaseSchemaOptions,
+  options?: CreateEventStoreSchemaOptions,
   components?: ReadonlyArray<AnySchemaComponent>,
 ) =>
   schemaComponent('emt:eventStore', {
     migrations: () => eventStoreSchemaMigrationsFor(options),
-    components,
+    components: [
+      ...(components ?? []),
+      schemaComponent('emt:eventStore:custom', {
+        migrations: () => options?.migrations ?? [],
+      }),
+    ],
   });
 
 export type EventStoreSchemaMigrationOptions = {

@@ -3,6 +3,7 @@ import {
   schemaComponentMigrator,
   type AnySchemaComponent,
   type MigrationStyle,
+  type SQLMigration,
 } from '@event-driven-io/dumbo';
 import {
   consumer,
@@ -71,6 +72,7 @@ export type PostgreSQLEventStoreConsumerConfig<
   };
   schema?: {
     autoMigration?: MigrationStyle | undefined;
+    migrations?: SQLMigration[];
   } & EventStoreDatabaseSchemaOptions;
 } & JSONSerializationOptions;
 
