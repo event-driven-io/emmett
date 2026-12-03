@@ -5,6 +5,7 @@ import {
   eventStoreObservability,
   ExpectedVersionConflictError,
   filterProjections,
+  isPlainObject,
   mergeObservability,
   resolveSchemaVersion,
   tryPublishMessagesAfterCommit,
@@ -290,6 +291,10 @@ export function prependMongoFilterWithProjectionPrefix<T, Result = T>(
       // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
       obj[i] = prependMongoFilterWithProjectionPrefix(obj[i], prefix);
     }
+    return obj as unknown as Result;
+  }
+
+  if (!isPlainObject(obj)) {
     return obj as unknown as Result;
   }
 
