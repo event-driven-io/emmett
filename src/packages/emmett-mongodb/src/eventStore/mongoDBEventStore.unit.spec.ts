@@ -16,6 +16,71 @@ import {
 import type { MongoDBProjectionInlineHandlerContext } from './projections';
 
 void describe('Inline projection filters', () => {
+  void it('should leave nested filter objects and arrays unchanged', () => {
+    const filter = {
+      $or: [{ quantity: { $in: [1, 2] } }, { quantity: { $gte: 3 } }],
+    };
+
+    const result = prependMongoFilterWithProjectionPrefix(
+      filter,
+      'projections._default',
+    );
+
+    expect(result).toEqual({
+      $or: [
+        { 'projections._default.quantity': { $in: [1, 2] } },
+        { 'projections._default.quantity': { $gte: 3 } },
+      ],
+    });
+    expect(filter).toEqual({
+      $or: [{ quantity: { $in: [1, 2] } }, { quantity: { $gte: 3 } }],
+    });
+  });
+
+  void it('should allow reusing one filter for different projections', () => {
+    const filter = { quantity: { $eq: 1 } };
+
+    expect(
+      prependMongoFilterWithProjectionPrefix(filter, 'projections.first'),
+    ).toEqual({ 'projections.first.quantity': { $eq: 1 } });
+    expect(
+      prependMongoFilterWithProjectionPrefix(filter, 'projections.second'),
+    ).toEqual({ 'projections.second.quantity': { $eq: 1 } });
+    expect(
+      prependMongoFilterWithProjectionPrefix(filter, 'projections.first'),
+    ).toEqual({ 'projections.first.quantity': { $eq: 1 } });
+  });
+
+  void it('should accept frozen filter objects and arrays', () => {
+    const filter = Object.freeze({
+      $or: Object.freeze([
+        Object.freeze({ quantity: Object.freeze({ $eq: 1 }) }),
+      ]),
+    });
+
+    expect(
+      prependMongoFilterWithProjectionPrefix(filter, 'projections._default'),
+    ).toEqual({
+      $or: [{ 'projections._default.quantity': { $eq: 1 } }],
+    });
+  });
+
+  void it('should allow reusing sort options without changing their field names', () => {
+    const sort = { quantity: -1, '_metadata.streamId': 1 };
+    const expected = {
+      'projections._default.quantity': -1,
+      'projections._default._metadata.streamId': 1,
+    };
+
+    expect(
+      prependMongoFilterWithProjectionPrefix(sort, 'projections._default'),
+    ).toEqual(expected);
+    expect(sort).toEqual({ quantity: -1, '_metadata.streamId': 1 });
+    expect(
+      prependMongoFilterWithProjectionPrefix(sort, 'projections._default'),
+    ).toEqual(expected);
+  });
+
   void it.each([
     new BSON.ObjectId(),
     new BSON.Binary(new Uint8Array([1, 2, 3])),

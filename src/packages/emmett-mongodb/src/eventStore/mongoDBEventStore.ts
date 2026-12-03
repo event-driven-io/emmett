@@ -287,29 +287,21 @@ export function prependMongoFilterWithProjectionPrefix<T, Result = T>(
   }
 
   if (Array.isArray(obj)) {
-    for (let i = 0; i < obj.length; i++) {
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-      obj[i] = prependMongoFilterWithProjectionPrefix(obj[i], prefix);
-    }
-    return obj as unknown as Result;
+    return obj.map((value: unknown) =>
+      prependMongoFilterWithProjectionPrefix(value, prefix),
+    ) as unknown as Result;
   }
 
   if (!isPlainObject(obj)) {
     return obj as unknown as Result;
   }
 
-  for (const key in obj) {
-    // @ts-expect-error we're forcing `k` to be a key of `T`
-    const k: keyof typeof obj = addProjectionPrefixToMongoKey(key, prefix);
-    if (k !== key) {
-      obj[k] = obj[key as keyof typeof obj];
-      delete obj[key as keyof typeof obj];
-    }
-
-    obj[k] = prependMongoFilterWithProjectionPrefix(obj[k], prefix);
-  }
-
-  return obj as unknown as Result;
+  return Object.fromEntries(
+    Object.entries(obj as Record<string, unknown>).map(([key, value]) => [
+      addProjectionPrefixToMongoKey(key, prefix),
+      prependMongoFilterWithProjectionPrefix(value, prefix),
+    ]),
+  ) as Result;
 }
 
 function addProjectionPrefixToMongoKey(key: string, prefix: string): string {
