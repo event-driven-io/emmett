@@ -27,8 +27,8 @@ void describe('PostgreSQL event store database schemas', () => {
 
   void it('includes custom migrations in the schema SQL and migration list', async () => {
     // #region postgresql-custom-migrations
-    const migration = sqlMigration('app:settings:create', [
-      SQL`CREATE TABLE app_settings (id TEXT PRIMARY KEY, value TEXT)`,
+    const migration = sqlMigration('country_codes:create', [
+      SQL`CREATE TABLE country_codes (code TEXT PRIMARY KEY, name TEXT)`,
     ]);
     const eventStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
@@ -49,7 +49,6 @@ void describe('PostgreSQL event store database schemas', () => {
   });
 
   void it('includes nested schema components before custom SQL migrations in schema inspection', async () => {
-    // #region postgresql-schema-components
     const first = sqlMigration('app:first', [
       SQL`CREATE TABLE app_first (id TEXT PRIMARY KEY)`,
     ]);
@@ -72,7 +71,6 @@ void describe('PostgreSQL event store database schemas', () => {
       connectionString: 'postgresql://localhost/test',
       schema: { autoMigration: 'None', components, migrations: [last] },
     });
-    // #endregion postgresql-schema-components
 
     try {
       assertDeepEqual(

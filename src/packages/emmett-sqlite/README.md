@@ -360,13 +360,15 @@ The isolation comes from naming, not from a database object. You do not create a
 
 ### Custom Migrations
 
-Use `schema.migrations` to manage application tables, indexes, or SQL data changes with the event store.
+Emmett migrates the schemas declared by registered projections with the event store. Use `schema.migrations` and `schema.components` for additional database structures and data changes; projection schemas need no extra registration here.
+
+Start with `schema.migrations` when you need an ordered list of SQL changes, such as creating an additional table or updating existing rows. Keeping them with the event store configuration lets one migration step prepare both Emmett and the data your application needs:
 
 From the [schema test](src/storage/sqlite3/eventStore/schema/eventStoreDatabaseSchema.unit.spec.ts):
 
 ```typescript
-const migration = sqlMigration('app:settings:create', [
-  SQL`CREATE TABLE app_settings (id TEXT PRIMARY KEY, value TEXT)`,
+const migration = sqlMigration('country_codes:create', [
+  SQL`CREATE TABLE country_codes (code TEXT PRIMARY KEY, name TEXT)`,
 ]);
 const eventStore = getSQLiteEventStore({
   driver: sqlite3EventStoreDriver,
@@ -375,44 +377,37 @@ const eventStore = getSQLiteEventStore({
 });
 ```
 
-Custom migrations run in array order after Emmett's built-in migrations and the migrations of projections registered in the event store. They use the configured migration history table. Give each migration a unique name and keep applied SQL unchanged; add another migration for each later change. Emmett rejects a changed migration hash.
+Append a migration with a new name for each change, and keep applied SQL unchanged. Existing databases then apply only new changes, while new databases follow the full migration list. Emmett rejects edits to an already applied migration.
 
-`CreateOrUpdate` applies pending custom migrations on the first operation. `EnsureMigrated` checks them and throws `PendingMigrationsError` if any are pending. `None` skips automatic migration and checks; an explicit `schema.migrate()` still applies them. Consumers created with `eventStore.consumer()` inherit the custom migrations.
+Run migrations during deployment when you want to control when schema and data changes happen. With `autoMigration: 'None'`, call `eventStore.schema.migrate()` explicitly; use `EnsureMigrated` in the running application to detect missing changes. Keep the default `CreateOrUpdate` when you want the first store operation to apply pending migrations.
 
-The same option works with D1 and SQLite Durable Objects. On D1, each migration's SQL and history record commit together in one batch. If a later migration fails, earlier migrations remain applied; retrying skips them. D1 supports `dryRun: 'diff'`, but cannot roll back a transactional dry run.
+Use the same configuration for D1 and SQLite Durable Objects. On D1, a failed migration leaves earlier migrations committed. Fix the failing migration and run setup again; Emmett skips the completed migrations and retries the failed one.
 
 #### Schema Components
 
-Use `schema.components` to supply Dumbo tables, schemas, or nested component trees. This excerpt composes nested components and a final SQL migration:
+Add an existing Dumbo table or schema component to `schema.components` to migrate it with Emmett. The example uses `countryCodes` and adds a data migration to populate that table:
 
-From the [schema test](src/storage/sqlite3/eventStore/schema/eventStoreDatabaseSchema.unit.spec.ts):
+From the [schema test](src/storage/sqlite3/eventStore/projections/sqliteProjection.schema.int.spec.ts):
 
 ```typescript
-const first = sqlMigration('app:first', [
-  SQL`CREATE TABLE app_first (id TEXT PRIMARY KEY)`,
-]);
-const second = sqlMigration('app:second', [
-  SQL`CREATE TABLE app_second (id TEXT PRIMARY KEY)`,
-]);
-const last = sqlMigration('app:last', [
-  SQL`INSERT INTO app_second (id) SELECT id FROM app_first`,
-]);
-const components = Object.freeze([
-  schemaComponent('app:parent', {
-    components: [schemaComponent('app:first', { migrations: () => [first] })],
-  }),
-  schemaComponent('app:second', { migrations: () => [second] }),
-]);
 const eventStore = getSQLiteEventStore({
   driver: sqlite3EventStoreDriver,
-  fileName: InMemorySQLiteDatabase,
-  schema: { autoMigration: 'None', components, migrations: [last] },
+  fileName,
+  schema: {
+    autoMigration: 'None',
+    components: [countryCodes],
+    migrations: [
+      sqlMigration('country_codes:initial_data', [
+        SQL`INSERT INTO country_codes (code, name) VALUES ('PL', 'Poland'), ('DE', 'Germany')`,
+      ]),
+    ],
+  },
 });
 ```
 
-Components run in array order after the registered projection migrations and before `schema.migrations`. They use the same migration history, checks, and dry runs. Consumers created with `eventStore.consumer()` inherit them.
+`schema.migrations` runs after the components, so use it to populate or transform data in the tables they define.
 
-Components retain their own database schema names; Emmett does not apply `schema.databaseSchemaName` to them. On SQLite, D1, and Durable Objects, a configured schema name becomes a prefix on the physical table name.
+Set the database schema name on a component when its tables belong in a separate schema from Emmett's tables. On SQLite, D1, and Durable Objects, a configured schema name becomes a prefix on the physical table name.
 
 ### Using Shared In-Memory Database
 
