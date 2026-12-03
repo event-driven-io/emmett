@@ -4,8 +4,10 @@ import {
   dumboSchema,
   mapRows,
   PendingMigrationsError,
+  schemaComponent,
   SQL,
   sqlMigration,
+  SQLTableReference,
 } from '@event-driven-io/dumbo';
 import {
   cloudflareDurableObjectSQLitePool,
@@ -974,6 +976,195 @@ void describe('SQLite projection schema', () => {
         });
         consumer.reactor<ProductItemAdded>({
           processorId: 'custom-migrations',
+          eachMessage: () => {},
+        });
+        try {
+          if (autoMigration === 'EnsureMigrated') {
+            await assertRejects(consumer.start(), isCustomMigrationPending);
+          } else {
+            await consumer.start();
+          }
+          assertEqual(
+            autoMigration === undefined || autoMigration === 'CreateOrUpdate',
+            await settingsExist(),
+          );
+        } finally {
+          await consumer.close();
+          await store.close();
+        }
+      },
+    );
+
+    void it(
+      'migrates nested schema components in order before custom SQL and skips them after reopening',
+      withDeadline,
+      async () => {
+        const applicationSchemaName = 'application';
+        const applicationTable = SQLTableReference.from({
+          databaseSchemaName: applicationSchemaName,
+          tableName: 'settings',
+        });
+        const application = dumboSchema.schema(applicationSchemaName, {
+          settings: table('settings', {
+            columns: {
+              id: column('id', Text, { primaryKey: true }),
+              value: column('value', Text),
+            },
+          }),
+        });
+        const seed = sqlMigration('app:components:seed', [
+          SQL`INSERT INTO ${applicationTable} (id, value) SELECT 'initial', 'ready' WHERE (SELECT COUNT(*) FROM ${messagesTable()}) = 0 AND (SELECT COUNT(*) FROM ${projectionTable()}) = 0`,
+        ]);
+        const components = Object.freeze([
+          schemaComponent('app:parent', { components: [application] }),
+          schemaComponent('app:seed', { migrations: () => [seed] }),
+        ]);
+        const migration = sqlMigration('app:components:finish', [
+          SQL`UPDATE ${applicationTable} SET value = 'finished' WHERE id = 'initial'`,
+        ]);
+        const projection = sqliteRawSQLProjection<ProductItemAdded>({
+          name: 'custom_projection',
+          canHandle: ['ProductItemAdded'],
+          migrations: [
+            sqlMigration('app:projection:create', [
+              SQL`CREATE TABLE ${projectionTable()} (id TEXT PRIMARY KEY)`,
+            ]),
+          ],
+          evolve: () => SQL`SELECT 1`,
+        });
+        const options = {
+          schema: {
+            autoMigration: 'None' as const,
+            components,
+            migrations: [migration],
+          },
+          projections: [{ type: 'inline' as const, projection }],
+        };
+        const store = eventStore(options);
+        try {
+          const pending = await store.schema.migrate({ dryRun: 'diff' });
+          assertTrue(pending.applied.some(({ name }) => name === seed.name));
+          assertFalse(
+            await tableExists(
+              pool.execute,
+              sqliteTableName({
+                databaseSchemaName: applicationSchemaName,
+                tableName: 'settings',
+              }),
+            ),
+          );
+          await assertRejects(
+            store.schema.ensureMigrated(),
+            (error) =>
+              error instanceof PendingMigrationsError &&
+              error.pendingMigrations.some(({ name }) => name === seed.name),
+          );
+          await store.schema.migrate();
+          await store.schema.ensureMigrated();
+          assertEqual(
+            'finished',
+            (
+              await pool.execute.query<{ value: string }>(
+                SQL`SELECT value FROM ${applicationTable} WHERE id = 'initial'`,
+              )
+            ).rows[0]?.value,
+          );
+        } finally {
+          await store.close();
+        }
+        const reopened = eventStore(options);
+        try {
+          const result = await reopened.schema.migrate();
+          assertEqual(0, result.applied.length);
+          assertTrue(result.skipped.some(({ name }) => name === seed.name));
+          assertTrue(
+            await tableExists(
+              pool.execute,
+              sqliteTableName({
+                databaseSchemaName: applicationSchemaName,
+                tableName: 'settings',
+              }),
+            ),
+          );
+        } finally {
+          await reopened.close();
+        }
+      },
+    );
+
+    void it.each(['CreateOrUpdate', 'EnsureMigrated', 'None'] as const)(
+      'handles pending schema components on the first read with %s',
+      withDeadline,
+      async (autoMigration) => {
+        const provisioningStore = eventStore({
+          schema: { autoMigration: 'None' },
+        });
+        try {
+          await provisioningStore.schema.migrate();
+        } finally {
+          await provisioningStore.close();
+        }
+        const store = eventStore({
+          schema: {
+            autoMigration,
+            components: [
+              schemaComponent('app:settings', {
+                migrations: () => [createSettings()],
+              }),
+            ],
+          },
+        });
+        try {
+          if (autoMigration === 'EnsureMigrated') {
+            await assertRejects(
+              store.readStream('missing'),
+              isCustomMigrationPending,
+            );
+          } else {
+            await store.readStream('missing');
+          }
+          assertEqual(
+            autoMigration === 'CreateOrUpdate',
+            await settingsExist(),
+          );
+        } finally {
+          await store.close();
+        }
+      },
+    );
+
+    void it.each([
+      undefined,
+      'CreateOrUpdate',
+      'EnsureMigrated',
+      'None',
+    ] as const)(
+      'inherits schema components when a consumer starts with %s',
+      withDeadline,
+      async (autoMigration) => {
+        const provisioningStore = eventStore({
+          schema: { autoMigration: 'None' },
+        });
+        try {
+          await provisioningStore.schema.migrate();
+        } finally {
+          await provisioningStore.close();
+        }
+        const store = eventStore({
+          schema: {
+            components: [
+              schemaComponent('app:settings', {
+                migrations: () => [createSettings()],
+              }),
+            ],
+          },
+        });
+        const consumer = store.consumer({
+          stopWhen: { noMessagesLeft: true },
+          schema: { autoMigration },
+        });
+        consumer.reactor<ProductItemAdded>({
+          processorId: 'custom-components',
           eachMessage: () => {},
         });
         try {

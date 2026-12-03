@@ -1,4 +1,9 @@
-import { JSONSerializer, SQL, sqlMigration } from '@event-driven-io/dumbo';
+import {
+  JSONSerializer,
+  schemaComponent,
+  SQL,
+  sqlMigration,
+} from '@event-driven-io/dumbo';
 import { sqliteFormatter } from '@event-driven-io/dumbo/sqlite';
 import { InMemorySQLiteDatabase } from '@event-driven-io/dumbo/sqlite3';
 import {
@@ -6,6 +11,7 @@ import {
   assertEqual,
   assertFalse,
   assertTrue,
+  assertThrows,
 } from '@event-driven-io/emmett';
 import { describe, it } from 'vitest';
 import { sqlite3EventStoreDriver } from '../../../../sqlite3';
@@ -25,6 +31,7 @@ void describe('SQLite event store database schemas', () => {
     sqliteFormatter.describe(sql, { serializer: JSONSerializer });
 
   void it('includes custom migrations in the schema SQL and migration list', async () => {
+    // #region sqlite-custom-migrations
     const migration = sqlMigration('app:settings:create', [
       SQL`CREATE TABLE app_settings (id TEXT PRIMARY KEY, value TEXT)`,
     ]);
@@ -33,12 +40,127 @@ void describe('SQLite event store database schemas', () => {
       fileName: InMemorySQLiteDatabase,
       schema: { autoMigration: 'None', migrations: [migration] },
     });
+    // #endregion sqlite-custom-migrations
 
     try {
       assertEqual(eventStore.schema.migrations.at(-1), migration);
       assertEqual(eventStore.schema.component.migrations().at(-1), migration);
       assertTrue(
         eventStore.schema.sql().endsWith(describeSQLite(migration.sqls)),
+      );
+    } finally {
+      await eventStore.close();
+    }
+  });
+
+  void it('includes nested schema components before custom SQL migrations in schema inspection', async () => {
+    // #region sqlite-schema-components
+    const first = sqlMigration('app:first', [
+      SQL`CREATE TABLE app_first (id TEXT PRIMARY KEY)`,
+    ]);
+    const second = sqlMigration('app:second', [
+      SQL`CREATE TABLE app_second (id TEXT PRIMARY KEY)`,
+    ]);
+    const last = sqlMigration('app:last', [
+      SQL`INSERT INTO app_second (id) SELECT id FROM app_first`,
+    ]);
+    const components = Object.freeze([
+      schemaComponent('app:parent', {
+        components: [
+          schemaComponent('app:first', { migrations: () => [first] }),
+        ],
+      }),
+      schemaComponent('app:second', { migrations: () => [second] }),
+    ]);
+    const eventStore = getSQLiteEventStore({
+      driver: sqlite3EventStoreDriver,
+      fileName: InMemorySQLiteDatabase,
+      schema: { autoMigration: 'None', components, migrations: [last] },
+    });
+    // #endregion sqlite-schema-components
+
+    try {
+      assertDeepEqual(
+        ['app:first', 'app:second', 'app:last'],
+        eventStore.schema.migrations.slice(-3).map(({ name }) => name),
+      );
+      assertDeepEqual(
+        eventStore.schema.migrations,
+        eventStore.schema.component.migrations(),
+      );
+      assertTrue(
+        eventStore.schema
+          .sql()
+          .endsWith(
+            describeSQLite([...first.sqls, ...second.sqls, ...last.sqls]),
+          ),
+      );
+    } finally {
+      await eventStore.close();
+    }
+  });
+
+  void it('lists identical migrations shared by components and custom SQL only once', async () => {
+    const migration = sqlMigration('app:shared', [
+      SQL`CREATE TABLE app_shared (id TEXT PRIMARY KEY)`,
+    ]);
+    const component = schemaComponent('app:shared', {
+      migrations: () => [migration],
+    });
+    const eventStore = getSQLiteEventStore({
+      driver: sqlite3EventStoreDriver,
+      fileName: InMemorySQLiteDatabase,
+      schema: {
+        autoMigration: 'None',
+        components: [component, component],
+        migrations: [migration],
+      },
+    });
+    try {
+      assertEqual(
+        1,
+        eventStore.schema.migrations.filter(
+          ({ name }) => name === migration.name,
+        ).length,
+      );
+      assertEqual(
+        1,
+        [...eventStore.schema.sql().matchAll(/CREATE TABLE app_shared/g)]
+          .length,
+      );
+    } finally {
+      await eventStore.close();
+    }
+  });
+
+  void it('rejects conflicting migration names across components and custom SQL', async () => {
+    const eventStore = getSQLiteEventStore({
+      driver: sqlite3EventStoreDriver,
+      fileName: InMemorySQLiteDatabase,
+      schema: {
+        autoMigration: 'None',
+        components: [
+          schemaComponent('app:shared', {
+            migrations: () => [
+              sqlMigration('app:shared', [
+                SQL`CREATE TABLE app_shared (id TEXT PRIMARY KEY)`,
+              ]),
+            ],
+          }),
+        ],
+        migrations: [
+          sqlMigration('app:shared', [
+            SQL`CREATE TABLE app_shared (id INTEGER PRIMARY KEY)`,
+          ]),
+        ],
+      },
+    });
+    try {
+      assertThrows(
+        () => eventStore.schema.migrations,
+        (error) =>
+          error instanceof Error &&
+          error.message.includes('Duplicate migration name'),
       );
     } finally {
       await eventStore.close();

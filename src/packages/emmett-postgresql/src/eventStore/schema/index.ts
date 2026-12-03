@@ -42,6 +42,7 @@ export * from './tables';
 export { schemaSQL };
 
 export type CreateEventStoreSchemaOptions = {
+  components?: ReadonlyArray<AnySchemaComponent>;
   migrations?: SQLMigration[];
   dryRun?: MigrationDryRun | undefined;
   ignoreMigrationHashMismatch?: boolean | undefined;
@@ -57,6 +58,7 @@ export const eventStoreSchemaComponent = (
     migrations: () => eventStoreSchemaMigrationsFor(options),
     components: [
       ...(components ?? []),
+      ...(options?.components ?? []),
       schemaComponent('emt:eventStore:custom', {
         migrations: () => options?.migrations ?? [],
       }),

@@ -308,26 +308,7 @@ The isolation comes from naming, not from a database object. You do not create a
 
 Use `schema.migrations` for application tables, indexes, or SQL data changes that should run with the event store migrations:
 
-```typescript
-import { SQL, sqlMigration } from '@event-driven-io/dumbo';
-import { getSQLiteEventStore } from '@event-driven-io/emmett-sqlite';
-import { sqlite3EventStoreDriver } from '@event-driven-io/emmett-sqlite/sqlite3';
-
-const eventStore = getSQLiteEventStore({
-  driver: sqlite3EventStoreDriver,
-  fileName: './events.db',
-  schema: {
-    autoMigration: 'None',
-    migrations: [
-      sqlMigration('app:settings:create', [
-        SQL`CREATE TABLE app_settings (id TEXT PRIMARY KEY, value TEXT)`,
-      ]),
-    ],
-  },
-});
-
-await eventStore.schema.migrate();
-```
+<<< @./../packages/emmett-sqlite/src/storage/sqlite3/eventStore/schema/eventStoreDatabaseSchema.unit.spec.ts#sqlite-custom-migrations
 
 Custom migrations run in array order after Emmett's built-in migrations and the migrations of projections registered in the event store. They use the configured migration history table. Give each migration a unique name and keep applied SQL unchanged; add another migration for each later change. Emmett rejects a changed migration hash.
 
@@ -338,6 +319,18 @@ Custom migrations appear in `eventStore.schema.migrations`, `eventStore.schema.c
 Write SQL for the selected database. Emmett does not rewrite table references in custom SQL when you configure `databaseSchemaName`.
 
 The same option works with D1 and SQLite Durable Objects. On D1, each migration's SQL and history record commit together in one batch. If a later migration fails, earlier migrations remain applied; retrying skips them. D1 supports `dryRun: 'diff'`, but cannot roll back a transactional dry run.
+
+### Schema Components
+
+Use `schema.components` to supply Dumbo tables, schemas, or nested component trees. This excerpt composes nested components and a final SQL migration:
+
+<<< @./../packages/emmett-sqlite/src/storage/sqlite3/eventStore/schema/eventStoreDatabaseSchema.unit.spec.ts#sqlite-schema-components
+
+Components run in array order after the registered projection migrations and before `schema.migrations`. They use the same migration history, checks, and dry runs. Consumers created with `eventStore.consumer()` inherit them.
+
+Components retain their own database schema names; Emmett does not apply `schema.databaseSchemaName` to them. On SQLite, D1, and Durable Objects, a configured schema name becomes a prefix on the physical table name.
+
+The option accepts `ReadonlyArray<AnySchemaComponent>`, including frozen arrays. A component can contain other components. Identical migrations shared by components are listed and applied once; conflicting SQL under the same migration name is rejected. Add new migrations when a schema changes instead of editing migrations that were already applied.
 
 ## Testing Best Practices
 

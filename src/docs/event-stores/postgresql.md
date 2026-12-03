@@ -263,26 +263,7 @@ projections. If `schemaName` is omitted, it falls back to
 
 Use `schema.migrations` for application tables, indexes, or SQL data changes that should run with the event store migrations:
 
-```typescript
-import { SQL, sqlMigration } from '@event-driven-io/dumbo';
-import { getPostgreSQLEventStore } from '@event-driven-io/emmett-postgresql';
-import { pgEventStoreDriver } from '@event-driven-io/emmett-postgresql/pg';
-
-const eventStore = getPostgreSQLEventStore({
-  driver: pgEventStoreDriver,
-  connectionString: 'postgresql://localhost/events',
-  schema: {
-    autoMigration: 'None',
-    migrations: [
-      sqlMigration('app:settings:create', [
-        SQL`CREATE TABLE app_settings (id TEXT PRIMARY KEY, value TEXT)`,
-      ]),
-    ],
-  },
-});
-
-await eventStore.schema.migrate();
-```
+<<< @./../packages/emmett-postgresql/src/eventStore/schema/eventStoreDatabaseSchema.unit.spec.ts#postgresql-custom-migrations
 
 Custom migrations run in array order after Emmett's built-in migrations and the migrations of projections registered in the event store. They use the configured migration history table. Give each migration a unique name and keep applied SQL unchanged; add another migration for each later change. Emmett rejects a changed migration hash.
 
@@ -291,6 +272,18 @@ Custom migrations run in array order after Emmett's built-in migrations and the 
 Custom migrations appear in `eventStore.schema.migrations`, `eventStore.schema.component`, and `eventStore.schema.sql()`. Use `schema.migrate({ dryRun: 'diff' })` to list pending migrations without applying them.
 
 Write SQL for the selected database. Emmett does not rewrite table references in custom SQL when you configure `databaseSchemaName`.
+
+### Schema Components
+
+Use `schema.components` to supply Dumbo tables, schemas, or nested component trees. This excerpt composes nested components and a final SQL migration:
+
+<<< @./../packages/emmett-postgresql/src/eventStore/schema/eventStoreDatabaseSchema.unit.spec.ts#postgresql-schema-components
+
+Components run in array order after the registered projection migrations and before `schema.migrations`. They use the same migration history, checks, and dry runs. Consumers created with `eventStore.consumer()` inherit them.
+
+Components retain their own database schema names; Emmett does not apply `schema.databaseSchemaName` to them.
+
+The option accepts `ReadonlyArray<AnySchemaComponent>`, including frozen arrays. A component can contain other components. Identical migrations shared by components are listed and applied once; conflicting SQL under the same migration name is rejected. Add new migrations when a schema changes instead of editing migrations that were already applied.
 
 ## Querying Read Models
 

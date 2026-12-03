@@ -362,25 +362,17 @@ The isolation comes from naming, not from a database object. You do not create a
 
 Use `schema.migrations` to manage application tables, indexes, or SQL data changes with the event store.
 
-```typescript
-import { SQL, sqlMigration } from '@event-driven-io/dumbo';
-import { getSQLiteEventStore } from '@event-driven-io/emmett-sqlite';
-import { sqlite3EventStoreDriver } from '@event-driven-io/emmett-sqlite/sqlite3';
+From the [schema test](src/storage/sqlite3/eventStore/schema/eventStoreDatabaseSchema.unit.spec.ts):
 
+```typescript
+const migration = sqlMigration('app:settings:create', [
+  SQL`CREATE TABLE app_settings (id TEXT PRIMARY KEY, value TEXT)`,
+]);
 const eventStore = getSQLiteEventStore({
   driver: sqlite3EventStoreDriver,
-  fileName: './events.db',
-  schema: {
-    autoMigration: 'None',
-    migrations: [
-      sqlMigration('app:settings:create', [
-        SQL`CREATE TABLE app_settings (id TEXT PRIMARY KEY, value TEXT)`,
-      ]),
-    ],
-  },
+  fileName: InMemorySQLiteDatabase,
+  schema: { autoMigration: 'None', migrations: [migration] },
 });
-
-await eventStore.schema.migrate();
 ```
 
 Custom migrations run in array order after Emmett's built-in migrations and the migrations of projections registered in the event store. They use the configured migration history table. Give each migration a unique name and keep applied SQL unchanged; add another migration for each later change. Emmett rejects a changed migration hash.
@@ -388,6 +380,39 @@ Custom migrations run in array order after Emmett's built-in migrations and the 
 `CreateOrUpdate` applies pending custom migrations on the first operation. `EnsureMigrated` checks them and throws `PendingMigrationsError` if any are pending. `None` skips automatic migration and checks; an explicit `schema.migrate()` still applies them. Consumers created with `eventStore.consumer()` inherit the custom migrations.
 
 The same option works with D1 and SQLite Durable Objects. On D1, each migration's SQL and history record commit together in one batch. If a later migration fails, earlier migrations remain applied; retrying skips them. D1 supports `dryRun: 'diff'`, but cannot roll back a transactional dry run.
+
+#### Schema Components
+
+Use `schema.components` to supply Dumbo tables, schemas, or nested component trees. This excerpt composes nested components and a final SQL migration:
+
+From the [schema test](src/storage/sqlite3/eventStore/schema/eventStoreDatabaseSchema.unit.spec.ts):
+
+```typescript
+const first = sqlMigration('app:first', [
+  SQL`CREATE TABLE app_first (id TEXT PRIMARY KEY)`,
+]);
+const second = sqlMigration('app:second', [
+  SQL`CREATE TABLE app_second (id TEXT PRIMARY KEY)`,
+]);
+const last = sqlMigration('app:last', [
+  SQL`INSERT INTO app_second (id) SELECT id FROM app_first`,
+]);
+const components = Object.freeze([
+  schemaComponent('app:parent', {
+    components: [schemaComponent('app:first', { migrations: () => [first] })],
+  }),
+  schemaComponent('app:second', { migrations: () => [second] }),
+]);
+const eventStore = getSQLiteEventStore({
+  driver: sqlite3EventStoreDriver,
+  fileName: InMemorySQLiteDatabase,
+  schema: { autoMigration: 'None', components, migrations: [last] },
+});
+```
+
+Components run in array order after the registered projection migrations and before `schema.migrations`. They use the same migration history, checks, and dry runs. Consumers created with `eventStore.consumer()` inherit them.
+
+Components retain their own database schema names; Emmett does not apply `schema.databaseSchemaName` to them. On SQLite, D1, and Durable Objects, a configured schema name becomes a prefix on the physical table name.
 
 ### Using Shared In-Memory Database
 
@@ -437,6 +462,7 @@ function getSQLiteEventStore(
 | -------------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------- |
 | `fileName`                             | `string \| ':memory:' \| 'file::memory:?cache=shared'` | Database file path or in-memory identifier                                       |
 | `schema.autoMigration`                 | `'None' \| 'EnsureMigrated' \| 'CreateOrUpdate'`       | Schema creation mode (default: `'CreateOrUpdate'`)                               |
+| `schema.components`                    | `ReadonlyArray<AnySchemaComponent>`                    | Dumbo schema components migrated before custom SQL migrations                    |
 | `schema.migrations`                    | `SQLMigration[]`                                       | Custom migrations applied after event store and registered projection migrations |
 | `schema.databaseSchemaName`            | `string`                                               | Schema name prefixed to the event-store tables                                   |
 | `schema.projectionsDatabaseSchemaName` | `string`                                               | Default schema for projection data (falls back to `databaseSchemaName`)          |
