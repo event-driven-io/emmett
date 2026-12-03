@@ -26,6 +26,7 @@ import {
   downcastRecordedMessages,
   eventStoreCollector,
   eventStoreObservability,
+  EmmettMetrics,
   ExpectedVersionConflictError,
   mergeObservability,
   NO_CONCURRENCY_CHECK,
@@ -223,15 +224,28 @@ type PostgresEventStoreNotPooledOptions =
 export type PostgresEventStoreConnectionOptions =
   PostgresEventStorePooledOptions | PostgresEventStoreNotPooledOptions;
 
+export type PostgreSQLProjectionsOptions<
+  Driver extends AnyPostgreSQLEventStoreDriver = AnyPostgreSQLEventStoreDriver,
+> =
+  | ProjectionRegistration<
+      ProjectionHandlingType,
+      PostgresReadEventMetadata,
+      PostgreSQLProjectionHandlerContext<Driver>
+    >[]
+  | {
+      register: ProjectionRegistration<
+        ProjectionHandlingType,
+        PostgresReadEventMetadata,
+        PostgreSQLProjectionHandlerContext<Driver>
+      >[];
+      onInlineLockNotAcquired?: 'fail' | 'skip';
+    };
+
 export type PostgresEventStoreOptions<
   Driver extends AnyPostgreSQLEventStoreDriver = AnyPostgreSQLEventStoreDriver,
 > = {
   driver: Driver;
-  projections?: ProjectionRegistration<
-    ProjectionHandlingType,
-    PostgresReadEventMetadata,
-    PostgreSQLProjectionHandlerContext<Driver>
-  >[];
+  projections?: PostgreSQLProjectionsOptions<Driver>;
   observability?: EmmettObservabilityConfig;
   schema?: {
     autoMigration?: MigrationStyle;
@@ -281,11 +295,7 @@ export type PostgresEventStoreDriverOptions<
  * removed in the next major.
  */
 export type PostgresEventStoreConnectionStringOptions = {
-  projections?: ProjectionRegistration<
-    ProjectionHandlingType,
-    PostgresReadEventMetadata,
-    PostgreSQLProjectionHandlerContext<PgEventStoreDriver>
-  >[];
+  projections?: PostgreSQLProjectionsOptions<PgEventStoreDriver>;
   observability?: EmmettObservabilityConfig;
   schema?: {
     autoMigration?: MigrationStyle;
@@ -400,13 +410,18 @@ export function getPostgreSQLEventStore(
     options.schema?.autoMigration !== 'None';
 
   const databaseSchema = eventStoreDatabaseSchema(options.schema);
-  const projections = (options.projections ?? []).map((registration) => ({
-    ...registration,
-    projection: postgreSQLProjectionWithDatabaseSchemaName(
-      registration.projection,
-      databaseSchema.projectionsDatabaseSchemaName,
-    ),
-  }));
+  const projectionOptions = Array.isArray(options.projections)
+    ? { register: options.projections, onInlineLockNotAcquired: undefined }
+    : options.projections;
+  const projections = (projectionOptions?.register ?? []).map(
+    (registration) => ({
+      ...registration,
+      projection: postgreSQLProjectionWithDatabaseSchemaName(
+        registration.projection,
+        databaseSchema.projectionsDatabaseSchemaName,
+      ),
+    }),
+  );
   const inlineProjections = projections
     .filter(({ type }) => type === 'inline')
     .map(({ projection }) => projection);
@@ -414,7 +429,7 @@ export function getPostgreSQLEventStore(
     .filter(({ type }) => type === 'async')
     .map(({ projection }) => projection);
   const projectionSchemaComponents = (
-    registrations: NonNullable<typeof options.projections>,
+    registrations: typeof projections,
   ): AnySchemaComponent[] =>
     registrations
       .map(({ projection }) => projection)
@@ -430,6 +445,9 @@ export function getPostgreSQLEventStore(
   });
   const observability = eventStoreObservability(options);
   const collector = eventStoreCollector(observability);
+  const inlineProjectionLockNotAcquiredCount = observability.meter.counter(
+    EmmettMetrics.projection.lockNotAcquiredCount,
+  );
 
   const migrate = async (
     migrationOptions?: Omit<SchemaComponentMigrateOptions, 'execute'>,
@@ -536,21 +554,26 @@ export function getPostgreSQLEventStore(
               streamName,
               appendScope,
               async (observabilityScope) =>
-                handleProjections({
-                  projections: inlineProjections,
-                  // TODO: Add proper handling of global data
-                  // Currently it's not available as append doesn't return array of global position but just the last one
-                  events: events as ReadEvent<
-                    Event,
-                    PostgresReadEventMetadata
-                  >[],
-                  ...transactionToPostgreSQLProjectionHandlerContext(
-                    session,
-                    context.transaction,
-                  ),
-                  migrationOptions: databaseSchema,
-                  observabilityScope,
-                }),
+                handleProjections(
+                  {
+                    projections: inlineProjections,
+                    // TODO: Add proper handling of global data
+                    // Currently it's not available as append doesn't return array of global position but just the last one
+                    events: events as ReadEvent<
+                      Event,
+                      PostgresReadEventMetadata
+                    >[],
+                    ...transactionToPostgreSQLProjectionHandlerContext(
+                      session,
+                      context.transaction,
+                    ),
+                    migrationOptions: databaseSchema,
+                    observabilityScope,
+                    onInlineLockNotAcquired:
+                      projectionOptions?.onInlineLockNotAcquired,
+                  },
+                  inlineProjectionLockNotAcquiredCount,
+                ),
             );
 
           if (onBeforeCommitHook)
@@ -607,7 +630,7 @@ export function getPostgreSQLEventStore(
                   session,
                   transaction,
                 );
-              for (const projection of options?.projections ?? []) {
+              for (const projection of projections) {
                 if (projection.projection.truncate)
                   await projection.projection.truncate({
                     ...projectionContext,

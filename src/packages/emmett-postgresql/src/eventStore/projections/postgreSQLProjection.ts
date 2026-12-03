@@ -19,12 +19,15 @@ import {
   type SQLMigration,
 } from '@event-driven-io/dumbo';
 import {
+  EmmettAttributes,
+  LogEvent,
   noopScope,
   projection,
   type CanHandle,
   type Event,
   type EventStoreReadSchemaOptions,
   type JSONSerializationOptions,
+  type Counter,
   type ProjectionDefinition,
   type ProjectionHandler,
   type ProjectionHandlerContext,
@@ -40,7 +43,11 @@ import type {
 import type { PostgresReadEventMetadata } from '../postgreSQLEventStore';
 import type { EventStoreSchemaMigrationOptions } from '../schema';
 import { defaultTag } from '../schema/typing';
-import { postgreSQLProjectionLock } from './locks';
+import {
+  InlineProjectionLockNotAcquiredError,
+  toProjectionLockKey,
+} from './locks';
+import { tryAcquireProjectionLockResult } from './locks/tryAcquireProjectionLock';
 import { registerProjection } from './management';
 
 export type PostgreSQLProjectionHandlerContext<
@@ -112,16 +119,19 @@ export type PostgreSQLProjectionHandlerOptions<
   events: ReadEvent<EventType, PostgresReadEventMetadata>[];
   projections: PostgreSQLProjectionDefinition<EventType>[];
   partition?: string;
+  onInlineLockNotAcquired?: 'fail' | 'skip';
 } & PostgreSQLProjectionHandlerContext;
 
 export const handleProjections = async <EventType extends Event = Event>(
   options: PostgreSQLProjectionHandlerOptions<EventType>,
+  lockNotAcquiredCount?: Counter,
 ): Promise<void> => {
   const {
     projections: allProjections,
     events,
     session,
     partition = defaultTag,
+    onInlineLockNotAcquired = 'skip',
   } = options;
   const { transaction } = session;
 
@@ -134,14 +144,62 @@ export const handleProjections = async <EventType extends Event = Event>(
 
     // TODO: Make projection name mandatory
     if (projection.name) {
-      const lockAcquired = await postgreSQLProjectionLock({
-        databaseSchemaName: options.migrationOptions?.databaseSchemaName,
+      const identity = {
         projectionName: projection.name,
         partition,
         version: projection.version ?? 1,
-      }).tryAcquire({ execute: transaction.execute });
+      };
+      const lock = await tryAcquireProjectionLockResult(transaction.execute, {
+        ...identity,
+        databaseSchemaName: options.migrationOptions?.databaseSchemaName,
+        lockKey: toProjectionLockKey(identity),
+      });
 
-      if (!lockAcquired) {
+      if (!lock.acquired) {
+        const info = {
+          ...identity,
+          reason: lock.reason,
+          eventCount: filteredEvents.length,
+          action: onInlineLockNotAcquired,
+        };
+        const attributes = {
+          [EmmettAttributes.projection.name]: info.projectionName,
+          [EmmettAttributes.projection.version]: info.version,
+          [EmmettAttributes.projection.partition]: info.partition,
+          [EmmettAttributes.projection.handlingType]: 'inline',
+          [EmmettAttributes.projection.eventCount]: info.eventCount,
+          [EmmettAttributes.projection.lock.failureReason]: info.reason,
+          [EmmettAttributes.projection.lock.action]: info.action,
+        };
+        options.observabilityScope.setAttributes(attributes, {
+          target: 'currentSpan',
+        });
+        lockNotAcquiredCount?.add(1, {
+          [EmmettAttributes.projection.name]: info.projectionName,
+          [EmmettAttributes.projection.version]: info.version,
+          [EmmettAttributes.projection.partition]: info.partition,
+          [EmmettAttributes.projection.handlingType]: 'inline',
+          [EmmettAttributes.projection.lock.failureReason]: info.reason,
+          [EmmettAttributes.projection.lock.action]: info.action,
+        });
+
+        if (onInlineLockNotAcquired === 'fail') {
+          throw InlineProjectionLockNotAcquiredError({
+            projectionName: info.projectionName,
+            version: info.version,
+            partition: info.partition,
+            reason: info.reason,
+          });
+        }
+
+        options.observabilityScope.log(
+          LogEvent.warn(
+            attributes,
+            info.reason === 'projection_inactive'
+              ? 'Inline projection skipped because it is not active'
+              : 'Inline projection skipped because its lock was not acquired',
+          ),
+        );
         continue;
       }
     }

@@ -10,7 +10,20 @@ export type TryAcquireProjectionLockOptions = {
   lockKey: string | bigint;
 };
 
+export type ProjectionLockAcquisitionResult =
+  | { acquired: true }
+  | {
+      acquired: false;
+      reason: 'lock_not_acquired' | 'projection_inactive';
+    };
+
 export const tryAcquireProjectionLock = async (
+  execute: SQLExecutor,
+  options: TryAcquireProjectionLockOptions,
+): Promise<boolean> =>
+  (await tryAcquireProjectionLockResult(execute, options)).acquired;
+
+export const tryAcquireProjectionLockResult = async (
   execute: SQLExecutor,
   {
     lockKey,
@@ -19,7 +32,7 @@ export const tryAcquireProjectionLock = async (
     partition,
     version,
   }: TryAcquireProjectionLockOptions,
-): Promise<boolean> => {
+): Promise<ProjectionLockAcquisitionResult> => {
   const lockKeyBigInt = isBigint(lockKey) ? lockKey : await hashText(lockKey);
 
   const { acquired, is_active } = await single(
@@ -37,5 +50,10 @@ export const tryAcquireProjectionLock = async (
     ),
   );
 
-  return acquired === true && is_active === true;
+  if (acquired !== true)
+    return { acquired: false, reason: 'lock_not_acquired' };
+  if (is_active !== true)
+    return { acquired: false, reason: 'projection_inactive' };
+
+  return { acquired: true };
 };
