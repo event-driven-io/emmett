@@ -485,7 +485,7 @@ export const getSQLiteEventStore = <
           const appendResult = await pool.withConnection(
             (connection) =>
               appendToStream(connection, streamName, streamType, events, {
-                ...appendOptions,
+                ...(appendOptions as AppendToStreamOptions),
                 databaseSchemaName: databaseSchema.databaseSchemaName,
                 messageIdGenerator: (message) =>
                   observability.contextGenerator.generateMessageId({

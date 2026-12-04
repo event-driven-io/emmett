@@ -10,10 +10,8 @@ import {
   NO_CONCURRENCY_CHECK,
   STREAM_DOES_NOT_EXIST,
   STREAM_EXISTS,
-  downcastRecordedMessage,
   type AppendToStreamOptions,
   type DefaultRecord,
-  type JSONSerializationOptions,
   type ExpectedStreamVersion,
   type Message,
   type ObservabilityContext,
@@ -225,22 +223,14 @@ export type AppendToStreamBeforeCommitHook = (
   },
 ) => Promise<void>;
 
-export const appendToStream = <
-  MessageType extends Message,
-  MessagePayloadType extends Message = MessageType,
->(
+export const appendToStream = (
   connection: PgConnection,
   streamName: string,
   streamType: string,
-  messages: MessageType[],
-  options?: Omit<AppendToStreamOptions, 'schema'> & {
-    schema?: JSONSerializationOptions & {
-      versioning?: {
-        downcast?: (message: MessageType) => MessagePayloadType;
-      };
-    };
+  messages: Message[],
+  options?: AppendToStreamOptions & {
     partition?: string;
-    messageIdGenerator?: (message: MessageType) => string;
+    messageIdGenerator?: () => string;
     context?: ObservabilityContext;
     beforeCommitHook?: AppendToStreamBeforeCommitHook;
     databaseSchemaName?: string;
@@ -257,18 +247,14 @@ export const appendToStream = <
         options?.expectedStreamVersion,
       );
 
-      const messagesToAppend: RecordedMessage[] = messages.map((message) => {
-        const messageId = options?.messageIdGenerator?.(message) ?? uuid();
-        const storedMessage = downcastRecordedMessage(
-          message,
-          options?.schema?.versioning,
-        );
+      const messagesToAppend: RecordedMessage[] = messages.map((e) => {
+        const messageId = options?.messageIdGenerator?.() ?? uuid();
         return {
-          ...storedMessage,
-          kind: storedMessage.kind ?? 'Event',
+          ...e,
+          kind: e.kind ?? 'Event',
           schemaVersion: schemaVersionToAppend(
-            storedMessage.schemaVersion,
-            'metadata' in storedMessage ? storedMessage.metadata : undefined,
+            e.schemaVersion,
+            'metadata' in e ? e.metadata : undefined,
           ),
           metadata: {
             messageId,
@@ -276,9 +262,7 @@ export const appendToStream = <
             causationId: options?.context?.causationId,
             traceId: options?.context?.traceId,
             spanId: options?.context?.spanId,
-            ...withoutSchemaVersion(
-              'metadata' in storedMessage ? (storedMessage.metadata ?? {}) : {},
-            ),
+            ...withoutSchemaVersion('metadata' in e ? (e.metadata ?? {}) : {}),
           },
         };
       }) as RecordedMessage[];
