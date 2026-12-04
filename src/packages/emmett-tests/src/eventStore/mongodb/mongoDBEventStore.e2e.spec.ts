@@ -5,6 +5,7 @@ import {
   testAggregateStream,
   testReadStream,
   testAppendToStream,
+  testMessageIdGeneration,
   testCommandHandling,
   testConsumerBehaviours,
   testConsumerSchemaVersion,
@@ -24,11 +25,12 @@ describe.each(['COLLECTION_PER_STREAM_TYPE', 'SINGLE_COLLECTION'] as const)(
   (storage) => {
     const eventStores: ReturnType<typeof getMongoDBEventStore>[] = [];
 
-    const eventStoreFactory: EventStoreFactory = () => {
+    const eventStoreFactory: EventStoreFactory = (observability) => {
       const connectionString = new URL(inject('sharedMongoDBConnectionString'));
       connectionString.pathname = `/emmett_test_${randomUUID().replaceAll('-', '')}`;
 
       const eventStore = getMongoDBEventStore({
+        observability,
         connectionString: connectionString.toString(),
         clientOptions: { directConnection: true },
         storage,
@@ -50,6 +52,8 @@ describe.each(['COLLECTION_PER_STREAM_TYPE', 'SINGLE_COLLECTION'] as const)(
     });
 
     testAppendToStream(eventStoreFactory);
+
+    testMessageIdGeneration(eventStoreFactory);
 
     testCommandHandling(eventStoreFactory);
 

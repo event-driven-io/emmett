@@ -25,7 +25,7 @@ Emmett passes `{ streamName, message }` to `generateMessageId`. The message cont
 
 The context argument is optional so existing generators and direct calls without arguments remain valid. The default message ID format remains 32 hexadecimal characters. Trace IDs use their own generator and do not depend on the message ID format.
 
-EventStoreDB uses the message ID as its native event ID and requires a UUID. Use an unprefixed UUID generator for that store. Custom ID generation does not add duplicate detection on append.
+EventStoreDB uses the message ID as its native event ID and requires a UUID. Use an unprefixed UUID generator for that store. Like the other stores, it calls the generator before downcasting. A message ID supplied through metadata still takes precedence over the generated ID. Custom ID generation does not add duplicate detection on append.
 
 ## Trace Inline Projections {#inline-projections}
 

@@ -2,7 +2,6 @@ import {
   MessagingAttributes,
   ObservabilitySpec,
   testObservabilityContextGenerator,
-  defaultObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
 import {
   assertDeepEqual,
@@ -24,47 +23,6 @@ type ProductItemAdded = Event<
 >;
 
 void describe('EventStoreDBEventStore observability', () => {
-  it('passes the original event and stream to the message id generator before downcasting', async () => {
-    const streamName = `account-${uuid()}`;
-    const event = {
-      type: 'ProductAdded',
-      data: { productId: 'original-product' },
-      metadata: { tenant: 'original-tenant' },
-      schemaVersion: 2,
-    };
-    const messageId = uuid();
-    const store = getEventStoreDBEventStore(eventStoreDB.getClient(), {
-      observability: {
-        contextGenerator: {
-          ...defaultObservabilityContextGenerator,
-          generateMessageId: (context) => {
-            assertDeepEqual(context, { streamName, message: event });
-            return messageId;
-          },
-        },
-      },
-    });
-
-    await store.appendToStream(streamName, [event], {
-      schema: {
-        versioning: {
-          downcast: () => ({
-            ...event,
-            data: { productId: 'stored-product' },
-            metadata: { tenant: 'stored-tenant' },
-            schemaVersion: 1,
-          }),
-        },
-      },
-    });
-
-    const { events } = await store.readStream<typeof event>(streamName);
-    assertDeepEqual(events[0]?.metadata.messageId, messageId);
-    assertDeepEqual(events[0]?.data, { productId: 'stored-product' });
-    assertDeepEqual(events[0]?.metadata.tenant, 'stored-tenant');
-    assertDeepEqual(events[0]?.schemaVersion, 1);
-  });
-
   const M = MessagingAttributes;
   const given = ObservabilitySpec.for();
   const withDeadline = { timeout: 30000 };

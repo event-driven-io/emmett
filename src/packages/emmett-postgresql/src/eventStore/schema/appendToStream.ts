@@ -13,7 +13,7 @@ import {
   downcastRecordedMessage,
   type AppendToStreamOptions,
   type DefaultRecord,
-  type Event,
+  type JSONSerializationOptions,
   type ExpectedStreamVersion,
   type Message,
   type ObservabilityContext,
@@ -225,14 +225,22 @@ export type AppendToStreamBeforeCommitHook = (
   },
 ) => Promise<void>;
 
-export const appendToStream = (
+export const appendToStream = <
+  MessageType extends Message,
+  MessagePayloadType extends Message = MessageType,
+>(
   connection: PgConnection,
   streamName: string,
   streamType: string,
-  messages: Message[],
-  options?: AppendToStreamOptions & {
+  messages: MessageType[],
+  options?: Omit<AppendToStreamOptions, 'schema'> & {
+    schema?: JSONSerializationOptions & {
+      versioning?: {
+        downcast?: (message: MessageType) => MessagePayloadType;
+      };
+    };
     partition?: string;
-    messageIdGenerator?: (message: Message) => string;
+    messageIdGenerator?: (message: MessageType) => string;
     context?: ObservabilityContext;
     beforeCommitHook?: AppendToStreamBeforeCommitHook;
     databaseSchemaName?: string;
@@ -252,7 +260,7 @@ export const appendToStream = (
       const messagesToAppend: RecordedMessage[] = messages.map((message) => {
         const messageId = options?.messageIdGenerator?.(message) ?? uuid();
         const storedMessage = downcastRecordedMessage(
-          message as Event,
+          message,
           options?.schema?.versioning,
         );
         return {

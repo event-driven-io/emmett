@@ -20,6 +20,7 @@ import {
   testAggregateStream,
   testReadStream,
   testAppendToStream,
+  testMessageIdGeneration,
   testCommandHandling,
   testConsumerBehaviours,
   testConsumerSchemaVersion,
@@ -39,9 +40,11 @@ describe('EventStoreDBEventStore', () => {
 
   afterAll(() => releaseSharedEventStoreDBTestContainer());
 
-  const eventStoreFactory: EventStoreFactory = async () => {
+  const eventStoreFactory: EventStoreFactory = async (observability) => {
     esdbContainer = await getSharedEventStoreDBTestContainer();
-    return getEventStoreDBEventStore(esdbContainer.getClient());
+    return getEventStoreDBEventStore(esdbContainer.getClient(), {
+      observability,
+    });
   };
 
   const teardownHook = async () => {
@@ -59,6 +62,56 @@ describe('EventStoreDBEventStore', () => {
   });
 
   testAppendToStream(eventStoreFactory, { teardownHook });
+
+  testMessageIdGeneration(eventStoreFactory, {
+    teardownHook,
+    supportsPrefixedMessageIds: false,
+  });
+
+  it.each(['the input event', 'downcasting'])(
+    'keeps the native UUID supplied by %s',
+    async (source) => {
+      const streamName = `product-${uuid()}`;
+      const inputId = uuid();
+      const downcastId = uuid();
+      const store = await eventStoreFactory();
+
+      try {
+        await store.appendToStream(
+          streamName,
+          [
+            {
+              type: 'ProductAdded',
+              data: { productId: 'product-1' },
+              metadata: { messageId: inputId },
+            },
+          ],
+          {
+            schema: {
+              versioning: {
+                downcast:
+                  source === 'downcasting'
+                    ? (event) => ({
+                        ...event,
+                        metadata: { messageId: downcastId },
+                      })
+                    : undefined,
+              },
+            },
+          },
+        );
+
+        const { events } = await store.readStream(streamName);
+        const expectedId = source === 'downcasting' ? downcastId : inputId;
+        expect(events[0]?.metadata).toMatchObject({
+          messageId: expectedId,
+          eventId: expectedId,
+        });
+      } finally {
+        await teardownHook();
+      }
+    },
+  );
 
   testCommandHandling(eventStoreFactory, {
     teardownHook,
