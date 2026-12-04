@@ -113,6 +113,12 @@ The shopping-cart business logic stays the same; only the source of the price ch
 
 ## Run locally
 
+Create the migration token env var using:
+
+```shell
+echo "MIGRATION_TOKEN=test-migration-token" > .dev.vars
+```
+
 Use the Node version from [`.nvmrc`](./.nvmrc), then install and start the Worker:
 
 ```shell
