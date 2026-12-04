@@ -138,6 +138,7 @@ export const handleProjections = async <EventType extends Event = Event>(
   await handleInlineProjections({
     projections: allProjections,
     events,
+    streamName: events[0]?.metadata.streamName,
     observabilityScope: options.observabilityScope,
     partition,
     handle: async (projection, filteredEvents, observabilityScope) => {

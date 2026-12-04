@@ -220,6 +220,7 @@ void describe('Rebuilding PostgreSQL Projections', () => {
       });
 
       // When
+      // #region rebuild-projection
       const consumer = rebuildPostgreSQLProjections({
         connectionString,
         projection: shoppingCartsSummaryProjectionNew,
@@ -227,25 +228,26 @@ void describe('Rebuilding PostgreSQL Projections', () => {
 
       try {
         await consumer.start();
-
-        summary = await summaries.findOne({ _id: streamName });
-        otherSummary = await summaries.findOne({ _id: otherStreamName });
-
-        assertDeepEqual(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          _version: 1n, // because it captures the whole batch of events as one operation
-          productItemsCount: productItem.quantity * v2QuantityMultiplier,
-        });
-        assertDeepEqual(otherSummary, {
-          _id: otherStreamName,
-          status: 'confirmed',
-          _version: 1n, // because it captures the whole batch of events as one operation
-          productItemsCount: productItem.quantity * v2QuantityMultiplier,
-        });
       } finally {
         await consumer.close();
       }
+      // #endregion rebuild-projection
+
+      summary = await summaries.findOne({ _id: streamName });
+      otherSummary = await summaries.findOne({ _id: otherStreamName });
+
+      assertDeepEqual(summary, {
+        _id: streamName,
+        status: 'confirmed',
+        _version: 1n, // because it captures the whole batch of events as one operation
+        productItemsCount: productItem.quantity * v2QuantityMultiplier,
+      });
+      assertDeepEqual(otherSummary, {
+        _id: otherStreamName,
+        status: 'confirmed',
+        _version: 1n, // because it captures the whole batch of events as one operation
+        productItemsCount: productItem.quantity * v2QuantityMultiplier,
+      });
     });
 
     void it('rebuilds multiple inline projection', withDeadline, async () => {

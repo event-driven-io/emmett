@@ -1,0 +1,34 @@
+---
+documentationType: how-to-guide
+outline: deep
+---
+
+# Observability
+
+Use inline projection traces to follow read-model updates during an append, and warnings and metrics to investigate skipped updates during rebuilding.
+
+## Trace Inline Projections {#inline-projections}
+
+With observability configured on the event store, `eventStore.inlineProjection` groups the projection work for an append. Each projection with matching events gets its own `projection.handle.<name>` child span, covering lock acquisition where applicable and the handler itself. Successful updates, skips and failures all have a span; unmatched projections do not. Projection spans include the name, version and matching event count, so you can identify which handler ran and how much of the batch it handled.
+
+Projection handlers can record additional metrics through `context.observabilityScope.meter`. It uses the event store's configured meter, including when tracing is disabled. Custom `ObservabilityScope` implementations must provide a meter and honor meter selection for child scopes; use `noopMeter()` when metrics are disabled.
+
+## Find Skipped PostgreSQL Updates {#skipped-updates}
+
+During a PostgreSQL rebuild, a background worker replays events into the read model. Appends skip that projection's inline updates so they do not interfere with the replay; the worker processes those stored events while catching up. The stored projection status also prevents inline updates after a worker loses its connection without completing cleanup. See [rebuilding read models](/guides/projections#rebuild) for coordination and recovery, and [handling projection locks](/event-stores/postgresql#handling-projection-locks) to choose between continuing writes with `'skip'` and rejecting those appends with `'fail'`.
+
+A skipped attempt emits a warning on the individual projection span. To locate its events, inspect `emmett.projection.message_ids`, `emmett.projection.stream_names` and `emmett.projection.stream_positions` on the warning or span. These arrays identify only that projection's matching messages, in matching order. Positions are decimal strings to preserve bigint precision. Rejected appends carry these identifiers on their error spans without a skip warning.
+
+The counter `emmett.projection.lock_not_acquired.count` increases once per refused projection and append attempt, including rejected appends and retries. Two blocked projections add two; retrying while both remain blocked adds another two. Labels identify the projection name, version, partition, handling type, reason and action. Message IDs and stream names stay in traces and logs, outside metric labels.
+
+## Alert on Prolonged Skipping {#prolonged-skipping}
+
+The counter accumulates; it is not a per-second measurement and does not reset when a rebuild finishes. Use the monitoring backend to calculate an increase over a time window or a rate. In Prometheus, `increase(...[5m])` estimates refusals over five minutes, and `rate(...[5m])` gives the average per-second frequency. Both account for counter resets, such as a process restart. See the [Prometheus query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/#increase).
+
+An increase during a planned rebuild is expected. Alert when skipping continues beyond the time your rebuild should need, then check rebuild progress and lock ownership. This condition combines replicas by service job and projection identity, and must stay true for fifteen minutes before the alert fires:
+
+<<< @/snippets/observability/inlineProjectionSkipping.rules.yml#skipping-alert
+
+Adjust `for` to allow for your expected rebuild time. Load the [complete tested rule](https://github.com/event-driven-io/emmett/blob/main/src/docs/snippets/observability/inlineProjectionSkipping.rules.yml) through Prometheus's `rule_files` configuration and route its warning through Alertmanager, or use the expression and pending duration in Grafana Alerting. The example uses standard Prometheus translation: dots become underscores and the counter gains `_total`. Adjust names if your exporter uses a different translation. To monitor rejected appends separately, select `emmett_projection_lock_action="fail"` in a separate rule.
+
+The counter records refused attempts while appends are attempted. It cannot measure rebuild progress or prove that catch-up has completed; check the rebuild's checkpoint and status as well. Almanac records and exports measurements; the monitoring backend evaluates alert windows and sends notifications.
