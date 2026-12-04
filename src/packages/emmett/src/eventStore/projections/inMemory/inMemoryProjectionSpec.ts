@@ -1,9 +1,7 @@
+import { handleInlineProjections } from '../handleInlineProjections';
 import { noopScope } from '@event-driven-io/almanac';
 import { v4 as uuid } from 'uuid';
-import {
-  handleInMemoryProjections,
-  type InMemoryProjectionDefinition,
-} from '.';
+import type { InMemoryProjectionDefinition } from '.';
 import { bigIntProcessorCheckpoint } from '../../..';
 import {
   getInMemoryDatabase,
@@ -107,12 +105,16 @@ export const InMemoryProjectionSpec = {
               });
             }
 
-            await handleInMemoryProjections({
+            await handleInlineProjections({
               events: allEvents,
               projections: [projection],
-              database,
-              startInlineProjectionScope: (fn) =>
-                Promise.resolve(fn(noopScope)),
+              observabilityScope: noopScope,
+              handle: (projection, matchingEvents, observabilityScope) =>
+                projection.handle(matchingEvents, {
+                  database,
+                  session: {},
+                  observabilityScope,
+                }),
             });
           };
 

@@ -94,18 +94,6 @@ export const commandHandlerCollector = (
   const commandHandlingDuration = observability.meter.histogram(
     EmmettMetrics.command.handlingDuration,
   );
-  const startCommandScope = <T>(
-    name: string,
-    fn: (scope: ObservabilityScope) => Promise<T>,
-    options?: OperationObservabilityOptions,
-  ): Promise<T> => {
-    if (options?.scope) {
-      const { scope, ...scopeOptions } = options;
-      return scope.scope(name, fn, scopeOptions);
-    }
-
-    return startScope(name, fn, options);
-  };
 
   return {
     startScope: <T>(
@@ -114,7 +102,7 @@ export const commandHandlerCollector = (
       options?: OperationObservabilityOptions,
     ): Promise<T> => {
       const start = Date.now();
-      return startCommandScope(
+      return startScope(
         'command.handle',
         async (scope) => {
           const { correlationId, causationId } = scope.context;

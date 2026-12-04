@@ -1,0 +1,96 @@
+rule_files:
+  - inlineProjectionSkipping.rules.yml
+evaluation_interval: 1m
+tests:
+  - name: a short burst of skipping does not fire
+    interval: 1m
+    input_series:
+      - series: 'emmett_projection_lock_not_acquired_count_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="a", emmett_projection_lock_action="skip"}'
+        values: '0 1+0x24'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: InlineProjectionSkippingTooLong
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: InlineProjectionSkippingTooLong
+        exp_alerts: []
+  - name: continued skipping across replicas fires after the pending duration
+    interval: 1m
+    input_series:
+      - series: 'emmett_projection_lock_not_acquired_count_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="a", emmett_projection_lock_action="skip"}'
+        values: '0+1x25'
+      - series: 'emmett_projection_lock_not_acquired_count_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="b", emmett_projection_lock_action="skip"}'
+        values: '0+1x25'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: InlineProjectionSkippingTooLong
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: InlineProjectionSkippingTooLong
+        exp_alerts:
+          - exp_labels:
+              job: carts
+              emmett_projection_name: cart_summary
+              emmett_projection_version: '2'
+              emmett_projection_partition: emt:default
+              severity: warning
+            exp_annotations:
+              summary: Inline projection keeps skipping updates
+              description: Check rebuild progress and projection lock ownership.
+  - name: no further observed increases resolve the alert
+    interval: 1m
+    input_series:
+      - series: 'emmett_projection_lock_not_acquired_count_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="a", emmett_projection_lock_action="skip"}'
+        values: '0+1x17 17+0x12'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: InlineProjectionSkippingTooLong
+        exp_alerts:
+          - exp_labels:
+              job: carts
+              emmett_projection_name: cart_summary
+              emmett_projection_version: '2'
+              emmett_projection_partition: emt:default
+              severity: warning
+            exp_annotations:
+              summary: Inline projection keeps skipping updates
+              description: Check rebuild progress and projection lock ownership.
+      - eval_time: 25m
+        alertname: InlineProjectionSkippingTooLong
+        exp_alerts: []
+  - name: counter resets do not hide continued skipping
+    interval: 1m
+    input_series:
+      - series: 'emmett_projection_lock_not_acquired_count_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="a", emmett_projection_lock_action="skip"}'
+        values: '0+1x8 0+1x17'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: InlineProjectionSkippingTooLong
+        exp_alerts:
+          - exp_labels:
+              job: carts
+              emmett_projection_name: cart_summary
+              emmett_projection_version: '2'
+              emmett_projection_partition: emt:default
+              severity: warning
+            exp_annotations:
+              summary: Inline projection keeps skipping updates
+              description: Check rebuild progress and projection lock ownership.
+  - name: an unchanged historical total does not fire
+    interval: 1m
+    input_series:
+      - series: 'emmett_projection_lock_not_acquired_count_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="a", emmett_projection_lock_action="skip"}'
+        values: '100+0x25'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: InlineProjectionSkippingTooLong
+        exp_alerts: []
+  - name: rejected appends do not trigger the skipped-update alert
+    interval: 1m
+    input_series:
+      - series: 'emmett_projection_lock_not_acquired_count_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="a", emmett_projection_lock_action="fail"}'
+        values: '0+1x25'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: InlineProjectionSkippingTooLong
+        exp_alerts: []

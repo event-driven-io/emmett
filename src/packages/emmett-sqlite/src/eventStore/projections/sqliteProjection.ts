@@ -29,7 +29,6 @@ import {
   type ProjectionDefinition,
   type ProjectionHandler,
   type ProjectionHandlerContext,
-  type ReadEvent,
 } from '@event-driven-io/emmett';
 import type {
   AnySQLiteEventStoreDriver,
@@ -102,47 +101,6 @@ export type SQLiteProjectionDefinition<
   SQLiteProjectionHandlerContext<Driver>,
   EventPayloadType
 >;
-
-export type SQLiteProjectionHandlerOptions<
-  EventType extends Event = Event,
-  Driver extends AnySQLiteEventStoreDriver = AnySQLiteEventStoreDriver,
-> = {
-  events: ReadEvent<EventType, SQLiteReadEventMetadata>[];
-  projections: SQLiteProjectionDefinition<EventType, EventType, Driver>[];
-} & SQLiteProjectionHandlerContext<Driver>;
-
-export const handleProjections = async <
-  EventType extends Event = Event,
-  Driver extends AnySQLiteEventStoreDriver = AnySQLiteEventStoreDriver,
->(
-  options: SQLiteProjectionHandlerOptions<EventType, Driver>,
-): Promise<void> => {
-  const {
-    projections: allProjections,
-    events,
-    session,
-    execute,
-    driver,
-    driverType,
-  } = options;
-
-  for (const projection of allProjections) {
-    const filteredEvents = events.filter(({ type }) =>
-      projection.canHandle.includes(type),
-    );
-
-    if (filteredEvents.length === 0) continue;
-
-    await projection.handle(filteredEvents, {
-      session,
-      execute,
-      driver,
-      driverType,
-      migrationOptions: options.migrationOptions,
-      observabilityScope: options.observabilityScope,
-    });
-  }
-};
 
 export const sqliteProjection = <
   EventType extends Event,

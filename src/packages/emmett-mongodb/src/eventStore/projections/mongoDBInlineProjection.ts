@@ -44,61 +44,6 @@ export type MongoDBInlineProjectionDefinition<
   MongoDBProjectionInlineHandlerContext
 > & { name: string };
 
-export type InlineProjectionHandlerOptions<
-  EventType extends Event = Event,
-  EventMetaDataType extends MongoDBReadEventMetadata = MongoDBReadEventMetadata,
-> = {
-  readModels: Record<string, MongoDBReadModel>;
-  events: Array<ReadEvent<EventType, EventMetaDataType>>;
-  projections: MongoDBInlineProjectionDefinition<
-    EventType,
-    EventMetaDataType
-  >[];
-  streamId: string;
-  collection: Collection<EventStream>;
-  updates: UpdateFilter<EventStream<Event>>;
-  // eslint-disable-next-line @typescript-eslint/no-empty-object-type
-  client: {
-    //todo: add client here
-  };
-} & Pick<
-  MongoDBProjectionInlineHandlerContext<EventType, EventMetaDataType>,
-  'observabilityScope'
->;
-
-export const handleInlineProjections = async <
-  EventType extends Event = Event,
-  EventMetaDataType extends MongoDBReadEventMetadata = MongoDBReadEventMetadata,
->(
-  options: InlineProjectionHandlerOptions<EventType, EventMetaDataType>,
-): Promise<void> => {
-  const {
-    events,
-    projections: allProjections,
-    updates: update,
-    streamId,
-    collection,
-    readModels,
-  } = options;
-
-  const eventTypes = events.map((e) => e.type);
-
-  const projections = allProjections.filter((p) =>
-    p.canHandle.some((type) => eventTypes.includes(type)),
-  );
-
-  for (const projection of projections) {
-    await projection.handle(events, {
-      document: readModels[projection.name] ?? null,
-      streamId,
-      collection,
-      session: {},
-      updates: update,
-      observabilityScope: options.observabilityScope,
-    });
-  }
-};
-
 export type MongoDBWithNotNullDocumentEvolve<
   Doc extends Document,
   EventType extends Event,

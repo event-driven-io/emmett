@@ -57,7 +57,7 @@ export type ScopeOptions = {
 };
 
 export type ObservabilityScope = {
-  readonly meter?: Meter;
+  readonly meter: Meter;
   setAttributes(
     attrs: Record<string, unknown>,
     options?: SetAttributesOptions,

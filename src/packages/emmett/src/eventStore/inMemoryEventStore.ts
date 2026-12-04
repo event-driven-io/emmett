@@ -51,7 +51,7 @@ import {
   eventStoreObservability,
   type EventStoreObservabilityConfig,
 } from './observability';
-import { handleInMemoryProjections } from './projections/inMemory';
+import { handleInlineProjections } from './projections/handleInlineProjections';
 import {
   downcastRecordedMessages,
   resolveSchemaVersion,
@@ -334,17 +334,22 @@ export const getInMemoryEventStore = (
 
           // Process projections if there are any registered
           if (inlineProjections.length > 0) {
-            await handleInMemoryProjections({
-              projections: inlineProjections,
-              events: newEvents,
-              database: eventStore.database,
-              startInlineProjectionScope: (fn) =>
-                collector.instrumentInlineProjection(
-                  streamName,
-                  scope,
-                  (child) => Promise.resolve(fn(child)),
-                ),
-            });
+            await collector.instrumentInlineProjection(
+              streamName,
+              scope,
+              (observabilityScope) =>
+                handleInlineProjections({
+                  projections: inlineProjections,
+                  events: newEvents,
+                  observabilityScope,
+                  handle: (projection, matchingEvents, childScope) =>
+                    projection.handle(matchingEvents, {
+                      database: eventStore.database,
+                      session: {},
+                      observabilityScope: childScope,
+                    }),
+                }),
+            );
           }
 
           const result: AppendToStreamResultWithGlobalPosition = {
