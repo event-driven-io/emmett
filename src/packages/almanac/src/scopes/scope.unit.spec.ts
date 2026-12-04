@@ -1,8 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { alwaysSample, neverSample } from '../configuration/options';
 import { LogEvent, noopLogger, type AnyLogEvent } from '../loggers/logger';
 import {
   collectingTracer,
+  ObservabilitySpec,
   testObservabilityContextGenerator,
 } from '../testing';
 import { noopTracer } from '../tracers';
@@ -19,6 +20,49 @@ const defaultObservability = (
 });
 
 describe('ObservabilityScope', () => {
+  for (const sampler of [alwaysSample, neverSample]) {
+    it(`records metrics through nested scopes with ${sampler === alwaysSample ? 'enabled' : 'disabled'} tracing`, async () => {
+      const given = ObservabilitySpec.for();
+
+      await given((config) => ObservabilityScope({ ...config, sampler }))
+        .when((observability) =>
+          observability.startScope('root', async (scope) => {
+            scope.meter?.counter('work.count').add(1);
+            await scope.scope('child', async (child) => {
+              child.meter?.counter('work.count').add(2);
+              await child.scope('nested', (nested) => {
+                nested.meter?.counter('work.count').add(3);
+                return Promise.resolve();
+              });
+            });
+          }),
+        )
+        .then(({ metrics }) => {
+          metrics
+            .haveCounterNamed('work.count')
+            .recordedTimes(3)
+            .recordedValues([1, 2, 3])
+            .hasValue(6);
+        });
+    });
+  }
+
+  it('can record metrics when no meter is configured', async () => {
+    // Given
+    const observability = ObservabilityScope(defaultObservability());
+    expectTypeOf<
+      Omit<ObservabilityScope, 'meter'>
+    >().toExtend<ObservabilityScope>();
+
+    // When / Then
+    await observability.startScope('root', (scope) => {
+      expect(scope.meter).toBeDefined();
+      scope.meter?.counter('work.count').add(1);
+      noopScope.meter?.counter('work.count').add(1);
+      return Promise.resolve();
+    });
+  });
+
   it('startScope executes the function and returns its result', async () => {
     const o11y = defaultObservability();
     const result = await ObservabilityScope(o11y).startScope('test', () =>

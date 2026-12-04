@@ -248,6 +248,10 @@ With `'fail'`, Emmett throws `InlineProjectionLockNotAcquiredError` and rolls ba
 
 Configure Emmett observability to receive a warning for each skipped projection on the `eventStore.inlineProjection` span. The counter `emmett.projection.lock_not_acquired.count` records each refusal once per projection and append attempt, including rejected appends and retries. Alert on its increase with `emmett.projection.lock.action=skip` to detect skipped updates, or `fail` to detect rejected appends. Its attributes identify the projection, version, partition, and failure reason; stream IDs and event counts are kept out of metric labels.
 
+To locate the affected events, inspect `emmett.projection.message_ids`, `emmett.projection.stream_names`, and `emmett.projection.stream_positions` on the warning or inline projection span. These arrays identify only the messages handled by that projection, in matching order. Positions are decimal strings to preserve bigint precision; these fields are excluded from metric labels.
+
+Projection handlers can record additional metrics through `context.observabilityScope.meter`. It uses the event store's configured meter, including when tracing is disabled.
+
 ### Configuring PostgreSQL Schemas
 
 ```typescript
