@@ -280,8 +280,10 @@ export const getInMemoryEventStore = (
             ReadEventMetadataWithGlobalPosition
           >[] = events.map((event, index) => {
             const globalPosition = BigInt(allEventsCount + index + 1);
-            const messageId =
-              observability.contextGenerator.generateMessageId();
+            const messageId = observability.contextGenerator.generateMessageId({
+              streamName,
+              message: event,
+            });
             const metadata: ReadEventMetadataWithGlobalPosition = {
               streamName,
               messageId,

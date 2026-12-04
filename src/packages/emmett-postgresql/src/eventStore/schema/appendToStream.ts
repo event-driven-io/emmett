@@ -10,8 +10,10 @@ import {
   NO_CONCURRENCY_CHECK,
   STREAM_DOES_NOT_EXIST,
   STREAM_EXISTS,
+  downcastRecordedMessage,
   type AppendToStreamOptions,
   type DefaultRecord,
+  type Event,
   type ExpectedStreamVersion,
   type Message,
   type ObservabilityContext,
@@ -230,7 +232,7 @@ export const appendToStream = (
   messages: Message[],
   options?: AppendToStreamOptions & {
     partition?: string;
-    messageIdGenerator?: () => string;
+    messageIdGenerator?: (message: Message) => string;
     context?: ObservabilityContext;
     beforeCommitHook?: AppendToStreamBeforeCommitHook;
     databaseSchemaName?: string;
@@ -247,14 +249,18 @@ export const appendToStream = (
         options?.expectedStreamVersion,
       );
 
-      const messagesToAppend: RecordedMessage[] = messages.map((e) => {
-        const messageId = options?.messageIdGenerator?.() ?? uuid();
+      const messagesToAppend: RecordedMessage[] = messages.map((message) => {
+        const messageId = options?.messageIdGenerator?.(message) ?? uuid();
+        const storedMessage = downcastRecordedMessage(
+          message as Event,
+          options?.schema?.versioning,
+        );
         return {
-          ...e,
-          kind: e.kind ?? 'Event',
+          ...storedMessage,
+          kind: storedMessage.kind ?? 'Event',
           schemaVersion: schemaVersionToAppend(
-            e.schemaVersion,
-            'metadata' in e ? e.metadata : undefined,
+            storedMessage.schemaVersion,
+            'metadata' in storedMessage ? storedMessage.metadata : undefined,
           ),
           metadata: {
             messageId,
@@ -262,7 +268,9 @@ export const appendToStream = (
             causationId: options?.context?.causationId,
             traceId: options?.context?.traceId,
             spanId: options?.context?.spanId,
-            ...withoutSchemaVersion('metadata' in e ? (e.metadata ?? {}) : {}),
+            ...withoutSchemaVersion(
+              'metadata' in storedMessage ? (storedMessage.metadata ?? {}) : {},
+            ),
           },
         };
       }) as RecordedMessage[];

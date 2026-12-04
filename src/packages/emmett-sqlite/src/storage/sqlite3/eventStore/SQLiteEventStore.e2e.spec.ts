@@ -9,6 +9,7 @@ import {
   MessagingAttributes,
   ObservabilitySpec,
   testObservabilityContextGenerator,
+  type MessageIdGenerationContext,
 } from '@event-driven-io/almanac';
 import type { ExpectedVersionConflictError } from '@event-driven-io/emmett';
 import {
@@ -46,6 +47,81 @@ import {
 import { sqliteProjection } from '../../../eventStore/projections';
 
 void describe('SQLiteEventStore', () => {
+  it('generates each appended id from its stream and original message', async () => {
+    type AmountRecorded = Event<
+      'AmountRecorded',
+      { amount: number },
+      { tenant: string },
+      2
+    >;
+    type StoredAmountRecorded = Event<
+      'AmountRecorded',
+      { amount: string },
+      { tenant: string }
+    >;
+    const streamName = 'account-123';
+    const firstEvent: AmountRecorded = {
+      type: 'AmountRecorded',
+      data: { amount: 10 },
+      metadata: { tenant: 'tenant-1' },
+      schemaVersion: 2,
+    };
+    const secondEvent: AmountRecorded = {
+      type: 'AmountRecorded',
+      data: { amount: 20 },
+      metadata: { tenant: 'tenant-2' },
+      schemaVersion: 2,
+    };
+    const receivedContexts: (MessageIdGenerationContext | undefined)[] = [];
+    const observability = {
+      contextGenerator: {
+        ...testObservabilityContextGenerator({
+          traceIds: 'trace',
+          spanIds: 'span',
+        }),
+        generateMessageId: (context?: MessageIdGenerationContext) => {
+          receivedContexts.push(context);
+          return `${context?.streamName}-${String(context?.message.metadata?.tenant)}`;
+        },
+      },
+    };
+    const store = getSQLiteEventStore({
+      driver: sqlite3EventStoreDriver,
+      fileName: ':memory:',
+      observability,
+    });
+
+    try {
+      await store.appendToStream<AmountRecorded, StoredAmountRecorded>(
+        streamName,
+        [firstEvent, secondEvent],
+        {
+          schema: {
+            versioning: {
+              downcast: (message) => ({
+                ...message,
+                data: { amount: String(message.data.amount) },
+                metadata: { ...message.metadata, tenant: 'stored-tenant' },
+                schemaVersion: 1,
+              }),
+            },
+          },
+        },
+      );
+
+      const { events } = await store.readStream(streamName);
+      assertDeepEqual(
+        events.map((event) => event.metadata.messageId),
+        [`${streamName}-tenant-1`, `${streamName}-tenant-2`],
+      );
+      assertDeepEqual(receivedContexts, [
+        { streamName, message: firstEvent },
+        { streamName, message: secondEvent },
+      ]);
+    } finally {
+      await store.close();
+    }
+  });
   it('creates individual projection scopes and preserves matching-only event delivery', async () => {
     // Given
     const handled: string[][] = [];

@@ -3,10 +3,21 @@ export type TraceContext = {
   spanId?: string;
 };
 
+export type MessageIdGenerationContext = {
+  streamName: string;
+  message: {
+    type: string;
+    data: unknown;
+    metadata?: Record<string, unknown>;
+    kind?: string;
+    schemaVersion?: number;
+  };
+};
+
 export type ObservabilityContextGenerator = {
   generateTraceId(): string;
   generateSpanId(): string;
-  generateMessageId(): string;
+  generateMessageId(context?: MessageIdGenerationContext): string;
   generateCorrelationId(): string;
   generateCausationId(): string;
 };

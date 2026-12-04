@@ -54,7 +54,7 @@ export const appendToStream = async <MessageType extends Message>(
   options?: AppendToStreamOptions & {
     partition?: string;
     databaseSchemaName?: string;
-    messageIdGenerator?: () => string;
+    messageIdGenerator?: (message: Message) => string;
     context?: ObservabilityContext;
     onBeforeCommit?: BeforeEventStoreCommitHandler<
       SQLiteEventStore,
@@ -79,7 +79,7 @@ export const appendToStream = async <MessageType extends Message>(
       m: Message,
       i: number,
     ): RecordedMessage<MessageType, SQLiteReadEventMetadata> => {
-      const messageId = options?.messageIdGenerator?.() ?? uuid();
+      const messageId = options?.messageIdGenerator?.(m) ?? uuid();
       return {
         ...m,
         kind: m.kind ?? 'Event',

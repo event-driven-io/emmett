@@ -511,7 +511,10 @@ export function getMongoDBEventStore(
           EventPayloadType,
           MongoDBReadEventMetadata
         >[] = events.map((event) => {
-          const messageId = observability.contextGenerator.generateMessageId();
+          const messageId = observability.contextGenerator.generateMessageId({
+            streamName,
+            message: event,
+          });
           const metadata: MongoDBReadEventMetadata = {
             messageId,
             streamName,

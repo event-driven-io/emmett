@@ -1,6 +1,7 @@
 import {
   ObservabilitySpec,
   testObservabilityContextGenerator,
+  type MessageIdGenerationContext,
 } from '@event-driven-io/almanac';
 import { describe, expect, it } from 'vitest';
 import { getInMemoryEventStore } from '../eventStore';
@@ -17,6 +18,58 @@ import {
 } from './workflow.testHelpers';
 
 describe('WorkflowHandler observability', () => {
+  it.each([
+    {
+      streamName: 'emt:workflow:GroupCheckoutWorkflow:group-checkout-context',
+      mapWorkflowId: undefined,
+    },
+    {
+      streamName: 'custom-group-checkout-context',
+      mapWorkflowId: () => 'custom-group-checkout-context',
+    },
+  ])(
+    'generates a missing input id from the message and destination stream $streamName',
+    async ({ streamName, mapWorkflowId }) => {
+      const command: InitiateGroupCheckout = {
+        type: 'InitiateGroupCheckout',
+        kind: 'Command',
+        data: {
+          groupCheckoutId: 'group-checkout-context',
+          clerkId: 'clerk-1',
+          guestStayAccountIds: ['guest-1'],
+          now: new Date('2026-01-01T00:00:00.000Z'),
+        },
+      };
+      const receivedContexts: (MessageIdGenerationContext | undefined)[] = [];
+      const store = getInMemoryEventStore();
+      const handle = WorkflowHandler({
+        ...workflowOptions,
+        mapWorkflowId,
+        observability: {
+          contextGenerator: {
+            ...testObservabilityContextGenerator({
+              traceIds: 'trace',
+              spanIds: 'span',
+            }),
+            generateMessageId: (context) => {
+              receivedContexts.push(context);
+              return `${context?.streamName}-${context?.message.type}`;
+            },
+          },
+        },
+      });
+
+      await handle(store, command);
+
+      expect(receivedContexts).toEqual([{ streamName, message: command }]);
+      const { events } = await store.readStream(streamName);
+      expect(events[0]?.metadata).toMatchObject({
+        originalMessageId: `${streamName}-${command.type}`,
+        causationId: `${streamName}-${command.type}`,
+      });
+    },
+  );
+
   it('uses configured context generators for workflow message context and persisted message id', async () => {
     const groupCheckoutId = 'group-checkout-1';
     const streamName = workflowStreamName({

@@ -5,7 +5,7 @@ import {
   STREAM_EXISTS,
   assertExpectedVersionMatchesCurrent,
   bigIntProcessorCheckpoint,
-  downcastRecordedMessages,
+  downcastRecordedMessage,
   eventStoreCollector,
   eventStoreObservability,
   mergeObservability,
@@ -308,11 +308,11 @@ export const getEventStoreDBEventStore = (
         async (scope) => {
           const context = scope.context;
           try {
-            const eventsToStore = downcastRecordedMessages(
-              events,
-              options?.schema?.versioning,
-            );
-            const serializedEvents = eventsToStore.map((event) => {
+            const serializedEvents = events.map((message) => {
+              const event = downcastRecordedMessage(
+                message,
+                options?.schema?.versioning,
+              );
               const metadata =
                 'metadata' in event && event.metadata
                   ? (event.metadata as Record<string, unknown>)
@@ -320,7 +320,10 @@ export const getEventStoreDBEventStore = (
               const messageId =
                 typeof metadata.messageId === 'string'
                   ? metadata.messageId
-                  : observability.contextGenerator.generateMessageId();
+                  : observability.contextGenerator.generateMessageId({
+                      streamName,
+                      message,
+                    });
 
               return jsonEvent({
                 type: event.type,

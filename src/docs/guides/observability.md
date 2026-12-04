@@ -5,7 +5,27 @@ outline: deep
 
 # Observability
 
+::: warning
+We created this page with the help of the GenAI tool.
+
+We're currently double-checking it to ensure the information is 100% correct and free of hallucinations.
+:::
+
 Use inline projection traces to follow read-model updates during an append, and warnings and metrics to investigate skipped updates during rebuilding.
+
+## Generate Custom Message IDs {#message-ids}
+
+Set `observability.contextGenerator` on the event store to generate message IDs from the destination stream and message. Spread `defaultObservabilityContextGenerator` to keep the default generators for trace, span, correlation and causation IDs.
+
+<<< @/snippets/observability/customMessageIds.ts
+
+Appending to `order-123` with this generator gives each event an ID starting with `order-`, followed by a UUIDv7. Adapt the prefix to your stream naming convention.
+
+Emmett passes `{ streamName, message }` to `generateMessageId`. The message contains its original type, data and any supplied metadata, kind and schema version, before downcasting. Workflow handlers also pass this context when generating an ID for an incoming message without one; `streamName` is the resolved workflow stream, including a custom `mapWorkflowId` mapping. Configure the workflow handler's generator separately from the event store's generator.
+
+The context argument is optional so existing generators and direct calls without arguments remain valid. The default message ID format remains 32 hexadecimal characters. Trace IDs use their own generator and do not depend on the message ID format.
+
+EventStoreDB uses the message ID as its native event ID and requires a UUID. Use an unprefixed UUID generator for that store. Custom ID generation does not add duplicate detection on append.
 
 ## Trace Inline Projections {#inline-projections}
 

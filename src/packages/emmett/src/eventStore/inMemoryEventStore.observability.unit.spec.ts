@@ -6,11 +6,108 @@ import { ObservabilitySpec } from '@event-driven-io/almanac';
 import {
   noopTracer,
   testObservabilityContextGenerator,
+  type MessageIdGenerationContext,
 } from '@event-driven-io/almanac';
 import { describe, expect, it } from 'vitest';
 import { getInMemoryEventStore } from './inMemoryEventStore';
 
 describe('inMemoryEventStore observability context', () => {
+  it('uses the destination stream when appending the same message to different streams', async () => {
+    const store = getInMemoryEventStore({
+      observability: {
+        contextGenerator: {
+          ...testObservabilityContextGenerator({
+            traceIds: 'trace',
+            spanIds: 'span',
+          }),
+          generateMessageId: (context) =>
+            `${context?.streamName}-${context?.message.type}`,
+        },
+      },
+    });
+    const event = { type: 'AccountOpened', data: {} };
+
+    await store.appendToStream('account-1', [event]);
+    await store.appendToStream('account-2', [event]);
+
+    const firstStream = await store.readStream('account-1');
+    const secondStream = await store.readStream('account-2');
+    expect(firstStream.events[0]?.metadata.messageId).toBe(
+      'account-1-AccountOpened',
+    );
+    expect(secondStream.events[0]?.metadata.messageId).toBe(
+      'account-2-AccountOpened',
+    );
+  });
+
+  it('generates each appended id from its stream and original message', async () => {
+    type AmountRecorded = Event<
+      'AmountRecorded',
+      { amount: number },
+      { tenant: string },
+      2
+    >;
+    type StoredAmountRecorded = Event<
+      'AmountRecorded',
+      { amount: string },
+      { tenant: string }
+    >;
+    const streamName = 'account-123';
+    const firstEvent: AmountRecorded = {
+      type: 'AmountRecorded',
+      data: { amount: 10 },
+      metadata: { tenant: 'tenant-1' },
+      schemaVersion: 2,
+    };
+    const secondEvent: AmountRecorded = {
+      type: 'AmountRecorded',
+      data: { amount: 20 },
+      metadata: { tenant: 'tenant-2' },
+      schemaVersion: 2,
+    };
+    const receivedContexts: (MessageIdGenerationContext | undefined)[] = [];
+    const observability = {
+      contextGenerator: {
+        ...testObservabilityContextGenerator({
+          traceIds: 'trace',
+          spanIds: 'span',
+        }),
+        generateMessageId: (context?: MessageIdGenerationContext) => {
+          receivedContexts.push(context);
+          return `${context?.streamName}-${String(context?.message.metadata?.tenant)}`;
+        },
+      },
+    };
+    const store = getInMemoryEventStore({ observability });
+
+    await store.appendToStream<AmountRecorded, StoredAmountRecorded>(
+      streamName,
+      [firstEvent, secondEvent],
+      {
+        schema: {
+          versioning: {
+            downcast: (message) => ({
+              ...message,
+              data: { amount: String(message.data.amount) },
+              metadata: { ...message.metadata, tenant: 'stored-tenant' },
+              schemaVersion: 1,
+            }),
+          },
+        },
+      },
+    );
+
+    const { events } = await store.readStream(streamName);
+    assertDeepEqual(
+      events.map((event) => event.metadata.messageId),
+      [`${streamName}-tenant-1`, `${streamName}-tenant-2`],
+    );
+    assertDeepEqual(receivedContexts, [
+      { streamName, message: firstEvent },
+      { streamName, message: secondEvent },
+    ]);
+  });
+
   it('creates individual projection scopes and preserves matching-only event delivery', async () => {
     // Given
     const handled: string[][] = [];
