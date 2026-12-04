@@ -19,12 +19,6 @@ export type ProjectionLockAcquisitionResult =
 
 export const tryAcquireProjectionLock = async (
   execute: SQLExecutor,
-  options: TryAcquireProjectionLockOptions,
-): Promise<boolean> =>
-  (await tryAcquireProjectionLockResult(execute, options)).acquired;
-
-export const tryAcquireProjectionLockResult = async (
-  execute: SQLExecutor,
   {
     lockKey,
     databaseSchemaName,

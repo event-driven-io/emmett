@@ -26,7 +26,6 @@ import {
   downcastRecordedMessages,
   eventStoreCollector,
   eventStoreObservability,
-  EmmettMetrics,
   ExpectedVersionConflictError,
   mergeObservability,
   NO_CONCURRENCY_CHECK,
@@ -445,9 +444,6 @@ export function getPostgreSQLEventStore(
   });
   const observability = eventStoreObservability(options);
   const collector = eventStoreCollector(observability);
-  const inlineProjectionLockNotAcquiredCount = observability.meter.counter(
-    EmmettMetrics.projection.lockNotAcquiredCount,
-  );
 
   const migrate = async (
     migrationOptions?: Omit<SchemaComponentMigrateOptions, 'execute'>,
@@ -554,26 +550,23 @@ export function getPostgreSQLEventStore(
               streamName,
               appendScope,
               async (observabilityScope) =>
-                handleProjections(
-                  {
-                    projections: inlineProjections,
-                    // TODO: Add proper handling of global data
-                    // Currently it's not available as append doesn't return array of global position but just the last one
-                    events: events as ReadEvent<
-                      Event,
-                      PostgresReadEventMetadata
-                    >[],
-                    ...transactionToPostgreSQLProjectionHandlerContext(
-                      session,
-                      context.transaction,
-                    ),
-                    migrationOptions: databaseSchema,
-                    observabilityScope,
-                    onInlineLockNotAcquired:
-                      projectionOptions?.onInlineLockNotAcquired,
-                  },
-                  inlineProjectionLockNotAcquiredCount,
-                ),
+                handleProjections({
+                  projections: inlineProjections,
+                  // TODO: Add proper handling of global data
+                  // Currently it's not available as append doesn't return array of global position but just the last one
+                  events: events as ReadEvent<
+                    Event,
+                    PostgresReadEventMetadata
+                  >[],
+                  ...transactionToPostgreSQLProjectionHandlerContext(
+                    session,
+                    context.transaction,
+                  ),
+                  migrationOptions: databaseSchema,
+                  observabilityScope,
+                  onInlineLockNotAcquired:
+                    projectionOptions?.onInlineLockNotAcquired,
+                }),
             );
 
           if (onBeforeCommitHook)

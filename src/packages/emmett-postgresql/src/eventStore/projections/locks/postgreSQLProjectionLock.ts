@@ -35,10 +35,12 @@ export const postgreSQLProjectionLock = (
         return true;
       }
 
-      acquired = await tryAcquireProjectionLock(context.execute, {
-        ...options,
-        lockKey,
-      });
+      acquired = (
+        await tryAcquireProjectionLock(context.execute, {
+          ...options,
+          lockKey,
+        })
+      ).acquired;
 
       return acquired;
     },

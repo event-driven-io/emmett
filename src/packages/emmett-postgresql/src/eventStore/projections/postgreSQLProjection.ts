@@ -20,6 +20,7 @@ import {
 } from '@event-driven-io/dumbo';
 import {
   EmmettAttributes,
+  EmmettMetrics,
   LogEvent,
   noopScope,
   projection,
@@ -27,7 +28,6 @@ import {
   type Event,
   type EventStoreReadSchemaOptions,
   type JSONSerializationOptions,
-  type Counter,
   type ProjectionDefinition,
   type ProjectionHandler,
   type ProjectionHandlerContext,
@@ -47,7 +47,7 @@ import {
   InlineProjectionLockNotAcquiredError,
   toProjectionLockKey,
 } from './locks';
-import { tryAcquireProjectionLockResult } from './locks/tryAcquireProjectionLock';
+import { tryAcquireProjectionLock } from './locks/tryAcquireProjectionLock';
 import { registerProjection } from './management';
 
 export type PostgreSQLProjectionHandlerContext<
@@ -124,7 +124,6 @@ export type PostgreSQLProjectionHandlerOptions<
 
 export const handleProjections = async <EventType extends Event = Event>(
   options: PostgreSQLProjectionHandlerOptions<EventType>,
-  lockNotAcquiredCount?: Counter,
 ): Promise<void> => {
   const {
     projections: allProjections,
@@ -142,14 +141,13 @@ export const handleProjections = async <EventType extends Event = Event>(
 
     if (filteredEvents.length === 0) continue;
 
-    // TODO: Make projection name mandatory
     if (projection.name) {
       const identity = {
         projectionName: projection.name,
         partition,
         version: projection.version ?? 1,
       };
-      const lock = await tryAcquireProjectionLockResult(transaction.execute, {
+      const lock = await tryAcquireProjectionLock(transaction.execute, {
         ...identity,
         databaseSchemaName: options.migrationOptions?.databaseSchemaName,
         lockKey: toProjectionLockKey(identity),
@@ -167,21 +165,28 @@ export const handleProjections = async <EventType extends Event = Event>(
           [EmmettAttributes.projection.version]: info.version,
           [EmmettAttributes.projection.partition]: info.partition,
           [EmmettAttributes.projection.handlingType]: 'inline',
-          [EmmettAttributes.projection.eventCount]: info.eventCount,
           [EmmettAttributes.projection.lock.failureReason]: info.reason,
           [EmmettAttributes.projection.lock.action]: info.action,
         };
-        options.observabilityScope.setAttributes(attributes, {
+        const eventAttributes = {
+          ...attributes,
+          [EmmettAttributes.projection.eventCount]: info.eventCount,
+          [EmmettAttributes.projection.messageIds]: filteredEvents.map(
+            ({ metadata }) => metadata.messageId,
+          ),
+          [EmmettAttributes.projection.streamNames]: filteredEvents.map(
+            ({ metadata }) => metadata.streamName,
+          ),
+          [EmmettAttributes.projection.streamPositions]: filteredEvents.map(
+            ({ metadata }) => metadata.streamPosition.toString(),
+          ),
+        };
+        options.observabilityScope.setAttributes(eventAttributes, {
           target: 'currentSpan',
         });
-        lockNotAcquiredCount?.add(1, {
-          [EmmettAttributes.projection.name]: info.projectionName,
-          [EmmettAttributes.projection.version]: info.version,
-          [EmmettAttributes.projection.partition]: info.partition,
-          [EmmettAttributes.projection.handlingType]: 'inline',
-          [EmmettAttributes.projection.lock.failureReason]: info.reason,
-          [EmmettAttributes.projection.lock.action]: info.action,
-        });
+        options.observabilityScope.meter
+          ?.counter(EmmettMetrics.projection.lockNotAcquiredCount)
+          .add(1, attributes);
 
         if (onInlineLockNotAcquired === 'fail') {
           throw InlineProjectionLockNotAcquiredError({
@@ -194,7 +199,7 @@ export const handleProjections = async <EventType extends Event = Event>(
 
         options.observabilityScope.log(
           LogEvent.warn(
-            attributes,
+            eventAttributes,
             info.reason === 'projection_inactive'
               ? 'Inline projection skipped because it is not active'
               : 'Inline projection skipped because its lock was not acquired',

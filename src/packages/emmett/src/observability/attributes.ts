@@ -39,6 +39,9 @@ export const EmmettAttributes = {
     partition: 'emmett.projection.partition',
     handlingType: 'emmett.projection.handling_type',
     eventCount: 'emmett.projection.event_count',
+    messageIds: 'emmett.projection.message_ids',
+    streamNames: 'emmett.projection.stream_names',
+    streamPositions: 'emmett.projection.stream_positions',
     lock: {
       failureReason: 'emmett.projection.lock.failure_reason',
       action: 'emmett.projection.lock.action',

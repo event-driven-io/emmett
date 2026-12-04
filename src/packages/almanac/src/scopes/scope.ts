@@ -1,6 +1,7 @@
 import { scopeAttributes, type AttributeTarget } from '../attributes';
 import { alwaysSample, type Sampler } from '../configuration';
 import type { LogEvent } from '../loggers';
+import { noopMeter, type Meter } from '../meters';
 import type {
   ActiveSpan,
   Logger,
@@ -55,6 +56,7 @@ export type ScopeOptions = {
 };
 
 export type ObservabilityScope = {
+  readonly meter?: Meter;
   setAttributes(
     attrs: Record<string, unknown>,
     options?: SetAttributesOptions,
@@ -71,6 +73,7 @@ export type ObservabilityScope = {
 };
 
 export type ScopeObservability = {
+  meter?: Meter;
   tracer: Tracer;
   logger?: Logger;
   sampler?: Sampler;
@@ -137,6 +140,7 @@ const makeScope = (
   };
 
   return {
+    meter: observability.meter ?? noopMeter(),
     setAttributes: (attrs, opts?) => {
       if (span === root) {
         root.setAttributes(attrs);

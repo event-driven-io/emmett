@@ -91,6 +91,24 @@ export const eventStoreCollector = (
   const streamAggregatingDuration = observability.meter.histogram(
     EmmettMetrics.stream.aggregatingDuration,
   );
+  const scopeWithConfiguredMeter = (
+    scope: ObservabilityScope,
+  ): ObservabilityScope => ({
+    meter: observability.meter,
+    setAttributes: (attributes, options) =>
+      scope.setAttributes(attributes, options),
+    log: (event) => scope.log(event),
+    addLink: (link) => scope.addLink(link),
+    get context() {
+      return scope.context;
+    },
+    scope: (name, fn, options) =>
+      scope.scope(
+        name,
+        (child) => fn(scopeWithConfiguredMeter(child)),
+        options,
+      ),
+  });
   const startOperationScope = <T>(
     name: string,
     fn: (scope: ObservabilityScope) => Promise<T>,
@@ -98,7 +116,11 @@ export const eventStoreCollector = (
   ): Promise<T> => {
     if (options?.scope) {
       const { scope, ...scopeOptions } = options;
-      return scope.scope(name, fn, scopeOptions);
+      return scope.scope(
+        name,
+        (child) => fn(scopeWithConfiguredMeter(child)),
+        scopeOptions,
+      );
     }
 
     return startScope(name, fn, options);

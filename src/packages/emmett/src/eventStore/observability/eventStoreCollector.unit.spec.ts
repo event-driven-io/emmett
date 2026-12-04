@@ -1,5 +1,7 @@
 import {
   collectingMeter,
+  assertThatMetrics,
+  ObservabilityScope,
   collectingTracer,
   defaultObservabilityContextGenerator,
   MessagingAttributes,
@@ -37,6 +39,56 @@ const makeEvents = (types: string[]) =>
 const given = ObservabilitySpec.for();
 
 describe('eventStoreCollector', () => {
+  for (const useSameMeter of [false, true]) {
+    it(`keeps the configured meter through nested operation scopes when the parent has ${useSameMeter ? 'the same' : 'another'} meter`, async () => {
+      const parentMeter = collectingMeter();
+      await given((config) => eventStoreCollector(config))
+        .when((collector, config) =>
+          ObservabilityScope({
+            tracer: config.tracer,
+            meter: useSameMeter ? config.meter : parentMeter,
+          }).startScope('request', (parent) =>
+            collector.instrumentAppend(
+              'orders-1',
+              makeEvents(['OrderPlaced']),
+              async (scope) => {
+                scope.meter?.counter('operation.work').add(1);
+                await scope.scope('nested', async (nested) => {
+                  nested.meter?.counter('operation.work').add(1);
+                  await collector.instrumentInlineProjection(
+                    'orders-1',
+                    nested,
+                    (inline) => {
+                      inline.meter?.counter('operation.work').add(1);
+                      return Promise.resolve();
+                    },
+                  );
+                });
+                return {
+                  nextExpectedStreamVersion: 1n,
+                  createdNewStream: true,
+                };
+              },
+              { scope: parent },
+            ),
+          ),
+        )
+        .then(({ spans, metrics }) => {
+          metrics
+            .haveCounterNamed('operation.work')
+            .recordedTimes(3)
+            .hasValue(3);
+          assertThatMetrics(parentMeter).haveNoCounterNamed('operation.work');
+          spans
+            .hasSingleSpanNamed('request')
+            .hasChildNamed('eventStore.appendToStream')
+            .hasChildNamed('nested')
+            .hasChildNamed('eventStore.inlineProjection')
+            .hasNoError();
+        });
+    });
+  }
+
   it('instrumentRead creates eventStore.readStream span with operation and messaging attributes', async () => {
     await given((config) => eventStoreCollector(config))
       .when((collector) =>

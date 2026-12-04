@@ -1,4 +1,4 @@
-import { EmmettError } from '@event-driven-io/emmett';
+import { EmmettError, emmettTypeId, hasTypeId } from '@event-driven-io/emmett';
 
 export type InlineProjectionLockNotAcquiredDetails = {
   projectionName: string;
@@ -11,15 +11,15 @@ export type InlineProjectionLockNotAcquiredError = EmmettError & {
   details: InlineProjectionLockNotAcquiredDetails;
 };
 
-const code = 'EMT_ERR_INLINE_PROJECTION_LOCK_NOT_ACQUIRED';
+const typeId = emmettTypeId('InlineProjectionLockNotAcquiredError');
 
 export const InlineProjectionLockNotAcquiredError = (
   details: InlineProjectionLockNotAcquiredDetails,
-): InlineProjectionLockNotAcquiredError =>
-  Object.assign(
+): InlineProjectionLockNotAcquiredError => {
+  const error = Object.assign(
     new EmmettError({
       status: EmmettError.Codes.ServiceUnavailable,
-      code,
+      code: 'EMT_ERR_INLINE_PROJECTION_LOCK_NOT_ACQUIRED',
       message:
         details.reason === 'projection_inactive'
           ? `Inline projection '${details.projectionName}' is not active`
@@ -28,9 +28,10 @@ export const InlineProjectionLockNotAcquiredError = (
     }),
     { name: 'InlineProjectionLockNotAcquiredError', details },
   );
+  Object.defineProperty(error, typeId, { value: true });
+  return error;
+};
 
 export const isInlineProjectionLockNotAcquiredError = (
   error: unknown,
-): error is InlineProjectionLockNotAcquiredError =>
-  EmmettError.isInstanceOf<InlineProjectionLockNotAcquiredError>(error) &&
-  error.code === code;
+): error is InlineProjectionLockNotAcquiredError => hasTypeId(error, typeId);
