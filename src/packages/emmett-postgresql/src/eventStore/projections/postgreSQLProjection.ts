@@ -19,6 +19,7 @@ import {
   type SQLMigration,
 } from '@event-driven-io/dumbo';
 import {
+  handleInlineProjections,
   EmmettAttributes,
   EmmettMetrics,
   LogEvent,
@@ -134,82 +135,82 @@ export const handleProjections = async <EventType extends Event = Event>(
   } = options;
   const { transaction } = session;
 
-  for (const projection of allProjections) {
-    const filteredEvents = events.filter(({ type }) =>
-      projection.canHandle.includes(type),
-    );
-
-    if (filteredEvents.length === 0) continue;
-
-    if (projection.name) {
-      const identity = {
-        projectionName: projection.name,
-        partition,
-        version: projection.version ?? 1,
-      };
-      const lock = await tryAcquireProjectionLock(transaction.execute, {
-        ...identity,
-        databaseSchemaName: options.migrationOptions?.databaseSchemaName,
-        lockKey: toProjectionLockKey(identity),
-      });
-
-      if (!lock.acquired) {
-        const metricAttributes = {
-          [EmmettAttributes.projection.name]: identity.projectionName,
-          [EmmettAttributes.projection.version]: identity.version,
-          [EmmettAttributes.projection.partition]: identity.partition,
-          [EmmettAttributes.projection.handlingType]: 'inline',
-          [EmmettAttributes.projection.lock.failureReason]: lock.reason,
-          [EmmettAttributes.projection.lock.action]: onInlineLockNotAcquired,
+  await handleInlineProjections({
+    projections: allProjections,
+    events,
+    observabilityScope: options.observabilityScope,
+    partition,
+    handle: async (projection, filteredEvents, observabilityScope) => {
+      if (projection.name) {
+        const identity = {
+          projectionName: projection.name,
+          partition,
+          version: projection.version ?? 1,
         };
-        const eventAttributes = {
-          ...metricAttributes,
-          [EmmettAttributes.projection.eventCount]: filteredEvents.length,
-          [EmmettAttributes.projection.messageIds]: filteredEvents.map(
-            ({ metadata }) => metadata.messageId,
-          ),
-          [EmmettAttributes.projection.streamNames]: filteredEvents.map(
-            ({ metadata }) => metadata.streamName,
-          ),
-          [EmmettAttributes.projection.streamPositions]: filteredEvents.map(
-            ({ metadata }) => metadata.streamPosition.toString(),
-          ),
-        };
-        options.observabilityScope.setAttributes(eventAttributes, {
-          target: 'currentSpan',
+        const lock = await tryAcquireProjectionLock(transaction.execute, {
+          ...identity,
+          databaseSchemaName: options.migrationOptions?.databaseSchemaName,
+          lockKey: toProjectionLockKey(identity),
         });
-        options.observabilityScope.meter
-          ?.counter(EmmettMetrics.projection.lockNotAcquiredCount)
-          .add(1, metricAttributes);
 
-        if (onInlineLockNotAcquired === 'fail') {
-          throw InlineProjectionLockNotAcquiredError({
-            ...identity,
-            reason: lock.reason,
+        if (!lock.acquired) {
+          const metricAttributes = {
+            [EmmettAttributes.projection.name]: identity.projectionName,
+            [EmmettAttributes.projection.version]: identity.version,
+            [EmmettAttributes.projection.partition]: identity.partition,
+            [EmmettAttributes.projection.handlingType]: 'inline',
+            [EmmettAttributes.projection.lock.failureReason]: lock.reason,
+            [EmmettAttributes.projection.lock.action]: onInlineLockNotAcquired,
+          };
+          const eventAttributes = {
+            ...metricAttributes,
+            [EmmettAttributes.projection.eventCount]: filteredEvents.length,
+            [EmmettAttributes.projection.messageIds]: filteredEvents.map(
+              ({ metadata }) => metadata.messageId,
+            ),
+            [EmmettAttributes.projection.streamNames]: filteredEvents.map(
+              ({ metadata }) => metadata.streamName,
+            ),
+            [EmmettAttributes.projection.streamPositions]: filteredEvents.map(
+              ({ metadata }) => metadata.streamPosition.toString(),
+            ),
+          };
+          observabilityScope.setAttributes(eventAttributes, {
+            target: 'currentSpan',
           });
+          observabilityScope.meter
+            .counter(EmmettMetrics.projection.lockNotAcquiredCount)
+            .add(1, metricAttributes);
+
+          if (onInlineLockNotAcquired === 'fail') {
+            throw InlineProjectionLockNotAcquiredError({
+              ...identity,
+              reason: lock.reason,
+            });
+          }
+
+          observabilityScope.log(
+            LogEvent.warn(
+              eventAttributes,
+              lock.reason === 'projection_inactive'
+                ? 'Inline projection skipped because it is not active'
+                : 'Inline projection skipped because its lock was not acquired',
+            ),
+          );
+          return;
         }
-
-        options.observabilityScope.log(
-          LogEvent.warn(
-            eventAttributes,
-            lock.reason === 'projection_inactive'
-              ? 'Inline projection skipped because it is not active'
-              : 'Inline projection skipped because its lock was not acquired',
-          ),
-        );
-        continue;
       }
-    }
 
-    await projection.handle(filteredEvents, {
-      driverType: options.driverType,
-      driver: options.driver,
-      session,
-      execute: transaction.execute,
-      migrationOptions: options.migrationOptions,
-      observabilityScope: options.observabilityScope,
-    });
-  }
+      await projection.handle(filteredEvents, {
+        driverType: options.driverType,
+        driver: options.driver,
+        session,
+        execute: transaction.execute,
+        migrationOptions: options.migrationOptions,
+        observabilityScope,
+      });
+    },
+  });
 };
 
 export const postgreSQLProjection = <

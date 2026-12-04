@@ -20,6 +20,7 @@ import type {
 import {
   assertExpectedVersionMatchesCurrent,
   bigIntProcessorCheckpoint,
+  handleInlineProjections,
   eventStoreCollector,
   eventStoreObservability,
   ExpectedVersionConflictError,
@@ -62,7 +63,6 @@ import type {
   PoolOrConnectionOptions,
 } from './eventStoreDriver';
 import {
-  handleProjections,
   isSQLiteProjectionWithSchema,
   sqliteProjectionWithDatabaseSchemaName,
   transactionToSQLiteProjectionHandlerContext,
@@ -495,17 +495,24 @@ export const getSQLiteEventStore = <
                     await collector.instrumentInlineProjection(
                       streamName,
                       scope,
-                      (observabilityScope) =>
-                        handleProjections({
-                          projections: inlineProjections,
-                          events: messages,
-                          ...transactionToSQLiteProjectionHandlerContext(
+                      (observabilityScope) => {
+                        const projectionContext =
+                          transactionToSQLiteProjectionHandlerContext(
                             session,
                             context.transaction,
-                          ),
-                          migrationOptions: databaseSchema,
+                          );
+                        return handleInlineProjections({
+                          projections: inlineProjections,
+                          events: messages,
                           observabilityScope,
-                        }),
+                          handle: (projection, matchingEvents, childScope) =>
+                            projection.handle(matchingEvents, {
+                              ...projectionContext,
+                              migrationOptions: databaseSchema,
+                              observabilityScope: childScope,
+                            }),
+                        });
+                      },
                     );
 
                   if (onBeforeCommitHook)

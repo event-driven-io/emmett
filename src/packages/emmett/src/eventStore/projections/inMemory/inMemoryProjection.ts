@@ -1,4 +1,3 @@
-import type { ObservabilityScope } from '@event-driven-io/almanac';
 import type { InMemoryDatabase } from '../../../database/inMemoryDatabase';
 import type {
   ProjectionDefinition,
@@ -19,44 +18,6 @@ export type InMemoryProjectionDefinition<EventType extends Event> =
     InMemoryReadEventMetadata,
     InMemoryProjectionHandlerContext
   >;
-
-export type InMemoryProjectionHandlerOptions<EventType extends Event = Event> =
-  {
-    projections: InMemoryProjectionDefinition<EventType>[];
-    events: ReadEvent<EventType, InMemoryReadEventMetadata>[];
-    database: InMemoryDatabase;
-    startInlineProjectionScope: (
-      fn: (observabilityScope: ObservabilityScope) => unknown,
-    ) => Promise<unknown>;
-  };
-
-/**
- * Handles projections for the InMemoryEventStore
- * Similar to the PostgreSQL implementation, this processes events through projections
- */
-export const handleInMemoryProjections = async <
-  EventType extends Event = Event,
->(
-  options: InMemoryProjectionHandlerOptions<EventType>,
-): Promise<void> => {
-  const { projections, events, database, startInlineProjectionScope } = options;
-
-  // Process each projection
-  for (const projection of projections) {
-    const filteredEvents = events.filter(({ type }) =>
-      projection.canHandle.includes(type),
-    );
-    if (filteredEvents.length === 0) continue;
-
-    await startInlineProjectionScope((observabilityScope) =>
-      projection.handle(filteredEvents, {
-        database,
-        session: {},
-        observabilityScope,
-      }),
-    );
-  }
-};
 
 export type InMemoryWithNotNullDocumentEvolve<
   DocumentType extends Record<string, unknown>,

@@ -1,0 +1,14 @@
+groups:
+  - name: emmett-inline-projections
+    rules:
+      - alert: InlineProjectionSkippingTooLong
+        expr: |
+          sum by (job, emmett_projection_name, emmett_projection_version, emmett_projection_partition) (
+            increase(emmett_projection_lock_not_acquired_count_total{emmett_projection_lock_action="skip"}[5m])
+          ) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Inline projection keeps skipping updates
+          description: Check rebuild progress and projection lock ownership.

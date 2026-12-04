@@ -29,11 +29,11 @@ describe('ObservabilityScope', () => {
       await given((config) => ObservabilityScope({ ...config, sampler }))
         .when((observability) =>
           observability.startScope('root', async (scope) => {
-            scope.meter?.counter('work.count').add(1);
+            scope.meter.counter('work.count').add(1);
             await scope.scope('child', async (child) => {
-              child.meter?.counter('work.count').add(2);
+              child.meter.counter('work.count').add(2);
               await child.scope('nested', (nested) => {
-                nested.meter?.counter('work.count').add(3);
+                nested.meter.counter('work.count').add(3);
                 return Promise.resolve();
               });
             });
@@ -58,20 +58,20 @@ describe('ObservabilityScope', () => {
     )
       .when((observability, config) =>
         observability.startScope('parent', async (parent) => {
-          parent.meter?.counter('parent.work').add(1);
+          parent.meter.counter('parent.work').add(1);
           await parent.scope(
             'selected',
             async (child) => {
-              child.meter?.counter('selected.work').add(1);
+              child.meter.counter('selected.work').add(1);
               await child.scope('nested', (nested) => {
-                nested.meter?.counter('selected.work').add(1);
+                nested.meter.counter('selected.work').add(1);
                 return Promise.resolve();
               });
             },
             { meter: config.meter },
           );
           await parent.scope('sibling', (sibling) => {
-            sibling.meter?.counter('parent.work').add(1);
+            sibling.meter.counter('parent.work').add(1);
             return Promise.resolve();
           });
         }),
@@ -112,10 +112,10 @@ describe('ObservabilityScope', () => {
             operation.startScope(
               'operation',
               async (child) => {
-                child.meter?.counter('operation.work').add(1);
+                child.meter.counter('operation.work').add(1);
                 child.log(LogEvent.warn('operation started'));
                 const nestedContext = await child.scope('nested', (nested) => {
-                  nested.meter?.counter('operation.work').add(1);
+                  nested.meter.counter('operation.work').add(1);
                   return Promise.resolve(nested.context);
                 });
                 return {
@@ -169,7 +169,7 @@ describe('ObservabilityScope', () => {
           ObservabilityScope({ tracer: noopTracer() }).startScope(
             'operation',
             (child) => {
-              child.meter?.counter('inherited.work').add(1);
+              child.meter.counter('inherited.work').add(1);
               return Promise.resolve();
             },
             { scope },
@@ -201,13 +201,13 @@ describe('ObservabilityScope', () => {
     const observability = ObservabilityScope(defaultObservability());
     expectTypeOf<
       Omit<ObservabilityScope, 'meter'>
-    >().toExtend<ObservabilityScope>();
+    >().not.toExtend<ObservabilityScope>();
 
     // When / Then
     await observability.startScope('root', (scope) => {
       expect(scope.meter).toBeDefined();
-      scope.meter?.counter('work.count').add(1);
-      noopScope.meter?.counter('work.count').add(1);
+      scope.meter.counter('work.count').add(1);
+      noopScope.meter.counter('work.count').add(1);
       return Promise.resolve();
     });
   });

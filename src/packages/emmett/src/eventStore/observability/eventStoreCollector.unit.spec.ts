@@ -52,14 +52,14 @@ describe('eventStoreCollector', () => {
               'orders-1',
               makeEvents(['OrderPlaced']),
               async (scope) => {
-                scope.meter?.counter('operation.work').add(1);
+                scope.meter.counter('operation.work').add(1);
                 await scope.scope('nested', async (nested) => {
-                  nested.meter?.counter('operation.work').add(1);
+                  nested.meter.counter('operation.work').add(1);
                   await collector.instrumentInlineProjection(
                     'orders-1',
                     nested,
                     (inline) => {
-                      inline.meter?.counter('operation.work').add(1);
+                      inline.meter.counter('operation.work').add(1);
                       return Promise.resolve();
                     },
                   );

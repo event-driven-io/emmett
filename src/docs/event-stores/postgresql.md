@@ -172,7 +172,7 @@ const clientSummaryProjection = pongoMultiStreamProjection<
 
 ### Handling Projection Locks
 
-Rebuilding a projection can temporarily prevent inline updates. By default, Emmett skips a projection that cannot acquire its processing lock and still commits the events. Choose `onInlineLockNotAcquired: 'fail'` when your application needs the read models updated before an append succeeds:
+During a rebuild, skipping inline updates is expected: it lets event appends continue without updating a read model while it is being rebuilt. The events remain in the event store, and the rebuilding worker processes them while catching up. Inline updates resume when the rebuild completes. Keep the default `'skip'` when this temporary eventual consistency is acceptable; choose `onInlineLockNotAcquired: 'fail'` when each append must update its read models before succeeding. See [Rebuilding Event-Driven Read Models](https://event-driven.io/en/rebuilding_event_driven_read_models/) for the coordination and recovery design.
 
 <<< @./../packages/emmett-postgresql/src/eventStore/projections/postgreSQLProjection.lock.int.spec.ts#postgresql-inline-projection-lock
 
@@ -180,11 +180,23 @@ The advanced object form keeps registrations in `register` and applies the setti
 
 With `'fail'`, Emmett throws `InlineProjectionLockNotAcquiredError` and rolls back the events and projection writes from that append. Retry after the projection can process events again. Inactive projections, including those being rebuilt, follow the same setting; the error's `details.reason` distinguishes `projection_inactive` from `lock_not_acquired`. Omitting the setting, or choosing `'skip'`, preserves the default behaviour.
 
-Configure Emmett observability to receive a warning for each skipped projection on the `eventStore.inlineProjection` span. The counter `emmett.projection.lock_not_acquired.count` records each refusal once per projection and append attempt, including rejected appends and retries. Alert on its increase with `emmett.projection.lock.action=skip` to detect skipped updates, or `fail` to detect rejected appends. Its attributes identify the projection, version, partition, and failure reason; stream IDs and event counts are kept out of metric labels.
+Each matching inline projection has its own `projection.handle.<name>` span under `eventStore.inlineProjection`, including successful updates. With observability configured, skipped attempts emit a warning on the individual projection span. The counter `emmett.projection.lock_not_acquired.count` increases once per refused projection and append attempt, including rejected appends and retries. Two blocked projections add two; retrying while both remain blocked adds another two. Its labels identify the projection, version, partition, reason and action; message IDs, stream names and event counts stay out of metric labels.
 
 To locate the affected events, inspect `emmett.projection.message_ids`, `emmett.projection.stream_names`, and `emmett.projection.stream_positions` on the warning or inline projection span. These arrays identify only the messages handled by that projection, in matching order. Positions are decimal strings to preserve bigint precision; these fields are excluded from metric labels.
 
-Projection handlers can record additional metrics through `context.observabilityScope.meter`. It uses the event store's configured meter, including when tracing is disabled.
+Projection handlers can record additional metrics through `context.observabilityScope.meter`. It uses the event store's configured meter, including when tracing is disabled. Custom `ObservabilityScope` implementations must provide a meter and honor meter selection for child scopes; use `noopMeter()` when metrics are disabled.
+
+#### Monitoring Skipped Updates
+
+The counter is not a per-second measurement and does not reset when a rebuild finishes. A cumulative view keeps its total until a reset, such as a process restart. Use the monitoring backend to calculate an increase over a time window or a rate. In Prometheus, `increase(...[5m])` estimates refusals over five minutes, and `rate(...[5m])` gives the average per-second frequency; both account for counter resets. See the [Prometheus query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/#increase).
+
+An increase during a planned rebuild is normal. Set the alert duration to exceed your expected rebuild time and investigate rebuild progress and lock ownership before intervening. This tested rule fires when the observed five-minute increase stays positive for fifteen minutes, grouped by service job and projection identity:
+
+<<< @/snippets/observability/inlineProjectionSkipping.rules.yml
+
+Load the file through Prometheus's `rule_files` configuration and route its warning through Alertmanager, or use the expression and pending duration in Grafana Alerting. The example assumes standard Prometheus translation: dots become underscores and the counter gains `_total`. Adjust the metric and label names if your exporter uses a different translation. Use `emmett_projection_lock_action="fail"` in a separate rule to monitor rejected appends.
+
+This counter measures refused attempts while appends are attempted; it does not measure rebuild progress or prove that catch-up has completed. Check the rebuild's checkpoint and status as well. Counter queries need collected samples; the per-projection warnings identify individual skipped messages.
 
 ## Querying Read Models
 

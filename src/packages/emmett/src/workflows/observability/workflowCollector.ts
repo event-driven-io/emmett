@@ -83,18 +83,6 @@ export const workflowCollector = (
   const processingDuration = observability.meter.histogram(
     EmmettMetrics.workflow.processingDuration,
   );
-  const startWorkflowScope = <T>(
-    name: string,
-    fn: (scope: ObservabilityScope) => Promise<T>,
-    options?: OperationObservabilityOptions,
-  ): Promise<T> => {
-    if (options?.scope) {
-      const { scope, ...scopeOptions } = options;
-      return scope.scope(name, fn, scopeOptions);
-    }
-
-    return startScope(name, fn, options);
-  };
 
   return {
     startScope: <T>(
@@ -103,7 +91,7 @@ export const workflowCollector = (
       options?: OperationObservabilityOptions,
     ): Promise<T> => {
       const start = Date.now();
-      return startWorkflowScope(
+      return startScope(
         'workflow.handle',
         async (scope) => {
           const { correlationId, causationId } = scope.context;

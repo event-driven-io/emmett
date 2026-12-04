@@ -1,6 +1,7 @@
 import {
   assertExpectedVersionMatchesCurrent,
   downcastRecordedMessage,
+  handleInlineProjections,
   eventStoreCollector,
   eventStoreObservability,
   ExpectedVersionConflictError,
@@ -48,7 +49,6 @@ import {
   type MongoDBEventStoreConsumerConfig,
 } from './consumers';
 import {
-  handleInlineProjections,
   MongoDBDefaultInlineProjectionName,
   type MongoDBInlineProjectionDefinition,
   type MongoDBProjectionInlineHandlerContext,
@@ -563,14 +563,18 @@ export function getMongoDBEventStore(
             scope,
             (observabilityScope) =>
               handleInlineProjections({
-                readModels: stream?.projections ?? {},
-                streamId,
                 events: eventsToAppend,
                 projections: inlineProjections,
-                collection,
-                updates,
-                client: {},
                 observabilityScope,
+                handle: (projection, _matchingEvents, childScope) =>
+                  projection.handle(eventsToAppend, {
+                    document: stream?.projections?.[projection.name] ?? null,
+                    streamId,
+                    collection,
+                    session: {},
+                    updates,
+                    observabilityScope: childScope,
+                  }),
               }),
           );
         }

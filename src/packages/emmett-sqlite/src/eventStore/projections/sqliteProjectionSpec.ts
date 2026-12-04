@@ -2,6 +2,7 @@ import type { MigrationStyle, SQL } from '@event-driven-io/dumbo';
 import { dumbo, type Dumbo, type QueryResultRow } from '@event-driven-io/dumbo';
 import type { AnySQLiteConnection } from '@event-driven-io/dumbo/sqlite';
 import {
+  handleInlineProjections,
   projections,
   assertFails,
   AssertionError,
@@ -32,7 +33,6 @@ import {
   type SQLiteReadEventMetadata,
 } from '../SQLiteEventStore';
 import {
-  handleProjections,
   transactionToSQLiteProjectionHandlerContext,
   type SQLiteProjectionDefinition,
 } from './sqliteProjection';
@@ -172,17 +172,24 @@ export const SQLiteProjectionSpec = {
 
               await initialize();
 
-              await connection.withTransaction((transaction) =>
-                handleProjections({
-                  events: allEvents,
-                  projections: [projection],
-                  ...transactionToSQLiteProjectionHandlerContext(
+              await connection.withTransaction((transaction) => {
+                const projectionContext =
+                  transactionToSQLiteProjectionHandlerContext(
                     session,
                     transaction,
-                  ),
-                  migrationOptions,
-                }),
-              );
+                  );
+                return handleInlineProjections({
+                  events: allEvents,
+                  projections: [projection],
+                  observabilityScope: projectionContext.observabilityScope,
+                  handle: (projection, matchingEvents, observabilityScope) =>
+                    projection.handle(matchingEvents, {
+                      ...projectionContext,
+                      migrationOptions,
+                      observabilityScope,
+                    }),
+                });
+              });
             };
 
             return {

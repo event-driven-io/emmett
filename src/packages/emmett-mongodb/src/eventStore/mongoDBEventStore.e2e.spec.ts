@@ -15,6 +15,8 @@ import {
   projections,
   STREAM_DOES_NOT_EXIST,
   WrapEventStore,
+  type ProjectionHandlerContext,
+  type ReadEvent,
   type Event,
 } from '@event-driven-io/emmett';
 import { MongoClient, type Collection } from 'mongodb';
@@ -34,6 +36,61 @@ import {
 } from './';
 
 void describe('MongoDBEventStore', () => {
+  it('creates individual projection scopes and preserves whole-batch event delivery', async () => {
+    // Given
+    const handled: string[][] = [];
+    await ObservabilitySpec.for()((config) =>
+      getMongoDBEventStore({
+        client,
+        projections: projections.inline(
+          ['ItemAdded', 'CartOpened'].map((type, index) => ({
+            name: `projection_${index}`,
+            version: 2,
+            canHandle: [type],
+            handle: async (
+              events: ReadEvent<Event>[],
+              { observabilityScope }: ProjectionHandlerContext,
+            ) => {
+              handled.push(events.map((event) => event.type));
+              await observabilityScope.scope('app.update', () =>
+                Promise.resolve(),
+              );
+            },
+          })),
+        ),
+        observability: config,
+      }),
+    )
+      .when((store) => {
+        // When
+        return store.appendToStream<Event>('shopping_cart-projection-spans', [
+          { type: 'ItemAdded', data: {} },
+          { type: 'CartOpened', data: {} },
+        ]);
+      })
+      .then(({ spans }) => {
+        // Then
+        assertDeepEqual(handled, [
+          ['ItemAdded', 'CartOpened'],
+          ['ItemAdded', 'CartOpened'],
+        ]);
+        for (const index of [0, 1]) {
+          spans
+            .hasSingleSpanNamed('eventStore.inlineProjection')
+            .hasChildNamed(`projection.handle.projection_${index}`)
+            .hasNoError()
+            .hasAttributes({
+              [EmmettAttributes.projection.name]: `projection_${index}`,
+              [EmmettAttributes.projection.version]: 2,
+              [EmmettAttributes.projection.handlingType]: 'inline',
+              [EmmettAttributes.projection.eventCount]: 1,
+            })
+            .hasChildNamed('app.update')
+            .hasNoError();
+        }
+      });
+  });
+
   const M = MessagingAttributes;
   const given = ObservabilitySpec.for();
   let database: SharedMongoDBDatabase;

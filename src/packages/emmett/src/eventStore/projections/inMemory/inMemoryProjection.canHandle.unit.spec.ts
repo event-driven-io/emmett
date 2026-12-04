@@ -22,7 +22,7 @@ const collectionName = 'shoppingCartShortInfo';
 
 // evolve deliberately knows how to apply DiscountApplied, even though the
 // projection only declares `ProductItemAdded` in canHandle. If
-// handleInMemoryProjections did not filter, the discount would change
+// projection execution did not filter, the discount would change
 // totalAmount.
 const evolve = (
   document: ShoppingCartShortInfo,

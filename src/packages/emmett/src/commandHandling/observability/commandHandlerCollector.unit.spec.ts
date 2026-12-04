@@ -1,4 +1,6 @@
 import {
+  assertThatMetrics,
+  noopScope,
   collectingMeter,
   collectingTracer,
   LogEvent,
@@ -33,6 +35,59 @@ const given = ObservabilitySpec.for();
 afterEach(() => setupEmmettObservability(undefined));
 
 describe('commandHandlerCollector', () => {
+  for (const parentKind of ['noop', 'different meter'] as const) {
+    it(`uses the configured meter with a ${parentKind} parent and preserves child inheritance`, async () => {
+      // Given
+      const parentMeter = collectingMeter();
+      await given((config) => commandHandlerCollector(config))
+        .when((collector, config) => {
+          // When
+          const handle = (scope: ObservabilityScope) =>
+            collector.startScope(
+              { streamName: 'orders-1' },
+              async (child) => {
+                child.meter.counter('command.work').add(1);
+                child.log(LogEvent.info('handling'));
+                await child.scope('command.work', (nested) => {
+                  nested.meter.counter('command.work').add(1);
+                  return Promise.resolve();
+                });
+              },
+              { scope },
+            );
+          if (parentKind === 'noop') return handle(noopScope);
+          return ObservabilityScope({
+            ...config,
+            meter: parentMeter,
+          }).startScope('request', async (scope) => {
+            await handle(scope);
+            scope.meter.counter('parent.work').add(1);
+          });
+        })
+        .then(({ metrics, spans }) => {
+          // Then
+          metrics.haveCounterNamed('command.work').recordedTimes(2).hasValue(2);
+          metrics
+            .haveHistogramNamed(EmmettMetrics.command.handlingDuration)
+            .recordedTimes(1);
+          assertThatMetrics(parentMeter).haveNoCounterNamed('command.work');
+          if (parentKind === 'noop') {
+            spans.haveNoSpans();
+          } else {
+            assertThatMetrics(parentMeter)
+              .haveCounterNamed('parent.work')
+              .hasValue(1);
+            spans
+              .hasSingleSpanNamed('request')
+              .hasChildNamed('command.handle')
+              .logged('info', 'handling')
+              .hasChildNamed('command.work')
+              .hasNoError();
+          }
+        });
+    });
+  }
+
   it('creates a span named command.handle with emmett.scope.type=command and emmett.scope.main=true', async () => {
     await given((config) => commandHandlerCollector(config))
       .when((collector) =>

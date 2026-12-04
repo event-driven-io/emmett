@@ -44,6 +44,7 @@ import { createEventStoreSchema } from '../schema';
 import { pongoSingleStreamProjection } from './pongo';
 import {
   handleProjections,
+  type PostgreSQLProjectionDefinition,
   transactionToPostgreSQLProjectionHandlerContext,
 } from './postgreSQLProjection';
 
@@ -486,7 +487,6 @@ describe('Inline projection lock handling during appends', () => {
       partition: 'tenant',
       version: 3,
     };
-    const { meter: _meter, ...legacyScope } = noopScope;
     const key = (await hashText(toProjectionLockKey(identity))).toString();
 
     // When / Then
@@ -505,7 +505,7 @@ describe('Inline projection lock handling during appends', () => {
                 ),
                 projections: [{ ...projection, version: 3 }],
                 partition: 'tenant',
-                observabilityScope: legacyScope,
+                observabilityScope: noopScope,
                 onInlineLockNotAcquired: 'fail',
                 events: [
                   {
@@ -648,6 +648,8 @@ describe('Inline projection lock handling during appends', () => {
             .hasNoError()
             .hasChildNamed('eventStore.inlineProjection')
             .hasNoError()
+            .hasChildNamed(`projection.handle.${projection.name}`)
+            .hasNoError()
             .hasAttributes(messageAttributes)
             .logged(
               'warn',
@@ -682,7 +684,7 @@ describe('Inline projection lock handling during appends', () => {
         });
     });
 
-    it('records the lock error on both spans and a fail metric when the append is rejected', async () => {
+    it('records the lock error on the append, batch and individual projection spans when rejected', async () => {
       const projection = summaryProjection();
       const stream = `cart-${randomUUID()}`;
       const messageId = randomUUID();
@@ -719,6 +721,8 @@ describe('Inline projection lock handling during appends', () => {
             .hasSingleSpanNamed('eventStore.appendToStream')
             .hasError(error)
             .hasChildNamed('eventStore.inlineProjection')
+            .hasError(error)
+            .hasChildNamed(`projection.handle.${projection.name}`)
             .hasError(error)
             .hasAttributes({
               [A.projection.messageIds]: [messageId],
@@ -772,6 +776,8 @@ describe('Inline projection lock handling during appends', () => {
               .hasNoError()
               .hasChildNamed('eventStore.inlineProjection')
               .hasNoError()
+              .hasChildNamed(`projection.handle.${projection.name}`)
+              .hasNoError()
               .hasAttributes({
                 ...messageAttributes,
                 [A.projection.lock.action]: 'skip',
@@ -809,6 +815,8 @@ describe('Inline projection lock handling during appends', () => {
               .hasSingleSpanNamed('eventStore.appendToStream')
               .hasError(error)
               .hasChildNamed('eventStore.inlineProjection')
+              .hasError(error)
+              .hasChildNamed(`projection.handle.${projection.name}`)
               .hasError(error)
               .hasAttributes({
                 ...messageAttributes,
@@ -860,6 +868,24 @@ describe('Inline projection lock handling during appends', () => {
               .hasSingleSpanNamed('eventStore.inlineProjection')
               .hasNoError()
               .noLogs();
+            if (description === 'the lock is acquired') {
+              spans
+                .hasSingleSpanNamed(`projection.handle.${projection.name}`)
+                .hasParentSpanNamed('eventStore.inlineProjection')
+                .hasNoError()
+                .hasAttributes({
+                  [A.projection.name]: projection.name,
+                  [A.projection.version]: 2,
+                  [A.projection.partition]: defaultTag,
+                  [A.projection.handlingType]: 'inline',
+                  [A.projection.eventCount]: 1,
+                })
+                .noLogs();
+            } else {
+              spans
+                .haveSpansNamed(`projection.handle.${projection.name}`)
+                .hasCount(0);
+            }
             metrics.haveNoCounterNamed(
               EmmettMetrics.projection.lockNotAcquiredCount,
             );
@@ -867,9 +893,16 @@ describe('Inline projection lock handling during appends', () => {
       });
     }
 
-    it('counts each blocked projection once for the same event batch', async () => {
+    it('preserves each blocked projection and its matching messages on separate spans', async () => {
+      // Given
       const first = summaryProjection();
-      const second = summaryProjection();
+      const second: PostgreSQLProjectionDefinition<Event> = {
+        name: `cart_opened_${randomUUID().replaceAll('-', '')}`,
+        version: 2,
+        canHandle: ['CartOpened'],
+        handle: () => Promise.resolve(),
+      };
+      const stream = `cart-${randomUUID()}`;
       await given((config) =>
         migratedStore({
           driver: pgEventStoreDriver,
@@ -878,19 +911,39 @@ describe('Inline projection lock handling during appends', () => {
           observability: config,
         }),
       )
-        .when((store) =>
-          withExclusiveLock(first.name, () =>
-            withExclusiveLock(second.name, () =>
-              store.appendToStream(`cart-${randomUUID()}`, [event, event]),
+        .when(async (store) => {
+          // When
+          await withExclusiveLock(first.name, () =>
+            withExclusiveLock(second.name!, () =>
+              store.appendToStream<Event>(stream, [
+                event,
+                { type: 'CartOpened', data: {} },
+              ]),
             ),
-          ),
-        )
-        .then(({ spans, metrics }) => {
-          spans
-            .hasSingleSpanNamed('eventStore.inlineProjection')
-            .logged('warn', undefined, { [A.projection.name]: first.name })
-            .logged('warn', undefined, { [A.projection.name]: second.name })
-            .loggedCount(2);
+          );
+          return store.readStream(stream);
+        })
+        .then(({ result, spans, metrics }) => {
+          // Then
+          spans.hasSingleSpanNamed('eventStore.inlineProjection').noLogs();
+          for (const [index, projection] of [first, second].entries()) {
+            const attributes = {
+              [A.projection.name]: projection.name,
+              [A.projection.messageIds]: [
+                result.events[index]!.metadata.messageId,
+              ],
+              [A.projection.streamNames]: [stream],
+              [A.projection.streamPositions]: [(index + 1).toString()],
+              [A.projection.eventCount]: 1,
+            };
+            spans
+              .hasSingleSpanNamed(`projection.handle.${projection.name}`)
+              .hasParentSpanNamed('eventStore.inlineProjection')
+              .hasNoError()
+              .hasAttributes(attributes)
+              .logged('warn', undefined, attributes)
+              .loggedCount(1);
+          }
           metrics
             .haveCounterNamed(EmmettMetrics.projection.lockNotAcquiredCount)
             .recordedTimes(2)
@@ -899,7 +952,84 @@ describe('Inline projection lock handling during appends', () => {
         });
     });
 
-    for (const parentKind of ['noop', 'legacy', 'other meter'] as const) {
+    for (const named of [true, false]) {
+      it(`passes the individual scope to a ${named ? 'named' : 'unnamed'} projection handler`, async () => {
+        // Given
+        const name = named
+          ? `handler_${randomUUID().replaceAll('-', '')}`
+          : undefined;
+        const projection: PostgreSQLProjectionDefinition<ItemAdded> = {
+          name,
+          canHandle: ['ItemAdded'],
+          handle: (_events, { observabilityScope }) =>
+            observabilityScope.scope('app.update', () => Promise.resolve()),
+        };
+        await given((config) =>
+          migratedStore({
+            driver: pgEventStoreDriver,
+            connectionString,
+            projections: projections.inline([projection]),
+            observability: config,
+          }),
+        )
+          .when((store) => {
+            // When
+            return store.appendToStream(`cart-${randomUUID()}`, [event]);
+          })
+          .then(({ spans, metrics }) => {
+            // Then
+            spans
+              .hasSingleSpanNamed('eventStore.inlineProjection')
+              .hasChildNamed(`projection.handle.${name ?? 'unnamed'}`)
+              .hasNoError()
+              .hasAttribute(A.projection.eventCount, 1)
+              .hasChildNamed('app.update')
+              .hasNoError();
+            metrics.haveNoCounterNamed(
+              EmmettMetrics.projection.lockNotAcquiredCount,
+            );
+          });
+      });
+    }
+
+    it('records a projection handler exception on its individual span and rejects the append', async () => {
+      // Given
+      const failure = new Error('projection update failed');
+      const name = `handler_${randomUUID().replaceAll('-', '')}`;
+      const projection: PostgreSQLProjectionDefinition<ItemAdded> = {
+        name,
+        canHandle: ['ItemAdded'],
+        handle: () => Promise.reject(failure),
+      };
+      await given((config) =>
+        migratedStore({
+          driver: pgEventStoreDriver,
+          connectionString,
+          projections: projections.inline([projection]),
+          observability: config,
+        }),
+      )
+        .when((store) => {
+          // When
+          return store.appendToStream(`cart-${randomUUID()}`, [event]);
+        })
+        .thenThrows(({ error, spans, metrics }) => {
+          // Then
+          expect(error).toBe(failure);
+          spans
+            .hasSingleSpanNamed('eventStore.appendToStream')
+            .hasError(failure)
+            .hasChildNamed('eventStore.inlineProjection')
+            .hasError(failure)
+            .hasChildNamed(`projection.handle.${name}`)
+            .hasError(failure);
+          metrics.haveNoCounterNamed(
+            EmmettMetrics.projection.lockNotAcquiredCount,
+          );
+        });
+    });
+
+    for (const parentKind of ['noop', 'other meter'] as const) {
       it(`records refusals in the configured store meter with a ${parentKind} operation scope`, async () => {
         const projection = summaryProjection();
         const parentMeter = collectingMeter();
@@ -923,8 +1053,7 @@ describe('Inline projection lock handling during appends', () => {
                 tracer: config.tracer,
                 meter: parentMeter,
               }).startScope('request', append);
-            const { meter: _meter, ...legacyScope } = noopScope;
-            return append(parentKind === 'legacy' ? legacyScope : noopScope);
+            return append(noopScope);
           })
           .then(({ metrics }) => {
             metrics
@@ -1011,6 +1140,8 @@ describe('Inline projection lock handling during appends', () => {
             .hasSingleSpanNamed('eventStore.appendToStream')
             .hasError(error)
             .hasChildNamed('eventStore.inlineProjection')
+            .hasError(error)
+            .hasChildNamed(`projection.handle.${projection.name}`)
             .hasError(error)
             .noLogs();
           metrics.haveNoCounterNamed(

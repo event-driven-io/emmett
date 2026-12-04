@@ -1,9 +1,12 @@
 import {
+  assertThatMetrics,
+  noopScope,
   collectingMeter,
   collectingTracer,
   defaultObservabilityContextGenerator,
   LogEvent,
   noopLogger,
+  ObservabilityScope,
   ObservabilitySpec,
   testObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
@@ -30,6 +33,62 @@ const given = ObservabilitySpec.for();
 afterEach(() => setDefaultObservability(undefined));
 
 describe('workflowCollector', () => {
+  for (const parentKind of ['noop', 'different meter'] as const) {
+    it(`uses the configured meter with a ${parentKind} parent and preserves child inheritance`, async () => {
+      // Given
+      const parentMeter = collectingMeter();
+      await given((config) => workflowCollector(config))
+        .when((collector, config) => {
+          // When
+          const handle = (scope: ObservabilityScope) =>
+            collector.startScope(
+              defaultContext,
+              async (child) => {
+                child.meter.counter('workflow.work').add(1);
+                child.log(LogEvent.info('handling'));
+                await child.scope('workflow.work', (nested) => {
+                  nested.meter.counter('workflow.work').add(1);
+                  return Promise.resolve();
+                });
+              },
+              { scope },
+            );
+          if (parentKind === 'noop') return handle(noopScope);
+          return ObservabilityScope({
+            ...config,
+            meter: parentMeter,
+          }).startScope('request', async (scope) => {
+            await handle(scope);
+            scope.meter.counter('parent.work').add(1);
+          });
+        })
+        .then(({ metrics, spans }) => {
+          // Then
+          metrics
+            .haveCounterNamed('workflow.work')
+            .recordedTimes(2)
+            .hasValue(2);
+          metrics
+            .haveHistogramNamed(EmmettMetrics.workflow.processingDuration)
+            .recordedTimes(1);
+          assertThatMetrics(parentMeter).haveNoCounterNamed('workflow.work');
+          if (parentKind === 'noop') {
+            spans.haveNoSpans();
+          } else {
+            assertThatMetrics(parentMeter)
+              .haveCounterNamed('parent.work')
+              .hasValue(1);
+            spans
+              .hasSingleSpanNamed('request')
+              .hasChildNamed('workflow.handle')
+              .logged('info', 'handling')
+              .hasChildNamed('workflow.work')
+              .hasNoError();
+          }
+        });
+    });
+  }
+
   it('creates workflow.handle scope with emmett.scope.type=workflow and emmett.scope.main=true', async () => {
     await given((config) => workflowCollector(config))
       .when((collector) =>
