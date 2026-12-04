@@ -20,7 +20,7 @@ import {
   type AppendToStreamOptions,
   type BeforeEventStoreCommitHandler,
   type ExpectedStreamVersion,
-  type Event,
+  type Event as Message,
   type ObservabilityContext,
   type RecordedMessage,
 } from '@event-driven-io/emmett';
@@ -46,18 +46,15 @@ export type AppendEventResult =
     }
   | { success: false };
 
-export const appendToStream = async <
-  EventType extends Event,
-  EventPayloadType extends Event = EventType,
->(
+export const appendToStream = async <MessageType extends Message>(
   connection: AnySQLiteConnection,
   streamName: string,
   streamType: string,
-  messages: EventType[],
-  options?: AppendToStreamOptions<EventType, EventPayloadType> & {
+  messages: MessageType[],
+  options?: AppendToStreamOptions & {
     partition?: string;
     databaseSchemaName?: string;
-    messageIdGenerator?: (message: EventType) => string;
+    messageIdGenerator?: (message: Message) => string;
     context?: ObservabilityContext;
     onBeforeCommit?: BeforeEventStoreCommitHandler<
       SQLiteEventStore,
@@ -75,13 +72,13 @@ export const appendToStream = async <
   );
 
   const messagesToAppend: RecordedMessage<
-    EventType,
+    MessageType,
     SQLiteReadEventMetadata
   >[] = messages.map(
     (
-      m: EventType,
+      m: Message,
       i: number,
-    ): RecordedMessage<EventType, SQLiteReadEventMetadata> => {
+    ): RecordedMessage<MessageType, SQLiteReadEventMetadata> => {
       const messageId = options?.messageIdGenerator?.(m) ?? uuid();
       return {
         ...m,
@@ -100,7 +97,7 @@ export const appendToStream = async <
           spanId: options?.context?.spanId,
           ...withoutSchemaVersion('metadata' in m ? (m.metadata ?? {}) : {}),
         },
-      } as RecordedMessage<EventType, SQLiteReadEventMetadata>;
+      } as RecordedMessage<MessageType, SQLiteReadEventMetadata>;
     },
   );
 
