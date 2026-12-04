@@ -5,3 +5,4 @@ coverage/
 .eslintcache
 *.log
 .DS_Store
+.dev.vars
