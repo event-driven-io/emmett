@@ -1,7 +1,6 @@
 import {
   ObservabilitySpec,
   testObservabilityContextGenerator,
-  type MessageIdGenerationContext,
 } from '@event-driven-io/almanac';
 import { describe, expect, it } from 'vitest';
 import { getInMemoryEventStore } from '../eventStore';
@@ -40,7 +39,6 @@ describe('WorkflowHandler observability', () => {
           now: new Date('2026-01-01T00:00:00.000Z'),
         },
       };
-      const receivedContexts: (MessageIdGenerationContext | undefined)[] = [];
       const store = getInMemoryEventStore();
       const handle = WorkflowHandler({
         ...workflowOptions,
@@ -52,8 +50,8 @@ describe('WorkflowHandler observability', () => {
               spanIds: 'span',
             }),
             generateMessageId: (context) => {
-              receivedContexts.push(context);
-              return `${context?.streamName}-${context?.message.type}`;
+              expect(context).toEqual({ streamName, message: command });
+              return 'workflow-input-message';
             },
           },
         },
@@ -61,11 +59,10 @@ describe('WorkflowHandler observability', () => {
 
       await handle(store, command);
 
-      expect(receivedContexts).toEqual([{ streamName, message: command }]);
       const { events } = await store.readStream(streamName);
       expect(events[0]?.metadata).toMatchObject({
-        originalMessageId: `${streamName}-${command.type}`,
-        causationId: `${streamName}-${command.type}`,
+        originalMessageId: 'workflow-input-message',
+        causationId: 'workflow-input-message',
       });
     },
   );

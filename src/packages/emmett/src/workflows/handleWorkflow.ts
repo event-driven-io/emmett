@@ -299,7 +299,7 @@ export const WorkflowHandler =
 
     if (!workflowId) return emptyHandlerResult<Output, Store>();
 
-    const resolvedStreamName = options.mapWorkflowId
+    const streamName = options.mapWorkflowId
       ? options.mapWorkflowId(workflowId)
       : workflowStreamName({ workflowName: workflowType, workflowId });
     const sourceMetadata =
@@ -309,7 +309,7 @@ export const WorkflowHandler =
     const inputMessageId =
       sourceMetadata?.messageId ??
       observability.contextGenerator.generateMessageId({
-        streamName: resolvedStreamName,
+        streamName,
         message,
       });
 
@@ -336,7 +336,7 @@ export const WorkflowHandler =
     } = resolveMiddleware(options.middleware);
 
     await beforeAll?.(message, {
-      streamName: resolvedStreamName,
+      streamName,
       handleOptions,
     });
 
@@ -649,7 +649,7 @@ export const WorkflowHandler =
     );
 
     await afterAll?.(result, {
-      streamName: resolvedStreamName,
+      streamName,
       handleOptions,
     });
     return result;

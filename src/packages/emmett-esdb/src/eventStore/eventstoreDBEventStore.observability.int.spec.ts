@@ -2,7 +2,7 @@ import {
   MessagingAttributes,
   ObservabilitySpec,
   testObservabilityContextGenerator,
-  type MessageIdGenerationContext,
+  defaultObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
 import {
   assertDeepEqual,
@@ -24,76 +24,45 @@ type ProductItemAdded = Event<
 >;
 
 void describe('EventStoreDBEventStore observability', () => {
-  it('generates each appended id from its stream and original message', async () => {
-    type AmountRecorded = Event<
-      'AmountRecorded',
-      { amount: number },
-      { tenant: string; requestedId: string },
-      2
-    >;
-    type StoredAmountRecorded = Event<
-      'AmountRecorded',
-      { amount: string },
-      { tenant: string; requestedId: string }
-    >;
+  it('passes the original event and stream to the message id generator before downcasting', async () => {
     const streamName = `account-${uuid()}`;
-    const firstId = uuid();
-    const secondId = uuid();
-    const firstEvent: AmountRecorded = {
-      type: 'AmountRecorded',
-      data: { amount: 10 },
-      metadata: { tenant: 'tenant-1', requestedId: firstId },
+    const event = {
+      type: 'ProductAdded',
+      data: { productId: 'original-product' },
+      metadata: { tenant: 'original-tenant' },
       schemaVersion: 2,
     };
-    const secondEvent: AmountRecorded = {
-      type: 'AmountRecorded',
-      data: { amount: 20 },
-      metadata: { tenant: 'tenant-2', requestedId: secondId },
-      schemaVersion: 2,
-    };
-    const receivedContexts: (MessageIdGenerationContext | undefined)[] = [];
-    const observability = {
-      contextGenerator: {
-        ...testObservabilityContextGenerator({
-          traceIds: 'trace',
-          spanIds: 'span',
-        }),
-        generateMessageId: (context?: MessageIdGenerationContext) => {
-          receivedContexts.push(context);
-          return String(context?.message.metadata?.requestedId);
-        },
-      },
-    };
+    const messageId = uuid();
     const store = getEventStoreDBEventStore(eventStoreDB.getClient(), {
-      observability,
-    });
-
-    await store.appendToStream<AmountRecorded, StoredAmountRecorded>(
-      streamName,
-      [firstEvent, secondEvent],
-      {
-        schema: {
-          versioning: {
-            downcast: (message) => ({
-              ...message,
-              data: { amount: String(message.data.amount) },
-              metadata: { ...message.metadata, tenant: 'stored-tenant' },
-              schemaVersion: 1,
-            }),
+      observability: {
+        contextGenerator: {
+          ...defaultObservabilityContextGenerator,
+          generateMessageId: (context) => {
+            assertDeepEqual(context, { streamName, message: event });
+            return messageId;
           },
         },
       },
-    );
+    });
 
-    const { events } = await store.readStream(streamName);
-    assertDeepEqual(
-      events.map((event) => event.metadata.messageId),
-      [firstId, secondId],
-    );
-    assertDeepEqual(receivedContexts, [
-      { streamName, message: firstEvent },
-      { streamName, message: secondEvent },
-    ]);
+    await store.appendToStream(streamName, [event], {
+      schema: {
+        versioning: {
+          downcast: () => ({
+            ...event,
+            data: { productId: 'stored-product' },
+            metadata: { tenant: 'stored-tenant' },
+            schemaVersion: 1,
+          }),
+        },
+      },
+    });
+
+    const { events } = await store.readStream<typeof event>(streamName);
+    assertDeepEqual(events[0]?.metadata.messageId, messageId);
+    assertDeepEqual(events[0]?.data, { productId: 'stored-product' });
+    assertDeepEqual(events[0]?.metadata.tenant, 'stored-tenant');
+    assertDeepEqual(events[0]?.schemaVersion, 1);
   });
 
   const M = MessagingAttributes;
