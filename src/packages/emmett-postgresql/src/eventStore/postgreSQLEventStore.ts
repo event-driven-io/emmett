@@ -23,7 +23,6 @@ import type {
 import { pgEventStoreDriver, type PgEventStoreDriver } from '../pg';
 import {
   assertExpectedVersionMatchesCurrent,
-  downcastRecordedMessages,
   eventStoreCollector,
   eventStoreObservability,
   ExpectedVersionConflictError,
@@ -710,14 +709,14 @@ export function getPostgreSQLEventStore(
               connection,
               streamName,
               streamType,
-              downcastRecordedMessages(
-                events,
-                appendOptions?.schema?.versioning,
-              ),
+              events,
               {
                 ...(appendOptions as AppendToStreamOptions),
-                messageIdGenerator: () =>
-                  observability.contextGenerator.generateMessageId(),
+                messageIdGenerator: (message) =>
+                  observability.contextGenerator.generateMessageId({
+                    streamName,
+                    message,
+                  }),
                 context: scope.context,
                 beforeCommitHook: beforeCommitHook(scope),
                 databaseSchemaName: databaseSchema.databaseSchemaName,

@@ -118,6 +118,7 @@ dist
 .pnp.*
 
 # vitepress
+src/docs/.vitepress/.temp
 src/docs/.vitepress/dist
 src/docs/.vitepress/cache
 lib

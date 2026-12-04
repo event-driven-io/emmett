@@ -299,13 +299,19 @@ export const WorkflowHandler =
 
     if (!workflowId) return emptyHandlerResult<Output, Store>();
 
+    const resolvedStreamName = options.mapWorkflowId
+      ? options.mapWorkflowId(workflowId)
+      : workflowStreamName({ workflowName: workflowType, workflowId });
     const sourceMetadata =
       'metadata' in message && message.metadata
         ? (message.metadata as Partial<MessageMetadataType>)
         : undefined;
     const inputMessageId =
       sourceMetadata?.messageId ??
-      observability.contextGenerator.generateMessageId();
+      observability.contextGenerator.generateMessageId({
+        streamName: resolvedStreamName,
+        message,
+      });
 
     const correlationId =
       handleOptions?.observability?.context?.correlationId ??
@@ -323,10 +329,6 @@ export const WorkflowHandler =
           handleOptions?.observability?.context?.causationId ?? inputMessageId,
       },
     };
-    const resolvedStreamName = options.mapWorkflowId
-      ? options.mapWorkflowId(workflowId)
-      : workflowStreamName({ workflowName: workflowType, workflowId });
-
     const {
       decision: decisionMiddleware,
       beforeAll,

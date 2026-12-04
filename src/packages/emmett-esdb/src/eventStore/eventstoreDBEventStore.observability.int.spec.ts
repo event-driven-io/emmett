@@ -2,6 +2,7 @@ import {
   MessagingAttributes,
   ObservabilitySpec,
   testObservabilityContextGenerator,
+  type MessageIdGenerationContext,
 } from '@event-driven-io/almanac';
 import {
   assertDeepEqual,
@@ -23,6 +24,78 @@ type ProductItemAdded = Event<
 >;
 
 void describe('EventStoreDBEventStore observability', () => {
+  it('generates each appended id from its stream and original message', async () => {
+    type AmountRecorded = Event<
+      'AmountRecorded',
+      { amount: number },
+      { tenant: string; requestedId: string },
+      2
+    >;
+    type StoredAmountRecorded = Event<
+      'AmountRecorded',
+      { amount: string },
+      { tenant: string; requestedId: string }
+    >;
+    const streamName = `account-${uuid()}`;
+    const firstId = uuid();
+    const secondId = uuid();
+    const firstEvent: AmountRecorded = {
+      type: 'AmountRecorded',
+      data: { amount: 10 },
+      metadata: { tenant: 'tenant-1', requestedId: firstId },
+      schemaVersion: 2,
+    };
+    const secondEvent: AmountRecorded = {
+      type: 'AmountRecorded',
+      data: { amount: 20 },
+      metadata: { tenant: 'tenant-2', requestedId: secondId },
+      schemaVersion: 2,
+    };
+    const receivedContexts: (MessageIdGenerationContext | undefined)[] = [];
+    const observability = {
+      contextGenerator: {
+        ...testObservabilityContextGenerator({
+          traceIds: 'trace',
+          spanIds: 'span',
+        }),
+        generateMessageId: (context?: MessageIdGenerationContext) => {
+          receivedContexts.push(context);
+          return String(context?.message.metadata?.requestedId);
+        },
+      },
+    };
+    const store = getEventStoreDBEventStore(eventStoreDB.getClient(), {
+      observability,
+    });
+
+    await store.appendToStream<AmountRecorded, StoredAmountRecorded>(
+      streamName,
+      [firstEvent, secondEvent],
+      {
+        schema: {
+          versioning: {
+            downcast: (message) => ({
+              ...message,
+              data: { amount: String(message.data.amount) },
+              metadata: { ...message.metadata, tenant: 'stored-tenant' },
+              schemaVersion: 1,
+            }),
+          },
+        },
+      },
+    );
+
+    const { events } = await store.readStream(streamName);
+    assertDeepEqual(
+      events.map((event) => event.metadata.messageId),
+      [firstId, secondId],
+    );
+    assertDeepEqual(receivedContexts, [
+      { streamName, message: firstEvent },
+      { streamName, message: secondEvent },
+    ]);
+  });
+
   const M = MessagingAttributes;
   const given = ObservabilitySpec.for();
   const withDeadline = { timeout: 30000 };

@@ -2,6 +2,7 @@ import {
   MessagingAttributes,
   ObservabilitySpec,
   testObservabilityContextGenerator,
+  type MessageIdGenerationContext,
 } from '@event-driven-io/almanac';
 import { dumbo } from '@event-driven-io/dumbo';
 import { pgDumboDriver } from '@event-driven-io/dumbo/pg';
@@ -45,6 +46,82 @@ import { postgreSQLProjection } from './projections';
 import { pongoSingleStreamProjection } from './projections/pongo/pongoProjections';
 
 void describe('PostgreSQLEventStore', () => {
+  it('generates each appended id from its stream and original message', async () => {
+    type AmountRecorded = Event<
+      'AmountRecorded',
+      { amount: number },
+      { tenant: string },
+      2
+    >;
+    type StoredAmountRecorded = Event<
+      'AmountRecorded',
+      { amount: string },
+      { tenant: string }
+    >;
+    const streamName = `account-${uuid()}`;
+    const firstEvent: AmountRecorded = {
+      type: 'AmountRecorded',
+      data: { amount: 10 },
+      metadata: { tenant: 'tenant-1' },
+      schemaVersion: 2,
+    };
+    const secondEvent: AmountRecorded = {
+      type: 'AmountRecorded',
+      data: { amount: 20 },
+      metadata: { tenant: 'tenant-2' },
+      schemaVersion: 2,
+    };
+    const receivedContexts: (MessageIdGenerationContext | undefined)[] = [];
+    const observability = {
+      contextGenerator: {
+        ...testObservabilityContextGenerator({
+          traceIds: 'trace',
+          spanIds: 'span',
+        }),
+        generateMessageId: (context?: MessageIdGenerationContext) => {
+          receivedContexts.push(context);
+          return `${context?.streamName}-${String(context?.message.metadata?.tenant)}`;
+        },
+      },
+    };
+    const store = getPostgreSQLEventStore({
+      driver: pgEventStoreDriver,
+      connectionString,
+      observability,
+    });
+
+    try {
+      await store.appendToStream<AmountRecorded, StoredAmountRecorded>(
+        streamName,
+        [firstEvent, secondEvent],
+        {
+          schema: {
+            versioning: {
+              downcast: (message) => ({
+                ...message,
+                data: { amount: String(message.data.amount) },
+                metadata: { ...message.metadata, tenant: 'stored-tenant' },
+                schemaVersion: 1,
+              }),
+            },
+          },
+        },
+      );
+
+      const { events } = await store.readStream(streamName);
+      assertDeepEqual(
+        events.map((event) => event.metadata.messageId),
+        [`${streamName}-tenant-1`, `${streamName}-tenant-2`],
+      );
+      assertDeepEqual(receivedContexts, [
+        { streamName, message: firstEvent },
+        { streamName, message: secondEvent },
+      ]);
+    } finally {
+      await store.close();
+    }
+  });
+
   const M = MessagingAttributes;
   const given = ObservabilitySpec.for();
   let database: PostgreSQLTestDatabase;

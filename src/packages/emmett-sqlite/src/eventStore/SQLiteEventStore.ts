@@ -487,8 +487,11 @@ export const getSQLiteEventStore = <
               appendToStream(connection, streamName, streamType, events, {
                 ...(appendOptions as AppendToStreamOptions),
                 databaseSchemaName: databaseSchema.databaseSchemaName,
-                messageIdGenerator: () =>
-                  observability.contextGenerator.generateMessageId(),
+                messageIdGenerator: (message) =>
+                  observability.contextGenerator.generateMessageId({
+                    streamName,
+                    message,
+                  }),
                 context: scope.context,
                 onBeforeCommit: async (messages, context) => {
                   const projectionContext =
