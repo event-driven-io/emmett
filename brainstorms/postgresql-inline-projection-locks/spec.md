@@ -1,6 +1,6 @@
 # PostgreSQL inline projection lock policy
 
-Revision: 3. This records the user's agreed scope for issue #429 and the instruction to fix the design smells found in the implementation. Feature baseline: `2751e805` on `feat/postgresql-inline-projection-lock-policy`. The earlier revision prescribed a forwarding wrapper and structural error validator; the user explicitly requested removal of these designs after reviewing them.
+Revision: 4. This records the user's agreed scope for issue #429 and the instruction to fix the design smells found in the implementation. Feature baseline: `2751e805` on `feat/postgresql-inline-projection-lock-policy`. The earlier revision prescribed a forwarding wrapper and structural error validator; the user explicitly requested removal of these designs after reviewing them.
 
 ## Feature behavior to preserve
 
@@ -32,3 +32,11 @@ Review the complete feature and its follow-up against the pre-feature commit `c7
 The user requested exact skipped-message identification from traces and logs, including stream names. Warning attributes and the inline projection span include `emmett.projection.message_ids`, `emmett.projection.stream_names`, and `emmett.projection.stream_positions`. These are aligned arrays in the order of the messages matching that projection. Positions are decimal strings so bigint values retain their precision. Unhandled messages are excluded, including when their positions fall between handled messages in the appended batch. The identifier fields stay out of metric labels. No event payload is added to telemetry.
 
 Preserve one warning per skipped projection and append attempt. Refused appends retain the same identifying attributes on their error spans without emitting a skip warning. Test both lock contention and inactive projections, matching warnings and span attributes to the actual persisted IDs for successful skip-mode appends. Earlier clean review reports cover step 2; this requirement is the subsequent step 3 addition.
+
+## Native scope creation instead of forwarding facades
+
+The user requested a checkpoint commit before fixing the recursive scope facade and auditing other indirection. Checkpoint: `a3e7ecd4`. Remove `scopeWithConfiguredMeter` and the event-store collector's operation-scope forwarding helper. Almanac must create the actual child scope with the correct meter, rather than wrapping or modifying a supplied scope. Preserve the supplied parent's tracing, logger, links, message context and normal attribute behavior. Child scopes inherit the chosen meter, and selecting it must leave the parent and sibling scopes unchanged. A factory with no configured meter inherits the supplied parent's meter. The event-store factory has a configured meter, including its default noop meter, so its operation and projection metrics continue using that meter for noop, legacy and differently configured parent scopes.
+
+Move the existing operation parent-selection contract into Almanac's native start-scope options and keep the existing Emmett option name as a compatible type alias. Starting a scope still accepts either a span context or an existing scope, with both together rejected by TypeScript. Root-scope meter configuration remains on the scope factory; child-scope creation can select the meter. Introduce no proxy, facade, global registry, hidden callback, method replacement or lock configuration. Keep existing one-argument projection handling and all telemetry identifiers and metric labels.
+
+Remove the intermediate projection-info object left over from callback wiring. Keep the identity object shared by lock acquisition and the error, and keep bounded metric attributes separate from message-identifying log/span attributes. Retain helpers that own actual resource lifecycle or provide established reusable test scenarios. The user asked for removal of indirection, not unrelated behavior changes.

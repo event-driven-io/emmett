@@ -1,19 +1,14 @@
 import type {
   Observability,
   ObservabilityScope,
-  ScopeOptions,
+  StartScopeOptions,
 } from '@event-driven-io/almanac';
 
 export type WithObservabilityScope<Context> = Context & {
   observabilityScope: ObservabilityScope;
 };
 
-export type OperationObservabilityOptions =
-  | (ScopeOptions & { scope?: never })
-  | (Omit<ScopeOptions, 'parent'> & {
-      scope: ObservabilityScope;
-      parent?: never;
-    });
+export type OperationObservabilityOptions = StartScopeOptions;
 
 export const withOperationAttributes = (
   options: OperationObservabilityOptions | undefined,

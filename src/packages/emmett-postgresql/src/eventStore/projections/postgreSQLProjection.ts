@@ -154,23 +154,17 @@ export const handleProjections = async <EventType extends Event = Event>(
       });
 
       if (!lock.acquired) {
-        const info = {
-          ...identity,
-          reason: lock.reason,
-          eventCount: filteredEvents.length,
-          action: onInlineLockNotAcquired,
-        };
-        const attributes = {
-          [EmmettAttributes.projection.name]: info.projectionName,
-          [EmmettAttributes.projection.version]: info.version,
-          [EmmettAttributes.projection.partition]: info.partition,
+        const metricAttributes = {
+          [EmmettAttributes.projection.name]: identity.projectionName,
+          [EmmettAttributes.projection.version]: identity.version,
+          [EmmettAttributes.projection.partition]: identity.partition,
           [EmmettAttributes.projection.handlingType]: 'inline',
-          [EmmettAttributes.projection.lock.failureReason]: info.reason,
-          [EmmettAttributes.projection.lock.action]: info.action,
+          [EmmettAttributes.projection.lock.failureReason]: lock.reason,
+          [EmmettAttributes.projection.lock.action]: onInlineLockNotAcquired,
         };
         const eventAttributes = {
-          ...attributes,
-          [EmmettAttributes.projection.eventCount]: info.eventCount,
+          ...metricAttributes,
+          [EmmettAttributes.projection.eventCount]: filteredEvents.length,
           [EmmettAttributes.projection.messageIds]: filteredEvents.map(
             ({ metadata }) => metadata.messageId,
           ),
@@ -186,21 +180,19 @@ export const handleProjections = async <EventType extends Event = Event>(
         });
         options.observabilityScope.meter
           ?.counter(EmmettMetrics.projection.lockNotAcquiredCount)
-          .add(1, attributes);
+          .add(1, metricAttributes);
 
         if (onInlineLockNotAcquired === 'fail') {
           throw InlineProjectionLockNotAcquiredError({
-            projectionName: info.projectionName,
-            version: info.version,
-            partition: info.partition,
-            reason: info.reason,
+            ...identity,
+            reason: lock.reason,
           });
         }
 
         options.observabilityScope.log(
           LogEvent.warn(
             eventAttributes,
-            info.reason === 'projection_inactive'
+            lock.reason === 'projection_inactive'
               ? 'Inline projection skipped because it is not active'
               : 'Inline projection skipped because its lock was not acquired',
           ),

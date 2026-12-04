@@ -3,11 +3,13 @@ import { alwaysSample, neverSample } from '../configuration/options';
 import { LogEvent, noopLogger, type AnyLogEvent } from '../loggers/logger';
 import {
   collectingTracer,
+  collectingMeter,
+  assertThatMetrics,
   ObservabilitySpec,
   testObservabilityContextGenerator,
 } from '../testing';
 import { noopTracer } from '../tracers';
-import type { ScopeObservability } from './scope';
+import type { ScopeObservability, StartScopeOptions } from './scope';
 import { noopScope, ObservabilityScope } from './scope';
 
 const defaultObservability = (
@@ -46,6 +48,153 @@ describe('ObservabilityScope', () => {
         });
     });
   }
+
+  it('selects a child meter during scope creation and leaves its parent and siblings unchanged', async () => {
+    const parentMeter = collectingMeter();
+    const given = ObservabilitySpec.for();
+
+    await given((config) =>
+      ObservabilityScope({ ...config, meter: parentMeter }),
+    )
+      .when((observability, config) =>
+        observability.startScope('parent', async (parent) => {
+          parent.meter?.counter('parent.work').add(1);
+          await parent.scope(
+            'selected',
+            async (child) => {
+              child.meter?.counter('selected.work').add(1);
+              await child.scope('nested', (nested) => {
+                nested.meter?.counter('selected.work').add(1);
+                return Promise.resolve();
+              });
+            },
+            { meter: config.meter },
+          );
+          await parent.scope('sibling', (sibling) => {
+            sibling.meter?.counter('parent.work').add(1);
+            return Promise.resolve();
+          });
+        }),
+      )
+      .then(({ metrics }) => {
+        metrics.haveCounterNamed('selected.work').recordedTimes(2).hasValue(2);
+        metrics.haveNoCounterNamed('parent.work');
+        assertThatMetrics(parentMeter)
+          .haveCounterNamed('parent.work')
+          .recordedTimes(2)
+          .hasValue(2);
+        assertThatMetrics(parentMeter).haveNoCounterNamed('selected.work');
+      });
+  });
+
+  it('starts under a supplied scope using its tracing, logging and context with the configured meter', async () => {
+    const parentMeter = collectingMeter();
+    const given = ObservabilitySpec.for();
+
+    await given((config) => ({
+      parent: ObservabilityScope({ ...config, meter: parentMeter }),
+      operation: ObservabilityScope(
+        {
+          tracer: noopTracer(),
+          logger: noopLogger,
+          meter: config.meter,
+          sampler: neverSample,
+        },
+        {
+          defaultAttributes: { component: 'store' },
+        },
+      ),
+    }))
+      .when(({ parent, operation }) =>
+        parent.startScope(
+          'request',
+          (scope) =>
+            operation.startScope(
+              'operation',
+              async (child) => {
+                child.meter?.counter('operation.work').add(1);
+                child.log(LogEvent.warn('operation started'));
+                const nestedContext = await child.scope('nested', (nested) => {
+                  nested.meter?.counter('operation.work').add(1);
+                  return Promise.resolve(nested.context);
+                });
+                return {
+                  parent: scope.context,
+                  child: child.context,
+                  nested: nestedContext,
+                };
+              },
+              {
+                scope,
+                attributes: { phase: 'append' },
+                context: { causationId: 'operation-cause' },
+                links: [{ traceId: 'linked-trace', spanId: 'linked-span' }],
+              },
+            ),
+          {
+            context: {
+              correlationId: 'request-correlation',
+              causationId: 'request-cause',
+            },
+          },
+        ),
+      )
+      .then(({ result, metrics, spans }) => {
+        metrics.haveCounterNamed('operation.work').recordedTimes(2).hasValue(2);
+        assertThatMetrics(parentMeter).haveNoCounterNamed('operation.work');
+        spans
+          .hasSingleSpanNamed('request')
+          .hasChildNamed('operation')
+          .hasAttributes({ component: 'store', phase: 'append' })
+          .hasCreationLinks([
+            { traceId: 'linked-trace', spanId: 'linked-span' },
+          ])
+          .logged('warn', 'operation started')
+          .hasChildNamed('nested')
+          .hasNoError();
+        expect(result.child.correlationId).toBe('request-correlation');
+        expect(result.child.causationId).toBe('operation-cause');
+        expect(result.nested.causationId).toBe('operation-cause');
+        expect(result.child.spanId).not.toBe(result.parent.spanId);
+        expect(result.parent.causationId).toBe('request-cause');
+      });
+  });
+
+  it('inherits the parent meter when the scope factory has no meter configured', async () => {
+    const given = ObservabilitySpec.for();
+
+    await given((config) => ObservabilityScope(config))
+      .when((parent) =>
+        parent.startScope('request', (scope) =>
+          ObservabilityScope({ tracer: noopTracer() }).startScope(
+            'operation',
+            (child) => {
+              child.meter?.counter('inherited.work').add(1);
+              return Promise.resolve();
+            },
+            { scope },
+          ),
+        ),
+      )
+      .then(({ metrics, spans }) => {
+        metrics.haveCounterNamed('inherited.work').recordedTimes(1).hasValue(1);
+        spans
+          .hasSingleSpanNamed('request')
+          .hasChildNamed('operation')
+          .hasNoError();
+      });
+  });
+
+  it('accepts one parent representation when starting a scope', () => {
+    expectTypeOf<{ scope: ObservabilityScope }>().toExtend<StartScopeOptions>();
+    expectTypeOf<{
+      parent: { traceId: string; spanId: string };
+    }>().toExtend<StartScopeOptions>();
+    expectTypeOf<{
+      scope: ObservabilityScope;
+      parent: { traceId: string; spanId: string };
+    }>().not.toExtend<StartScopeOptions>();
+  });
 
   it('can record metrics when no meter is configured', async () => {
     // Given
