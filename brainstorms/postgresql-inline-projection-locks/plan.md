@@ -1,6 +1,6 @@
 # PostgreSQL inline projection lock policy
 
-Revision: 8. Specification: [spec.md](./spec.md).
+Revision: 9. Specification: [spec.md](./spec.md).
 
 ## Step 1: Original follow-up
 
@@ -85,3 +85,11 @@ All three original findings are addressed, the common runner is used directly, a
 Only after application verification and review, the PostgreSQL docs and README were updated with expected rebuild catch-up, per-projection telemetry, required custom scope meters, counter accumulation and backend rate/increase guidance. The real Prometheus alert is embedded in VitePress and linked from the README; `promtool check rules` passed and `promtool test rules` passed its six scenario groups. The final documentation build and changed-file formatting checks passed. The built page includes the alert rule, and the README application example matches the real integration-test region. The existing user-added PR note was preserved when updating draft PR #468's description. No application suites were repeated for documentation-only changes, and no complete package build was run because it was not requested.
 
 The fixes and review artifacts remain uncommitted. No new commit or push was requested after checkpoint `cc791836`; draft PR #468 therefore still contains the committed checkpoint, with its description clarified.
+
+## Step 6: Own the complete inline execution boundary
+
+Checkpoint the previous implementation before these changes, as requested: `6aa21b01`. Apply spec revision 8. First split functional and observability tests and add regression assertions for runner-owned batch instrumentation, the existing batch attributes, error nesting and no batch span with no registrations. Confirm the new scope assertions fail before moving production code. Move the batch scope implementation out of the collector and into the runner, then remove the collector method, outer store wrappers and repeated execution guards. Preserve PostgreSQL lock handling, its public handler signature, the before-commit hook allocation guard and all backend contexts and delivery semantics.
+
+Run focused runner, collector and actual backend tests, `npm run agent:check` and the full suite. Review the change under review-implementation with fresh Step and Standards reviewers, including whether the extraction actually removes duplication. Then move monitoring to a dedicated observability guide, retain only the relevant tested alert excerpt, fix the lock explanation in the PostgreSQL docs and README, and validate docs, rule tests and formatting. Leave the new fixes uncommitted and do not push unless requested.
+
+Step status: complete. The two new batch-scope assertions failed before the production change. All 34 focused unit checks and 103 actual backend checks passed, as did `npm run agent:check` and the full `npm test` run (2,401 unit, 1,659 integration and 431 end-to-end tests; 4,491 passed and 5 skipped). Application review found no issues. Documentation review caught broad rollback claims; the final guide explicitly names PostgreSQL and file-based SQLite for rollback and links D1's lack of rollback. Both reviewers verified that correction against the existing transaction tests. Monitoring now has a dedicated guide with navigation, a tested alert excerpt and a link to the complete rule; the PostgreSQL page and README focus on lock coordination and the skip/fail choice. Rule validation and all six rule scenarios passed, as did the final docs build and changed-file formatting. See [the final step 6 review](./reviews/20261204T123147_step6_review.md). Only checkpoint `6aa21b01` was committed; the subsequent fixes remain uncommitted and were not pushed.

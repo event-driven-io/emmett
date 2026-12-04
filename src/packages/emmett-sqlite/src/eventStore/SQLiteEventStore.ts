@@ -491,29 +491,23 @@ export const getSQLiteEventStore = <
                   observability.contextGenerator.generateMessageId(),
                 context: scope.context,
                 onBeforeCommit: async (messages, context) => {
-                  if (inlineProjections.length > 0)
-                    await collector.instrumentInlineProjection(
-                      streamName,
-                      scope,
-                      (observabilityScope) => {
-                        const projectionContext =
-                          transactionToSQLiteProjectionHandlerContext(
-                            session,
-                            context.transaction,
-                          );
-                        return handleInlineProjections({
-                          projections: inlineProjections,
-                          events: messages,
-                          observabilityScope,
-                          handle: (projection, matchingEvents, childScope) =>
-                            projection.handle(matchingEvents, {
-                              ...projectionContext,
-                              migrationOptions: databaseSchema,
-                              observabilityScope: childScope,
-                            }),
-                        });
-                      },
+                  const projectionContext =
+                    transactionToSQLiteProjectionHandlerContext(
+                      session,
+                      context.transaction,
                     );
+                  await handleInlineProjections({
+                    projections: inlineProjections,
+                    events: messages,
+                    streamName,
+                    observabilityScope: scope,
+                    handle: (projection, matchingEvents, observabilityScope) =>
+                      projection.handle(matchingEvents, {
+                        ...projectionContext,
+                        migrationOptions: databaseSchema,
+                        observabilityScope,
+                      }),
+                  });
 
                   if (onBeforeCommitHook)
                     await onBeforeCommitHook(messages, context);

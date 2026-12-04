@@ -27,6 +27,7 @@ export default defineConfig({
         items: [
           { text: 'Command Handling', link: '/guides/command-handling' },
           { text: 'Read Models', link: '/guides/projections' },
+          { text: 'Observability', link: '/guides/observability' },
           { text: 'Testing', link: '/guides/testing' },
           { text: 'Error Handling', link: '/guides/error-handling' },
           { text: 'Workflows', link: '/guides/workflows' },
@@ -73,6 +74,7 @@ export default defineConfig({
         items: [
           { text: 'Command Handling', link: '/guides/command-handling' },
           { text: 'Read Models', link: '/guides/projections' },
+          { text: 'Observability', link: '/guides/observability' },
           { text: 'Testing', link: '/guides/testing' },
           { text: 'Error Handling', link: '/guides/error-handling' },
           { text: 'Workflows', link: '/guides/workflows' },

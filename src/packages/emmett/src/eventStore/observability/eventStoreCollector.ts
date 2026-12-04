@@ -250,21 +250,5 @@ export const eventStoreCollector = (
         }),
       );
     },
-
-    instrumentInlineProjection: <T>(
-      streamName: string,
-      appendScope: ObservabilityScope,
-      fn: (scope: ObservabilityScope) => Promise<T>,
-    ): Promise<T> => {
-      return appendScope.scope('eventStore.inlineProjection', fn, {
-        attributes: {
-          [A.eventStore.operation]: 'inlineProjection',
-          [A.stream.name]: streamName,
-          [M.operation.type]: 'process',
-          [M.destination.name]: streamName,
-          [M.system]: MessagingSystemName,
-        },
-      });
-    },
   };
 };

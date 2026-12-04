@@ -17,6 +17,7 @@ import {
   MessagingSystemName,
 } from '../../observability/attributes';
 import type { AnyRecordedMessageMetadata } from '../../typing';
+import { handleInlineProjections } from '../projections/handleInlineProjections';
 import {
   eventStoreCollector,
   eventStoreObservability,
@@ -55,14 +56,17 @@ describe('eventStoreCollector', () => {
                 scope.meter.counter('operation.work').add(1);
                 await scope.scope('nested', async (nested) => {
                   nested.meter.counter('operation.work').add(1);
-                  await collector.instrumentInlineProjection(
-                    'orders-1',
-                    nested,
-                    (inline) => {
-                      inline.meter.counter('operation.work').add(1);
-                      return Promise.resolve();
+                  await handleInlineProjections({
+                    streamName: 'orders-1',
+                    events: makeEvents(['OrderPlaced']),
+                    projections: [
+                      { name: 'orders', canHandle: ['OrderPlaced'] },
+                    ],
+                    observabilityScope: nested,
+                    handle: (_projection, _events, scope) => {
+                      scope.meter.counter('operation.work').add(1);
                     },
-                  );
+                  });
                 });
                 return {
                   nextExpectedStreamVersion: 1n,
@@ -84,6 +88,7 @@ describe('eventStoreCollector', () => {
             .hasChildNamed('eventStore.appendToStream')
             .hasChildNamed('nested')
             .hasChildNamed('eventStore.inlineProjection')
+            .hasChildNamed('projection.handle.orders')
             .hasNoError();
         });
     });
@@ -188,15 +193,19 @@ describe('eventStoreCollector', () => {
       });
   });
 
-  it('instrumentInlineProjection creates a child span under append', async () => {
+  it('nests inline projection execution beneath the append scope', async () => {
     const events = makeEvents(['OrderPlaced']);
 
     await given((config) => eventStoreCollector(config))
       .when((collector) =>
         collector.instrumentAppend('orders-123', events, async (scope) => {
-          await collector.instrumentInlineProjection('orders-123', scope, () =>
-            Promise.resolve(),
-          );
+          await handleInlineProjections({
+            streamName: 'orders-123',
+            events,
+            projections: [{ name: 'orders', canHandle: ['OrderPlaced'] }],
+            observabilityScope: scope,
+            handle: () => undefined,
+          });
 
           return {
             nextExpectedStreamVersion: 1n,

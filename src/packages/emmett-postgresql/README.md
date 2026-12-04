@@ -224,7 +224,11 @@ const eventStore = getPostgreSQLEventStore(connectionString, {
 
 #### Handling Projection Locks
 
-During a rebuild, skipping inline updates is expected: it lets event appends continue without updating a read model while it is being rebuilt. The events remain in the event store, and the rebuilding worker processes them while catching up. Inline updates resume when the rebuild completes. Keep the default `'skip'` when this temporary eventual consistency is acceptable; choose `onInlineLockNotAcquired: 'fail'` when each append must update its read models before succeeding. See [Rebuilding Event-Driven Read Models](https://event-driven.io/en/rebuilding_event_driven_read_models/) for the coordination and recovery design.
+Inline projections update read models in the same transaction that appends events. During a rebuild, a background worker replays earlier events into the read model. Applying new events inline at the same time could mix those updates out of order and produce incorrect data.
+
+To prevent this, Emmett coordinates access with PostgreSQL advisory locks and stores whether the projection is available for inline updates. While the worker processes it, the stored status is `async_processing`, so appends skip that projection by default. If the connection disappears without cleanup, this status continues to prevent inline updates after PostgreSQL releases the locks. Events are still stored for the worker to process while catching up; releasing a lock alone does not catch up the read model.
+
+Keep `'skip'` when writes should continue during rebuilding and temporarily delayed read models are acceptable. Choose `'fail'` when an append must be rejected if a matching inline projection cannot run. See [rebuilding read models](../../docs/guides/projections.md#rebuild) for choosing a rebuild approach, coordinating updates and recovering an interrupted job.
 
 From the [projection lock test](./src/eventStore/projections/postgreSQLProjection.lock.int.spec.ts):
 
@@ -244,17 +248,9 @@ const eventStore = getPostgreSQLEventStore({
 
 The setting applies to every inline projection in `register`. The existing registration array and `projections.inline()` helper remain supported. Async processors use their own lock settings.
 
-With `'fail'`, Emmett throws `InlineProjectionLockNotAcquiredError` and rolls back the events and projection writes from that append. Retry after the projection can process events again. Inactive projections follow the same setting; `details.reason` distinguishes `projection_inactive` from `lock_not_acquired`. Omitting the setting, or choosing `'skip'`, preserves the default behaviour.
+With `'fail'`, Emmett throws `InlineProjectionLockNotAcquiredError` and rolls back the events and projection writes from that append. Retry after the projection can process events again. A stored status other than `active`, including `async_processing` during a rebuild, follows the same setting; `details.reason` distinguishes `projection_inactive` from `lock_not_acquired`. Omitting the setting, or choosing `'skip'`, preserves the default behaviour.
 
-Each matching inline projection has its own `projection.handle.<name>` span under `eventStore.inlineProjection`, including successful updates. With observability configured, skipped attempts emit a warning on the individual projection span. The counter `emmett.projection.lock_not_acquired.count` increases once per refused projection and append attempt, including rejected appends and retries. Two blocked projections add two; retrying while both remain blocked adds another two. Its labels identify the projection, version, partition, reason and action; message IDs, stream names and event counts stay out of metric labels.
-
-To locate the affected events, inspect `emmett.projection.message_ids`, `emmett.projection.stream_names`, and `emmett.projection.stream_positions` on the warning or inline projection span. These arrays identify only the messages handled by that projection, in matching order. Positions are decimal strings to preserve bigint precision; these fields are excluded from metric labels.
-
-Projection handlers can record additional metrics through `context.observabilityScope.meter`. It uses the event store's configured meter, including when tracing is disabled. Custom `ObservabilityScope` implementations must provide a meter and honor meter selection for child scopes; use `noopMeter()` when metrics are disabled.
-
-The counter is not a per-second measurement and does not reset after a rebuild. Use a time-window increase or rate in your monitoring backend. Skips during a planned rebuild are expected; alert on continued increases beyond your expected rebuild time, and check rebuild progress and lock ownership. The counter measures refused attempts, so it cannot tell you whether rebuilding has finished.
-
-See the [tested Prometheus alert rule](../../docs/snippets/observability/inlineProjectionSkipping.rules.yml) and [monitoring guidance](../../docs/event-stores/postgresql.md#monitoring-skipped-updates) for an example that allows fifteen minutes of continued skipping. Almanac records and exports the measurements; the monitoring backend owns the time window, threshold and notifications.
+Skipped attempts emit a warning identifying the projection and affected messages, and increment a refusal counter. See the [observability guide](../../docs/guides/observability.md#skipped-updates) to locate skipped events and monitor continued skipping beyond the expected rebuild duration.
 
 ### Configuring PostgreSQL Schemas
 

@@ -50,7 +50,9 @@ Build the statements with the `SQL` tagged template: wrap table and column names
 
 ### Inline Projections {#inline}
 
-Use inline when consistency matters more than write speed. Inline projections run in the same database transaction as the event append. Either both succeed or both fail, so your read model is always consistent with your events. For single-stream projections this is often the right default.
+Use inline when a read model should be updated as part of the event append. For single-stream projections this is often the right default.
+
+Rollback depends on the event store and driver. PostgreSQL and the file-based SQLite driver roll back the append and projection writes when a handler fails. [Cloudflare D1 does not roll back](/event-stores/sqlite#d1-does-not-roll-back). During a PostgreSQL rebuild, the background worker takes over read-model updates, and appends skip that projection by default so writes can continue. See [rebuilding read models](#rebuild) for how the worker catches up, and [handling projection locks](/event-stores/postgresql#handling-projection-locks) to reject those appends with `'fail'` instead.
 
 Be careful with inline multi-stream projections under high write load. When multiple streams update the same document concurrently, they can overwrite each other's changes. If that's a concern, switch to async.
 
@@ -167,18 +169,50 @@ When your projection logic changes (new fields, different calculations, a bug fi
 
 <<< ./projections/projectionOptions.snippet.ts#versioning{3-5}
 
-### Rebuild From Events {#rebuild}
+## Rebuild Read Models {#rebuild}
 
-Events are your source of truth; read models are derived data you can always rebuild. For production changes without downtime, use a blue-green approach:
+Changing a projection's code affects how it handles future events. To update existing documents, or populate a new read model from events already stored, replay the event history through the projection.
 
-1. Deploy the new projection writing to a new collection alongside the old one
-2. Let it catch up by processing the event history
-3. Once it's current, switch your queries to the new collection
-4. Remove the old projection
+### Choose Where to Rebuild
 
-If you can afford a brief window of incomplete data, the simpler path is to truncate the old collection and replay all events through the updated projection logic.
+For production changes, prefer building a new version alongside the old one:
 
-<<< ./projections/rebuildProjection.snippet.ts#rebuild-projection
+1. Give the new projection a separate collection or table. For Pongo, use the projection's `version` to get a separate collection.
+2. Keep serving queries from the old read model while a background worker builds the new one from the event history.
+3. Let the worker catch up with events appended during the rebuild, then switch queries to the new read model.
+4. Retire the old projection once nothing queries it.
+
+This avoids serving partly rebuilt data. If a window of incomplete query results is acceptable, rebuild in place instead: clear the existing read model and replay into the same storage. In either approach, the worker and inline handlers must coordinate before changing that storage.
+
+### Run a PostgreSQL Rebuild
+
+Use `rebuildPostgreSQLProjections` with the projection that should process the stored events. This example comes from the integration test that rebuilds shopping cart summaries with changed calculation logic:
+
+<<< @./../packages/emmett-postgresql/src/eventStore/consumers/rebuildPostgreSQLProjections.int.spec.ts#rebuild-projection
+
+Run the consumer with `await consumer.start()` and close it in a `finally` block with `await consumer.close()`. It stops when there are no messages left to process. By default, it calls the projection's `truncate` operation, when provided, before processing. Use `truncateOnStart: false` when preserving existing data, such as when resuming a partial rebuild.
+
+When adding a new inline projection, coordinate its rollout with the rebuild. Registration alone does not backfill history, and a missing projection-status row allows inline processing. Do not rely on a missing row to hold back new events before the worker takes ownership.
+
+### Coordinate Rebuilding with New Appends {#rebuild-coordination}
+
+Consider a shopping cart summary while its earlier item additions and removals are being replayed. Letting inline handlers apply new changes to the same summary during that replay could produce a wrong total. PostgreSQL coordinates these operations for each projection name, version and partition:
+
+- Inline handlers take a shared advisory lock for the append transaction. Several appends can hold shared locks at once, so this check does not serialize all inline updates.
+- The background worker needs an exclusive advisory lock to take ownership. It cannot acquire it while an inline transaction holds a shared lock. Emmett also records processor ownership and sets the projection's stored status to `async_processing`.
+- Before each inline update, Emmett checks both the lock and the stored status. For a registered projection, the handler runs only if the lock is acquired and the status is `active`. The default `'skip'` lets the append store its events while leaving that projection to the worker.
+
+The worker reads from the event store, including events appended while it is rebuilding, and saves checkpoints as it processes them. After it catches up and releases processor ownership, the projection becomes `active` again and inline updates can resume. Catch-up requires the worker to run; skipped updates are not replayed by a later append.
+
+Choose [the `'fail'` policy](/event-stores/postgresql#handling-projection-locks) if writes must be rejected during this interval. That trades write availability for requiring a matching inline projection to run before the append succeeds.
+
+### Recover an Interrupted Rebuild
+
+If the worker process or connection disappears without cleanup, PostgreSQL releases its advisory locks, but the stored `async_processing` status remains. Inline handlers keep skipping that projection, preventing new events from being applied to a partially rebuilt read model.
+
+Restart the job with the same processor identity and keep its existing checkpoint and read-model data. Set `truncateOnStart: false` when the projection provides truncation, so resuming does not erase the data represented by that checkpoint. Do not mark the projection `active` merely to stop skip warnings: first ensure the missing history has been processed. A deliberate stop also releases processor ownership, so stopping a job is not evidence that it caught up.
+
+Use [traces, logs and metrics](/guides/observability#skipped-updates) to identify skipped updates and investigate rebuilding that takes longer than expected.
 
 ## Troubleshooting {#troubleshooting}
 
@@ -200,6 +234,7 @@ If you changed your projection logic but existing documents still reflect the ol
 - [Testing Patterns](/guides/testing) - Testing projections in detail
 - [PostgreSQL Event Store](/event-stores/postgresql) - Pongo projections
 - [API Reference: Projections](/api-reference/projections)
+- [Rebuilding Event-Driven Read Models](https://event-driven.io/en/rebuilding_event_driven_read_models/) - Background on rebuilding and coordination
 - [Guide to Projections and Read Models in Event-Driven Architecture](https://event-driven.io/en/projections_and_read_models_in_event_driven_architecture/)
 - [Writing and testing event-driven projections](https://event-driven.io/en/emmett_projections_testing/)
 - [Using event metadata in projections](https://event-driven.io/en/projections_and_event_metadata/)

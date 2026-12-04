@@ -557,27 +557,21 @@ export function getMongoDBEventStore(
           },
         };
 
-        if (inlineProjections.length > 0) {
-          await collector.instrumentInlineProjection(
-            streamName,
-            scope,
-            (observabilityScope) =>
-              handleInlineProjections({
-                events: eventsToAppend,
-                projections: inlineProjections,
-                observabilityScope,
-                handle: (projection, _matchingEvents, childScope) =>
-                  projection.handle(eventsToAppend, {
-                    document: stream?.projections?.[projection.name] ?? null,
-                    streamId,
-                    collection,
-                    session: {},
-                    updates,
-                    observabilityScope: childScope,
-                  }),
-              }),
-          );
-        }
+        await handleInlineProjections({
+          events: eventsToAppend,
+          projections: inlineProjections,
+          streamName,
+          observabilityScope: scope,
+          handle: (projection, _matchingEvents, observabilityScope) =>
+            projection.handle(eventsToAppend, {
+              document: stream?.projections?.[projection.name] ?? null,
+              streamId,
+              collection,
+              session: {},
+              updates,
+              observabilityScope,
+            }),
+        });
 
         const updatedStream = await collection.updateOne(
           {

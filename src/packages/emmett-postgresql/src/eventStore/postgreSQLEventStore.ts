@@ -540,34 +540,21 @@ export function getPostgreSQLEventStore(
   const onBeforeCommitHook = options.hooks?.onBeforeCommit;
 
   const beforeCommitHook = (
-    streamName: string,
     appendScope: ObservabilityScope,
   ): AppendToStreamBeforeCommitHook | undefined =>
     inlineProjections.length > 0 || onBeforeCommitHook
       ? async (events, context) => {
-          if (inlineProjections.length > 0)
-            await collector.instrumentInlineProjection(
-              streamName,
-              appendScope,
-              async (observabilityScope) =>
-                handleProjections({
-                  projections: inlineProjections,
-                  // TODO: Add proper handling of global data
-                  // Currently it's not available as append doesn't return array of global position but just the last one
-                  events: events as ReadEvent<
-                    Event,
-                    PostgresReadEventMetadata
-                  >[],
-                  ...transactionToPostgreSQLProjectionHandlerContext(
-                    session,
-                    context.transaction,
-                  ),
-                  migrationOptions: databaseSchema,
-                  observabilityScope,
-                  onInlineLockNotAcquired:
-                    projectionOptions?.onInlineLockNotAcquired,
-                }),
-            );
+          await handleProjections({
+            projections: inlineProjections,
+            events: events as ReadEvent<Event, PostgresReadEventMetadata>[],
+            ...transactionToPostgreSQLProjectionHandlerContext(
+              session,
+              context.transaction,
+            ),
+            migrationOptions: databaseSchema,
+            observabilityScope: appendScope,
+            onInlineLockNotAcquired: projectionOptions?.onInlineLockNotAcquired,
+          });
 
           if (onBeforeCommitHook)
             await onBeforeCommitHook(
@@ -732,7 +719,7 @@ export function getPostgreSQLEventStore(
                 messageIdGenerator: () =>
                   observability.contextGenerator.generateMessageId(),
                 context: scope.context,
-                beforeCommitHook: beforeCommitHook(streamName, scope),
+                beforeCommitHook: beforeCommitHook(scope),
                 databaseSchemaName: databaseSchema.databaseSchemaName,
               },
             ),

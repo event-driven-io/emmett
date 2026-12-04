@@ -332,25 +332,18 @@ export const getInMemoryEventStore = (
             BigInt(allEvents.length),
           );
 
-          // Process projections if there are any registered
-          if (inlineProjections.length > 0) {
-            await collector.instrumentInlineProjection(
-              streamName,
-              scope,
-              (observabilityScope) =>
-                handleInlineProjections({
-                  projections: inlineProjections,
-                  events: newEvents,
-                  observabilityScope,
-                  handle: (projection, matchingEvents, childScope) =>
-                    projection.handle(matchingEvents, {
-                      database: eventStore.database,
-                      session: {},
-                      observabilityScope: childScope,
-                    }),
-                }),
-            );
-          }
+          await handleInlineProjections({
+            projections: inlineProjections,
+            events: newEvents,
+            streamName,
+            observabilityScope: scope,
+            handle: (projection, matchingEvents, observabilityScope) =>
+              projection.handle(matchingEvents, {
+                database: eventStore.database,
+                session: {},
+                observabilityScope,
+              }),
+          });
 
           const result: AppendToStreamResultWithGlobalPosition = {
             nextExpectedStreamVersion: positionOfLastEventInTheStream,
