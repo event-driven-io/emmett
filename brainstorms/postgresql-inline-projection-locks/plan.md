@@ -1,6 +1,6 @@
 # PostgreSQL inline projection lock policy
 
-Revision: 4. Specification: [spec.md](./spec.md).
+Revision: 5. Specification: [spec.md](./spec.md).
 
 ## Step 1: Original follow-up
 
@@ -34,7 +34,7 @@ Step status: complete.
 
 Verification: 64 focused unit checks and 39 focused PostgreSQL checks passed. The standalone partition/version case passed alone. `npm run agent:check` passed. The final `npm test` run passed 2,379 unit tests, 1,657 integration tests and 427 end-to-end tests, with 5 skipped tests in total. The documentation build and changed-Markdown checks passed; the README example matches the integration-test region. No complete package build was run because it was not requested.
 
-The fresh Step and Standards reviewers returned no findings after checking the earlier meter-ownership and retry-counter findings. See [the final review](./reviews/20261204T072857_step2_review.md). The fixes remain uncommitted on `feat/postgresql-inline-projection-lock-policy`.
+The fresh Step and Standards reviewers returned no findings after checking the earlier meter-ownership and retry-counter findings. See [the final review](./reviews/20261204T072857_step2_review.md). Those fixes were included in checkpoint `a3e7ecd4` before step 4.
 
 ## Step 3: Identify skipped messages in logs and traces
 
@@ -42,4 +42,14 @@ Add the three message-identification attributes specified in spec revision 3 to 
 
 Strengthen the real PostgreSQL telemetry tests to compare message IDs with persisted events, assert aligned stream names and decimal stream positions, exclude a nonmatching message between matching messages, check held-lock and inactive cases for both policies, preserve the absence of a skip warning on failure, and assert that identifier fields are absent from metric labels. Confirm the new assertions fail before adding handler attributes, then run the lock integration file, `npm run agent:check`, `npm test`, and the docs build. Update PostgreSQL documentation and README with the attribute names and how to locate the affected events.
 
-Step status: complete. The four strengthened telemetry cases failed before the handler change. All 29 focused PostgreSQL cases then passed. `npm run agent:check`, the docs build, and the full suite passed: 2,379 unit tests, 1,657 integration tests and 427 end-to-end tests, with 5 skipped tests. Changes remain uncommitted.
+Step status: complete. The four strengthened telemetry cases failed before the handler change. All 29 focused PostgreSQL cases then passed. `npm run agent:check`, the docs build, and the full suite passed: 2,379 unit tests, 1,657 integration tests and 427 end-to-end tests, with 5 skipped tests. Those changes were included in checkpoint `a3e7ecd4` before step 4.
+
+## Step 4: Move scope creation into Almanac and remove indirection
+
+Checkpoint the current state before changing it, as requested; checkpoint commit is `a3e7ecd4`. Implement the native-scope requirements in spec revision 4. Audit the complete feature diff against `c7711708` for facades, pass-through layers, leftover callback plumbing and copied interfaces. Remove the recursive meter facade and the collector operation helper; let the existing Almanac scope factory create the correct child directly. Move the existing operation-parent option contract into the owning package and retain its Emmett public name as a compatible type alias. Simplify the leftover projection-info object without changing lock/error/telemetry behavior. Do not remove resource-lifecycle test helpers or reusable scenario tables merely because they are functions.
+
+Add test-first coverage in `packages/almanac/src/scopes/scope.unit.spec.ts` for native child-meter selection, parent/sibling isolation, grandchild inheritance, native start under an existing scope, retained parent tracer/logger/context despite differing factory configuration, default attributes, inheritance when the factory has no meter, and type-level exclusive parent choices. Preserve all prior scope tests, collector nested-meter/trace assertions, PostgreSQL external-parent scenarios, retries, and message-identifying logs/spans. Run focused unit and PostgreSQL integration checks, `npm run agent:check`, the full `npm test` suite and relevant docs checks. Ask before rerunning any interrupted test run.
+
+Use review-implementation step 4 with fresh Step and Standards reviewers, `git diff a3e7ecd4` for the change and `git diff c7711708` for the complete feature audit. Earlier step 4 reviews: none. Both must question whether indirection has been removed rather than renamed or moved. Check existing conventions and all affected tests, save reports in `reviews/`, and handle findings under the skill. Leave the post-checkpoint fixes uncommitted unless the user asks for another commit.
+
+Step status: complete. Checkpoint `a3e7ecd4` was committed before edits. The native scope tests first failed before implementation; 66 focused unit cases and 39 focused PostgreSQL cases now pass. `npm run agent:check` passed, and the final full suite passed 2,383 unit tests, 1,657 integration tests and 427 end-to-end tests, with 5 skipped tests. Changed Markdown validation passed. Application documentation did not change in this step, so its build was not repeated. The two fresh reviewers returned no findings; see [the step 4 review](./reviews/20261204T082230_step4_review.md). The post-checkpoint fixes remain uncommitted.

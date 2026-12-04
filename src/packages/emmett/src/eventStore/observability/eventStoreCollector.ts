@@ -91,40 +91,6 @@ export const eventStoreCollector = (
   const streamAggregatingDuration = observability.meter.histogram(
     EmmettMetrics.stream.aggregatingDuration,
   );
-  const scopeWithConfiguredMeter = (
-    scope: ObservabilityScope,
-  ): ObservabilityScope => ({
-    meter: observability.meter,
-    setAttributes: (attributes, options) =>
-      scope.setAttributes(attributes, options),
-    log: (event) => scope.log(event),
-    addLink: (link) => scope.addLink(link),
-    get context() {
-      return scope.context;
-    },
-    scope: (name, fn, options) =>
-      scope.scope(
-        name,
-        (child) => fn(scopeWithConfiguredMeter(child)),
-        options,
-      ),
-  });
-  const startOperationScope = <T>(
-    name: string,
-    fn: (scope: ObservabilityScope) => Promise<T>,
-    options?: OperationObservabilityOptions,
-  ): Promise<T> => {
-    if (options?.scope) {
-      const { scope, ...scopeOptions } = options;
-      return scope.scope(
-        name,
-        (child) => fn(scopeWithConfiguredMeter(child)),
-        scopeOptions,
-      );
-    }
-
-    return startScope(name, fn, options);
-  };
   const readAttributes = (streamName: string): Record<string, unknown> => ({
     [A.eventStore.operation]: 'readStream',
     [A.stream.name]: streamName,
@@ -187,7 +153,7 @@ export const eventStoreCollector = (
       ) => Promise<ReadStreamResult<EventType, ReadEventMetadataType>>,
       options?: OperationObservabilityOptions,
     ): Promise<ReadStreamResult<EventType, ReadEventMetadataType>> => {
-      return startOperationScope(
+      return startScope(
         'eventStore.readStream',
         readStream(fn),
         withOperationAttributes(options, readAttributes(streamName)),
@@ -204,7 +170,7 @@ export const eventStoreCollector = (
       options?: OperationObservabilityOptions,
     ): Promise<Result> => {
       const start = Date.now();
-      return startOperationScope(
+      return startScope(
         'eventStore.appendToStream',
         async (scope) => {
           const { correlationId, causationId } = scope.context;
@@ -254,7 +220,7 @@ export const eventStoreCollector = (
       options?: OperationObservabilityOptions,
     ): Promise<Result> => {
       const start = Date.now();
-      return startOperationScope(
+      return startScope(
         'eventStore.aggregateStream',
         async (scope) => {
           let status = 'success';

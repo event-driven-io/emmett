@@ -48,6 +48,7 @@ export type ObservabilityContext = {
 };
 
 export type ScopeOptions = {
+  meter?: Meter;
   attributes?: Record<string, unknown>;
   links?: SpanLink[];
   parent?: SpanContext;
@@ -71,6 +72,13 @@ export type ObservabilityScope = {
   /** The resolved observability context this scope carries (inherited by children). */
   context: ObservabilityContext;
 };
+
+export type StartScopeOptions =
+  | (Omit<ScopeOptions, 'meter'> & { scope?: never })
+  | (Omit<ScopeOptions, 'meter' | 'parent'> & {
+      scope: ObservabilityScope;
+      parent?: never;
+    });
 
 export type ScopeObservability = {
   meter?: Meter;
@@ -175,7 +183,15 @@ const makeScope = (
             childSpan.setAttributes(childOpts.attributes);
           }
           return childFn(
-            makeScope(childSpan, root, observability, childContext),
+            makeScope(
+              childSpan,
+              root,
+              {
+                ...observability,
+                meter: childOpts?.meter ?? observability.meter,
+              },
+              childContext,
+            ),
           );
         },
         {
@@ -223,9 +239,17 @@ export const ObservabilityScope = (
     startScope: <T>(
       name: string,
       fn: (scope: ObservabilityScope) => Promise<T>,
-      options?: ScopeOptions,
+      options?: StartScopeOptions,
     ): Promise<T> => {
       const mergedAttrs = { ...defaultAttrs, ...(options?.attributes ?? {}) };
+      if (options?.scope) {
+        const { scope, ...childOptions } = options;
+        return scope.scope(name, fn, {
+          ...childOptions,
+          attributes: mergedAttrs,
+          meter: observability.meter,
+        });
+      }
 
       if (!sampler.shouldSample(name, mergedAttrs)) {
         return fn(makeNoTraceScope(observability, options?.context));
