@@ -4,6 +4,7 @@ import {
   testAggregateStream,
   testReadStream,
   testAppendToStream,
+  testMessageIdGeneration,
   testCommandHandling,
   testConsumerBehaviours,
   testConsumerSchemaVersion,
@@ -16,6 +17,10 @@ import {
 // type MockEvent = Event<'Mocked', { mocked: true }>;
 
 describe('InMemoryEventStore', () => {
+  testMessageIdGeneration((observability) =>
+    Promise.resolve(getInMemoryEventStore({ observability })),
+  );
+
   testAggregateStream(() => Promise.resolve(getInMemoryEventStore()));
 
   testReadStream(() => Promise.resolve(getInMemoryEventStore()));

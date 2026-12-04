@@ -12,6 +12,7 @@ import {
   testAggregateStream,
   testReadStream,
   testAppendToStream,
+  testMessageIdGeneration,
   testCommandHandling,
   testConsumerBehaviours,
   testConsumerSchemaVersion,
@@ -26,8 +27,9 @@ describe('SQLiteEventStore', () => {
   const fileName = path.resolve(testDatabasePath, `eventStore-${uuid()}.db`);
   let eventStore: SQLiteEventStore;
 
-  const eventStoreFactory: EventStoreFactory = () => {
+  const eventStoreFactory: EventStoreFactory = (observability) => {
     eventStore = getSQLiteEventStore({
+      observability,
       driver: sqlite3EventStoreDriver,
       fileName,
     });
@@ -50,6 +52,8 @@ describe('SQLiteEventStore', () => {
   });
 
   testAppendToStream(eventStoreFactory, { teardownHook });
+
+  testMessageIdGeneration(eventStoreFactory, { teardownHook });
 
   testCommandHandling(eventStoreFactory, {
     getInitialIndex: () => 1n,

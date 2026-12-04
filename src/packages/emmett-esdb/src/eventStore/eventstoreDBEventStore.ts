@@ -309,6 +309,11 @@ export const getEventStoreDBEventStore = (
           const context = scope.context;
           try {
             const serializedEvents = events.map((message) => {
+              const messageId =
+                observability.contextGenerator.generateMessageId({
+                  streamName,
+                  message,
+                });
               const event = downcastRecordedMessage(
                 message,
                 options?.schema?.versioning,
@@ -317,18 +322,13 @@ export const getEventStoreDBEventStore = (
                 'metadata' in event && event.metadata
                   ? (event.metadata as Record<string, unknown>)
                   : {};
-              const messageId =
-                typeof metadata.messageId === 'string'
-                  ? metadata.messageId
-                  : observability.contextGenerator.generateMessageId({
-                      streamName,
-                      message,
-                    });
-
               return jsonEvent({
                 type: event.type,
                 data: event.data,
-                id: messageId,
+                id:
+                  typeof metadata.messageId === 'string'
+                    ? metadata.messageId
+                    : messageId,
                 metadata: {
                   messageId,
                   correlationId: context.correlationId,

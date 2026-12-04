@@ -19,12 +19,14 @@ import {
   WrapEventStore,
   type Event,
   type EventStore,
+  type EventStoreObservabilityConfig,
   type ExpectedStreamVersion,
   type RecordedMessage,
 } from '@event-driven-io/emmett';
 import { randomUUID } from 'crypto';
-import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { v4 as uuid, v7 as uuidv7 } from 'uuid';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { defaultObservabilityContextGenerator } from '@event-driven-io/almanac';
 import {
   addProductItem,
   evolve,
@@ -46,7 +48,159 @@ type TestOptions = {
   teardownHook?: () => Promise<void>;
 };
 
-export type EventStoreFactory = () => Promise<EventStore>;
+export type EventStoreFactory = (
+  observability?: EventStoreObservabilityConfig,
+) => Promise<EventStore>;
+
+export function testMessageIdGeneration(
+  eventStoreFactory: EventStoreFactory,
+  options: {
+    teardownHook?: () => Promise<void>;
+    supportsPrefixedMessageIds?: boolean;
+  } = {},
+) {
+  describe('message id generation', () => {
+    afterEach(async () => {
+      await options.teardownHook?.();
+    });
+
+    it('uses the stream and each event in an ordinary batch to generate persisted ids', async () => {
+      const streamName = `product-${uuid()}`;
+      const addedId = uuidv7();
+      const removedId = uuidv7();
+      const prefix =
+        options.supportsPrefixedMessageIds === false ? '' : `${streamName}-`;
+      const store = await eventStoreFactory({
+        contextGenerator: {
+          ...defaultObservabilityContextGenerator,
+          generateMessageId: (context) => {
+            expect(context?.streamName).toBe(streamName);
+            const id =
+              context?.message.type === 'ProductAdded' ? addedId : removedId;
+            return options.supportsPrefixedMessageIds === false
+              ? id
+              : `${context?.streamName}-${id}`;
+          },
+        },
+      });
+
+      await store.appendToStream(streamName, [
+        { type: 'ProductAdded', data: { productId: 'product-1' } },
+        { type: 'ProductRemoved', data: { productId: 'product-1' } },
+      ]);
+
+      const { events } = await store.readStream(streamName);
+      expect(events.map((event) => event.metadata.messageId)).toEqual([
+        `${prefix}${addedId}`,
+        `${prefix}${removedId}`,
+      ]);
+    });
+
+    it('passes the destination stream when the same event is appended to different streams', async () => {
+      const firstStream = `product-${uuid()}`;
+      const secondStream = `product-${uuid()}`;
+      const firstId = uuidv7();
+      const secondId = uuidv7();
+      const store = await eventStoreFactory({
+        contextGenerator: {
+          ...defaultObservabilityContextGenerator,
+          generateMessageId: (context) => {
+            expect(context?.message).toEqual({
+              type: 'ProductAdded',
+              data: { productId: 'product-1' },
+            });
+            return context?.streamName === firstStream ? firstId : secondId;
+          },
+        },
+      });
+      const event = { type: 'ProductAdded', data: { productId: 'product-1' } };
+
+      await store.appendToStream(firstStream, [event]);
+      await store.appendToStream(secondStream, [event]);
+
+      const first = await store.readStream(firstStream);
+      const second = await store.readStream(secondStream);
+      expect(first.events[0]?.metadata.messageId).toBe(firstId);
+      expect(second.events[0]?.metadata.messageId).toBe(secondId);
+    });
+
+    it.each(['a returned copy', 'an in-place change'])(
+      'generates the id from the original message before downcasting with %s',
+      async (conversion) => {
+        const streamName = `product-${uuid()}`;
+        const messageId = uuidv7();
+        const store = await eventStoreFactory({
+          contextGenerator: {
+            ...defaultObservabilityContextGenerator,
+            generateMessageId: (context) => {
+              expect(context).toEqual({
+                streamName,
+                message: {
+                  type: 'ProductAdded',
+                  data: { productId: 'original-product' },
+                  metadata: { tenant: 'original-tenant' },
+                  schemaVersion: 2,
+                },
+              });
+              return messageId;
+            },
+          },
+        });
+
+        await store.appendToStream(
+          streamName,
+          [
+            {
+              type: 'ProductAdded',
+              data: { productId: 'original-product' },
+              metadata: { tenant: 'original-tenant' },
+              schemaVersion: 2,
+            },
+          ],
+          {
+            schema: {
+              versioning: {
+                downcast: (message) => {
+                  const stored =
+                    conversion === 'an in-place change'
+                      ? message
+                      : structuredClone(message);
+                  stored.data.productId = 'stored-product';
+                  stored.metadata.tenant = 'stored-tenant';
+                  return { ...stored, schemaVersion: 1 };
+                },
+              },
+            },
+          },
+        );
+
+        const { events } = await store.readStream(streamName);
+        expect(events[0]?.metadata.messageId).toBe(messageId);
+        expect(events[0]?.data).toEqual({ productId: 'stored-product' });
+        expect(events[0]?.metadata).toMatchObject({ tenant: 'stored-tenant' });
+        expect(events[0]?.schemaVersion).toBe(1);
+      },
+    );
+
+    it('supports an existing generator that takes no arguments', async () => {
+      const messageId = uuidv7();
+      const streamName = `product-${uuid()}`;
+      const store = await eventStoreFactory({
+        contextGenerator: {
+          ...defaultObservabilityContextGenerator,
+          generateMessageId: () => messageId,
+        },
+      });
+
+      await store.appendToStream(streamName, [
+        { type: 'ProductAdded', data: {} },
+      ]);
+
+      const { events } = await store.readStream(streamName);
+      expect(events[0]?.metadata.messageId).toBe(messageId);
+    });
+  });
+}
 
 export function testAggregateStream(
   eventStoreFactory: EventStoreFactory,

@@ -18,6 +18,7 @@ import {
   testAggregateStream,
   testReadStream,
   testAppendToStream,
+  testMessageIdGeneration,
   testCommandHandling,
   testConsumerBehaviours,
   testConsumerSchemaVersion,
@@ -46,10 +47,11 @@ describe('PostgreSQLEventStore', () => {
     pongo: PongoClient;
   }[] = [];
 
-  const eventStoreFactory: EventStoreFactory = async () => {
+  const eventStoreFactory: EventStoreFactory = async (observability) => {
     const database = await sharedPostgreSQLDatabase();
     const connectionString = database.connectionString;
     eventStore = getPostgreSQLEventStore({
+      observability,
       driver: pgEventStoreDriver,
       connectionString: connectionString,
       projections: [
@@ -95,6 +97,8 @@ describe('PostgreSQLEventStore', () => {
   });
 
   testAppendToStream(eventStoreFactory);
+
+  testMessageIdGeneration(eventStoreFactory);
 
   testStreamExists(eventStoreFactory);
 

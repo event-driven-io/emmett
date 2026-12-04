@@ -711,7 +711,7 @@ export function getPostgreSQLEventStore(
               streamType,
               events,
               {
-                ...(appendOptions as AppendToStreamOptions),
+                ...appendOptions,
                 messageIdGenerator: (message) =>
                   observability.contextGenerator.generateMessageId({
                     streamName,

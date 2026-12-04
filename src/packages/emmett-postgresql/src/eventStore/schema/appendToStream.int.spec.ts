@@ -11,6 +11,7 @@ import {
   STREAM_DOES_NOT_EXIST,
   STREAM_EXISTS,
   type Event,
+  type Command,
   type RecordedMessage,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
@@ -587,6 +588,39 @@ void describe('appendEvent', () => {
         },
       },
     ]);
+  });
+
+  it('generates a command id before downcasting its payload', async () => {
+    const streamName = `product-${uuid()}`;
+    const message: Command<'AddProduct', { product: { productId: string } }> = {
+      type: 'AddProduct',
+      kind: 'Command',
+      data: { product: { productId: 'original-product' } },
+    };
+
+    await pool.withConnection((connection) =>
+      appendToStream(connection, streamName, 'product', [message], {
+        messageIdGenerator: (command) => {
+          expect(command.kind).toBe('Command');
+          return command.data.product.productId;
+        },
+        schema: {
+          versioning: {
+            downcast: (command) => {
+              command.data.product.productId = 'stored-product';
+              return command;
+            },
+          },
+        },
+      }),
+    );
+
+    const { events } = await readStream(pool.execute, streamName);
+    expect(events[0]?.kind).toBe('Command');
+    expect(events[0]?.data).toEqual({
+      product: { productId: 'stored-product' },
+    });
+    expect(events[0]?.metadata.messageId).toBe('original-product');
   });
 
   void it('the before-commit hook receives the top-level version', async () => {
