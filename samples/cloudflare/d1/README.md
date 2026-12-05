@@ -129,7 +129,7 @@ npm run dev
 Wrangler prints the local URL, normally `http://localhost:8787`. It runs the Worker against a local D1 database stored in the ignored `.wrangler/state` directory, so you can develop without logging in to Cloudflare. The first cart request doesn't create the schema so you have to first run:
 
 ```shell
-curl -i --request POST http://localhost:8787/_system/migrations \                                   
+curl -i --request POST http://localhost:8787/_system/migrations \
   --header 'Authorization: Bearer test-migration-token'
 ```
 
