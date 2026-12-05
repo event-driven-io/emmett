@@ -39,6 +39,7 @@ import {
 } from '../postgreSQLEventStore';
 import {
   isInlineProjectionLockNotAcquiredError,
+  isInlineProjectionNotActiveError,
   toProjectionLockKey,
 } from './locks';
 import { createEventStoreSchema } from '../schema';
@@ -361,12 +362,48 @@ describe('Inline projection lock handling during appends', () => {
       // When / Then
       await assertThrowsAsync(
         () => store.appendToStream(stream, [event]),
-        (error) =>
-          isInlineProjectionLockNotAcquiredError(error) &&
-          error.details.reason === 'projection_inactive',
+        isInlineProjectionNotActiveError,
       );
       assertEqual(0, (await store.readStream(stream)).events.length);
       assertDeepEqual(await summariesIn(projection.name), []);
+    } finally {
+      await store.close();
+    }
+  });
+
+  it('does not let a command handler retry an append to an inactive projection', async () => {
+    // Given
+    const projection = summaryProjection();
+    const stream = `cart-${randomUUID()}`;
+    const store = await migratedStore({
+      driver: pgEventStoreDriver,
+      connectionString,
+      projections: {
+        register: projections.inline([projection]),
+        onInlineLockNotAcquired: 'fail',
+      },
+    });
+    const handle = CommandHandler<null, ItemAdded>({
+      evolve: (state) => state,
+      initialState: () => null,
+    });
+    let attempts = 0;
+
+    try {
+      await pool.execute.command(
+        SQL`UPDATE emt_projections SET status = 'rebuilding' WHERE name = ${projection.name} AND version = 2`,
+      );
+
+      // When / Then
+      await assertThrowsAsync(
+        () =>
+          handle(store, stream, () => {
+            attempts++;
+            return event;
+          }),
+        isInlineProjectionNotActiveError,
+      );
+      assertEqual(1, attempts);
     } finally {
       await store.close();
     }
@@ -576,7 +613,7 @@ describe('Inline projection lock handling during appends', () => {
               }),
             (error) => {
               expect(error).toMatchObject({
-                details: { ...identity, reason: 'lock_not_acquired' },
+                details: identity,
               });
               return isInlineProjectionLockNotAcquiredError(error);
             },
@@ -765,7 +802,6 @@ describe('Inline projection lock handling during appends', () => {
               projectionName: projection.name,
               version: 2,
               partition: defaultTag,
-              reason: 'lock_not_acquired',
             },
           });
           expect(isInlineProjectionLockNotAcquiredError(error)).toBe(true);
@@ -859,10 +895,7 @@ describe('Inline projection lock handling during appends', () => {
           });
         } else {
           await when.thenThrows(({ error, spans, metrics }) => {
-            expect(isInlineProjectionLockNotAcquiredError(error)).toBe(true);
-            expect(error).toMatchObject({
-              details: { reason: 'projection_inactive' },
-            });
+            expect(isInlineProjectionNotActiveError(error)).toBe(true);
             spans
               .hasSingleSpanNamed('eventStore.appendToStream')
               .hasError(error)

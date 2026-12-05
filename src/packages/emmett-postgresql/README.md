@@ -248,7 +248,7 @@ const eventStore = getPostgreSQLEventStore({
 
 The setting applies to every inline projection in `register`. The existing registration array and `projections.inline()` helper remain supported. Async processors use their own lock settings.
 
-With `'fail'`, Emmett throws `InlineProjectionLockNotAcquiredError` and rolls back the events and projection writes from that append. Retry after the projection can process events again. A stored status other than `active`, including `async_processing` during a rebuild, follows the same setting; `details.reason` distinguishes `projection_inactive` from `lock_not_acquired`. Omitting the setting, or choosing `'skip'`, preserves the default behaviour.
+With `'fail'`, Emmett rolls back the events and projection writes from that append and throws one of two errors. `InlineProjectionLockNotAcquiredError`, with status 503, means that another append or a catch-up holds the projection's lock. It is released soon, so command handlers and processors [retry](../../docs/guides/error-handling.md#retry) the append by default. `InlineProjectionNotActiveError`, with status 500, means that the projection's stored status isn't `active`, for example `async_processing` during a rebuild. That lasts until the rebuild finishes or someone activates the projection, so Emmett doesn't retry it. Omitting the setting, or choosing `'skip'`, preserves the default behaviour.
 
 Skipped attempts emit a warning identifying the projection and affected messages, and increment a refusal counter. See the [observability guide](../../docs/guides/observability.md#skipped-updates) to locate skipped events and monitor continued skipping beyond the expected rebuild duration.
 
