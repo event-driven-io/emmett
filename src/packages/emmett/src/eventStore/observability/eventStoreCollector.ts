@@ -19,6 +19,7 @@ import type {
 import {
   EmmettAttributes,
   EmmettMetrics,
+  EmmettSpans,
   MessagingSystemName,
   type EmmettObservabilityConfig,
   type OperationObservabilityOptions,
@@ -72,27 +73,34 @@ export const eventStoreCollector = (
   const M = MessagingAttributes;
   const streamReadingDuration = observability.meter.histogram(
     EmmettMetrics.stream.readingDuration,
+    { unit: 'ms' },
   );
   const streamReadingSize = observability.meter.histogram(
     EmmettMetrics.stream.readingSize,
+    { unit: '{event}' },
   );
   const eventReadingCount = observability.meter.counter(
-    EmmettMetrics.event.readingCount,
+    EmmettMetrics.event.read,
+    { unit: '{event}' },
   );
   const streamAppendingDuration = observability.meter.histogram(
     EmmettMetrics.stream.appendingDuration,
+    { unit: 'ms' },
   );
   const streamAppendingSize = observability.meter.histogram(
     EmmettMetrics.stream.appendingSize,
+    { unit: '{event}' },
   );
   const eventAppendingCount = observability.meter.counter(
-    EmmettMetrics.event.appendingCount,
+    EmmettMetrics.event.appended,
+    { unit: '{event}' },
   );
   const streamAggregatingDuration = observability.meter.histogram(
     EmmettMetrics.stream.aggregatingDuration,
+    { unit: 'ms' },
   );
   const readAttributes = (streamName: string): Record<string, unknown> => ({
-    [A.eventStore.operation]: 'readStream',
+    [A.stream.operation]: 'read',
     [A.stream.name]: streamName,
     [M.operation.type]: 'receive',
     [M.destination.name]: streamName,
@@ -117,14 +125,12 @@ export const eventStoreCollector = (
         const events: ReadEvent<EventType, ReadEventMetadataType>[] =
           result.events;
         scope.setAttributes({
-          [A.eventStore.read.status]: status,
-          [A.eventStore.read.eventCount]: events.length,
-          [A.eventStore.read.eventTypes]: [
-            ...new Set(events.map((e) => e.type)),
-          ],
+          [A.stream.read.status]: status,
+          [A.stream.read.eventCount]: events.length,
+          [A.stream.read.eventTypes]: [...new Set(events.map((e) => e.type))],
         });
         streamReadingSize.record(events.length, {
-          [A.eventStore.read.status]: status,
+          [A.stream.read.status]: status,
         });
         for (const event of events) {
           eventReadingCount.add(1, { [A.event.type]: event.type });
@@ -132,11 +138,11 @@ export const eventStoreCollector = (
         return result;
       } catch (err) {
         status = 'failure';
-        scope.setAttributes({ [A.eventStore.read.status]: status });
+        scope.setAttributes({ [A.stream.read.status]: status });
         throw err;
       } finally {
         streamReadingDuration.record(Date.now() - start, {
-          [A.eventStore.read.status]: status,
+          [A.stream.read.status]: status,
         });
       }
     };
@@ -154,7 +160,7 @@ export const eventStoreCollector = (
       options?: OperationObservabilityOptions,
     ): Promise<ReadStreamResult<EventType, ReadEventMetadataType>> => {
       return startScope(
-        'eventStore.readStream',
+        EmmettSpans.stream.read,
         readStream(fn),
         withOperationAttributes(options, readAttributes(streamName)),
       );
@@ -171,7 +177,7 @@ export const eventStoreCollector = (
     ): Promise<Result> => {
       const start = Date.now();
       return startScope(
-        'eventStore.appendToStream',
+        EmmettSpans.stream.append,
         async (scope) => {
           const { correlationId, causationId } = scope.context;
           scope.setAttributes({
@@ -182,11 +188,11 @@ export const eventStoreCollector = (
           try {
             const result = await fn(scope);
             scope.setAttributes({
-              [A.eventStore.append.status]: status,
+              [A.stream.append.status]: status,
               [A.stream.versionAfter]: Number(result.nextExpectedStreamVersion),
             });
             streamAppendingSize.record(events.length, {
-              [A.eventStore.append.status]: status,
+              [A.stream.append.status]: status,
             });
             for (const event of events) {
               eventAppendingCount.add(1, { [A.event.type]: event.type });
@@ -194,18 +200,18 @@ export const eventStoreCollector = (
             return result;
           } catch (err) {
             status = 'failure';
-            scope.setAttributes({ [A.eventStore.append.status]: status });
+            scope.setAttributes({ [A.stream.append.status]: status });
             throw err;
           } finally {
             streamAppendingDuration.record(Date.now() - start, {
-              [A.eventStore.append.status]: status,
+              [A.stream.append.status]: status,
             });
           }
         },
         withOperationAttributes(options, {
-          [A.eventStore.operation]: 'appendToStream',
+          [A.stream.operation]: 'append',
           [A.stream.name]: streamName,
-          [A.eventStore.append.batchSize]: events.length,
+          [A.stream.append.batchSize]: events.length,
           [M.operation.type]: 'send',
           [M.batch.messageCount]: events.length,
           [M.destination.name]: streamName,
@@ -221,28 +227,28 @@ export const eventStoreCollector = (
     ): Promise<Result> => {
       const start = Date.now();
       return startScope(
-        'eventStore.aggregateStream',
+        EmmettSpans.stream.aggregate,
         async (scope) => {
           let status = 'success';
           try {
             const result = await fn(scope);
             scope.setAttributes({
-              [A.eventStore.aggregate.status]: status,
+              [A.stream.aggregate.status]: status,
               [A.stream.versionAfter]: Number(result.currentStreamVersion),
             });
             return result;
           } catch (err) {
             status = 'failure';
-            scope.setAttributes({ [A.eventStore.aggregate.status]: status });
+            scope.setAttributes({ [A.stream.aggregate.status]: status });
             throw err;
           } finally {
             streamAggregatingDuration.record(Date.now() - start, {
-              [A.eventStore.aggregate.status]: status,
+              [A.stream.aggregate.status]: status,
             });
           }
         },
         withOperationAttributes(options, {
-          [A.eventStore.operation]: 'aggregateStream',
+          [A.stream.operation]: 'aggregate',
           [A.stream.name]: streamName,
           [M.operation.type]: 'process',
           [M.destination.name]: streamName,

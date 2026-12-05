@@ -1,3 +1,4 @@
+import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
 import { dumbo, SQL, type SQLExecutor } from '@event-driven-io/dumbo';
 import { pgDumboDriver, type PgPool } from '@event-driven-io/dumbo/pg';
 import {
@@ -26,6 +27,11 @@ import {
   postgreSQLProjectionLock,
   toProjectionLockKey,
 } from './postgreSQLProjectionLock';
+
+const naming = {
+  ...EmmettTelemetryNaming,
+  externalNames: ['almanac.scope.main', 'caller'],
+};
 
 void describe('tryAcquireProcessorLock', () => {
   let database: PostgreSQLTestDatabase;
@@ -1186,7 +1192,7 @@ void describe('tryAcquireProcessorLock', () => {
   });
 
   void describe('observability', () => {
-    const given = ObservabilitySpec.for();
+    const given = ObservabilitySpec.for({ naming });
     const A = EmmettAttributes;
 
     const lockFor = (processorId: string) =>

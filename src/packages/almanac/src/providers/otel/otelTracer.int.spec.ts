@@ -166,16 +166,16 @@ describe('otelTracer integration', () => {
 
       await s.scope('eventStore.readStream', (child) => {
         child.setAttributes({
-          'emmett.eventstore.operation': 'readStream',
-          'emmett.eventstore.read.event_count': 2,
+          'emmett.stream.operation': 'read',
+          'emmett.stream.read.event_count': 2,
         });
         return Promise.resolve();
       });
 
       await s.scope('eventStore.appendToStream', (child) => {
         child.setAttributes({
-          'emmett.eventstore.operation': 'appendToStream',
-          'emmett.eventstore.append.batch_size': 1,
+          'emmett.stream.operation': 'append',
+          'emmett.stream.append.batch_size': 1,
         });
         return Promise.resolve();
       });
@@ -193,10 +193,10 @@ describe('otelTracer integration', () => {
     otelAssertions.span(root).isMainScope('emmett');
     otelAssertions.span(read).hasParent(root.spanContext());
     otelAssertions.span(append).hasParent(root.spanContext());
-    // attributeTarget=both copies child attributes up to root; last write wins for emmett.eventstore.operation
+    // attributeTarget=both copies child attributes up to root; last write wins for emmett.stream.operation
     otelAssertions
       .span(root)
-      .hasAttribute('emmett.eventstore.operation', 'appendToStream')
+      .hasAttribute('emmett.stream.operation', 'append')
       .hasAttribute('emmett.command.status', 'success');
   });
 
@@ -224,7 +224,7 @@ describe('otelTracer integration', () => {
 
         await msg.scope('eventStore.readStream', (child) => {
           child.setAttributes({
-            'emmett.eventstore.operation': 'readStream',
+            'emmett.stream.operation': 'read',
             'emmett.stream.name': 'orders-read-model',
           });
           return Promise.resolve();
@@ -249,16 +249,16 @@ describe('otelTracer integration', () => {
 
     await tracer.startSpan('eventStore.readStream', (span) => {
       span.setAttributes({
-        'emmett.eventstore.operation': 'readStream',
+        'emmett.stream.operation': 'read',
         'emmett.stream.name': 'orders-stream',
         'messaging.operation.type': 'receive',
         'messaging.destination.name': 'orders-stream',
         'messaging.system': 'emmett',
       });
       span.setAttributes({
-        'emmett.eventstore.read.status': 'success',
-        'emmett.eventstore.read.event_count': 3,
-        'emmett.eventstore.read.event_types': [
+        'emmett.stream.read.status': 'success',
+        'emmett.stream.read.event_count': 3,
+        'emmett.stream.read.event_types': [
           'OrderPlaced',
           'ItemAdded',
           'OrderConfirmed',
@@ -270,15 +270,15 @@ describe('otelTracer integration', () => {
     const spans = exporter.getFinishedSpans();
     expect(spans).toHaveLength(1);
     otelAssertions.span(spans[0]).hasAttributes({
-      'emmett.eventstore.operation': 'readStream',
+      'emmett.stream.operation': 'read',
       'emmett.stream.name': 'orders-stream',
       'messaging.operation.type': 'receive',
       'messaging.destination.name': 'orders-stream',
       'messaging.system': 'emmett',
-      'emmett.eventstore.read.status': 'success',
-      'emmett.eventstore.read.event_count': 3,
+      'emmett.stream.read.status': 'success',
+      'emmett.stream.read.event_count': 3,
     });
-    expect(spans[0]!.attributes['emmett.eventstore.read.event_types']).toEqual([
+    expect(spans[0]!.attributes['emmett.stream.read.event_types']).toEqual([
       'OrderPlaced',
       'ItemAdded',
       'OrderConfirmed',
@@ -290,16 +290,16 @@ describe('otelTracer integration', () => {
 
     await tracer.startSpan('eventStore.appendToStream', (span) => {
       span.setAttributes({
-        'emmett.eventstore.operation': 'appendToStream',
+        'emmett.stream.operation': 'append',
         'emmett.stream.name': 'orders-stream',
-        'emmett.eventstore.append.batch_size': 1,
+        'emmett.stream.append.batch_size': 1,
         'messaging.operation.type': 'send',
         'messaging.batch.message_count': 1,
         'messaging.destination.name': 'orders-stream',
         'messaging.system': 'emmett',
       });
       span.setAttributes({
-        'emmett.eventstore.append.status': 'success',
+        'emmett.stream.append.status': 'success',
         'emmett.stream.version.after': 5,
       });
       return Promise.resolve();
@@ -308,14 +308,14 @@ describe('otelTracer integration', () => {
     const spans = exporter.getFinishedSpans();
     expect(spans).toHaveLength(1);
     otelAssertions.span(spans[0]).hasAttributes({
-      'emmett.eventstore.operation': 'appendToStream',
+      'emmett.stream.operation': 'append',
       'emmett.stream.name': 'orders-stream',
-      'emmett.eventstore.append.batch_size': 1,
+      'emmett.stream.append.batch_size': 1,
       'messaging.operation.type': 'send',
       'messaging.batch.message_count': 1,
       'messaging.destination.name': 'orders-stream',
       'messaging.system': 'emmett',
-      'emmett.eventstore.append.status': 'success',
+      'emmett.stream.append.status': 'success',
       'emmett.stream.version.after': 5,
     });
   });
@@ -514,9 +514,9 @@ describe('otelTracer integration', () => {
 
           await msg.scope('eventStore.readStream', (child) => {
             child.setAttributes({
-              'emmett.eventstore.operation': 'readStream',
+              'emmett.stream.operation': 'read',
               'emmett.stream.name': 'orders-read-model',
-              'emmett.eventstore.read.event_count': 3,
+              'emmett.stream.read.event_count': 3,
             });
             return Promise.resolve();
           });
@@ -566,9 +566,9 @@ describe('otelTracer integration', () => {
     });
 
     otelAssertions.span(read).hasParent(msg.spanContext()).hasAttributes({
-      'emmett.eventstore.operation': 'readStream',
+      'emmett.stream.operation': 'read',
       'emmett.stream.name': 'orders-read-model',
-      'emmett.eventstore.read.event_count': 3,
+      'emmett.stream.read.event_count': 3,
     });
   });
 

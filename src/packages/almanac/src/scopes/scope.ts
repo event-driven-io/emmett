@@ -49,6 +49,7 @@ export type ObservabilityContext = {
 
 export type ScopeOptions = {
   meter?: Meter;
+  target?: string;
   attributes?: Record<string, unknown>;
   links?: SpanLink[];
   parent?: SpanContext;
@@ -90,6 +91,9 @@ export type ScopeObservability = {
   propagation?: TracePropagation;
   contextGenerator?: ObservabilityContextGenerator;
 };
+
+const spanName = (operation: string, target: string | undefined): string =>
+  target ? `${operation} ${target}` : operation;
 
 const hasSpanContext = (context: SpanContext): boolean =>
   context.traceId !== '' && context.spanId !== '';
@@ -177,7 +181,7 @@ const makeScope = (
       };
 
       return observability.tracer.startSpan(
-        childName,
+        spanName(childName, childOpts?.target),
         async (childSpan) => {
           if (childOpts?.attributes) {
             childSpan.setAttributes(childOpts.attributes);
@@ -256,7 +260,7 @@ export const ObservabilityScope = (
       }
 
       return observability.tracer.startSpan(
-        name,
+        spanName(name, options?.target),
         async (rootSpan) => {
           rootSpan.setAttributes({ [attrs.main]: true });
           if (Object.keys(mergedAttrs).length > 0) {

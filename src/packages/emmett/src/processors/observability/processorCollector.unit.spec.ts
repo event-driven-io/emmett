@@ -1,3 +1,4 @@
+import { EmmettTelemetryNaming } from '../../observability/attributes';
 import {
   collectingMeter,
   collectingTracer,
@@ -38,7 +39,7 @@ const makeMessage = (type: string, meta: Record<string, unknown> = {}) => ({
   metadata: meta as unknown as AnyRecordedMessageMetadata,
 });
 
-const given = ObservabilitySpec.for();
+const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
 
 describe('processorCollector', () => {
   it('creates processor.handle span with emmett.scope.type=processor and emmett.scope.main=true', async () => {
@@ -51,7 +52,7 @@ describe('processorCollector', () => {
         ),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('processor.handle').hasAttributes({
+        spans.hasSingleSpanNamed('emmett.processor.handle p1').hasAttributes({
           [A.scope.type]: 'processor',
           [A.scope.main]: true,
         }),
@@ -69,11 +70,13 @@ describe('processorCollector', () => {
         ),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('processor.handle').hasAttributes({
-          [A.processor.id]: 'my-processor',
-          [A.processor.type]: 'projector',
-          [A.processor.batchSize]: 2,
-        }),
+        spans
+          .hasSingleSpanNamed('emmett.processor.handle my-processor')
+          .hasAttributes({
+            [A.processor.id]: 'my-processor',
+            [A.processor.type]: 'projector',
+            [A.processor.batchSize]: 2,
+          }),
       );
   });
 
@@ -88,7 +91,7 @@ describe('processorCollector', () => {
         ),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('processor.handle').hasAttributes({
+        spans.hasSingleSpanNamed('emmett.processor.handle p1').hasAttributes({
           [M.system]: MessagingSystemName,
           [M.batchMessageCount]: 1,
         }),
@@ -111,7 +114,7 @@ describe('processorCollector', () => {
       )
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('processor.handle')
+          .hasSingleSpanNamed('emmett.processor.handle p1')
           .hasAttribute(A.processor.eventTypes, ['OrderPlaced', 'ItemAdded']),
       );
   });
@@ -132,10 +135,12 @@ describe('processorCollector', () => {
         ),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('processor.handle').hasCreationLinks([
-          { traceId: 'trace-A', spanId: 'span-x' },
-          { traceId: 'trace-B', spanId: 'span-y' },
-        ]),
+        spans
+          .hasSingleSpanNamed('emmett.processor.handle p1')
+          .hasCreationLinks([
+            { traceId: 'trace-A', spanId: 'span-x' },
+            { traceId: 'trace-B', spanId: 'span-y' },
+          ]),
       );
   });
 
@@ -156,10 +161,12 @@ describe('processorCollector', () => {
         ),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('processor.handle').hasCreationLinks([
-          { traceId: 'trace-1', spanId: 'span-1' },
-          { traceId: 'trace-2', spanId: 'span-2' },
-        ]),
+        spans
+          .hasSingleSpanNamed('emmett.processor.handle p1')
+          .hasCreationLinks([
+            { traceId: 'trace-1', spanId: 'span-1' },
+            { traceId: 'trace-2', spanId: 'span-2' },
+          ]),
       );
   });
 
@@ -173,7 +180,7 @@ describe('processorCollector', () => {
           async (scope) => {
             for (const msg of messages) {
               await scope.scope(
-                `processor.message.${msg.type}`,
+                `emmett.processor.message.handle ${msg.type}`,
                 () => Promise.resolve(),
                 { attributes: { [M.operationType]: 'process' } },
               );
@@ -183,8 +190,8 @@ describe('processorCollector', () => {
       )
       .then(({ spans }) =>
         spans
-          .containSpanNamed('processor.message.OrderPlaced')
-          .containSpanNamed('processor.message.ItemAdded'),
+          .containSpanNamed('emmett.processor.message.handle OrderPlaced')
+          .containSpanNamed('emmett.processor.message.handle ItemAdded'),
       );
   });
 
@@ -199,7 +206,7 @@ describe('processorCollector', () => {
             for (const msg of messages) {
               const meta = msg.metadata as unknown as Record<string, unknown>;
               await scope.scope(
-                `processor.message.${msg.type}`,
+                `emmett.processor.message.handle ${msg.type}`,
                 () => Promise.resolve(),
                 {
                   attributes: {
@@ -214,7 +221,7 @@ describe('processorCollector', () => {
       )
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('processor.message.OrderPlaced')
+          .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced')
           .hasAttributes({
             [M.operationType]: 'process',
             [M.messageId]: 'msg-42',
@@ -249,7 +256,7 @@ describe('processorCollector', () => {
         ),
       )
       .then(({ spans }) => {
-        spans.hasSingleSpanNamed('processor.handle').hasAttributes({
+        spans.hasSingleSpanNamed('emmett.processor.handle p1').hasAttributes({
           [A.scope.type]: 'processor',
           [A.scope.main]: true,
           [A.processor.id]: 'p1',
@@ -261,7 +268,7 @@ describe('processorCollector', () => {
         });
 
         spans
-          .hasSingleSpanNamed('processor.message.OrderPlaced')
+          .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced')
           .hasParent({ traceId: 'trace-A', spanId: 'span-x' })
           .hasAttributes({
             [A.scope.type]: 'reactor',
@@ -302,7 +309,7 @@ describe('processorCollector', () => {
       )
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('processor.message.OrderPlaced')
+          .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced')
           .hasPropagation('propagate')
           .hasParent({ traceId: 'trace-A', spanId: 'span-x' })
           .hasAttributes({
@@ -337,6 +344,7 @@ describe('processorCollector', () => {
     );
     expect(h).toBeDefined();
     expect(h!.value).toBeGreaterThanOrEqual(0);
+    expect(h!.unit).toBe('ms');
     expect((h!.attributes as Record<string, unknown>)[A.processor.id]).toBe(
       'p1',
     );
@@ -345,7 +353,7 @@ describe('processorCollector', () => {
     );
   });
 
-  it('records emmett.processor.lag_events gauge via recordLag', () => {
+  it('records the emmett.processor.lag gauge in events via recordLag', () => {
     const meter = collectingMeter();
     const obs = {
       tracer: collectingTracer(),
@@ -358,11 +366,10 @@ describe('processorCollector', () => {
     };
     const collector = processorCollector(obs);
     collector.recordLag('p1', 42);
-    const g = meter.gauges.find(
-      (g) => g.name === EmmettMetrics.processor.lagEvents,
-    );
+    const g = meter.gauges.find((g) => g.name === EmmettMetrics.processor.lag);
     expect(g).toBeDefined();
     expect(g!.value).toBe(42);
+    expect(g!.unit).toBe('{event}');
     expect((g!.attributes as Record<string, unknown>)[A.processor.id]).toBe(
       'p1',
     );
@@ -397,7 +404,7 @@ describe('processorObservability', () => {
       )
       .then(({ spans, metrics }) => {
         spans
-          .hasSingleSpanNamed('processor.handle')
+          .hasSingleSpanNamed('emmett.processor.handle p1')
           .logged('info', 'using global observability');
         metrics
           .haveHistogramNamed(EmmettMetrics.processor.processingDuration)

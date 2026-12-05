@@ -43,9 +43,9 @@ describe('EventStoreDB consumer observability', () => {
     await processor.handle([makeMessage('OrderPlaced')], {});
     await processor.close({});
 
-    expect(tracer.spans.some((span) => span.name === 'processor.handle')).toBe(
-      true,
-    );
+    expect(
+      tracer.spans.some((span) => span.name === 'emmett.processor.handle test'),
+    ).toBe(true);
   });
 
   it('lets processor observability override consumer observability', async () => {
@@ -68,10 +68,14 @@ describe('EventStoreDB consumer observability', () => {
     await processor.close({});
 
     expect(
-      processorTracer.spans.some((span) => span.name === 'processor.handle'),
+      processorTracer.spans.some(
+        (span) => span.name === 'emmett.processor.handle test',
+      ),
     ).toBe(true);
     expect(
-      consumerTracer.spans.some((span) => span.name === 'processor.handle'),
+      consumerTracer.spans.some(
+        (span) => span.name === 'emmett.processor.handle test',
+      ),
     ).toBe(false);
   });
 

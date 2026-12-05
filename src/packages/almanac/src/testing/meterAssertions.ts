@@ -7,6 +7,7 @@ import type {
 
 type CollectedEntry = {
   value: number;
+  unit?: string;
   attributes?: Record<string, unknown>;
 };
 
@@ -16,6 +17,7 @@ type CounterAssertions = {
   recordedValues(values: number[]): CounterAssertions;
   hasAttribute(key: string, value: unknown): CounterAssertions;
   hasAttributes(attrs: Record<string, unknown>): CounterAssertions;
+  hasUnit(unit: string): CounterAssertions;
 };
 
 type HistogramAssertions = {
@@ -25,6 +27,7 @@ type HistogramAssertions = {
   recordedValues(values: number[]): HistogramAssertions;
   hasAttribute(key: string, value: unknown): HistogramAssertions;
   hasAttributes(attrs: Record<string, unknown>): HistogramAssertions;
+  hasUnit(unit: string): HistogramAssertions;
 };
 
 type GaugeAssertions = {
@@ -33,6 +36,7 @@ type GaugeAssertions = {
   recordedValues(values: number[]): GaugeAssertions;
   hasAttribute(key: string, value: unknown): GaugeAssertions;
   hasAttributes(attrs: Record<string, unknown>): GaugeAssertions;
+  hasUnit(unit: string): GaugeAssertions;
 };
 
 export type MeterCollectionAssertions = {
@@ -93,6 +97,14 @@ const metricsAssertions = <Self>(
   hasAttributes(attrs: Record<string, unknown>): Self {
     for (const [key, value] of Object.entries(attrs))
       assertAttribute(kind, name, entries[0]?.attributes, key, value);
+    return self();
+  },
+  hasUnit(unit: string): Self {
+    const actual = entries[0]?.unit;
+    if (actual !== unit)
+      throw new Error(
+        `Expected ${kind} "${name}" unit to be "${unit}", got "${actual}"`,
+      );
     return self();
   },
 });

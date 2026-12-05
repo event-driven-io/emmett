@@ -1,3 +1,4 @@
+import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
 import { ObservabilitySpec } from '@event-driven-io/almanac';
 import { dumbo, type Dumbo } from '@event-driven-io/dumbo';
 import { pgDumboDriver } from '@event-driven-io/dumbo/pg';
@@ -1220,7 +1221,7 @@ void describe('PostgreSQL event store started consumer', () => {
   });
 
   void describe('observability', () => {
-    const given = ObservabilitySpec.for();
+    const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
 
     const appendGuestCheckedIn = () => {
       const guestId = uuid();
@@ -1361,7 +1362,7 @@ void describe('PostgreSQL event store started consumer', () => {
           [{ type: 'GuestCheckedIn', data: { guestId } }],
         );
 
-        const given = ObservabilitySpec.for();
+        const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
 
         await given((config) => {
           const consumer = postgreSQLEventStoreConsumer({
@@ -1380,7 +1381,7 @@ void describe('PostgreSQL event store started consumer', () => {
           .when((consumer) => consumer.start())
           .then(({ spans }) =>
             spans
-              .hasSingleSpanNamed(EmmettSpans.processor.acquireLock)
+              .hasSingleSpanNamed(EmmettSpans.processor.lock.acquire)
               .logged('debug', 'Processor lock acquired', {
                 [EmmettAttributes.processor.id]: processorId,
               }),

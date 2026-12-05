@@ -1,3 +1,4 @@
+import { EmmettTelemetryNaming } from '../observability/attributes';
 import {
   assertThatSpans,
   collectingMeter,
@@ -1088,7 +1089,7 @@ void describe('consumer reading the source again', () => {
 });
 
 void describe('consumer observability', () => {
-  const given = ObservabilitySpec.for();
+  const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
   const A = EmmettAttributes;
   const S = EmmettSpans;
 
@@ -1374,10 +1375,10 @@ void describe('consumer observability', () => {
             [A.consumer.id]: 'orders-consumer',
           });
         spans
-          .hasSingleSpanNamed(S.consumer.closeSource)
+          .hasSingleSpanNamed(S.consumer.source.close)
           .hasParentSpanNamed(S.consumer.close);
         spans
-          .hasSingleSpanNamed(S.consumer.onClose)
+          .hasSingleSpanNamed(S.consumer.hooks.onClose)
           .hasParentSpanNamed(S.consumer.close);
       });
   });

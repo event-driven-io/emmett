@@ -1,3 +1,4 @@
+import { EmmettTelemetryNaming } from '../observability/attributes';
 import {
   assertThatSpan,
   assertThatSpans,
@@ -23,7 +24,12 @@ import type {
   MessageHandlerContext,
 } from '../typing';
 import { ProcessorCheckpoint } from './checkpoints';
-import { reactor } from './processors';
+import { projector, reactor } from './processors';
+
+const naming = {
+  ...EmmettTelemetryNaming,
+  externalNames: ['almanac.scope.main', 'caller'],
+};
 
 const A = EmmettAttributes;
 const M = {
@@ -40,9 +46,54 @@ const makeMessage = (type: string, meta: Record<string, unknown> = {}) => ({
   metadata: meta as unknown as AnyRecordedMessageMetadata,
 });
 
-const given = ObservabilitySpec.for();
+const given = ObservabilitySpec.for({ naming });
 
 describe('processors observability wiring', () => {
+  it('nests a span for the projection beneath the batch span of a projector, as for an inline projection', async () => {
+    // Given
+    const handledBatches: number[] = [];
+    await given((config) =>
+      projector({
+        processorId: 'carts-projector',
+        projection: {
+          name: 'carts',
+          version: 2,
+          canHandle: ['OrderPlaced'],
+          handle: (events) => {
+            handledBatches.push(events.length);
+            return Promise.resolve();
+          },
+        },
+        observability: config,
+      }),
+    )
+      .when(async (projector) => {
+        await projector.start({});
+        // When
+        await projector.handle(
+          [makeMessage('OrderPlaced'), makeMessage('OrderPlaced')],
+          {},
+        );
+        await projector.close({});
+      })
+      .then(({ spans }) => {
+        // Then
+        assertDeepEqual(handledBatches, [2]);
+        spans
+          .hasSingleSpanNamed('emmett.processor.handle carts-projector')
+          .hasChildNamed('emmett.projection.handle carts')
+          .hasNoError()
+          .hasAttributes({
+            [A.projection.name]: 'carts',
+            [A.projection.version]: 2,
+            [A.projection.handlingType]: 'async',
+            [A.projection.eventCount]: 2,
+            [M.operationType]: 'process',
+            [M.system]: MessagingSystemName,
+          });
+      });
+  });
+
   it('per-message span uses trace context from message metadata as parent', async () => {
     await given((config) =>
       reactor({
@@ -65,7 +116,7 @@ describe('processors observability wiring', () => {
         await reactor.close({});
       })
       .then(({ spans }) => {
-        spans.hasSingleSpanNamed('processor.handle').hasAttributes({
+        spans.hasSingleSpanNamed('emmett.processor.handle test').hasAttributes({
           [A.scope.type]: 'processor',
           [A.scope.main]: true,
           [A.processor.id]: 'test',
@@ -78,7 +129,7 @@ describe('processors observability wiring', () => {
         });
 
         spans
-          .hasSingleSpanNamed('processor.message.OrderPlaced')
+          .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced')
           .hasParent({ traceId: 'trace-A', spanId: 'span-x' })
           .hasAttributes({
             [A.scope.type]: 'reactor',
@@ -104,7 +155,7 @@ describe('processors observability wiring', () => {
       })
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('processor.message.OrderPlaced')
+          .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced')
           .hasNoParent()
           .hasAttributes({
             [A.scope.type]: 'reactor',
@@ -138,7 +189,7 @@ describe('processors observability wiring', () => {
       })
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('processor.handle')
+          .hasSingleSpanNamed('emmett.processor.handle test')
           .hasCreationLinks([{ traceId: 'trace-A', spanId: 'span-x' }]),
       );
   });
@@ -168,7 +219,7 @@ describe('processors observability wiring', () => {
       })
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('processor.message.OrderPlaced')
+          .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced')
           .hasPropagation('propagate')
           .hasParent({ traceId: 'trace-A', spanId: 'span-x' })
           .hasAttributes({
@@ -537,7 +588,7 @@ describe('processor start steps observability', () => {
       .when((reactor) => reactor.start({}))
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed(S.acquireLock)
+          .hasSingleSpanNamed(S.lock.acquire)
           .hasParentSpanNamed(S.start)
           .logged('debug', 'lock attempt')
           .loggedCount(1),
@@ -561,7 +612,7 @@ describe('processor start steps observability', () => {
       .when((reactor) => reactor.start({}))
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed(S.onStart)
+          .hasSingleSpanNamed(S.hooks.onStart)
           .hasParentSpanNamed(S.start)
           .logged('info', 'hook ran')
           .loggedCount(1),
@@ -585,7 +636,7 @@ describe('processor start steps observability', () => {
       .when((reactor) => reactor.start({}))
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed(S.readCheckpoint)
+          .hasSingleSpanNamed(S.checkpoint.read)
           .hasParentSpanNamed(S.start)
           .hasAttributes({ [A.processor.checkpoint]: checkpoint })
           .noLogs(),
@@ -607,7 +658,7 @@ describe('processor start steps observability', () => {
       .when((reactor) => reactor.start({}))
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed(S.readCheckpoint)
+          .hasSingleSpanNamed(S.checkpoint.read)
           .hasParentSpanNamed(S.start)
           .hasAttributes({ [A.processor.checkpoint]: undefined }),
       );
@@ -643,7 +694,7 @@ describe('processor start steps observability', () => {
       .thenThrows(({ spans, error }) => {
         assertDeepEqual(error, failure);
         spans
-          .hasSingleSpanNamed(S.onStart)
+          .hasSingleSpanNamed(S.hooks.onStart)
           .hasParentSpanNamed(S.start)
           .hasError(failure)
           .noLogs();
@@ -740,14 +791,14 @@ describe('processor close observability', () => {
         return {
           steps: [...steps],
           spans: config.tracer.spans.filter(
-            (s) => s.name === S.close || s.name === S.releaseLock,
+            (s) => s.name === S.close || s.name === S.lock.release,
           ),
         };
       })
       .then(({ result }) => {
         assertDeepEqual(result.steps, ['release', 'onClose']);
         assertThatSpans(result.spans)
-          .hasSingleSpanNamed(S.releaseLock)
+          .hasSingleSpanNamed(S.lock.release)
           .hasParentSpanNamed(S.close)
           .logged('debug', 'lock released')
           .loggedCount(1);
@@ -839,7 +890,7 @@ describe('processor failure observability', () => {
           isActive: false,
         });
         spans
-          .hasSingleSpanNamed('processor.message.OrderPlaced')
+          .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced')
           .logged('error', 'Processor stopped: message handling failed', {
             ...processorIds,
             [A.event.type]: 'OrderPlaced',
@@ -895,7 +946,7 @@ describe('processor failure observability', () => {
       })
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('processor.message.OrderPlaced')
+          .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced')
           .hasError(failure),
       );
   });
@@ -936,7 +987,7 @@ describe('processor failure observability', () => {
         assertDeepEqual(errorLogs.length, 1);
         assertDeepEqual(errorLogs[0]!.data.error, failure);
         spans
-          .hasSingleSpanNamed('processor.handle')
+          .hasSingleSpanNamed('emmett.processor.handle orders')
           .hasError(failure)
           .logged(
             'error',
@@ -982,13 +1033,13 @@ describe('processor failure observability', () => {
         await reactor.start({});
         const result = await reactor.handle([failingMessage], {});
         const messageSpans = config.tracer.spans.filter(
-          (span) => span.name === 'processor.message.OrderPlaced',
+          (span) => span.name === 'emmett.processor.message.handle OrderPlaced',
         );
         return {
           result,
           isActive: reactor.isActive,
           batchContexts: config.tracer.spans
-            .filter((span) => span.name === 'processor.handle')
+            .filter((span) => span.name === 'emmett.processor.handle orders')
             .map((span) => span.ownContext),
           attemptLinks: messageSpans.map((span) => span.startOptions.links),
           attemptErrors: messageSpans.map((span) => span.error),
@@ -1007,7 +1058,7 @@ describe('processor failure observability', () => {
         assertDeepEqual(attempt.result, undefined);
         assertDeepEqual(attempt.isActive, true);
         spans
-          .hasSingleSpanNamed('processor.handle')
+          .hasSingleSpanNamed('emmett.processor.handle orders')
           .hasNoError()
           .noLogs()
           .hasAttributes({
@@ -1022,7 +1073,7 @@ describe('processor failure observability', () => {
             [M.batchMessageCount]: 1,
           });
         spans
-          .haveSpansNamed('processor.message.OrderPlaced')
+          .haveSpansNamed('emmett.processor.message.handle OrderPlaced')
           .hasCount(2)
           .haveAttributes({
             [A.scope.type]: 'reactor',
@@ -1079,7 +1130,10 @@ describe('processor failure observability', () => {
           result,
           isActive: reactor.isActive,
           attemptLogs: config.tracer.spans
-            .filter((span) => span.name === 'processor.message.OrderPlaced')
+            .filter(
+              (span) =>
+                span.name === 'emmett.processor.message.handle OrderPlaced',
+            )
             .map((span) =>
               span.logs.map((log) => ({
                 level: log.metadata.level,
@@ -1093,7 +1147,10 @@ describe('processor failure observability', () => {
       .then(({ result: attempt, spans }) => {
         assertDeepEqual(attempt.result, undefined);
         assertDeepEqual(attempt.isActive, true);
-        spans.hasSingleSpanNamed('processor.handle').hasNoError().noLogs();
+        spans
+          .hasSingleSpanNamed('emmett.processor.handle orders')
+          .hasNoError()
+          .noLogs();
         assertDeepEqual(attempt.attemptLogs, [
           [
             {
@@ -1128,10 +1185,10 @@ describe('processor failure observability', () => {
         await reactor.handle([failingMessage], {});
       })
       .then(({ spans }) => {
-        spans.haveSpansNamed(EmmettSpans.processor.readCheckpoint).hasCount(2);
+        spans.haveSpansNamed(EmmettSpans.processor.checkpoint.read).hasCount(2);
         spans
-          .hasSingleSpanNamed('processor.handle')
-          .hasChildNamed(EmmettSpans.processor.readCheckpoint);
+          .hasSingleSpanNamed('emmett.processor.handle orders')
+          .hasChildNamed(EmmettSpans.processor.checkpoint.read);
       });
   });
 
@@ -1152,7 +1209,7 @@ describe('processor failure observability', () => {
       })
       .then(({ spans }) => {
         spans
-          .hasSingleSpanNamed('processor.handle')
+          .hasSingleSpanNamed('emmett.processor.handle orders')
           .logged(
             'debug',
             'Processor not retrying: the error is not retryable',
@@ -1181,7 +1238,7 @@ describe('processor failure observability', () => {
       })
       .then(({ spans }) => {
         spans
-          .hasSingleSpanNamed('processor.handle')
+          .hasSingleSpanNamed('emmett.processor.handle orders')
           .logged('debug', 'Processor not retrying: no attempts left', {
             ...processorIds,
             [A.processor.retryAttempt]: 2,
@@ -1215,7 +1272,7 @@ describe('processor failure observability', () => {
         });
         assertDeepEqual(isActive, false);
         spans
-          .hasSingleSpanNamed('processor.handle')
+          .hasSingleSpanNamed('emmett.processor.handle orders')
           .hasError(failure)
           .logged('warn', 'Processor retrying: batch handling failed', {
             ...processorIds,
@@ -1276,7 +1333,7 @@ describe('processor failure observability', () => {
           error: failure,
         });
         spans
-          .hasSingleSpanNamed('processor.handle')
+          .hasSingleSpanNamed('emmett.processor.handle orders')
           .hasError(failure)
           .logged('error', 'Processor stopped: batch handling failed', {
             ...processorIds,
@@ -1321,7 +1378,7 @@ describe('processor failure observability', () => {
           isActive: false,
         });
         spans
-          .hasSingleSpanNamed('processor.handle')
+          .hasSingleSpanNamed('emmett.processor.handle orders')
           .hasError(failure)
           .logged('error', 'Processor stopped: batch handling failed', {
             ...processorIds,

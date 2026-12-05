@@ -15,6 +15,7 @@ import {
 import {
   EmmettAttributes,
   EmmettMetrics,
+  EmmettSpans,
   MessagingSystemName,
   ScopeTypes,
   type EmmettObservabilityConfig,
@@ -82,6 +83,7 @@ export const workflowCollector = (
   const M = MessagingAttributes;
   const processingDuration = observability.meter.histogram(
     EmmettMetrics.workflow.processingDuration,
+    { unit: 'ms' },
   );
 
   return {
@@ -92,7 +94,7 @@ export const workflowCollector = (
     ): Promise<T> => {
       const start = Date.now();
       return startScope(
-        'workflow.handle',
+        EmmettSpans.workflow.handle,
         async (scope) => {
           const { correlationId, causationId } = scope.context;
           scope.setAttributes({
@@ -117,14 +119,17 @@ export const workflowCollector = (
           } finally {
             processingDuration.record(Date.now() - start, {
               [A.workflow.type]: context.workflowType,
-              status,
+              [A.workflow.status]: status,
             });
           }
         },
-        withOperationAttributes(options, {
-          [A.scope.type]: ScopeTypes.workflow,
-          [A.workflow.type]: context.workflowType,
-        }),
+        {
+          ...withOperationAttributes(options, {
+            [A.scope.type]: ScopeTypes.workflow,
+            [A.workflow.type]: context.workflowType,
+          }),
+          target: context.inputType,
+        },
       );
     },
 

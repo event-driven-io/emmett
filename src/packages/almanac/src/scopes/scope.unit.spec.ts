@@ -447,6 +447,55 @@ describe('ObservabilityScope', () => {
     );
   });
 
+  it('names a span after its operation and target, so spans of one operation share a name prefix', async () => {
+    // Given
+    const tracer = collectingTracer();
+    const observability = ObservabilityScope(defaultObservability({ tracer }));
+
+    // When
+    await observability.startScope(
+      'emmett.processor.handle',
+      (scope) =>
+        scope.scope('emmett.projection.handle', () => Promise.resolve(), {
+          target: 'cart_summary',
+        }),
+      { target: 'carts-projector' },
+    );
+
+    // Then
+    expect(tracer.spans.map((s) => s.name)).toEqual([
+      'emmett.processor.handle carts-projector',
+      'emmett.projection.handle cart_summary',
+    ]);
+  });
+
+  it('asks the sampler about the operation, not its target', async () => {
+    // Given
+    const sampled: string[] = [];
+    const observability = ObservabilityScope(
+      defaultObservability({
+        sampler: {
+          shouldSample: (name) => {
+            sampled.push(name);
+            return true;
+          },
+        },
+      }),
+    );
+
+    // When
+    await observability.startScope(
+      'emmett.command.handle',
+      () => Promise.resolve(),
+      {
+        target: 'AddProductItem',
+      },
+    );
+
+    // Then
+    expect(sampled).toEqual(['emmett.command.handle']);
+  });
+
   it('root scope carries {prefix}.scope.main=true', async () => {
     const tracer = collectingTracer();
     const o11y = defaultObservability({ tracer });

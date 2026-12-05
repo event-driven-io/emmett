@@ -1,3 +1,4 @@
+import { EmmettTelemetryNaming } from '../../observability/attributes';
 import {
   collectingMeter,
   assertThatMetrics,
@@ -23,6 +24,11 @@ import {
   eventStoreObservability,
 } from './eventStoreCollector';
 
+const naming = {
+  ...EmmettTelemetryNaming,
+  externalNames: ['almanac.scope.main', 'nested', 'operation.work', 'request'],
+};
+
 const A = EmmettAttributes;
 
 afterEach(() => setupEmmettObservability(undefined));
@@ -37,7 +43,7 @@ const makeEvents = (types: string[]) =>
     metadata: {} as AnyRecordedMessageMetadata,
   }));
 
-const given = ObservabilitySpec.for();
+const given = ObservabilitySpec.for({ naming });
 
 describe('eventStoreCollector', () => {
   for (const useSameMeter of [false, true]) {
@@ -85,10 +91,9 @@ describe('eventStoreCollector', () => {
           assertThatMetrics(parentMeter).haveNoCounterNamed('operation.work');
           spans
             .hasSingleSpanNamed('request')
-            .hasChildNamed('eventStore.appendToStream')
+            .hasChildNamed('emmett.stream.append')
             .hasChildNamed('nested')
-            .hasChildNamed('eventStore.inlineProjection')
-            .hasChildNamed('projection.handle.orders')
+            .hasChildNamed('emmett.projection.handle orders')
             .hasNoError();
         });
     });
@@ -106,13 +111,13 @@ describe('eventStoreCollector', () => {
         ),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('eventStore.readStream').hasAttributes({
+        spans.hasSingleSpanNamed('emmett.stream.read').hasAttributes({
           [A.scope.main]: true,
-          [A.eventStore.operation]: 'readStream',
+          [A.stream.operation]: 'read',
           [A.stream.name]: 'orders-123',
-          [A.eventStore.read.status]: 'success',
-          [A.eventStore.read.eventCount]: 1,
-          [A.eventStore.read.eventTypes]: ['OrderPlaced'],
+          [A.stream.read.status]: 'success',
+          [A.stream.read.eventCount]: 1,
+          [A.stream.read.eventTypes]: ['OrderPlaced'],
           [M.operation.type]: 'receive',
           [M.destination.name]: 'orders-123',
           [M.system]: MessagingSystemName,
@@ -132,12 +137,12 @@ describe('eventStoreCollector', () => {
         ),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('eventStore.appendToStream').hasAttributes({
+        spans.hasSingleSpanNamed('emmett.stream.append').hasAttributes({
           [A.scope.main]: true,
-          [A.eventStore.operation]: 'appendToStream',
+          [A.stream.operation]: 'append',
           [A.stream.name]: 'orders-123',
-          [A.eventStore.append.batchSize]: 1,
-          [A.eventStore.append.status]: 'success',
+          [A.stream.append.batchSize]: 1,
+          [A.stream.append.status]: 'success',
           [A.stream.versionAfter]: 1,
           [M.operation.type]: 'send',
           [M.batch.messageCount]: 1,
@@ -160,7 +165,7 @@ describe('eventStoreCollector', () => {
       )
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('eventStore.appendToStream')
+          .hasSingleSpanNamed('emmett.stream.append')
           .hasAttribute(A.stream.versionAfter, 6),
       );
   });
@@ -177,11 +182,11 @@ describe('eventStoreCollector', () => {
         ),
       )
       .then(({ spans, metrics }) => {
-        spans.hasSingleSpanNamed('eventStore.aggregateStream').hasAttributes({
+        spans.hasSingleSpanNamed('emmett.stream.aggregate').hasAttributes({
           [A.scope.main]: true,
-          [A.eventStore.operation]: 'aggregateStream',
+          [A.stream.operation]: 'aggregate',
           [A.stream.name]: 'orders-123',
-          [A.eventStore.aggregate.status]: 'success',
+          [A.stream.aggregate.status]: 'success',
           [A.stream.versionAfter]: 3,
           [M.operation.type]: 'process',
           [M.destination.name]: 'orders-123',
@@ -189,7 +194,8 @@ describe('eventStoreCollector', () => {
         });
         metrics
           .haveHistogramNamed(EmmettMetrics.stream.aggregatingDuration)
-          .hasValueAtLeast(0);
+          .hasValueAtLeast(0)
+          .hasUnit('ms');
       });
   });
 
@@ -215,13 +221,13 @@ describe('eventStoreCollector', () => {
       )
       .then(({ spans }) => {
         const appendSpan = spans
-          .hasSingleSpanNamed('eventStore.appendToStream')
+          .hasSingleSpanNamed('emmett.stream.append')
           .hasAttributes({
             [A.scope.main]: true,
-            [A.eventStore.operation]: 'appendToStream',
+            [A.stream.operation]: 'append',
             [A.stream.name]: 'orders-123',
-            [A.eventStore.append.batchSize]: 1,
-            [A.eventStore.append.status]: 'success',
+            [A.stream.append.batchSize]: 1,
+            [A.stream.append.status]: 'success',
             [A.stream.versionAfter]: 1,
             [M.operation.type]: 'send',
             [M.batch.messageCount]: 1,
@@ -229,14 +235,15 @@ describe('eventStoreCollector', () => {
             [M.system]: MessagingSystemName,
           });
 
-        appendSpan.hasChildNamed('eventStore.inlineProjection').hasAttributes({
-          [A.scope.main]: undefined,
-          [A.eventStore.operation]: 'inlineProjection',
-          [A.stream.name]: 'orders-123',
-          [M.operation.type]: 'process',
-          [M.destination.name]: 'orders-123',
-          [M.system]: MessagingSystemName,
-        });
+        appendSpan
+          .hasChildNamed('emmett.projection.handle orders')
+          .hasAttributes({
+            [A.scope.main]: undefined,
+            [A.stream.name]: 'orders-123',
+            [M.operation.type]: 'process',
+            [M.destination.name]: 'orders-123',
+            [M.system]: MessagingSystemName,
+          });
       });
   });
 
@@ -264,25 +271,25 @@ describe('eventStoreCollector', () => {
       )
       .then(({ spans }) => {
         const aggregateSpan = spans
-          .hasSingleSpanNamed('eventStore.aggregateStream')
+          .hasSingleSpanNamed('emmett.stream.aggregate')
           .hasAttributes({
             [A.scope.main]: true,
-            [A.eventStore.operation]: 'aggregateStream',
+            [A.stream.operation]: 'aggregate',
             [A.stream.name]: 'orders-123',
             [M.operation.type]: 'process',
             [M.destination.name]: 'orders-123',
             [M.system]: MessagingSystemName,
-            [A.eventStore.aggregate.status]: 'success',
+            [A.stream.aggregate.status]: 'success',
             [A.stream.versionAfter]: 1,
           });
 
-        aggregateSpan.hasChildNamed('eventStore.readStream').hasAttributes({
+        aggregateSpan.hasChildNamed('emmett.stream.read').hasAttributes({
           [A.scope.main]: undefined,
-          [A.eventStore.operation]: 'readStream',
+          [A.stream.operation]: 'read',
           [A.stream.name]: 'orders-123',
-          [A.eventStore.read.status]: 'success',
-          [A.eventStore.read.eventCount]: 1,
-          [A.eventStore.read.eventTypes]: ['OrderPlaced'],
+          [A.stream.read.status]: 'success',
+          [A.stream.read.eventCount]: 1,
+          [A.stream.read.eventTypes]: ['OrderPlaced'],
           [M.operation.type]: 'receive',
           [M.destination.name]: 'orders-123',
           [M.system]: MessagingSystemName,
@@ -311,8 +318,9 @@ describe('eventStoreCollector', () => {
     );
     expect(h).toBeDefined();
     expect(h!.value).toBeGreaterThanOrEqual(0);
+    expect(h!.unit).toBe('ms');
     expect(
-      (h!.attributes as Record<string, unknown>)[A.eventStore.read.status],
+      (h!.attributes as Record<string, unknown>)[A.stream.read.status],
     ).toBe('success');
   });
 
@@ -335,7 +343,7 @@ describe('eventStoreCollector', () => {
     );
     expect(h).toBeDefined();
     expect(
-      (h!.attributes as Record<string, unknown>)[A.eventStore.read.status],
+      (h!.attributes as Record<string, unknown>)[A.stream.read.status],
     ).toBe('failure');
   });
 
@@ -356,9 +364,14 @@ describe('eventStoreCollector', () => {
       }),
     );
     const counters = meter.counters.filter(
-      (c) => c.name === EmmettMetrics.event.readingCount,
+      (c) => c.name === EmmettMetrics.event.read,
     );
     expect(counters.length).toBe(3);
+    expect(counters.map(({ unit }) => unit)).toEqual([
+      '{event}',
+      '{event}',
+      '{event}',
+    ]);
   });
 
   it('instrumentRead records stream.reading.size histogram', async () => {
@@ -382,6 +395,7 @@ describe('eventStoreCollector', () => {
     );
     expect(h).toBeDefined();
     expect(h!.value).toBe(2);
+    expect(h!.unit).toBe('{event}');
   });
 
   it('instrumentAppend records appending.duration, appending.size, event.appending.count', async () => {
@@ -403,17 +417,19 @@ describe('eventStoreCollector', () => {
     expect(
       meter.histograms.find(
         (h) => h.name === EmmettMetrics.stream.appendingDuration,
-      ),
-    ).toBeDefined();
+      )?.unit,
+    ).toBe('ms');
     const sizeH = meter.histograms.find(
       (h) => h.name === EmmettMetrics.stream.appendingSize,
     );
     expect(sizeH).toBeDefined();
     expect(sizeH!.value).toBe(2);
+    expect(sizeH!.unit).toBe('{event}');
     const counters = meter.counters.filter(
-      (c) => c.name === EmmettMetrics.event.appendingCount,
+      (c) => c.name === EmmettMetrics.event.appended,
     );
     expect(counters.length).toBe(2);
+    expect(counters.map(({ unit }) => unit)).toEqual(['{event}', '{event}']);
   });
 
   it('works with noop observability', async () => {
@@ -445,12 +461,12 @@ describe('eventStoreObservability', () => {
         ),
       )
       .then(({ spans, metrics }) => {
-        spans.hasSingleSpanNamed('eventStore.readStream').hasAttributes({
-          [A.eventStore.operation]: 'readStream',
+        spans.hasSingleSpanNamed('emmett.stream.read').hasAttributes({
+          [A.stream.operation]: 'read',
           [A.stream.name]: 'orders-1',
-          [A.eventStore.read.status]: 'success',
-          [A.eventStore.read.eventCount]: 0,
-          [A.eventStore.read.eventTypes]: [],
+          [A.stream.read.status]: 'success',
+          [A.stream.read.eventCount]: 0,
+          [A.stream.read.eventTypes]: [],
           [M.operation.type]: 'receive',
           [M.destination.name]: 'orders-1',
           [M.system]: MessagingSystemName,

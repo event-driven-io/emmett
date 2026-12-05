@@ -16,6 +16,7 @@ import type {
 import {
   EmmettAttributes,
   EmmettSpans,
+  MessagingSystemName,
   withOperationScope,
 } from '../observability';
 import type { ProjectionDefinition } from '../projections';
@@ -954,7 +955,7 @@ export const reactor = <
               const { lock } = lockOptions;
               if (isLockAcquired && lock) {
                 await context.observabilityScope.scope(
-                  EmmettSpans.processor.releaseLock,
+                  EmmettSpans.processor.lock.release,
                   (lockScope) =>
                     lock.release({ ...context, observabilityScope: lockScope }),
                 );
@@ -1108,7 +1109,7 @@ export const reactor = <
         if (!checkpointer) return;
 
         const { lastCheckpoint: stored } = await scope.scope(
-          EmmettSpans.processor.readCheckpoint,
+          EmmettSpans.processor.checkpoint.read,
           (readScope) =>
             checkpointer.read(
               { processorId, partition, version },
@@ -1288,7 +1289,7 @@ export const reactor = <
             if (lock) {
               log(debug(processorIds, 'Acquiring processor lock'));
               isLockAcquired = await context.observabilityScope.scope(
-                EmmettSpans.processor.acquireLock,
+                EmmettSpans.processor.lock.acquire,
                 (lockScope) =>
                   acquireProcessorLock(
                     {
@@ -1305,7 +1306,7 @@ export const reactor = <
             if (onStart) {
               log(debug(processorIds, 'Running processor onStart hook'));
               await context.observabilityScope.scope(
-                EmmettSpans.processor.onStart,
+                EmmettSpans.processor.hooks.onStart,
                 (hookScope) =>
                   onStart({ ...context, observabilityScope: hookScope }),
               );
@@ -1313,7 +1314,7 @@ export const reactor = <
 
             if (checkpointer) {
               lastStoredCheckpoint = await context.observabilityScope.scope(
-                EmmettSpans.processor.readCheckpoint,
+                EmmettSpans.processor.checkpoint.read,
                 async (readScope) => {
                   const { lastCheckpoint } = await checkpointer.read(
                     {
@@ -1433,6 +1434,22 @@ export const projector = <
           : undefined,
       onClose: options.hooks?.onClose,
     },
-    eachBatch: (events, context) => projection.handle(events, context),
+    eachBatch: (events, context) =>
+      context.observabilityScope.scope(
+        EmmettSpans.projection.handle,
+        async (observabilityScope) =>
+          projection.handle(events, { ...context, observabilityScope }),
+        {
+          target: projection.name ?? 'unnamed',
+          attributes: {
+            [EmmettAttributes.projection.name]: projection.name,
+            [EmmettAttributes.projection.version]: projection.version ?? 1,
+            [EmmettAttributes.projection.handlingType]: 'async',
+            [EmmettAttributes.projection.eventCount]: events.length,
+            [MessagingAttributes.operation.type]: 'process',
+            [MessagingAttributes.system]: MessagingSystemName,
+          },
+        },
+      ),
   });
 };

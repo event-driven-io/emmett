@@ -1,3 +1,4 @@
+import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
 import {
   InMemorySQLiteDatabase,
   sqlite3Pool,
@@ -45,11 +46,16 @@ import {
 } from '../../../eventStore/SQLiteEventStore';
 import { sqliteProjection } from '../../../eventStore/projections';
 
+const naming = {
+  ...EmmettTelemetryNaming,
+  externalNames: ['app.update'],
+};
+
 void describe('SQLiteEventStore', () => {
   it('creates individual projection scopes and preserves matching-only event delivery', async () => {
     // Given
     const handled: string[][] = [];
-    await ObservabilitySpec.for()((config) =>
+    await ObservabilitySpec.for({ naming })((config) =>
       getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
         fileName: ':memory:',
@@ -84,8 +90,8 @@ void describe('SQLiteEventStore', () => {
         assertDeepEqual(handled, [['ItemAdded'], ['CartOpened']]);
         for (const index of [0, 1]) {
           spans
-            .hasSingleSpanNamed('eventStore.inlineProjection')
-            .hasChildNamed(`projection.handle.projection_${index}`)
+            .hasSingleSpanNamed('emmett.stream.append')
+            .hasChildNamed(`emmett.projection.handle projection_${index}`)
             .hasNoError()
             .hasAttributes({
               [EmmettAttributes.projection.name]: `projection_${index}`,
@@ -100,7 +106,7 @@ void describe('SQLiteEventStore', () => {
   });
 
   const M = MessagingAttributes;
-  const given = ObservabilitySpec.for();
+  const given = ObservabilitySpec.for({ naming });
   const testDatabasePath = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
     '..',
@@ -682,11 +688,11 @@ void describe('SQLiteEventStore', () => {
         ]),
       )
       .then(({ spans }) => {
-        spans.hasSingleSpanNamed('eventStore.appendToStream').hasAttributes({
-          [EmmettAttributes.eventStore.operation]: 'appendToStream',
+        spans.hasSingleSpanNamed('emmett.stream.append').hasAttributes({
+          [EmmettAttributes.stream.operation]: 'append',
           [EmmettAttributes.stream.name]: shoppingCartId,
-          [EmmettAttributes.eventStore.append.batchSize]: 1,
-          [EmmettAttributes.eventStore.append.status]: 'success',
+          [EmmettAttributes.stream.append.batchSize]: 1,
+          [EmmettAttributes.stream.append.status]: 'success',
           [EmmettAttributes.stream.versionAfter]: 1,
           [M.operation.type]: 'send',
           [M.batch.messageCount]: 1,
@@ -816,12 +822,12 @@ void describe('SQLiteEventStore', () => {
     })
       .when((eventStore) => eventStore.readStream(shoppingCartId))
       .then(({ spans }) => {
-        spans.hasSingleSpanNamed('eventStore.readStream').hasAttributes({
-          [EmmettAttributes.eventStore.operation]: 'readStream',
+        spans.hasSingleSpanNamed('emmett.stream.read').hasAttributes({
+          [EmmettAttributes.stream.operation]: 'read',
           [EmmettAttributes.stream.name]: shoppingCartId,
-          [EmmettAttributes.eventStore.read.status]: 'success',
-          [EmmettAttributes.eventStore.read.eventCount]: 1,
-          [EmmettAttributes.eventStore.read.eventTypes]: ['ProductItemAdded'],
+          [EmmettAttributes.stream.read.status]: 'success',
+          [EmmettAttributes.stream.read.eventCount]: 1,
+          [EmmettAttributes.stream.read.eventTypes]: ['ProductItemAdded'],
           [M.operation.type]: 'receive',
           [M.destination.name]: shoppingCartId,
           [M.system]: MessagingSystemName,
@@ -861,13 +867,13 @@ void describe('SQLiteEventStore', () => {
       )
       .then(({ spans }) => {
         const appendSpan = spans
-          .hasSingleSpanNamed('eventStore.appendToStream')
+          .hasSingleSpanNamed('emmett.stream.append')
           .hasAttributes({
             [EmmettAttributes.scope.main]: true,
-            [EmmettAttributes.eventStore.operation]: 'appendToStream',
+            [EmmettAttributes.stream.operation]: 'append',
             [EmmettAttributes.stream.name]: shoppingCartId,
-            [EmmettAttributes.eventStore.append.batchSize]: 1,
-            [EmmettAttributes.eventStore.append.status]: 'success',
+            [EmmettAttributes.stream.append.batchSize]: 1,
+            [EmmettAttributes.stream.append.status]: 'success',
             [EmmettAttributes.stream.versionAfter]: 1,
             [M.operation.type]: 'send',
             [M.batch.messageCount]: 1,
@@ -875,14 +881,17 @@ void describe('SQLiteEventStore', () => {
             [M.system]: MessagingSystemName,
           });
 
-        appendSpan.hasChildNamed('eventStore.inlineProjection').hasAttributes({
-          [EmmettAttributes.scope.main]: undefined,
-          [EmmettAttributes.eventStore.operation]: 'inlineProjection',
-          [EmmettAttributes.stream.name]: shoppingCartId,
-          [M.operation.type]: 'process',
-          [M.destination.name]: shoppingCartId,
-          [M.system]: MessagingSystemName,
-        });
+        appendSpan
+          .hasChildNamed(
+            'emmett.projection.handle sqlite_observability_projection',
+          )
+          .hasAttributes({
+            [EmmettAttributes.scope.main]: undefined,
+            [EmmettAttributes.stream.name]: shoppingCartId,
+            [M.operation.type]: 'process',
+            [M.destination.name]: shoppingCartId,
+            [M.system]: MessagingSystemName,
+          });
       });
   });
 
@@ -921,25 +930,25 @@ void describe('SQLiteEventStore', () => {
       )
       .then(({ spans }) => {
         const aggregateSpan = spans
-          .hasSingleSpanNamed('eventStore.aggregateStream')
+          .hasSingleSpanNamed('emmett.stream.aggregate')
           .hasAttributes({
             [EmmettAttributes.scope.main]: true,
-            [EmmettAttributes.eventStore.operation]: 'aggregateStream',
+            [EmmettAttributes.stream.operation]: 'aggregate',
             [EmmettAttributes.stream.name]: shoppingCartId,
             [M.operation.type]: 'process',
             [M.destination.name]: shoppingCartId,
             [M.system]: MessagingSystemName,
-            [EmmettAttributes.eventStore.aggregate.status]: 'success',
+            [EmmettAttributes.stream.aggregate.status]: 'success',
             [EmmettAttributes.stream.versionAfter]: 1,
           });
 
-        aggregateSpan.hasChildNamed('eventStore.readStream').hasAttributes({
+        aggregateSpan.hasChildNamed('emmett.stream.read').hasAttributes({
           [EmmettAttributes.scope.main]: undefined,
-          [EmmettAttributes.eventStore.operation]: 'readStream',
+          [EmmettAttributes.stream.operation]: 'read',
           [EmmettAttributes.stream.name]: shoppingCartId,
-          [EmmettAttributes.eventStore.read.status]: 'success',
-          [EmmettAttributes.eventStore.read.eventCount]: 1,
-          [EmmettAttributes.eventStore.read.eventTypes]: ['ProductItemAdded'],
+          [EmmettAttributes.stream.read.status]: 'success',
+          [EmmettAttributes.stream.read.eventCount]: 1,
+          [EmmettAttributes.stream.read.eventTypes]: ['ProductItemAdded'],
           [M.operation.type]: 'receive',
           [M.destination.name]: shoppingCartId,
           [M.system]: MessagingSystemName,

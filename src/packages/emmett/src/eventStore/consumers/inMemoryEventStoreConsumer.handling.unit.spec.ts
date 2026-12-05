@@ -1,3 +1,4 @@
+import { EmmettTelemetryNaming } from '../../observability/attributes';
 import {
   collectingTracer,
   ObservabilitySpec,
@@ -240,7 +241,7 @@ void describe('In-memory event store started consumer', () => {
   });
 
   void describe('observability', () => {
-    const given = ObservabilitySpec.for();
+    const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
 
     const appendGuestCheckedIn = () => {
       const guestId = uuid();

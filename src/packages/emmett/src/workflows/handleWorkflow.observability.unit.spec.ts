@@ -1,3 +1,4 @@
+import { EmmettTelemetryNaming } from '../observability/attributes';
 import {
   ObservabilitySpec,
   testObservabilityContextGenerator,
@@ -15,6 +16,11 @@ import {
   workflowOptions,
   type InitiateGroupCheckout,
 } from './workflow.testHelpers';
+
+const naming = {
+  ...EmmettTelemetryNaming,
+  externalNames: ['test.workflow.append.option'],
+};
 
 describe('WorkflowHandler observability', () => {
   it.each([
@@ -97,7 +103,7 @@ describe('WorkflowHandler observability', () => {
     };
     let metadata: unknown[] = [];
 
-    await ObservabilitySpec.for({ contextGenerator: workflowContext })(
+    await ObservabilitySpec.for({ naming, contextGenerator: workflowContext })(
       (observability) => ({
         store: getInMemoryEventStore({
           observability: { contextGenerator: storeContext },
@@ -167,7 +173,7 @@ describe('WorkflowHandler observability', () => {
     } as InitiateGroupCheckout;
     let metadata: unknown[] = [];
 
-    await ObservabilitySpec.for({ contextGenerator: workflowContext })(
+    await ObservabilitySpec.for({ naming, contextGenerator: workflowContext })(
       (observability) => ({
         store: getInMemoryEventStore({
           observability: { contextGenerator: storeContext },
@@ -221,7 +227,7 @@ describe('WorkflowHandler observability', () => {
       },
     };
 
-    await ObservabilitySpec.for()((observability) => ({
+    await ObservabilitySpec.for({ naming })((observability) => ({
       store: getInMemoryEventStore({ observability }),
       handle: WorkflowHandler({
         ...workflowOptions,
@@ -231,7 +237,7 @@ describe('WorkflowHandler observability', () => {
       .when(({ handle, store }) => handle(store, command))
       .then(({ spans }) => {
         const workflowSpan = spans
-          .hasSingleSpanNamed('workflow.handle')
+          .hasSingleSpanNamed('emmett.workflow.handle InitiateGroupCheckout')
           .hasAttributes({
             [EmmettAttributes.scope.type]: 'workflow',
             [EmmettAttributes.scope.main]: true,
@@ -242,36 +248,36 @@ describe('WorkflowHandler observability', () => {
           });
 
         const aggregateSpan = workflowSpan
-          .hasChildNamed('eventStore.aggregateStream')
+          .hasChildNamed('emmett.stream.aggregate')
           .hasAttributes({
             [EmmettAttributes.scope.main]: undefined,
-            [EmmettAttributes.eventStore.operation]: 'aggregateStream',
+            [EmmettAttributes.stream.operation]: 'aggregate',
             [EmmettAttributes.stream.name]: streamName,
-            [EmmettAttributes.eventStore.aggregate.status]: 'success',
+            [EmmettAttributes.stream.aggregate.status]: 'success',
             [EmmettAttributes.stream.versionAfter]: 0,
             [MessagingAttributes.operation.type]: 'process',
             [MessagingAttributes.destination.name]: streamName,
             [MessagingAttributes.system]: MessagingSystemName,
           });
 
-        aggregateSpan.hasChildNamed('eventStore.readStream').hasAttributes({
+        aggregateSpan.hasChildNamed('emmett.stream.read').hasAttributes({
           [EmmettAttributes.scope.main]: undefined,
-          [EmmettAttributes.eventStore.operation]: 'readStream',
+          [EmmettAttributes.stream.operation]: 'read',
           [EmmettAttributes.stream.name]: streamName,
-          [EmmettAttributes.eventStore.read.status]: 'success',
-          [EmmettAttributes.eventStore.read.eventCount]: 0,
-          [EmmettAttributes.eventStore.read.eventTypes]: [],
+          [EmmettAttributes.stream.read.status]: 'success',
+          [EmmettAttributes.stream.read.eventCount]: 0,
+          [EmmettAttributes.stream.read.eventTypes]: [],
           [MessagingAttributes.operation.type]: 'receive',
           [MessagingAttributes.destination.name]: streamName,
           [MessagingAttributes.system]: MessagingSystemName,
         });
 
-        workflowSpan.hasChildNamed('eventStore.appendToStream').hasAttributes({
+        workflowSpan.hasChildNamed('emmett.stream.append').hasAttributes({
           [EmmettAttributes.scope.main]: undefined,
-          [EmmettAttributes.eventStore.operation]: 'appendToStream',
+          [EmmettAttributes.stream.operation]: 'append',
           [EmmettAttributes.stream.name]: streamName,
-          [EmmettAttributes.eventStore.append.batchSize]: 3,
-          [EmmettAttributes.eventStore.append.status]: 'success',
+          [EmmettAttributes.stream.append.batchSize]: 3,
+          [EmmettAttributes.stream.append.status]: 'success',
           [EmmettAttributes.stream.versionAfter]: 3,
           [MessagingAttributes.operation.type]: 'send',
           [MessagingAttributes.batch.messageCount]: 3,
@@ -306,7 +312,7 @@ describe('WorkflowHandler observability', () => {
       },
     };
 
-    await ObservabilitySpec.for()((observability) => ({
+    await ObservabilitySpec.for({ naming })((observability) => ({
       store: getInMemoryEventStore({ observability }),
       handle: WorkflowHandler({
         ...workflowOptions,
@@ -324,17 +330,17 @@ describe('WorkflowHandler observability', () => {
       )
       .then(({ spans }) => {
         const workflowSpan = spans
-          .hasSingleSpanNamed('workflow.handle')
+          .hasSingleSpanNamed('emmett.workflow.handle InitiateGroupCheckout')
           .hasParent(externalParent);
 
         workflowSpan
-          .hasChildNamed('eventStore.appendToStream')
+          .hasChildNamed('emmett.stream.append')
           .hasAttributes({
             'test.workflow.append.option': 'kept',
-            [EmmettAttributes.eventStore.operation]: 'appendToStream',
+            [EmmettAttributes.stream.operation]: 'append',
             [EmmettAttributes.stream.name]: streamName,
-            [EmmettAttributes.eventStore.append.batchSize]: 3,
-            [EmmettAttributes.eventStore.append.status]: 'success',
+            [EmmettAttributes.stream.append.batchSize]: 3,
+            [EmmettAttributes.stream.append.status]: 'success',
             [EmmettAttributes.stream.versionAfter]: 3,
             [MessagingAttributes.operation.type]: 'send',
             [MessagingAttributes.batch.messageCount]: 3,
@@ -363,7 +369,7 @@ describe('WorkflowHandler observability', () => {
     };
     const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
 
-    await ObservabilitySpec.for()((observability) => ({
+    await ObservabilitySpec.for({ naming })((observability) => ({
       store: WrapEventStore(getInMemoryEventStore({ observability }), {
         behaviours: [conflicts],
       }),
@@ -377,7 +383,7 @@ describe('WorkflowHandler observability', () => {
       })
       .then(({ spans }) => {
         const workflowSpan = spans
-          .hasSingleSpanNamed('workflow.handle')
+          .hasSingleSpanNamed('emmett.workflow.handle InitiateGroupCheckout')
           .hasAttributes({
             [EmmettAttributes.scope.type]: 'workflow',
             [EmmettAttributes.scope.main]: true,
@@ -388,26 +394,26 @@ describe('WorkflowHandler observability', () => {
           });
 
         spans
-          .haveSpansNamed('eventStore.aggregateStream')
+          .haveSpansNamed('emmett.stream.aggregate')
           .hasCount(2)
-          .haveParentSpanNamed('workflow.handle')
+          .haveParentSpanNamed('emmett.workflow.handle InitiateGroupCheckout')
           .haveAttributes({
             [EmmettAttributes.scope.main]: undefined,
-            [EmmettAttributes.eventStore.operation]: 'aggregateStream',
+            [EmmettAttributes.stream.operation]: 'aggregate',
             [EmmettAttributes.stream.name]: streamName,
-            [EmmettAttributes.eventStore.aggregate.status]: 'success',
+            [EmmettAttributes.stream.aggregate.status]: 'success',
             [EmmettAttributes.stream.versionAfter]: 0,
             [MessagingAttributes.operation.type]: 'process',
             [MessagingAttributes.destination.name]: streamName,
             [MessagingAttributes.system]: MessagingSystemName,
           });
 
-        workflowSpan.hasChildNamed('eventStore.appendToStream').hasAttributes({
+        workflowSpan.hasChildNamed('emmett.stream.append').hasAttributes({
           [EmmettAttributes.scope.main]: undefined,
-          [EmmettAttributes.eventStore.operation]: 'appendToStream',
+          [EmmettAttributes.stream.operation]: 'append',
           [EmmettAttributes.stream.name]: streamName,
-          [EmmettAttributes.eventStore.append.batchSize]: 3,
-          [EmmettAttributes.eventStore.append.status]: 'success',
+          [EmmettAttributes.stream.append.batchSize]: 3,
+          [EmmettAttributes.stream.append.status]: 'success',
           [EmmettAttributes.stream.versionAfter]: 3,
           [MessagingAttributes.operation.type]: 'send',
           [MessagingAttributes.batch.messageCount]: 3,

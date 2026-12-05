@@ -1,18 +1,27 @@
-import type { Counter, Gauge, Histogram, Meter } from '../meters';
+import type {
+  Counter,
+  Gauge,
+  Histogram,
+  InstrumentOptions,
+  Meter,
+} from '../meters';
 
 export type CollectedCounter = {
   name: string;
   value: number;
+  unit?: string;
   attributes?: Record<string, unknown>;
 };
 export type CollectedHistogram = {
   name: string;
   value: number;
+  unit?: string;
   attributes?: Record<string, unknown>;
 };
 export type CollectedGauge = {
   name: string;
   value: number;
+  unit?: string;
   attributes?: Record<string, unknown>;
 };
 
@@ -31,15 +40,17 @@ export const collectingMeter = (): CollectingMeter => {
     counters,
     histograms,
     gauges,
-    counter: (name: string): Counter => ({
-      add: (value, attributes) => counters.push({ name, value, attributes }),
+    counter: (name: string, options?: InstrumentOptions): Counter => ({
+      add: (value, attributes) =>
+        counters.push({ name, value, unit: options?.unit, attributes }),
     }),
-    histogram: (name: string): Histogram => ({
+    histogram: (name: string, options?: InstrumentOptions): Histogram => ({
       record: (value, attributes) =>
-        histograms.push({ name, value, attributes }),
+        histograms.push({ name, value, unit: options?.unit, attributes }),
     }),
-    gauge: (name: string): Gauge => ({
-      record: (value, attributes) => gauges.push({ name, value, attributes }),
+    gauge: (name: string, options?: InstrumentOptions): Gauge => ({
+      record: (value, attributes) =>
+        gauges.push({ name, value, unit: options?.unit, attributes }),
     }),
   };
 };

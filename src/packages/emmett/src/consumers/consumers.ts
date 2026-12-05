@@ -673,7 +673,7 @@ export const consumer = <
             closeScope.log(
               LogEvent.debug(consumerIds, 'Closing consumer source'),
             );
-            await closeScope.scope(EmmettSpans.consumer.closeSource, () =>
+            await closeScope.scope(EmmettSpans.consumer.source.close, () =>
               Promise.resolve(source.close?.()),
             );
           }
@@ -683,7 +683,7 @@ export const consumer = <
             closeScope.log(
               LogEvent.debug(consumerIds, 'Running consumer onClose hook'),
             );
-            await closeScope.scope(EmmettSpans.consumer.onClose, () =>
+            await closeScope.scope(EmmettSpans.consumer.hooks.onClose, () =>
               Promise.resolve(onClose()),
             );
           }

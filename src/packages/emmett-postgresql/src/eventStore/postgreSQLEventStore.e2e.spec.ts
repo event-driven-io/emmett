@@ -1,3 +1,4 @@
+import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
 import {
   MessagingAttributes,
   ObservabilitySpec,
@@ -46,7 +47,7 @@ import { pongoSingleStreamProjection } from './projections/pongo/pongoProjection
 
 void describe('PostgreSQLEventStore', () => {
   const M = MessagingAttributes;
-  const given = ObservabilitySpec.for();
+  const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
   let database: PostgreSQLTestDatabase;
   let eventStore: PostgresEventStore;
   let connectionString: string;
@@ -635,11 +636,11 @@ void describe('PostgreSQLEventStore', () => {
         ]),
       )
       .then(({ spans }) => {
-        spans.hasSingleSpanNamed('eventStore.appendToStream').hasAttributes({
-          [EmmettAttributes.eventStore.operation]: 'appendToStream',
+        spans.hasSingleSpanNamed('emmett.stream.append').hasAttributes({
+          [EmmettAttributes.stream.operation]: 'append',
           [EmmettAttributes.stream.name]: observedShoppingCartId,
-          [EmmettAttributes.eventStore.append.batchSize]: 1,
-          [EmmettAttributes.eventStore.append.status]: 'success',
+          [EmmettAttributes.stream.append.batchSize]: 1,
+          [EmmettAttributes.stream.append.status]: 'success',
           [EmmettAttributes.stream.versionAfter]: 1,
           [M.operation.type]: 'send',
           [M.batch.messageCount]: 1,
@@ -771,12 +772,12 @@ void describe('PostgreSQLEventStore', () => {
         eventStore.readStream<ShoppingCartEvent>(observedShoppingCartId),
       )
       .then(({ spans }) => {
-        spans.hasSingleSpanNamed('eventStore.readStream').hasAttributes({
-          [EmmettAttributes.eventStore.operation]: 'readStream',
+        spans.hasSingleSpanNamed('emmett.stream.read').hasAttributes({
+          [EmmettAttributes.stream.operation]: 'read',
           [EmmettAttributes.stream.name]: observedShoppingCartId,
-          [EmmettAttributes.eventStore.read.status]: 'success',
-          [EmmettAttributes.eventStore.read.eventCount]: 1,
-          [EmmettAttributes.eventStore.read.eventTypes]: ['ProductItemAdded'],
+          [EmmettAttributes.stream.read.status]: 'success',
+          [EmmettAttributes.stream.read.eventCount]: 1,
+          [EmmettAttributes.stream.read.eventTypes]: ['ProductItemAdded'],
           [M.operation.type]: 'receive',
           [M.destination.name]: observedShoppingCartId,
           [M.system]: MessagingSystemName,
@@ -816,13 +817,13 @@ void describe('PostgreSQLEventStore', () => {
       )
       .then(({ spans }) => {
         const appendSpan = spans
-          .hasSingleSpanNamed('eventStore.appendToStream')
+          .hasSingleSpanNamed('emmett.stream.append')
           .hasAttributes({
             [EmmettAttributes.scope.main]: true,
-            [EmmettAttributes.eventStore.operation]: 'appendToStream',
+            [EmmettAttributes.stream.operation]: 'append',
             [EmmettAttributes.stream.name]: observedShoppingCartId,
-            [EmmettAttributes.eventStore.append.batchSize]: 1,
-            [EmmettAttributes.eventStore.append.status]: 'success',
+            [EmmettAttributes.stream.append.batchSize]: 1,
+            [EmmettAttributes.stream.append.status]: 'success',
             [EmmettAttributes.stream.versionAfter]: 1,
             [M.operation.type]: 'send',
             [M.batch.messageCount]: 1,
@@ -830,14 +831,15 @@ void describe('PostgreSQLEventStore', () => {
             [M.system]: MessagingSystemName,
           });
 
-        appendSpan.hasChildNamed('eventStore.inlineProjection').hasAttributes({
-          [EmmettAttributes.scope.main]: undefined,
-          [EmmettAttributes.eventStore.operation]: 'inlineProjection',
-          [EmmettAttributes.stream.name]: observedShoppingCartId,
-          [M.operation.type]: 'process',
-          [M.destination.name]: observedShoppingCartId,
-          [M.system]: MessagingSystemName,
-        });
+        appendSpan
+          .hasChildNamed(`emmett.projection.handle ${projectionName}`)
+          .hasAttributes({
+            [EmmettAttributes.scope.main]: undefined,
+            [EmmettAttributes.stream.name]: observedShoppingCartId,
+            [M.operation.type]: 'process',
+            [M.destination.name]: observedShoppingCartId,
+            [M.system]: MessagingSystemName,
+          });
       });
   });
 
@@ -875,25 +877,25 @@ void describe('PostgreSQLEventStore', () => {
       )
       .then(({ spans }) => {
         const aggregateSpan = spans
-          .hasSingleSpanNamed('eventStore.aggregateStream')
+          .hasSingleSpanNamed('emmett.stream.aggregate')
           .hasAttributes({
             [EmmettAttributes.scope.main]: true,
-            [EmmettAttributes.eventStore.operation]: 'aggregateStream',
+            [EmmettAttributes.stream.operation]: 'aggregate',
             [EmmettAttributes.stream.name]: observedShoppingCartId,
             [M.operation.type]: 'process',
             [M.destination.name]: observedShoppingCartId,
             [M.system]: MessagingSystemName,
-            [EmmettAttributes.eventStore.aggregate.status]: 'success',
+            [EmmettAttributes.stream.aggregate.status]: 'success',
             [EmmettAttributes.stream.versionAfter]: 1,
           });
 
-        aggregateSpan.hasChildNamed('eventStore.readStream').hasAttributes({
+        aggregateSpan.hasChildNamed('emmett.stream.read').hasAttributes({
           [EmmettAttributes.scope.main]: undefined,
-          [EmmettAttributes.eventStore.operation]: 'readStream',
+          [EmmettAttributes.stream.operation]: 'read',
           [EmmettAttributes.stream.name]: observedShoppingCartId,
-          [EmmettAttributes.eventStore.read.status]: 'success',
-          [EmmettAttributes.eventStore.read.eventCount]: 1,
-          [EmmettAttributes.eventStore.read.eventTypes]: ['ProductItemAdded'],
+          [EmmettAttributes.stream.read.status]: 'success',
+          [EmmettAttributes.stream.read.eventCount]: 1,
+          [EmmettAttributes.stream.read.eventTypes]: ['ProductItemAdded'],
           [M.operation.type]: 'receive',
           [M.destination.name]: observedShoppingCartId,
           [M.system]: MessagingSystemName,

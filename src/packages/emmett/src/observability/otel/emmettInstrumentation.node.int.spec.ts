@@ -54,7 +54,7 @@ describe('EmmettInstrumentation with NodeSDK', () => {
 
     const merged = mergeWithDefaultObservability(undefined, undefined);
     const scope = ObservabilityScope(merged as ScopeObservability);
-    await scope.startScope('command.handle', (s) => {
+    await scope.startScope('emmett.command.handle', (s) => {
       s.setAttributes({ 'emmett.scope.type': 'command' });
       return Promise.resolve();
     });
@@ -64,7 +64,7 @@ describe('EmmettInstrumentation with NodeSDK', () => {
 
     otelAssertions
       .spans(exporter.getFinishedSpans())
-      .hasSingleSpanNamed('command.handle')
+      .hasSingleSpanNamed('emmett.command.handle')
       .isMainScope('emmett')
       .hasAttribute('emmett.scope.type', 'command');
   });

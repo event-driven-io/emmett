@@ -79,8 +79,8 @@ void describe('ShoppingCart', () => {
         const spans = spanExporter.getFinishedSpans();
         otelAssertions
           .spans(spans)
-          .hasSingleSpanNamed('command.handle')
-          .hasChildNamed('eventStore.appendToStream');
+          .hasSingleSpanNamed('emmett.command.handle AddProductItemToShoppingCart')
+          .hasChildNamed('emmett.stream.append');
 
         await metricReader.forceFlush();
         const metrics = metricExporter
@@ -96,7 +96,7 @@ void describe('ShoppingCart', () => {
         expect(
           metrics.some(
             (metric) =>
-              metric.descriptor.name === 'emmett.event.appending.count',
+              metric.descriptor.name === 'emmett.events.appended',
           ),
         ).toBe(true);
       }));

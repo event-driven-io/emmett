@@ -30,7 +30,7 @@ export const URLS = {
   otelCollectorMetrics: 'http://localhost:8889/metrics',
 } as const;
 
-const COMMAND_METRIC = 'emmett_command_handling_duration_count';
+const COMMAND_METRIC = 'emmett_command_handling_duration_milliseconds_count';
 
 // ─── resource handles ─────────────────────────────────────────────────────────
 
@@ -130,7 +130,7 @@ export const observability = delorean({
         }
       },
     ),
-    verify('Tempo received the trace with command.handle span', async () => {
+    verify('Tempo received the trace with emmett.command.handle span', async () => {
       assertOk(
         context.traceId,
         'traceId not set — x-trace-id check must run first',
@@ -139,7 +139,7 @@ export const observability = delorean({
       try {
         const spans = await trc.traces.waitForSpan(
           context.traceId,
-          'command.handle',
+          'emmett.command.handle AddProductItemToShoppingCart',
           {
             timeout: 30_000,
           },

@@ -626,7 +626,7 @@ void describe('SQLite processor transaction handling', () => {
       assertTrue(
         meter.counters.some(
           (counter) =>
-            counter.name === EmmettMetrics.event.appendingCount &&
+            counter.name === EmmettMetrics.event.appended &&
             counter.attributes?.[EmmettAttributes.event.type] === 'Reacted',
         ),
       );
