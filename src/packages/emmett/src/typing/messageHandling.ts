@@ -1,9 +1,8 @@
 import type { ObservabilityScope } from '@event-driven-io/almanac';
 import type { DefaultRecord } from '.';
-import type { EmmettError } from '../errors';
-import { isExpectedVersionConflictError } from '../eventStore/expectedVersion';
+import { isTransientError, type EmmettError } from '../errors';
 import type { WithObservabilityScope } from '../observability';
-import { NoRetries, type AsyncRetryOptions } from '../utils/retry';
+import type { AsyncRetryOptions } from '../utils/retry';
 import type {
   AnyMessage,
   AnyRecordedMessage,
@@ -211,34 +210,9 @@ export type BatchMessageHandlerResult =
       lastSuccessfulMessage?: AnyRecordedMessage;
     };
 
-export const MessageHandlerStreamVersionConflictRetryOptions: AsyncRetryOptions =
-  {
-    retries: 3,
-    minTimeout: 100,
-    factor: 1.5,
-    shouldRetryError: isExpectedVersionConflictError,
-  };
-
-export type MessageHandlerRetryOptions =
-  AsyncRetryOptions | { onVersionConflict: true | number | AsyncRetryOptions };
-
-export const fromMessageHandlerRetryOptions = (
-  retryOptions: MessageHandlerRetryOptions | undefined,
-): AsyncRetryOptions => {
-  if (retryOptions === undefined) return NoRetries;
-
-  if (!('onVersionConflict' in retryOptions)) return retryOptions;
-
-  const { onVersionConflict } = retryOptions;
-
-  if (onVersionConflict === true)
-    return MessageHandlerStreamVersionConflictRetryOptions;
-
-  if (typeof onVersionConflict === 'number')
-    return {
-      ...MessageHandlerStreamVersionConflictRetryOptions,
-      retries: onVersionConflict,
-    };
-
-  return onVersionConflict;
+export const DefaultMessageHandlerRetryOptions: AsyncRetryOptions = {
+  retries: 3,
+  minTimeout: 100,
+  factor: 1.5,
+  shouldRetryError: isTransientError,
 };

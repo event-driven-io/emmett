@@ -6,7 +6,7 @@ import {
 } from '@event-driven-io/almanac';
 import { v7 as uuid } from 'uuid';
 import type { ProcessorObservabilityConfig } from '.';
-import { EmmettError, isTransientError } from '../errors';
+import { EmmettError } from '../errors';
 import { upcastRecordedMessage } from '../eventStore';
 import type {
   EmmettObservabilityConfig,
@@ -48,10 +48,7 @@ import {
 import { onShutdown } from '../utils/lifecycle';
 import { asyncAwaiter } from '../utils/promises';
 import { asyncRetry, type AsyncRetryOptions } from '../utils/retry';
-import {
-  fromMessageHandlerRetryOptions,
-  type MessageHandlerRetryOptions,
-} from '../typing';
+import { DefaultMessageHandlerRetryOptions } from '../typing';
 import {
   getCheckpoint,
   ProcessorCheckpoint,
@@ -133,13 +130,6 @@ const skippingHandledMessages = <
     lastHandled = getCheckpoint(message) ?? lastHandled;
     return true;
   });
-};
-
-export const DefaultMessageProcessorRetryOptions: AsyncRetryOptions = {
-  retries: 3,
-  minTimeout: 100,
-  factor: 1.5,
-  shouldRetryError: isTransientError,
 };
 
 export type MessageProcessorStartFrom =
@@ -290,7 +280,7 @@ export type AnyMessageProcessorFactory<
 
 export type ProcessorFactoryDefaults = {
   observability?: EmmettObservabilityConfig;
-  retry?: MessageHandlerRetryOptions;
+  retry?: AsyncRetryOptions;
   behaviours?: EventStoreBehaviour[];
 };
 
@@ -378,7 +368,7 @@ export type BaseMessageProcessorOptions<
   canHandle?: CanHandle<MessageType>;
   hooks?: ProcessorHooks<HandlerContext>;
   lock?: ProcessorLockOptions<HandlerContext>;
-  retry?: MessageHandlerRetryOptions;
+  retry?: AsyncRetryOptions;
   behaviours?: EventStoreBehaviour[];
 } & JSONSerializationOptions & {
     observability?: ProcessorObservabilityConfig;
@@ -635,10 +625,7 @@ export const reactor = <
     behaviours,
   } = options;
 
-  const retryOptions =
-    retry === undefined
-      ? DefaultMessageProcessorRetryOptions
-      : fromMessageHandlerRetryOptions(retry);
+  const retryOptions = retry ?? DefaultMessageHandlerRetryOptions;
   const retries = retriesOf(retryOptions);
 
   const checkpointer =

@@ -117,7 +117,7 @@ To add your own behaviour, return a store with the methods you change:
 
 <<< @./../packages/emmett/src/testing/wrapEventStore.unit.spec.ts#custom-behaviour
 
-**The behaviours reach the consumer too.** Start it from `eventStore.consumer()` on the wrapped store, and the behaviours apply to its message source, to the checkpoints of its processors, and to the store that its reactors and workflows get in `context.session.messageStore`. A processor with a connection of its own, different from the consumer's, gets its own store, so the behaviours don't reach its appends. A test can then show what a processor does when a message comes twice. A processor with checkpoints skips a message at or below one it already handled, so it handles the copy only once. `recordsDeliveries()` shows that the copy came:
+**The behaviours reach the consumer too.** Start it from `eventStore.consumer()` on the wrapped store, and the behaviours apply to its message source, to the checkpoints of its processors, and to the store that its reactors and workflows get in `context.session.messageStore`, including the appends of a command handler that a reactor calls, so `conflictsOnTheNextAppends` shows how the processor's [retry](/guides/error-handling#processor-retry) handles a conflict. A processor with a connection of its own, different from the consumer's, gets its own store, so the behaviours don't reach its appends. A test can then show what a processor does when a message comes twice. A processor with checkpoints skips a message at or below one it already handled, so it handles the copy only once. `recordsDeliveries()` shows that the copy came:
 
 <<< @./../packages/emmett/src/testing/wrapEventStore.unit.spec.ts#delivers-twice
 
@@ -132,8 +132,6 @@ For the consumer, `EventStoreBehaviours` has these behaviours:
 - `recordsDeliveries()`: changes nothing. Its `messages` holds what the source delivered to the processors, as the behaviours listed before it changed it.
 
 Faults at random find cases that fixed ones miss, but a failure is only worth something if you can run it again. Give the random behaviours `seededRandom(seed)` instead of leaving them on `Math.random`: the same seed gives the same faults in the same places on every run, so a failing seed is a test you can debug. Log or name the seed in the test, so a failure tells you which one to rerun.
-
-The store behaviours reach the appends that a reactor makes, so `conflictsOnTheNextAppends` tests a reactor's `retry: { onVersionConflict }`.
 
 A consumer that you create yourself, for example one that reads your own message source, takes the same list in its `behaviours` option, such as `sqliteEventStoreConsumer({ fileName, behaviours: [redelivery] })`. A processor that you build yourself and register with `consumer.reactor(processor)` gets no behaviours from the consumer, so pass them in its own `behaviours` option.
 

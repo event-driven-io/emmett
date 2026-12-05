@@ -15,6 +15,7 @@ import {
   type EventStoreSessionFactory,
 } from '../eventStore';
 import type { Event } from '../typing';
+import { NoRetries } from '../utils';
 import {
   assertDeepEqual,
   assertEqual,
@@ -63,28 +64,35 @@ const withSessionSupport = <Store extends EventStore>(
 
 void describe('WrapEventStore', () => {
   void it('records events appended by a command handler', async () => {
+    // Given
     const eventStore = WrapEventStore(getInMemoryEventStore());
 
+    // When
     await handle(eventStore, 'stream-1', () => [event]);
 
+    // Then
     assertMatches(Array.from(eventStore.appendedEvents.values()), [
       ['stream-1', [event]],
     ]);
   });
 
   void it('records events appended by a command handler through a session', async () => {
+    // Given
     const eventStore = WrapEventStore(
       withSessionSupport(getInMemoryEventStore()),
     );
 
+    // When
     await handle(eventStore, 'stream-2', () => [event]);
 
+    // Then
     assertMatches(Array.from(eventStore.appendedEvents.values()), [
       ['stream-2', [event]],
     ]);
   });
 
   void it('passes the session options to the wrapped store', async () => {
+    // Given
     const inner = getInMemoryEventStore();
     const receivedOptions: unknown[] = [];
     const eventStore = WrapEventStore({
@@ -101,15 +109,18 @@ void describe('WrapEventStore', () => {
       },
     });
 
+    // When
     await eventStore.withSession(() => Promise.resolve(), {
       transaction: 'opened by the caller',
     });
 
+    // Then
     assertDeepEqual(receivedOptions, [{ transaction: 'opened by the caller' }]);
   });
 
   void describe('behaviours', () => {
     void it('makes the next appends conflict until the command handler retries enough', async () => {
+      // Given
       // #region conflicts-on-the-next-appends
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
       const eventStore = WrapEventStore(getInMemoryEventStore(), {
@@ -117,17 +128,17 @@ void describe('WrapEventStore', () => {
       });
 
       conflicts.times(2);
-      await handle(eventStore, 'stream-3', () => [event], {
-        retry: { onVersionConflict: 2 },
-      });
+      await handle(eventStore, 'stream-3', () => [event]);
       // #endregion conflicts-on-the-next-appends
 
+      // Then
       assertMatches(Array.from(eventStore.appendedEvents.values()), [
         ['stream-3', [event]],
       ]);
     });
 
     void it('makes the next appends conflict also when the command handler appends through a session', async () => {
+      // Given
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
       const eventStore = WrapEventStore(
         withSessionSupport(getInMemoryEventStore()),
@@ -136,13 +147,16 @@ void describe('WrapEventStore', () => {
 
       conflicts.times(1);
 
+      // When / Then
       await assertThrowsAsync(
-        () => handle(eventStore, 'stream-4', () => [event]),
+        () =>
+          handle(eventStore, 'stream-4', () => [event], { retry: NoRetries }),
         isExpectedVersionConflictError,
       );
     });
 
     void it('stops conflicting once the set number of appends conflicted', async () => {
+      // Given
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
       const eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [conflicts],
@@ -150,18 +164,21 @@ void describe('WrapEventStore', () => {
 
       conflicts.times(1);
 
+      // When
       await assertThrowsAsync(
         () => eventStore.appendToStream('stream-5', [event]),
         isExpectedVersionConflictError,
       );
       await eventStore.appendToStream('stream-5', [event]);
 
+      // Then
       assertMatches(Array.from(eventStore.appendedEvents.values()), [
         ['stream-5', [event]],
       ]);
     });
 
     void it('reports the expected version of the append it makes conflict', async () => {
+      // Given
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
       const eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [conflicts],
@@ -169,6 +186,7 @@ void describe('WrapEventStore', () => {
 
       conflicts.times(1);
 
+      // When / Then
       await assertThrowsAsync(
         () =>
           eventStore.appendToStream('stream-6', [event], {
@@ -183,6 +201,7 @@ void describe('WrapEventStore', () => {
     });
 
     void it('fails the next calls of any method with the given error and then recovers', async () => {
+      // Given
       const failures = EventStoreBehaviours.failsOnTheNextCalls();
       const eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [failures],
@@ -191,6 +210,7 @@ void describe('WrapEventStore', () => {
 
       failures.times(4, unavailable);
 
+      // When
       for (const call of [
         () => eventStore.readStream('stream-7'),
         () =>
@@ -204,12 +224,14 @@ void describe('WrapEventStore', () => {
         await assertThrowsAsync(call, (error) => error === unavailable);
       await eventStore.appendToStream('stream-7', [event]);
 
+      // Then
       assertMatches(Array.from(eventStore.appendedEvents.values()), [
         ['stream-7', [event]],
       ]);
     });
 
     void it('fails the next calls through a session too', async () => {
+      // Given
       const failures = EventStoreBehaviours.failsOnTheNextCalls();
       const eventStore = WrapEventStore(
         withSessionSupport(getInMemoryEventStore()),
@@ -218,13 +240,16 @@ void describe('WrapEventStore', () => {
 
       failures.times(1);
 
+      // When / Then
       await assertThrowsAsync(
-        () => handle(eventStore, 'stream-8', () => [event]),
+        () =>
+          handle(eventStore, 'stream-8', () => [event], { retry: NoRetries }),
         (error) => error.message === 'The event store is unavailable',
       );
     });
 
     void it('fails transiently after two to four calls, never twice in a row', async () => {
+      // Given
       const eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [
           EventStoreBehaviours.failsTransiently({ random: () => 0 }),
@@ -232,6 +257,7 @@ void describe('WrapEventStore', () => {
       });
       const failed: boolean[] = [];
 
+      // When
       for (let call = 0; call < 6; call++)
         failed.push(
           await eventStore.readStream('stream-11').then(
@@ -240,10 +266,12 @@ void describe('WrapEventStore', () => {
           ),
         );
 
+      // Then
       assertDeepEqual(failed, [false, true, false, true, false, true]);
     });
 
     void it('waits up to four calls before the next transient failure', async () => {
+      // Given
       const eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [
           EventStoreBehaviours.failsTransiently({ random: () => 0.99 }),
@@ -251,6 +279,7 @@ void describe('WrapEventStore', () => {
       });
       const failed: boolean[] = [];
 
+      // When
       for (let call = 0; call < 8; call++)
         failed.push(
           await eventStore.streamExists('stream-12').then(
@@ -259,6 +288,7 @@ void describe('WrapEventStore', () => {
           ),
         );
 
+      // Then
       assertDeepEqual(failed, [
         false,
         false,
@@ -272,6 +302,7 @@ void describe('WrapEventStore', () => {
     });
 
     void it('fails transiently with the given error', async () => {
+      // Given
       const timeout = new EmmettError('The store timed out');
       const eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [
@@ -284,6 +315,7 @@ void describe('WrapEventStore', () => {
 
       await eventStore.appendToStream('stream-13', [event]);
 
+      // When / Then
       await assertThrowsAsync(
         () => eventStore.appendToStream('stream-13', [event]),
         (error) => error === timeout,
@@ -291,6 +323,7 @@ void describe('WrapEventStore', () => {
     });
 
     void it('does not fail the setup of a test', async () => {
+      // Given
       const failures = EventStoreBehaviours.failsOnTheNextCalls();
       const eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [failures],
@@ -299,6 +332,7 @@ void describe('WrapEventStore', () => {
       failures.times(1);
       await eventStore.setup('stream-9', [event]);
 
+      // When / Then
       await assertThrowsAsync(
         () => eventStore.readStream('stream-9'),
         (error) => error.message === 'The event store is unavailable',
@@ -306,6 +340,7 @@ void describe('WrapEventStore', () => {
     });
 
     void it('decorates the store with a custom behaviour', async () => {
+      // Given
       // #region custom-behaviour
       const appends: [string, Event[]][] = [];
       const recordsAppends: EventStoreBehaviour = {
@@ -323,8 +358,10 @@ void describe('WrapEventStore', () => {
       });
       // #endregion custom-behaviour
 
+      // When
       await eventStore.appendToStream('stream-10', [event]);
 
+      // Then
       assertDeepEqual(appends, [['stream-10', [event]]]);
     });
   });
@@ -350,6 +387,7 @@ void describe('WrapEventStore', () => {
     };
 
     void it('records the messages the source delivers', async () => {
+      // Given
       const deliveries = EventStoreBehaviours.recordsDeliveries();
       const eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [deliveries],
@@ -357,6 +395,7 @@ void describe('WrapEventStore', () => {
       const consumer = eventStore.consumer<SomethingHappened>();
       consumer.reactor({ processorId: uuid(), eachMessage: () => {} });
 
+      // When
       await consuming(consumer, async () => {
         await eventStore.appendToStream('stream-25', [
           happened('first'),
@@ -365,6 +404,7 @@ void describe('WrapEventStore', () => {
         await consumer.whenCaughtUp();
       });
 
+      // Then
       assertDeepEqual(
         deliveries.messages.map(({ data }) => data),
         [{ something: 'first' }, { something: 'second' }],
@@ -397,16 +437,19 @@ void describe('WrapEventStore', () => {
     };
 
     void it('delivers a message twice every two to four messages when given random', async () => {
+      // When
       const delivered = await deliveriesOf(
         EventStoreBehaviours.deliversTwice({ random: () => 0 }),
         'stream-30',
         6,
       );
 
+      // Then
       assertDeepEqual(delivered, ['1', '2', '2', '3', '4', '4', '5', '6', '6']);
     });
 
     void it('delivers the same messages twice for the same seed', async () => {
+      // Given
       const run = (streamName: string) =>
         deliveriesOf(
           EventStoreBehaviours.deliversTwice({ random: seededRandom(42) }),
@@ -414,14 +457,17 @@ void describe('WrapEventStore', () => {
           20,
         );
 
+      // When
       const first = await run('stream-31');
       const second = await run('stream-32');
 
+      // Then
       assertDeepEqual(first, second);
       assertTrue(first.length > 20);
     });
 
     void it('holds a message back every two to four messages when given random', async () => {
+      // Given
       const handledAt: number[] = [];
       const lateDelivery = EventStoreBehaviours.deliversLate({
         delayInMs: 100,
@@ -438,6 +484,7 @@ void describe('WrapEventStore', () => {
         },
       });
 
+      // When
       await consuming(consumer, async () => {
         await eventStore.appendToStream('stream-33', [
           happened('1'),
@@ -446,6 +493,7 @@ void describe('WrapEventStore', () => {
         await consumer.whenCaughtUp();
       });
 
+      // Then
       assertEqual(handledAt.length, 2);
       assertTrue(handledAt[1]! - handledAt[0]! >= 90);
     });
@@ -486,6 +534,7 @@ void describe('WrapEventStore', () => {
     });
 
     void it('skips a message delivered twice also with the behaviours given to the consumer', async () => {
+      // Given
       const redelivery = EventStoreBehaviours.deliversTwice();
       const deliveries = EventStoreBehaviours.recordsDeliveries();
       const eventStore = getInMemoryEventStore();
@@ -502,16 +551,19 @@ void describe('WrapEventStore', () => {
 
       redelivery.times(1);
 
+      // When
       await consuming(consumer, async () => {
         await eventStore.appendToStream('stream-21', [happened('first')]);
         await consumer.whenCaughtUp();
       });
 
+      // Then
       assertEqual(deliveries.messages.length, 2);
       assertDeepEqual(handled, ['first']);
     });
 
     void it('fails the next reads of the consumer with the given error', async () => {
+      // Given
       const readFailures = EventStoreBehaviours.failsOnTheNextReads();
       const eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [readFailures],
@@ -522,6 +574,7 @@ void describe('WrapEventStore', () => {
 
       readFailures.times(1, unavailable);
 
+      // When / Then
       await assertThrowsAsync(
         () => consumer.start(),
         (error) => error === unavailable,
@@ -529,6 +582,7 @@ void describe('WrapEventStore', () => {
     });
 
     void it('handles the message again when storing its checkpoint failed', async () => {
+      // Given
       const checkpointFailures =
         EventStoreBehaviours.failsOnTheNextCheckpoints();
       const eventStore = WrapEventStore(getInMemoryEventStore(), {
@@ -546,15 +600,18 @@ void describe('WrapEventStore', () => {
 
       checkpointFailures.times(1);
 
+      // When
       await consuming(consumer, async () => {
         await eventStore.appendToStream('stream-22', [happened('first')]);
         await consumer.whenCaughtUp();
       });
 
+      // Then
       assertDeepEqual(handled, ['first', 'first']);
     });
 
     void it('makes the appends of a reactor conflict until it retries enough', async () => {
+      // Given
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
       const eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [conflicts],
@@ -564,29 +621,34 @@ void describe('WrapEventStore', () => {
       consumer.reactor({
         processorId: uuid(),
         canHandle: ['Did'],
-        retry: { onVersionConflict: 1 },
         eachMessage: async (message, context) => {
           if (message.metadata.streamName !== 'stream-23') return;
           attempts++;
-          await context.session.messageStore.appendToStream('reactions-23', [
-            message,
-          ]);
+          await handle(
+            context.session.messageStore,
+            'reactions-23',
+            () => [{ type: message.type, data: message.data }],
+            { retry: NoRetries },
+          );
         },
       });
 
       conflicts.times(1);
 
+      // When
       await consuming(consumer, async () => {
         await eventStore.setup('stream-23', [happened('first')]);
         await consumer.whenCaughtUp();
       });
 
+      // Then
       const { events } = await eventStore.readStream('reactions-23');
       assertEqual(attempts, 2);
       assertEqual(events.length, 1);
     });
 
     void it('delivers the next message late', async () => {
+      // Given
       vi.useFakeTimers();
       onTestFinished(() => {
         vi.useRealTimers();
@@ -608,6 +670,7 @@ void describe('WrapEventStore', () => {
 
       lateDelivery.times(1);
 
+      // When / Then
       await consuming(consumer, async () => {
         await eventStore.appendToStream('stream-24', [happened('first')]);
 

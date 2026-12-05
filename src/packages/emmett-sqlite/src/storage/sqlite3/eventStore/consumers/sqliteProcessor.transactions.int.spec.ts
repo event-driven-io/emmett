@@ -2,7 +2,10 @@ import { collectingMeter } from '@event-driven-io/almanac';
 import { JSONSerializer } from '@event-driven-io/dumbo';
 import { sqlite3Pool } from '@event-driven-io/dumbo/sqlite3';
 import {
+  CommandHandler,
   EmmettError,
+  isExpectedVersionConflictError,
+  NoRetries,
   type Event,
   assertDeepEqual,
   assertEqual,
@@ -313,11 +316,72 @@ void describe('SQLite processor transaction handling', () => {
       consumer.reactor<Event<'Triggered', { id: string }>>({
         processorId: `conflicting-${id}`,
         canHandle: ['Triggered'],
-        retry: { onVersionConflict: 1 },
+        retry: {
+          retries: 1,
+          minTimeout: 100,
+          shouldRetryError: isExpectedVersionConflictError,
+        },
         stopAfter: (message) => message.data.id === id,
         eachMessage: async (message, context) => {
           attempts++;
           await context.session.messageStore.appendToStream(sideEffectStream, [
+            { type: 'SideEffect', data: { id: message.data.id } },
+          ]);
+        },
+      });
+
+      await eventStore.appendToStream(`trigger-${id}`, [
+        { type: 'Triggered', data: { id } },
+      ]);
+
+      conflicts.times(1);
+
+      // When
+      try {
+        await consumer.start();
+      } finally {
+        await consumer.close();
+      }
+
+      // Then
+      assertEqual(2, attempts);
+      assertDeepEqual(
+        (await eventStore.readStream(sideEffectStream)).events.map(
+          ({ data }) => data,
+        ),
+        [{ id }],
+      );
+    },
+  );
+
+  void it(
+    'retries a reactor whose command handler conflicted in the processing transaction',
+    withDeadline,
+    async () => {
+      // Given
+      const id = uuid();
+      const sideEffectStream = `side-effect-${id}`;
+      let attempts = 0;
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+      const handle = CommandHandler({
+        evolve: (state: null) => state,
+        initialState: () => null,
+        retry: NoRetries,
+      });
+
+      const consumer = sqliteEventStoreConsumer({
+        driver: sqlite3EventStoreDriver,
+        fileName,
+        behaviours: [conflicts],
+      });
+
+      consumer.reactor<Event<'Triggered', { id: string }>>({
+        processorId: `conflicting-command-${id}`,
+        canHandle: ['Triggered'],
+        stopAfter: (message) => message.data.id === id,
+        eachMessage: async (message, context) => {
+          attempts++;
+          await handle(context.session.messageStore, sideEffectStream, () => [
             { type: 'SideEffect', data: { id: message.data.id } },
           ]);
         },

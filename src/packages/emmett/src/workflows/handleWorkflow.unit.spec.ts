@@ -13,6 +13,7 @@ import {
   WrapEventStore,
 } from '../testing';
 import type { Command, Event } from '../typing';
+import { NoRetries } from '../utils';
 import { WorkflowHandler, workflowStreamName } from './handleWorkflow';
 import {
   workflowOptions,
@@ -31,6 +32,7 @@ const input: InitiateGroupCheckout = {
 
 describe('WorkflowHandler', () => {
   it('skips a message without a workflow id and does not map an empty id to a stream', async () => {
+    // Given
     const eventStore = getInMemoryEventStore();
     const handle = WorkflowHandler({
       ...workflowOptions,
@@ -41,12 +43,15 @@ describe('WorkflowHandler', () => {
       },
     });
 
+    // When
     const result = await handle(eventStore, input);
 
+    // Then
     expect(result.newMessages).toEqual([]);
   });
 
   it('reports a conflict on the version it read as transient, as handling the input again on fresh state can pass', async () => {
+    // Given
     const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
     const store = WrapEventStore(getInMemoryEventStore(), {
       behaviours: [conflicts],
@@ -54,8 +59,9 @@ describe('WorkflowHandler', () => {
     conflicts.times(1);
     const handle = WorkflowHandler(workflowOptions);
 
+    // When / Then
     await assertThrowsAsync(
-      () => handle(store, input),
+      () => handle(store, input, { retry: NoRetries }),
       (error) =>
         isExpectedVersionConflictError(error) &&
         isTransientError(error) &&
@@ -65,6 +71,7 @@ describe('WorkflowHandler', () => {
   });
 
   it('reports a conflict on an explicit expectedStreamVersion as not transient, as it fails the same way on every attempt', async () => {
+    // Given
     const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
     const store = WrapEventStore(getInMemoryEventStore(), {
       behaviours: [conflicts],
@@ -72,6 +79,7 @@ describe('WorkflowHandler', () => {
     conflicts.times(1);
     const handle = WorkflowHandler(workflowOptions);
 
+    // When / Then
     await assertThrowsAsync(
       () =>
         handle(store, input, { expectedStreamVersion: STREAM_DOES_NOT_EXIST }),
@@ -80,7 +88,86 @@ describe('WorkflowHandler', () => {
     );
   });
 
+  describe('retries', () => {
+    const countingDecisions = () => {
+      const decisions = { count: 0 };
+      const handle = WorkflowHandler({
+        ...workflowOptions,
+        workflow: {
+          ...workflowOptions.workflow,
+          decide: (message, state) => {
+            decisions.count++;
+            return workflowOptions.workflow.decide(message, state);
+          },
+        },
+      });
+      return { handle, decisions };
+    };
+
+    it('retries a conflict on the version it read by default, deciding again on fresh state', async () => {
+      // Given
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+      const store = WrapEventStore(getInMemoryEventStore(), {
+        behaviours: [conflicts],
+      });
+      conflicts.times(1);
+      const { handle, decisions } = countingDecisions();
+
+      // When
+      const result = await handle(store, input);
+
+      // Then
+      expect(decisions.count).toBe(2);
+      expect(result.newMessages.map(({ type }) => type)).toEqual([
+        'GroupCheckoutInitiated',
+        'CheckOut',
+      ]);
+    });
+
+    it('retries a transient failure of the store by default', async () => {
+      // Given
+      const failures = EventStoreBehaviours.failsOnTheNextCalls();
+      const store = WrapEventStore(getInMemoryEventStore(), {
+        behaviours: [failures],
+      });
+      failures.times(1);
+      const handle = WorkflowHandler(workflowOptions);
+
+      // When
+      const result = await handle(store, input);
+
+      // Then
+      expect(result.newMessages.map(({ type }) => type)).toEqual([
+        'GroupCheckoutInitiated',
+        'CheckOut',
+      ]);
+    });
+
+    it('does not retry a conflict on an explicit expectedStreamVersion by default', async () => {
+      // Given
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+      const store = WrapEventStore(getInMemoryEventStore(), {
+        behaviours: [conflicts],
+      });
+      conflicts.times(1);
+      const { handle, decisions } = countingDecisions();
+
+      // When / Then
+      await assertThrowsAsync(
+        () =>
+          handle(store, input, {
+            expectedStreamVersion: STREAM_DOES_NOT_EXIST,
+          }),
+        (error) =>
+          isExpectedVersionConflictError(error) && !isTransientError(error),
+      );
+
+      expect(decisions.count).toBe(1);
+    });
+  });
+
   it('runs no invocation hooks for a message without a workflow id', async () => {
+    // Given
     const eventStore = getInMemoryEventStore();
     let hooksRun = 0;
     const handle = WorkflowHandler({
@@ -96,8 +183,10 @@ describe('WorkflowHandler', () => {
       },
     });
 
+    // When
     await handle(eventStore, input);
 
+    // Then
     expect(hooksRun).toBe(0);
   });
 
@@ -116,6 +205,7 @@ describe('WorkflowHandler', () => {
   });
 
   it('throws and appends nothing when decide returns a message of an input type', async () => {
+    // Given
     type PaymentCommand = Command<string, { paymentId: string }>;
     type TimeOutPayment = Command<'TimeOutPayment', { paymentId: string }>;
 
@@ -132,11 +222,13 @@ describe('WorkflowHandler', () => {
       outputs: { commands: ['TimeOutPayment'], events: [] },
     });
 
+    // When
     const result = handle(eventStore, {
       type: 'TimeOutPayment',
       data: { paymentId: 'payment-1' },
     });
 
+    // Then
     await expect(result).rejects.toBeInstanceOf(EmmettError);
     await expect(result).rejects.toThrow(
       "Workflow 'PaymentTimeout' cannot output 'TimeOutPayment', because it is also one of its inputs.",
@@ -154,6 +246,7 @@ describe('WorkflowHandler', () => {
   it.each([true, false])(
     'counts an output handler answer once in a stream that also holds its prefixed copy, with separateInputInboxFromProcessing: %s',
     async (separateInputInboxFromProcessing) => {
+      // Given
       type CaptureRefused = Event<'CaptureRefused', { paymentId: string }>;
       type RetryCapture = Command<'RetryCapture', { paymentId: string }>;
       type PaymentFailed = Event<'PaymentFailed', { paymentId: string }>;
@@ -233,8 +326,10 @@ describe('WorkflowHandler', () => {
         { from: 4n },
       );
 
+      // When
       const result = await handle(eventStore, events[0]!);
 
+      // Then
       expect(result.newMessages.map(({ type }) => type)).toEqual([
         'PaymentFailed',
       ]);

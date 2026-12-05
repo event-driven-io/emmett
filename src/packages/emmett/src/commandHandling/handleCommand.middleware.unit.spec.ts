@@ -209,6 +209,7 @@ void describe('CommandHandler middleware', () => {
   const eventStore = getInMemoryEventStore();
 
   void it('rejects a complete shopping-cart batch on an out-of-stock outcome', async () => {
+    // Given
     const shoppingCartId = randomUUID();
     const availableProduct: AddProductItem = {
       type: 'AddProductItem',
@@ -254,6 +255,7 @@ void describe('CommandHandler middleware', () => {
     ]);
     // #endregion command-handler-reject-on
 
+    // Then
     assertDeepEqual(
       result.events.map((event) => event.type),
       ['ProductItemAdded', 'ProductItemOutOfStock'],
@@ -263,6 +265,7 @@ void describe('CommandHandler middleware', () => {
   });
 
   void it('stops a batch while retaining earlier accepted decisions', async () => {
+    // Given
     const shoppingCartId = randomUUID();
     const availableProduct: AddProductItem = {
       type: 'AddProductItem',
@@ -302,6 +305,7 @@ void describe('CommandHandler middleware', () => {
     ]);
     // #endregion command-handler-stop-on
 
+    // Then
     assertDeepEqual(
       result.appendedEvents.map((event) => event.type),
       ['ProductItemAdded'],
@@ -312,6 +316,7 @@ void describe('CommandHandler middleware', () => {
   });
 
   void it('skips a duplicate product and continues the cart batch', async () => {
+    // Given
     const shoppingCartId = randomUUID();
     const availableProduct: AddProductItem = {
       type: 'AddProductItem',
@@ -350,6 +355,7 @@ void describe('CommandHandler middleware', () => {
     ]);
     // #endregion command-handler-skip-on
 
+    // Then
     assertDeepEqual(
       result.events.map((event) => event.type),
       ['ProductItemAdded', 'ProductItemAlreadyInCart', 'ShoppingCartConfirmed'],
@@ -361,6 +367,7 @@ void describe('CommandHandler middleware', () => {
   });
 
   void it('records a terminal business failure and stops later decisions', async () => {
+    // Given
     const shoppingCartId = randomUUID();
     const firstProduct: AddProductItem = {
       type: 'AddProductItem',
@@ -409,6 +416,7 @@ void describe('CommandHandler middleware', () => {
     ]);
     // #endregion command-handler-stop-after
 
+    // Then
     assertDeepEqual(
       result.appendedEvents.map((event) => event.type),
       ['ProductItemAdded', 'ShoppingCartItemLimitReached'],
@@ -419,6 +427,7 @@ void describe('CommandHandler middleware', () => {
   });
 
   void it('authorizes once and can turn a failure event into an exception', async () => {
+    // Given
     const shoppingCartId = randomUUID();
     const unavailableProduct: AddProductItem = {
       type: 'AddProductItem',
@@ -449,6 +458,7 @@ void describe('CommandHandler middleware', () => {
 
     // #endregion command-handler-before-all-throw-on
 
+    // When / Then
     await assertThrowsAsync(
       () => handle(eventStore, shoppingCartId, addUnavailableProduct),
       (error) => error instanceof ProductItemOutOfStockError,
@@ -458,7 +468,7 @@ void describe('CommandHandler middleware', () => {
   });
 
   void it('runs beforeAll once and decision middleware for each retry attempt', async () => {
-    const shoppingCartId = randomUUID();
+    // Given
     const product: AddProductItem = {
       type: 'AddProductItem',
       data: {
@@ -477,10 +487,7 @@ void describe('CommandHandler middleware', () => {
     };
 
     // #region command-middleware-retry
-    const handleWithRetrySafeMiddleware = CommandHandler<
-      ShoppingCart,
-      ShoppingCartEvent
-    >({
+    const handle = CommandHandler<ShoppingCart, ShoppingCartEvent>({
       evolve,
       initialState,
       middleware: {
@@ -490,29 +497,19 @@ void describe('CommandHandler middleware', () => {
         },
         decision: [before(recordDecisionMetric)],
       },
-      retry: { onVersionConflict: true },
     });
-
-    await handleWithRetrySafeMiddleware(eventStore, shoppingCartId, (state) =>
-      addProductItem(product, state),
-    );
     // #endregion command-middleware-retry
 
-    authorizationChecks = 0;
-    measuredDecisions = 0;
-    measuredInvocations = 0;
     const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
-    const conflictingStore = WrapEventStore(eventStore, {
-      behaviours: [conflicts],
-    });
+    const store = WrapEventStore(eventStore, { behaviours: [conflicts] });
     conflicts.times(1);
 
-    await handleWithRetrySafeMiddleware(
-      conflictingStore,
-      randomUUID(),
-      (state) => addProductItem(product, state),
+    // When
+    await handle(store, randomUUID(), (state) =>
+      addProductItem(product, state),
     );
 
+    // Then
     assertEqual(authorizationChecks, 1);
     assertEqual(measuredDecisions, 2);
     assertEqual(measuredInvocations, 1);

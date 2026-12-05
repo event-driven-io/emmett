@@ -6,16 +6,14 @@ import {
 } from '../commandHandling/middleware';
 import { EmmettError } from '../errors';
 import {
-  canCreateEventStoreSession,
+  eventStoreSessionFactory,
   ExpectedVersionConflictError,
   isExpectedVersionConflictError,
   NO_CONCURRENCY_CHECK,
-  nulloSessionFactory,
   STREAM_DOES_NOT_EXIST,
   type AppendStreamResultOfEventStore,
   type AppendToStreamOptions,
   type EventStore,
-  type EventStoreSession,
   type ExpectedStreamVersion,
   type ReadStreamOptions,
 } from '../eventStore';
@@ -30,12 +28,8 @@ import type {
   Event,
   RecordedMessage,
 } from '../typing';
-import { asyncRetry } from '../utils';
-import {
-  fromMessageHandlerRetryOptions,
-  MessageHandlerStreamVersionConflictRetryOptions,
-  type MessageHandlerRetryOptions,
-} from '../typing';
+import { asyncRetry, type AsyncRetryOptions } from '../utils';
+import { DefaultMessageHandlerRetryOptions } from '../typing';
 import {
   workflowCollector,
   workflowObservability,
@@ -47,11 +41,6 @@ import type {
   WorkflowMessageAction,
 } from './workflow';
 import type { WorkflowOptions } from './workflowProcessor';
-
-export const WorkflowHandlerStreamVersionConflictRetryOptions =
-  MessageHandlerStreamVersionConflictRetryOptions;
-
-export type WorkflowHandlerRetryOptions = MessageHandlerRetryOptions;
 
 // #region workflow-handler
 export type WorkflowHandlerResult<
@@ -68,7 +57,7 @@ export type WorkflowHandleOptions<Store extends EventStore> = Parameters<
   Store['appendToStream']
 >[2] & {
   expectedStreamVersion?: ExpectedStreamVersion;
-  retry?: WorkflowHandlerRetryOptions;
+  retry?: AsyncRetryOptions;
 };
 
 type WorkflowInternalState<State> = {
@@ -247,7 +236,7 @@ export type WorkflowHandlerOptions<
   MessageMetadataType,
   StoredMessage
 > & {
-  retry?: WorkflowHandlerRetryOptions;
+  retry?: AsyncRetryOptions;
   observability?: WorkflowObservabilityConfig;
   middleware?: MiddlewareOptions<
     Input,
@@ -345,188 +334,50 @@ export const WorkflowHandler =
       async (scope) =>
         asyncRetry(
           () =>
-            withSession<Store, WorkflowHandlerResult<Output, Store>>(
-              store,
-              async ({ eventStore }) => {
-                const {
-                  workflow: {
-                    evolve,
-                    initialState,
-                    decide,
-                    name: workflowName,
-                  },
-                  getWorkflowId,
-                } = options;
+            eventStoreSessionFactory(store).withSession<
+              WorkflowHandlerResult<Output, Store>
+            >(async ({ eventStore }) => {
+              const {
+                workflow: { evolve, initialState, decide, name: workflowName },
+                getWorkflowId,
+              } = options;
 
-                const messageWithMetadata: RecordedMessage<
-                  Input,
-                  MessageMetadataType
-                > = {
-                  ...message,
-                  // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-                  metadata: {
-                    messageId: inputMessageId,
-                    ...(message as RecordedMessage<Input, MessageMetadataType>)
-                      .metadata,
-                  },
-                } as RecordedMessage<Input, MessageMetadataType>;
+              const messageWithMetadata: RecordedMessage<
+                Input,
+                MessageMetadataType
+              > = {
+                ...message,
+                // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+                metadata: {
+                  messageId: inputMessageId,
+                  ...(message as RecordedMessage<Input, MessageMetadataType>)
+                    .metadata,
+                },
+              } as RecordedMessage<Input, MessageMetadataType>;
 
-                const workflowId = getWorkflowId(messageWithMetadata);
+              const workflowId = getWorkflowId(messageWithMetadata);
 
-                if (!workflowId) {
-                  return emptyHandlerResult<Output, Store>();
-                }
+              if (!workflowId) {
+                return emptyHandlerResult<Output, Store>();
+              }
 
-                const streamName = options.mapWorkflowId
-                  ? options.mapWorkflowId(workflowId)
-                  : workflowStreamName({ workflowName, workflowId });
+              const streamName = options.mapWorkflowId
+                ? options.mapWorkflowId(workflowId)
+                : workflowStreamName({ workflowName, workflowId });
 
-                const messageType = messageWithMetadata.type as string;
-                const hasWorkflowPrefix = messageType.startsWith(
-                  `${workflowName}:`,
-                );
-                const isStoredInput =
-                  hasWorkflowPrefix ||
-                  isInputStoredIn(sourceMetadata, streamName);
+              const messageType = messageWithMetadata.type as string;
+              const hasWorkflowPrefix = messageType.startsWith(
+                `${workflowName}:`,
+              );
+              const isStoredInput =
+                hasWorkflowPrefix ||
+                isInputStoredIn(sourceMetadata, streamName);
 
-                // Separated inbox mode: store-only path (no prefix = external input)
-                if (
-                  options.separateInputInboxFromProcessing &&
-                  !isStoredInput
-                ) {
-                  const inputMetadata = createInputMetadata(
-                    inputMessageId,
-                    'InitiatedBy',
-                  );
-
-                  const inputToStore = {
-                    type: `${workflowName}:${messageWithMetadata.type}`,
-                    data: messageWithMetadata.data,
-                    kind: messageWithMetadata.kind,
-                    metadata: inputMetadata,
-                  } as StoredMessage;
-
-                  const appendResult = await eventStore.appendToStream(
-                    streamName,
-                    [inputToStore] as unknown as Event[],
-                    {
-                      ...(handleOptions as AppendToStreamOptions<
-                        Event,
-                        StoredMessage & Event
-                      >),
-                      expectedStreamVersion:
-                        handleOptions?.expectedStreamVersion ??
-                        NO_CONCURRENCY_CHECK,
-                      observability: withOperationScope(
-                        scope,
-                        handleOptions?.observability,
-                      ),
-                    },
-                  );
-
-                  return {
-                    ...appendResult,
-                    messages: [] as Output[],
-                    appendedMessages: [] as Output[],
-                    newMessages: [] as Output[],
-                  } as unknown as WorkflowHandlerResult<Output, Store>;
-                }
-
-                // Wrap the evolve and initialState for idempotency tracking
-                const wrappedInitialState =
-                  createWrappedInitialState(initialState);
-                const inputStreamPosition = isStoredInput
-                  ? streamPositionOf(sourceMetadata)
-                  : undefined;
-                const wrappedEvolve = createWrappedEvolve(
-                  evolve,
-                  workflowName,
-                  inputStreamPosition,
-                  options.useCausationIdForIdempotencyCheck ?? false,
-                ) as (
-                  state: WorkflowInternalState<State>,
-                  event: WorkflowEvent<Input | Output>,
-                ) => WorkflowInternalState<State>;
-
-                // 1. Aggregate the stream
-                const aggregationResult = await eventStore.aggregateStream<
-                  WorkflowInternalState<State>,
-                  WorkflowEvent<Input | Output>,
-                  StoredMessage & Event
-                >(streamName, {
-                  evolve: wrappedEvolve,
-                  initialState: wrappedInitialState,
-                  observability: withOperationScope(scope),
-                  read: {
-                    ...(handleOptions as ReadStreamOptions<
-                      WorkflowEvent<Input | Output>,
-                      StoredMessage & Event
-                    >),
-                    // expected stream version is passed to fail fast
-                    // if stream is in the wrong state
-
-                    expectedStreamVersion:
-                      handleOptions?.expectedStreamVersion ??
-                      NO_CONCURRENCY_CHECK,
-                  },
-                });
-
-                // 2. Use the aggregate state
-
-                const { currentStreamVersion } = aggregationResult;
-
-                collector.recordStateRebuild(
-                  scope,
-                  Number(currentStreamVersion),
-                );
-
-                const { userState: state, processedInputIds } =
-                  aggregationResult.state;
-
-                // Idempotency: skip if this input was already processed
-
-                const originalMessageId = isStoredInput
-                  ? (originalMessageIdOf(sourceMetadata) ?? inputMessageId)
-                  : inputMessageId;
-
-                const isProcessed =
-                  processedInputIds.has(originalMessageId) ||
-                  processedInputIds.has(inputMessageId);
-
-                if (isProcessed) {
-                  return emptyHandlerResult<Output, Store>(
-                    currentStreamVersion,
-                  );
-                }
-
-                // 3. Run business logic
-                // Strip workflow prefix from message type if present (for separated inbox processing)
-                const messageForDecide = hasWorkflowPrefix
-                  ? ({
-                      ...messageWithMetadata,
-                      type: messageType.replace(`${workflowName}:`, ''),
-                    } as Input)
-                  : (messageWithMetadata as Input);
-
-                const decision = composeMiddleware<Input, State, Output>(
-                  (input, decisionState) => {
-                    const result = decide(input, decisionState);
-                    return Promise.resolve(
-                      append(
-                        (Array.isArray(result) ? result : [result]).filter(
-                          (output): output is Output =>
-                            output !== undefined && output !== null,
-                        ),
-                      ),
-                    );
-                  },
-                  decisionMiddleware,
-                );
-                const handlingResult = await decision(messageForDecide, state);
-
+              // Separated inbox mode: store-only path (no prefix = external input)
+              if (options.separateInputInboxFromProcessing && !isStoredInput) {
                 const inputMetadata = createInputMetadata(
                   inputMessageId,
-                  aggregationResult.streamExists ? 'Received' : 'InitiatedBy',
+                  'InitiatedBy',
                 );
 
                 const inputToStore = {
@@ -536,114 +387,232 @@ export const WorkflowHandler =
                   metadata: inputMetadata,
                 } as StoredMessage;
 
-                const outputMessages = handlingResult.outputs.filter(
-                  (msg): msg is Output => msg !== undefined && msg !== null,
-                );
-
-                const appendedOutputMessages =
-                  handlingResult.type === 'APPEND' ||
-                  handlingResult.type === 'APPEND_AND_STOP'
-                    ? outputMessages
-                    : [];
-
-                const inputTypes: string[] = [
-                  ...options.inputs.commands,
-                  ...options.inputs.events,
-                ];
-                const outputOfInputType = appendedOutputMessages.find((msg) =>
-                  inputTypes.some((type) => type === msg.type),
-                );
-                if (outputOfInputType) {
-                  throw new EmmettError(
-                    `Workflow '${workflowName}' cannot output '${outputOfInputType.type}', because it is also one of its inputs. Give the output a type that says what the workflow decided.`,
-                  );
-                }
-
-                const outputCommandTypes = options.outputs?.commands ?? [];
-                const taggedOutputMessages = appendedOutputMessages.map(
-                  (msg) => {
-                    const action: WorkflowMessageAction =
-                      outputCommandTypes.includes(msg.type as string)
-                        ? 'Sent'
-                        : 'Published';
-                    return tagOutputMessage(msg, action);
+                const appendResult = await eventStore.appendToStream(
+                  streamName,
+                  [inputToStore] as unknown as Event[],
+                  {
+                    ...(handleOptions as AppendToStreamOptions<
+                      Event,
+                      StoredMessage & Event
+                    >),
+                    expectedStreamVersion:
+                      handleOptions?.expectedStreamVersion ??
+                      NO_CONCURRENCY_CHECK,
+                    observability: withOperationScope(
+                      scope,
+                      handleOptions?.observability,
+                    ),
                   },
                 );
 
-                const messagesToAppend = isStoredInput
-                  ? [...taggedOutputMessages] // input already in stream
-                  : [inputToStore, ...taggedOutputMessages]; // normal: store input + outputs
-
-                // If there are no messages to append, return early with current state
-                if (messagesToAppend.length === 0) {
-                  return emptyHandlerResult<Output, Store>(
-                    currentStreamVersion,
-                  );
-                }
-
-                // Either use:
-                // - provided expected stream version,
-                // - current stream version got from stream aggregation,
-                // - or expect stream not to exists otherwise.
-
-                const expectedStreamVersion: ExpectedStreamVersion =
-                  handleOptions?.expectedStreamVersion ??
-                  (aggregationResult.streamExists
-                    ? currentStreamVersion
-                    : STREAM_DOES_NOT_EXIST);
-
-                // 4. Append result to the stream
-                // correlation/causation propagate via the seeded workflow
-                // scope; trace/span come from the append span itself.
-                const appendResult = await eventStore
-                  .appendToStream(
-                    streamName,
-                    // TODO: Fix this cast
-                    messagesToAppend as unknown as Event[],
-                    {
-                      ...(handleOptions as AppendToStreamOptions<
-                        Event,
-                        StoredMessage & Event
-                      >),
-                      expectedStreamVersion,
-                      observability: withOperationScope(
-                        scope,
-                        handleOptions?.observability,
-                      ),
-                    },
-                  )
-                  .catch((error: unknown) => {
-                    throw handleOptions?.expectedStreamVersion === undefined &&
-                      isExpectedVersionConflictError(error)
-                      ? new ExpectedVersionConflictError(
-                          error.current,
-                          expectedStreamVersion,
-                          {
-                            message: error.message,
-                            code: error.code,
-                            details: error.details,
-                            cause: error,
-                          },
-                          true,
-                        )
-                      : error;
-                  });
-
-                // 5. Return result with output messages only
-                collector.recordOutputs(scope, outputMessages);
                 return {
                   ...appendResult,
-                  messages: outputMessages,
-                  appendedMessages: appendedOutputMessages,
-                  newMessages: appendedOutputMessages,
+                  messages: [] as Output[],
+                  appendedMessages: [] as Output[],
+                  newMessages: [] as Output[],
                 } as unknown as WorkflowHandlerResult<Output, Store>;
-              },
-            ),
-          fromMessageHandlerRetryOptions(
-            handleOptions && 'retry' in handleOptions
-              ? handleOptions.retry
-              : options.retry,
-          ),
+              }
+
+              // Wrap the evolve and initialState for idempotency tracking
+              const wrappedInitialState =
+                createWrappedInitialState(initialState);
+              const inputStreamPosition = isStoredInput
+                ? streamPositionOf(sourceMetadata)
+                : undefined;
+              const wrappedEvolve = createWrappedEvolve(
+                evolve,
+                workflowName,
+                inputStreamPosition,
+                options.useCausationIdForIdempotencyCheck ?? false,
+              ) as (
+                state: WorkflowInternalState<State>,
+                event: WorkflowEvent<Input | Output>,
+              ) => WorkflowInternalState<State>;
+
+              // 1. Aggregate the stream
+              const aggregationResult = await eventStore.aggregateStream<
+                WorkflowInternalState<State>,
+                WorkflowEvent<Input | Output>,
+                StoredMessage & Event
+              >(streamName, {
+                evolve: wrappedEvolve,
+                initialState: wrappedInitialState,
+                observability: withOperationScope(scope),
+                read: {
+                  ...(handleOptions as ReadStreamOptions<
+                    WorkflowEvent<Input | Output>,
+                    StoredMessage & Event
+                  >),
+                  // expected stream version is passed to fail fast
+                  // if stream is in the wrong state
+
+                  expectedStreamVersion:
+                    handleOptions?.expectedStreamVersion ??
+                    NO_CONCURRENCY_CHECK,
+                },
+              });
+
+              // 2. Use the aggregate state
+
+              const { currentStreamVersion } = aggregationResult;
+
+              collector.recordStateRebuild(scope, Number(currentStreamVersion));
+
+              const { userState: state, processedInputIds } =
+                aggregationResult.state;
+
+              // Idempotency: skip if this input was already processed
+
+              const originalMessageId = isStoredInput
+                ? (originalMessageIdOf(sourceMetadata) ?? inputMessageId)
+                : inputMessageId;
+
+              const isProcessed =
+                processedInputIds.has(originalMessageId) ||
+                processedInputIds.has(inputMessageId);
+
+              if (isProcessed) {
+                return emptyHandlerResult<Output, Store>(currentStreamVersion);
+              }
+
+              // 3. Run business logic
+              // Strip workflow prefix from message type if present (for separated inbox processing)
+              const messageForDecide = hasWorkflowPrefix
+                ? ({
+                    ...messageWithMetadata,
+                    type: messageType.replace(`${workflowName}:`, ''),
+                  } as Input)
+                : (messageWithMetadata as Input);
+
+              const decision = composeMiddleware<Input, State, Output>(
+                (input, decisionState) => {
+                  const result = decide(input, decisionState);
+                  return Promise.resolve(
+                    append(
+                      (Array.isArray(result) ? result : [result]).filter(
+                        (output): output is Output =>
+                          output !== undefined && output !== null,
+                      ),
+                    ),
+                  );
+                },
+                decisionMiddleware,
+              );
+              const handlingResult = await decision(messageForDecide, state);
+
+              const inputMetadata = createInputMetadata(
+                inputMessageId,
+                aggregationResult.streamExists ? 'Received' : 'InitiatedBy',
+              );
+
+              const inputToStore = {
+                type: `${workflowName}:${messageWithMetadata.type}`,
+                data: messageWithMetadata.data,
+                kind: messageWithMetadata.kind,
+                metadata: inputMetadata,
+              } as StoredMessage;
+
+              const outputMessages = handlingResult.outputs.filter(
+                (msg): msg is Output => msg !== undefined && msg !== null,
+              );
+
+              const appendedOutputMessages =
+                handlingResult.type === 'APPEND' ||
+                handlingResult.type === 'APPEND_AND_STOP'
+                  ? outputMessages
+                  : [];
+
+              const inputTypes: string[] = [
+                ...options.inputs.commands,
+                ...options.inputs.events,
+              ];
+              const outputOfInputType = appendedOutputMessages.find((msg) =>
+                inputTypes.some((type) => type === msg.type),
+              );
+              if (outputOfInputType) {
+                throw new EmmettError(
+                  `Workflow '${workflowName}' cannot output '${outputOfInputType.type}', because it is also one of its inputs. Give the output a type that says what the workflow decided.`,
+                );
+              }
+
+              const outputCommandTypes = options.outputs?.commands ?? [];
+              const taggedOutputMessages = appendedOutputMessages.map((msg) => {
+                const action: WorkflowMessageAction =
+                  outputCommandTypes.includes(msg.type as string)
+                    ? 'Sent'
+                    : 'Published';
+                return tagOutputMessage(msg, action);
+              });
+
+              const messagesToAppend = isStoredInput
+                ? [...taggedOutputMessages] // input already in stream
+                : [inputToStore, ...taggedOutputMessages]; // normal: store input + outputs
+
+              // If there are no messages to append, return early with current state
+              if (messagesToAppend.length === 0) {
+                return emptyHandlerResult<Output, Store>(currentStreamVersion);
+              }
+
+              // Either use:
+              // - provided expected stream version,
+              // - current stream version got from stream aggregation,
+              // - or expect stream not to exists otherwise.
+
+              const expectedStreamVersion: ExpectedStreamVersion =
+                handleOptions?.expectedStreamVersion ??
+                (aggregationResult.streamExists
+                  ? currentStreamVersion
+                  : STREAM_DOES_NOT_EXIST);
+
+              // 4. Append result to the stream
+              // correlation/causation propagate via the seeded workflow
+              // scope; trace/span come from the append span itself.
+              const appendResult = await eventStore
+                .appendToStream(
+                  streamName,
+                  // TODO: Fix this cast
+                  messagesToAppend as unknown as Event[],
+                  {
+                    ...(handleOptions as AppendToStreamOptions<
+                      Event,
+                      StoredMessage & Event
+                    >),
+                    expectedStreamVersion,
+                    observability: withOperationScope(
+                      scope,
+                      handleOptions?.observability,
+                    ),
+                  },
+                )
+                .catch((error: unknown) => {
+                  throw handleOptions?.expectedStreamVersion === undefined &&
+                    isExpectedVersionConflictError(error)
+                    ? new ExpectedVersionConflictError(
+                        error.current,
+                        expectedStreamVersion,
+                        {
+                          message: error.message,
+                          code: error.code,
+                          details: error.details,
+                          cause: error,
+                        },
+                        true,
+                      )
+                    : error;
+                });
+
+              // 5. Return result with output messages only
+              collector.recordOutputs(scope, outputMessages);
+              return {
+                ...appendResult,
+                messages: outputMessages,
+                appendedMessages: appendedOutputMessages,
+                newMessages: appendedOutputMessages,
+              } as unknown as WorkflowHandlerResult<Output, Store>;
+            }),
+          (handleOptions && 'retry' in handleOptions
+            ? handleOptions.retry
+            : options.retry) ?? DefaultMessageHandlerRetryOptions,
         ),
       scopeOptions,
     );
@@ -655,14 +624,3 @@ export const WorkflowHandler =
     return result;
   };
 // #endregion stream-handler
-
-const withSession = <EventStoreType extends EventStore, T = unknown>(
-  eventStore: EventStoreType,
-  callback: (session: EventStoreSession<EventStoreType>) => Promise<T>,
-) => {
-  const sessionFactory = canCreateEventStoreSession<EventStoreType>(eventStore)
-    ? eventStore
-    : nulloSessionFactory<EventStoreType>(eventStore);
-
-  return sessionFactory.withSession(callback);
-};

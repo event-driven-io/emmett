@@ -26,7 +26,7 @@ It builds on the event store's [`aggregateStream`](/api-reference/eventstore#agg
 | `evolve`               | `(state: State, event: StreamEvent) => State`          | Applies an event to the state, returning the next state. Required.                            |
 | `initialState`         | `() => State`                                          | Starting state for a stream with no events. Required.                                         |
 | `mapToStreamId`        | `(id: string) => string`                               | Maps the business id to the stream name. Defaults to the identity function.                   |
-| `retry`                | `CommandHandlerRetryOptions`                           | Retry policy for version conflicts. See [Retry](#retry).                                      |
+| `retry`                | `AsyncRetryOptions`                                    | Retry policy for transient errors. See [Retry](#retry).                                       |
 | `schema.versioning`    | `{ upcast?; downcast? }`                               | Converts stored events to and from `StreamEvent`. See [Advanced](#advanced).                  |
 | `serialization`        | `{ serializer?; serializerOptions? }`                  | Custom serialiser for reading and writing events. See [Advanced](#advanced).                  |
 | `name` / `commandType` | `string` / `string \| string[]`                        | Labels used for observability and as the default command type when none is passed.            |
@@ -39,10 +39,10 @@ The handler is called as `handle(eventStore, id, decision, options?)`, with the 
 
 ### HandleOptions
 
-| Property                | Type                         | Description                                                                                                     |
-| ----------------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `expectedStreamVersion` | `ExpectedStreamVersion`      | Version the stream must be at for the append to succeed. Defaults to the version read at the start of the call. |
-| `retry`                 | `CommandHandlerRetryOptions` | Retry policy for this call. Overrides the handler-level `retry`.                                                |
+| Property                | Type                    | Description                                                                                                     |
+| ----------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `expectedStreamVersion` | `ExpectedStreamVersion` | Version the stream must be at for the append to succeed. Defaults to the version read at the start of the call. |
+| `retry`                 | `AsyncRetryOptions`     | Retry policy for this call. Overrides the handler-level `retry`.                                                |
 
 ## Decisions
 
@@ -172,15 +172,11 @@ With no `expectedStreamVersion` passed, the handler expects the version it read 
 
 ## Retry
 
-`retry` re-runs the decision and append when a version conflict is retryable. `CommandHandlerRetryOptions` takes three forms:
+`retry` re-runs the decision and append when they fail with an error that can pass on another attempt. It takes `AsyncRetryOptions`: the number of `retries`, the backoff, and a `shouldRetryError` predicate that decides which errors get another attempt.
 
-- `{ onVersionConflict: true }` applies the default policy.
-- `{ onVersionConflict: number }` applies the default policy with a different retry count.
-- `AsyncRetryOptions` is a full custom policy, including its own `shouldRetryError`.
+Left `undefined`, the handler uses `DefaultMessageHandlerRetryOptions`, which retries the errors that `isTransientError` matches: errors with status 503, and an `ExpectedVersionConflictError` on the version that the handler read itself. It doesn't retry a conflict on an `expectedStreamVersion` that you pass, as it fails the same way on every attempt. To change one field, spread the default, as in `{ ...DefaultMessageHandlerRetryOptions, retries: 5 }`. `retry: NoRetries` turns retries off. A per-call `retry` in the handle options overrides the handler-level policy. For deciding which errors are transient enough to retry, see [Retry a Transient Failure](/guides/error-handling#retry) in the Error Handling guide.
 
-Left `undefined`, retries are disabled. A per-call `retry` in the handle options overrides the handler-level policy. For deciding which errors are transient enough to retry, see [Retry a Transient Failure](/guides/error-handling#retry) in the Error Handling guide.
-
-The default policy retries only on `ExpectedVersionConflictError`:
+The default waits like this:
 
 | Field        | Value    |
 | ------------ | -------- |

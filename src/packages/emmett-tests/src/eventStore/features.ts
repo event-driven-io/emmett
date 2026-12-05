@@ -22,6 +22,7 @@ import {
   type EventStoreObservabilityConfig,
   type ExpectedStreamVersion,
   type RecordedMessage,
+  NoRetries,
 } from '@event-driven-io/emmett';
 import { randomUUID } from 'crypto';
 import { v4 as uuid, v7 as uuidv7 } from 'uuid';
@@ -65,6 +66,7 @@ export function testMessageIdGeneration(
     });
 
     it('uses the stream and each event in an ordinary batch to generate persisted ids', async () => {
+      // Given
       const streamName = `product-${uuid()}`;
       const addedId = uuidv7();
       const removedId = uuidv7();
@@ -84,11 +86,13 @@ export function testMessageIdGeneration(
         },
       });
 
+      // When
       await store.appendToStream(streamName, [
         { type: 'ProductAdded', data: { productId: 'product-1' } },
         { type: 'ProductRemoved', data: { productId: 'product-1' } },
       ]);
 
+      // Then
       const { events } = await store.readStream(streamName);
       expect(events.map((event) => event.metadata.messageId)).toEqual([
         `${prefix}${addedId}`,
@@ -97,6 +101,7 @@ export function testMessageIdGeneration(
     });
 
     it('passes the destination stream when the same event is appended to different streams', async () => {
+      // Given
       const firstStream = `product-${uuid()}`;
       const secondStream = `product-${uuid()}`;
       const firstId = uuidv7();
@@ -115,9 +120,11 @@ export function testMessageIdGeneration(
       });
       const event = { type: 'ProductAdded', data: { productId: 'product-1' } };
 
+      // When
       await store.appendToStream(firstStream, [event]);
       await store.appendToStream(secondStream, [event]);
 
+      // Then
       const first = await store.readStream(firstStream);
       const second = await store.readStream(secondStream);
       expect(first.events[0]?.metadata.messageId).toBe(firstId);
@@ -127,6 +134,7 @@ export function testMessageIdGeneration(
     it.each(['a returned copy', 'an in-place change'])(
       'generates the id from the original message before downcasting with %s',
       async (conversion) => {
+        // Given
         const streamName = `product-${uuid()}`;
         const messageId = uuidv7();
         const store = await eventStoreFactory({
@@ -147,6 +155,7 @@ export function testMessageIdGeneration(
           },
         });
 
+        // When
         await store.appendToStream(
           streamName,
           [
@@ -174,6 +183,7 @@ export function testMessageIdGeneration(
           },
         );
 
+        // Then
         const { events } = await store.readStream(streamName);
         expect(events[0]?.metadata.messageId).toBe(messageId);
         expect(events[0]?.data).toEqual({ productId: 'stored-product' });
@@ -183,6 +193,7 @@ export function testMessageIdGeneration(
     );
 
     it('supports an existing generator that takes no arguments', async () => {
+      // Given
       const messageId = uuidv7();
       const streamName = `product-${uuid()}`;
       const store = await eventStoreFactory({
@@ -192,10 +203,12 @@ export function testMessageIdGeneration(
         },
       });
 
+      // When
       await store.appendToStream(streamName, [
         { type: 'ProductAdded', data: {} },
       ]);
 
+      // Then
       const { events } = await store.readStream(streamName);
       expect(events[0]?.metadata.messageId).toBe(messageId);
     });
@@ -251,7 +264,7 @@ export function testAggregateStream(
           },
         ]);
 
-        // when
+        // When
         const resultAt1 = await eventStore.aggregateStream(shoppingCartId, {
           evolve: testCase.evolve,
           initialState,
@@ -268,7 +281,7 @@ export function testAggregateStream(
           read: { to: 3n },
         });
 
-        // then
+        // Then
         assertOk(resultAt1);
         assertOk(resultAt2);
         assertOk(resultAt3);
@@ -314,7 +327,7 @@ export function testAggregateStream(
         { type: 'ProductItemAdded', data: { productItem } },
       ]);
 
-      // when
+      // When
       const result = await eventStore.aggregateStream(shoppingCartId, {
         evolve,
         initialState,
@@ -324,7 +337,7 @@ export function testAggregateStream(
         },
       });
 
-      // then
+      // Then
       assertEqual(result.currentStreamVersion, options.getInitialIndex() + 1n);
       assertDeepEqual(result.state, {
         productItems: [productItem],
@@ -368,14 +381,17 @@ export function testReadStream(
     };
 
     it(`Returns the version of the whole stream when reading only part of it`, async () => {
+      // Given
       const streamName = await streamWithThreeEvents();
       const first = options.getInitialIndex();
 
+      // When
       const result = await eventStore.readStream(streamName, {
         from: first + 1n,
         to: first + 1n,
       });
 
+      // Then
       assertEqual(result.events.length, 1);
       assertEqual(result.events[0]!.metadata.streamPosition, first + 1n);
       assertEqual(result.currentStreamVersion, first + 2n);
@@ -383,34 +399,42 @@ export function testReadStream(
     });
 
     it(`Returns the version of the whole stream when reading a limited number of events`, async () => {
+      // Given
       const streamName = await streamWithThreeEvents();
       const first = options.getInitialIndex();
 
+      // When
       const result = await eventStore.readStream(streamName, {
         from: first,
         maxCount: 1n,
       });
 
+      // Then
       assertEqual(result.events[0]!.metadata.streamPosition, first);
       assertEqual(result.currentStreamVersion, first + 2n);
     });
 
     it(`Says the stream exists when the part read holds no events`, async () => {
+      // Given
       const streamName = await streamWithThreeEvents();
       const first = options.getInitialIndex();
 
+      // When
       const result = await eventStore.readStream(streamName, {
         from: first + 10n,
       });
 
+      // Then
       assertEqual(result.events.length, 0);
       assertEqual(result.currentStreamVersion, first + 2n);
       assertTrue(result.streamExists);
     });
 
     it(`Says a stream without events does not exist`, async () => {
+      // When
       const result = await eventStore.readStream(uuid());
 
+      // Then
       assertEqual(result.events.length, 0);
       assertFalse(result.streamExists);
     });
@@ -441,6 +465,7 @@ export function testCommandHandling(
     });
 
     it('Rejects a command when another writer creates the stream after its state was read', async () => {
+      // Given
       const streamName = randomUUID();
       const event: ShoppingCartEvent = {
         type: 'ProductItemAdded',
@@ -449,12 +474,18 @@ export function testCommandHandling(
         },
       };
 
+      // When / Then
       await assertThrowsAsync(
         () =>
-          handleCommand(eventStore, streamName, async () => {
-            await eventStore.appendToStream(streamName, [event]);
-            return [event];
-          }),
+          handleCommand(
+            eventStore,
+            streamName,
+            async () => {
+              await eventStore.appendToStream(streamName, [event]);
+              return [event];
+            },
+            { retry: NoRetries },
+          ),
         isExpectedVersionConflictError,
       );
 
@@ -463,6 +494,7 @@ export function testCommandHandling(
     });
 
     it('Correctly handles no retries on version conflict when retry is disabled', async () => {
+      // Given
       const productItem: PricedProductItem = {
         productId: '123',
         quantity: 10,
@@ -490,12 +522,19 @@ export function testCommandHandling(
       let tried = 0;
 
       conflicts.times(1);
+
+      // When / Then
       const error = await assertThrowsAsync(
         async () => {
-          await handleCommand(conflictingStore, shoppingCartId, (state) => {
-            tried++;
-            return addProductItem(command, state);
-          });
+          await handleCommand(
+            conflictingStore,
+            shoppingCartId,
+            (state) => {
+              tried++;
+              return addProductItem(command, state);
+            },
+            { retry: NoRetries },
+          );
         },
         (error) => error instanceof ExpectedVersionConflictError,
       );
@@ -596,6 +635,7 @@ export function testAppendToStream(
         it(
           exists ? expectation.whenExisting : expectation.whenMissing,
           async () => {
+            // Given
             const streamName = randomUUID();
             const event: ShoppingCartEvent = {
               type: 'ProductItemAdded',
@@ -615,6 +655,7 @@ export function testAppendToStream(
               ? expectation.acceptsExisting
               : expectation.acceptsMissing;
 
+            // When / Then
             if (!accepts) {
               await assertThrowsAsync(append, isExpectedVersionConflictError);
 
@@ -656,28 +697,34 @@ export function testAppendToStream(
     });
 
     it('Returns createdNewStream true when the append creates the stream', async () => {
+      // Given
       const shoppingCartId = randomUUID();
 
+      // When
       const result = await eventStore.appendToStream<ShoppingCartEvent>(
         shoppingCartId,
         [{ type: 'ProductItemAdded', data: { productItem } }],
       );
 
+      // Then
       assertTrue(result.createdNewStream);
     });
 
     it('Returns createdNewStream false when appending to an existing stream', async () => {
+      // Given
       const shoppingCartId = randomUUID();
 
       await eventStore.appendToStream<ShoppingCartEvent>(shoppingCartId, [
         { type: 'ProductItemAdded', data: { productItem } },
       ]);
 
+      // When
       const result = await eventStore.appendToStream<ShoppingCartEvent>(
         shoppingCartId,
         [{ type: 'ProductItemAdded', data: { productItem } }],
       );
 
+      // Then
       assertFalse(result.createdNewStream);
     });
   });
@@ -699,6 +746,7 @@ export function testStreamExists(
     });
 
     it('Returns true when stream exists and is the only stream', async () => {
+      // Given
       const productItem: PricedProductItem = {
         productId: '123',
         quantity: 10,
@@ -711,10 +759,12 @@ export function testStreamExists(
         { type: 'ProductItemAdded', data: { productItem } },
       ]);
 
+      // When / Then
       assertTrue(await eventStore.streamExists(shoppingCartId));
     });
 
     it('Returns true when stream exists through a wrapped store', async () => {
+      // Given
       const productItem: PricedProductItem = {
         productId: '123',
         quantity: 10,
@@ -728,16 +778,20 @@ export function testStreamExists(
         { type: 'ProductItemAdded', data: { productItem } },
       ]);
 
+      // When / Then
       assertTrue(await wrapped.streamExists(shoppingCartId));
     });
 
     it('Returns false when does not stream exist and there are no other streams', async () => {
+      // Given
       const shoppingCartId = randomUUID();
 
+      // When / Then
       assertFalse(await eventStore.streamExists(shoppingCartId));
     });
 
     it('Returns true when stream exists and there are other streams', async () => {
+      // Given
       const productItemA: PricedProductItem = {
         productId: '123',
         quantity: 10,
@@ -759,11 +813,13 @@ export function testStreamExists(
         { type: 'ProductItemAdded', data: { productItem: productItemB } },
       ]);
 
+      // When / Then
       assertTrue(await eventStore.streamExists(shoppingCartIdA));
       assertTrue(await eventStore.streamExists(shoppingCartIdB));
     });
 
     it('Returns false when stream does not exist but there are other streams', async () => {
+      // Given
       const existingProductItem: PricedProductItem = {
         productId: '123',
         quantity: 10,
@@ -784,6 +840,7 @@ export function testStreamExists(
 
       const nonExistingShoppingCartId = randomUUID();
 
+      // When / Then
       assertFalse(await eventStore.streamExists(nonExistingShoppingCartId));
       assertTrue(await eventStore.streamExists(existingShoppingCartId));
     });
@@ -847,10 +904,13 @@ export function testSchemaVersion(
     );
 
     it('Records the schema version of an appended event', async () => {
+      // Given
       const streamName = randomUUID();
 
+      // When
       await eventStore.appendToStream(streamName, [productItemAddedV2]);
 
+      // Then
       const { events } = await eventStore.readStream(streamName);
       expect(events).toEqual([
         {
@@ -864,6 +924,7 @@ export function testSchemaVersion(
     });
 
     it('Records the own schema version of each event appended in one call', async () => {
+      // Given
       const streamName = randomUUID();
       const productItemAddedV3 = event<ProductItemAddedV3>(
         'ProductItemAdded',
@@ -871,6 +932,7 @@ export function testSchemaVersion(
         3,
       );
 
+      // When
       await eventStore.appendToStream<
         ProductItemAdded | ProductItemAddedV2 | ProductItemAddedV3
       >(streamName, [
@@ -879,6 +941,7 @@ export function testSchemaVersion(
         productItemAddedV3,
       ]);
 
+      // Then
       const { events } = await eventStore.readStream(streamName);
       expect(events).toEqual([
         {
@@ -906,10 +969,13 @@ export function testSchemaVersion(
     });
 
     it('Records version 1 for an event appended without a schema version', async () => {
+      // Given
       const streamName = randomUUID();
 
+      // When
       await eventStore.appendToStream(streamName, [productItemAddedV1]);
 
+      // Then
       const { events } = await eventStore.readStream(streamName);
       expect(events).toEqual([
         {
@@ -964,12 +1030,15 @@ export function testSchemaVersion(
       },
     ]) {
       it(criterion, async () => {
+        // Given
         const streamName = randomUUID();
 
+        // When
         await eventStore.appendToStream(streamName, [
           withMetadataSchemaVersion(metadataSchemaVersion, schemaVersion),
         ]);
 
+        // Then
         const { events } = await eventStore.readStream(streamName);
         expect(events).toEqual([
           {
@@ -985,9 +1054,11 @@ export function testSchemaVersion(
     }
 
     it('Passes the recorded schema version to evolve when aggregating', async () => {
+      // Given
       const streamName = randomUUID();
       await eventStore.appendToStream(streamName, [productItemAddedV2]);
 
+      // When
       const { state } = await eventStore.aggregateStream(streamName, {
         evolve: (
           evolved: RecordedMessage<ProductItemAddedV2>[],
@@ -996,6 +1067,7 @@ export function testSchemaVersion(
         initialState: (): RecordedMessage<ProductItemAddedV2>[] => [],
       });
 
+      // Then
       expect(state).toEqual([
         {
           type: 'ProductItemAdded',
@@ -1008,6 +1080,7 @@ export function testSchemaVersion(
     });
 
     it('Records the schema version of an appended command', async () => {
+      // Given
       const streamName = randomUUID();
       const addProductItem = command<AddProductItemV2>(
         'AddProductItem',
@@ -1015,10 +1088,12 @@ export function testSchemaVersion(
         2,
       );
 
+      // When
       await eventStore.appendToStream(streamName, [
         addProductItem,
       ] as unknown as Event[]);
 
+      // Then
       const { events } = await eventStore.readStream(streamName);
       expect(events).toEqual([
         {
@@ -1032,6 +1107,7 @@ export function testSchemaVersion(
     });
 
     it('Keeps user metadata and leaves schema version out of recorded metadata', async () => {
+      // Given
       const streamName = randomUUID();
       const withTenant = event<ProductItemAddedV2WithTenant>(
         'ProductItemAdded',
@@ -1040,8 +1116,10 @@ export function testSchemaVersion(
         2,
       );
 
+      // When
       await eventStore.appendToStream(streamName, [withTenant]);
 
+      // Then
       const { events } = await eventStore.readStream(streamName);
       expect(events).toEqual([
         {
@@ -1079,8 +1157,10 @@ export function testSchemaVersion(
       },
     ]) {
       it(criterion, async () => {
+        // Given
         const streamName = randomUUID();
 
+        // When / Then
         await assertThrowsAsync(
           () =>
             eventStore.appendToStream(streamName, [
@@ -1095,9 +1175,11 @@ export function testSchemaVersion(
     }
 
     it('Reads the schema version returned by the upcaster', async () => {
+      // Given
       const streamName = randomUUID();
       await eventStore.appendToStream(streamName, [productItemAddedV1]);
 
+      // When
       const { events } = await eventStore.readStream<
         ProductItemAddedV2,
         ProductItemAdded
@@ -1114,6 +1196,7 @@ export function testSchemaVersion(
         },
       });
 
+      // Then
       expect(events).toEqual([
         {
           type: 'ProductItemAdded',
@@ -1126,9 +1209,11 @@ export function testSchemaVersion(
     });
 
     it('Reads version 1 when the upcaster returns only type and data', async () => {
+      // Given
       const streamName = randomUUID();
       await eventStore.appendToStream(streamName, [productItemAddedV1]);
 
+      // When
       const { events } = await eventStore.readStream<ProductItemAdded>(
         streamName,
         {
@@ -1148,6 +1233,7 @@ export function testSchemaVersion(
         },
       );
 
+      // Then
       expect(events).toEqual([
         {
           type: 'ProductItemAdded',
@@ -1160,9 +1246,11 @@ export function testSchemaVersion(
     });
 
     it('Keeps the recorded schema version when the upcaster returns the event unchanged', async () => {
+      // Given
       const streamName = randomUUID();
       await eventStore.appendToStream(streamName, [productItemAddedV2]);
 
+      // When
       const { events } = await eventStore.readStream<ProductItemAddedV2>(
         streamName,
         {
@@ -1174,6 +1262,7 @@ export function testSchemaVersion(
         },
       );
 
+      // Then
       expect(events).toEqual([
         {
           type: 'ProductItemAdded',
@@ -1186,8 +1275,10 @@ export function testSchemaVersion(
     });
 
     it('Records the schema version returned by the downcaster', async () => {
+      // Given
       const streamName = randomUUID();
 
+      // When
       await eventStore.appendToStream<ProductItemAddedV2, ProductItemAdded>(
         streamName,
         [productItemAddedV2],
@@ -1204,6 +1295,7 @@ export function testSchemaVersion(
         },
       );
 
+      // Then
       const { events } = await eventStore.readStream(streamName);
       expect(events).toEqual([
         {
@@ -1217,8 +1309,10 @@ export function testSchemaVersion(
     });
 
     it('Records version 1 when the downcaster returns only type and data', async () => {
+      // Given
       const streamName = randomUUID();
 
+      // When
       await eventStore.appendToStream<ProductItemAddedV2, ProductItemAdded>(
         streamName,
         [productItemAddedV2],
@@ -1234,6 +1328,7 @@ export function testSchemaVersion(
         },
       );
 
+      // Then
       const { events } = await eventStore.readStream(streamName);
       expect(events).toEqual([
         {
@@ -1247,6 +1342,7 @@ export function testSchemaVersion(
     });
 
     it('Records the schema version of each result of a downcaster that returns either version', async () => {
+      // Given
       const streamName = randomUUID();
       const productItemAddedV2InEuro = event<ProductItemAddedV2>(
         'ProductItemAdded',
@@ -1254,6 +1350,7 @@ export function testSchemaVersion(
         2,
       );
 
+      // When
       await eventStore.appendToStream<
         ProductItemAddedV2,
         ProductItemAdded | ProductItemAddedV2
@@ -1273,6 +1370,7 @@ export function testSchemaVersion(
         },
       });
 
+      // Then
       const { events } = await eventStore.readStream(streamName);
       expect(events).toEqual([
         {
@@ -1293,14 +1391,17 @@ export function testSchemaVersion(
     });
 
     it('Records the schema version of an event returned by a command handler', async () => {
+      // Given
       const streamName = randomUUID();
       const handle = CommandHandler<ProductItemAddedV2[], ProductItemAddedV2>({
         evolve: (evolved, recorded) => [...evolved, recorded],
         initialState: () => [],
       });
 
+      // When
       await handle(eventStore, streamName, () => productItemAddedV2);
 
+      // Then
       const { events } = await eventStore.readStream(streamName);
       expect(events).toEqual([
         {
@@ -1314,6 +1415,7 @@ export function testSchemaVersion(
     });
 
     it('Evolves upcasted events with the schema version from the command handler upcaster', async () => {
+      // Given
       const streamName = randomUUID();
       await eventStore.appendToStream(streamName, [productItemAddedV1]);
 
@@ -1336,8 +1438,10 @@ export function testSchemaVersion(
         },
       });
 
+      // When
       const { newState } = await handle(eventStore, streamName, () => []);
 
+      // Then
       expect(newState).toEqual([
         {
           type: 'ProductItemAdded',
@@ -1410,8 +1514,10 @@ export function testConsumerSchemaVersion(
     };
 
     it('Delivers the recorded schema version to a consumer', async () => {
+      // Given
       const streamName = randomUUID();
 
+      // When
       const received = await consumeStream<ProductItemAddedV2>(streamName, [
         event<ProductItemAddedV2>(
           'ProductItemAdded',
@@ -1420,6 +1526,7 @@ export function testConsumerSchemaVersion(
         ),
       ]);
 
+      // Then
       expect(received).toEqual([
         {
           type: 'ProductItemAdded',
@@ -1432,8 +1539,10 @@ export function testConsumerSchemaVersion(
     });
 
     it('Delivers the schema version returned by the consumer upcaster', async () => {
+      // Given
       const streamName = randomUUID();
 
+      // When
       const received = await consumeStream<ProductItemAddedV2>(
         streamName,
         [event<ProductItemAdded>('ProductItemAdded', { productItem })],
@@ -1450,6 +1559,7 @@ export function testConsumerSchemaVersion(
             : (stored as ProductItemAddedV2),
       );
 
+      // Then
       expect(received).toEqual([
         {
           type: 'ProductItemAdded',
@@ -1518,6 +1628,7 @@ export function testConsumerBehaviours(
     };
 
     it('Skips a message the consumer delivers twice', async () => {
+      // Given
       const redelivery = EventStoreBehaviours.deliversTwice();
       const streamName = randomUUID();
       const deliveries = EventStoreBehaviours.recordsDeliveries();
@@ -1525,6 +1636,7 @@ export function testConsumerBehaviours(
         behaviours: [redelivery, deliveries],
       });
 
+      // When
       const handled = await consumeNewMessages(
         wrapped,
         streamName,
@@ -1537,6 +1649,7 @@ export function testConsumerBehaviours(
         },
       );
 
+      // Then
       assertEqual(
         deliveries.messages.filter(
           ({ metadata }) => metadata.streamName === streamName,
@@ -1547,6 +1660,7 @@ export function testConsumerBehaviours(
     });
 
     it('Waits for a message delivered late before the consumer caught up', async () => {
+      // Given
       const lateDelivery = EventStoreBehaviours.deliversLate({
         delayInMs: 200,
       });
@@ -1555,6 +1669,7 @@ export function testConsumerBehaviours(
       });
       const streamName = randomUUID();
 
+      // When
       const handled = await consumeNewMessages(
         wrapped,
         streamName,
@@ -1564,10 +1679,12 @@ export function testConsumerBehaviours(
         },
       );
 
+      // Then
       assertDeepEqual(handled, ['first']);
     });
 
     it('Reads again after a read failed with a transient error', async () => {
+      // Given
       const readFailures = EventStoreBehaviours.failsOnTheNextReads();
       const wrapped = WrapEventStore(eventStore, {
         behaviours: [readFailures],
@@ -1576,6 +1693,7 @@ export function testConsumerBehaviours(
 
       readFailures.times(1);
 
+      // When
       const handled = await consumeNewMessages(
         wrapped,
         streamName,
@@ -1584,10 +1702,12 @@ export function testConsumerBehaviours(
         },
       );
 
+      // Then
       assertDeepEqual(handled, ['first']);
     });
 
     it('Stops the consumer on a read that failed with an error that cannot clear', async () => {
+      // Given
       const readFailures = EventStoreBehaviours.failsOnTheNextReads();
       const wrapped = WrapEventStore(eventStore, {
         behaviours: [readFailures],
@@ -1605,6 +1725,7 @@ export function testConsumerBehaviours(
 
       readFailures.times(1, invalidQuery);
 
+      // When / Then
       try {
         await assertThrowsAsync(
           () => consumer.start(),

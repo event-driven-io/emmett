@@ -372,13 +372,7 @@ describe('WorkflowHandler observability', () => {
       .when(({ handle, store }) => {
         conflicts.times(1);
         return handle(store, command, {
-          retry: {
-            onVersionConflict: {
-              retries: 1,
-              minTimeout: 0,
-              factor: 1,
-            },
-          },
+          retry: { retries: 1, minTimeout: 0, factor: 1 },
         });
       })
       .then(({ spans }) => {

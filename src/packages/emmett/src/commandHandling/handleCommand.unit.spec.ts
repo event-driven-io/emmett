@@ -4,6 +4,7 @@ import {
   ConcurrencyError,
   IllegalStateError,
   isTransientError,
+  TransientError,
   ValidationError,
 } from '../errors';
 import {
@@ -23,7 +24,8 @@ import {
   EventStoreBehaviours,
   WrapEventStore,
 } from '../testing';
-import type { Event } from '../typing';
+import { DefaultMessageHandlerRetryOptions, type Event } from '../typing';
+import { NoRetries } from '../utils';
 import { CommandHandler } from './handleCommand';
 
 // Events & Entity
@@ -213,6 +215,7 @@ void describe('Command Handler', () => {
   const eventStore = getInMemoryEventStore();
 
   void it('When called successfully returns new state for a single returned event', async () => {
+    // Given
     const productItem: PricedProductItem = {
       productId: '123',
       quantity: 10,
@@ -225,6 +228,7 @@ void describe('Command Handler', () => {
       data: { productItem },
     };
 
+    // When
     // #region single-event
     const { nextExpectedStreamVersion, newState, newEvents, createdNewStream } =
       await handleCommand(eventStore, shoppingCartId, (state) =>
@@ -232,6 +236,7 @@ void describe('Command Handler', () => {
       );
     // #endregion single-event
 
+    // Then
     assertTrue(createdNewStream);
     assertThatArray(newEvents).hasSize(1);
     assertDeepEqual(newState, {
@@ -243,6 +248,7 @@ void describe('Command Handler', () => {
   });
 
   void it('When called with STREAM_DOES_NOT_EXIST returns new state for a single returned event', async () => {
+    // Given
     const productItem: PricedProductItem = {
       productId: '123',
       quantity: 10,
@@ -255,6 +261,7 @@ void describe('Command Handler', () => {
       data: { productItem },
     };
 
+    // When
     // #region require-new-stream
     const { nextExpectedStreamVersion, newState, newEvents, createdNewStream } =
       await handleCommand(
@@ -265,6 +272,7 @@ void describe('Command Handler', () => {
       );
     // #endregion require-new-stream
 
+    // Then
     assertTrue(createdNewStream);
     assertThatArray(newEvents).hasSize(1);
     assertDeepEqual(newState, {
@@ -276,13 +284,16 @@ void describe('Command Handler', () => {
   });
 
   void it('Returns initial state when no events are returned from the handler', async () => {
+    // Given
     const entityId = randomUUID();
 
+    // When
     const { newEvents, newState, nextExpectedStreamVersion, createdNewStream } =
       await handleCommand(eventStore, entityId, () => {
         return [];
       });
 
+    // Then
     assertThatArray(newEvents).isEmpty();
     assertDeepEqual(newState, initialState());
     assertEqual(nextExpectedStreamVersion, 0n);
@@ -290,6 +301,7 @@ void describe('Command Handler', () => {
   });
 
   void it('appends nothing when a decision is a no-op on the current state', async () => {
+    // Given
     const productItem: PricedProductItem = {
       productId: '123',
       quantity: 10,
@@ -316,6 +328,7 @@ void describe('Command Handler', () => {
       ],
     );
 
+    // When
     // #region no-op
     // Confirming an already-confirmed cart is a no-op, so nothing is appended
     const { newEvents, nextExpectedStreamVersion, createdNewStream } =
@@ -324,18 +337,21 @@ void describe('Command Handler', () => {
       );
     // #endregion no-op
 
+    // Then
     assertThatArray(newEvents).isEmpty();
     assertFalse(createdNewStream);
     assertEqual(nextExpectedStreamVersion, confirmedVersion);
   });
 
   void it('appends nothing when a decision returns an empty array', async () => {
+    // Given
     const shoppingCartId = randomUUID();
     const cancelCart: CancelShoppingCart = {
       type: 'CancelShoppingCart',
       data: { now: new Date() },
     };
 
+    // When
     // #region idempotent-resend
     // cancel once
     const { nextExpectedStreamVersion: cancelledVersion } = await handleCommand(
@@ -352,12 +368,14 @@ void describe('Command Handler', () => {
       );
     // #endregion idempotent-resend
 
+    // Then
     assertThatArray(newEvents).isEmpty();
     assertFalse(createdNewStream);
     assertEqual(nextExpectedStreamVersion, cancelledVersion);
   });
 
   void it('Creates new stream on first command and follows up with next expected version', async () => {
+    // Given
     const productItem: PricedProductItem = {
       productId: '123',
       quantity: 10,
@@ -370,6 +388,7 @@ void describe('Command Handler', () => {
       data: { productItem },
     };
 
+    // When
     // #region automatic-version
     const { newState: state1, nextExpectedStreamVersion } = await handleCommand(
       eventStore,
@@ -378,6 +397,7 @@ void describe('Command Handler', () => {
     );
     // #endregion automatic-version
 
+    // Then
     assertDeepEqual(state1, {
       productItems: [productItem],
       totalAmount: productItem.price * productItem.quantity,
@@ -385,6 +405,7 @@ void describe('Command Handler', () => {
     });
     assertEqual(nextExpectedStreamVersion, 1n);
 
+    // When
     // #region explicit-version
     const { nextExpectedStreamVersion: version2 } = await handleCommand(
       eventStore,
@@ -394,10 +415,12 @@ void describe('Command Handler', () => {
     );
     // #endregion explicit-version
 
+    // Then
     assertEqual(version2, 2n);
   });
 
   void it('runs several decisions in order and appends their events together', async () => {
+    // Given
     const productItem: PricedProductItem = {
       productId: '123',
       quantity: 10,
@@ -414,6 +437,7 @@ void describe('Command Handler', () => {
       data: { now: new Date() },
     };
 
+    // When
     // #region sequential-handlers
     const { newState, newEvents, nextExpectedStreamVersion } =
       await handleCommand(eventStore, shoppingCartId, [
@@ -422,6 +446,7 @@ void describe('Command Handler', () => {
       ]);
     // #endregion sequential-handlers
 
+    // Then
     assertThatArray(newEvents).hasSize(2);
     assertDeepEqual(newState, {
       productItems: [productItem],
@@ -432,17 +457,21 @@ void describe('Command Handler', () => {
   });
 
   void it('Does not create a new stream if no events are produced on first command', async () => {
+    // Given
     const entityId = randomUUID();
 
+    // When
     const { createdNewStream, newEvents, nextExpectedStreamVersion } =
       await handleCommand(eventStore, entityId, () => []);
 
+    // Then
     assertFalse(createdNewStream);
     assertThatArray(newEvents).isEmpty();
     assertEqual(nextExpectedStreamVersion, 0n);
   });
 
   void it('maps the business id to a custom stream name', async () => {
+    // Given
     const productItem: PricedProductItem = {
       productId: '123',
       quantity: 10,
@@ -463,10 +492,12 @@ void describe('Command Handler', () => {
     });
     // #endregion stream-id-mapping
 
+    // When
     await handle(eventStore, shoppingCartId, (state) =>
       addProductItem(command, state),
     );
 
+    // Then
     const { events } = await eventStore.readStream<ShoppingCartEvent>(
       `shopping_cart-${shoppingCartId}`,
     );
@@ -474,6 +505,7 @@ void describe('Command Handler', () => {
   });
 
   void it('awaits an async handler before appending', async () => {
+    // Given
     const shoppingCartId = randomUUID();
     const command: AddProductItem = {
       type: 'AddProductItem',
@@ -483,6 +515,7 @@ void describe('Command Handler', () => {
     const getPrice = (_productId: string): Promise<number> =>
       Promise.resolve(3);
 
+    // When
     // #region async-handler
     const { newState, newEvents } = await handleCommand(
       eventStore,
@@ -501,57 +534,60 @@ void describe('Command Handler', () => {
     );
     // #endregion async-handler
 
+    // Then
     assertThatArray(newEvents).hasSize(1);
     assertEqual(newState.totalAmount, 30);
   });
 
-  void it('accepts a per-call retry policy for version conflicts', async () => {
-    const productItem: PricedProductItem = {
-      productId: '123',
-      quantity: 10,
-      price: 3,
-    };
-
-    const shoppingCartId = randomUUID();
+  void it('makes more attempts than the default when a call raises the retries', async () => {
+    // Given
     const command: AddProductItem = {
       type: 'AddProductItem',
-      data: { productItem },
+      data: { productItem: { productId: '123', quantity: 10, price: 3 } },
     };
+    const shoppingCartId = randomUUID();
+    const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+    const store = WrapEventStore(eventStore, { behaviours: [conflicts] });
+    conflicts.times(4);
 
+    // When
     // #region retry-on-conflict
     const { newEvents } = await handleCommand(
-      eventStore,
+      store,
       shoppingCartId,
       (state) => addProductItem(command, state),
-      { retry: { onVersionConflict: true } },
+      {
+        retry: {
+          ...DefaultMessageHandlerRetryOptions,
+          retries: 5,
+          minTimeout: 10,
+        },
+      },
     );
     // #endregion retry-on-conflict
 
-    assertThatArray(newEvents).hasSize(1);
+    // Then
+    assertDeepEqual(newEvents, [
+      { type: 'ProductItemAdded', data: command.data },
+    ]);
   });
 
-  void it('accepts custom retry options with a shouldRetryError predicate', async () => {
-    const productItem: PricedProductItem = {
-      productId: '123',
-      quantity: 10,
-      price: 3,
-    };
-
-    const shoppingCartId = randomUUID();
+  void it('does not retry a store outage when shouldRetryError narrows the default to conflicts', async () => {
+    // Given
     const command: AddProductItem = {
       type: 'AddProductItem',
-      data: { productItem },
+      data: { productItem: { productId: '123', quantity: 10, price: 3 } },
     };
+    const shoppingCartId = randomUUID();
 
     // #region custom-retry
     const handle = CommandHandler<ShoppingCart, ShoppingCartEvent>({
       evolve,
       initialState,
       retry: {
-        retries: 5,
-        minTimeout: 50,
-        factor: 2,
-        shouldRetryError: isTransientError,
+        ...DefaultMessageHandlerRetryOptions,
+        shouldRetryError: (error) =>
+          isExpectedVersionConflictError(error) && isTransientError(error),
       },
     });
     // #endregion custom-retry
@@ -560,14 +596,18 @@ void describe('Command Handler', () => {
     const store = WrapEventStore(eventStore, { behaviours: [failures] });
     failures.times(1);
 
-    const { newEvents } = await handle(store, shoppingCartId, (state) =>
-      addProductItem(command, state),
+    // When / Then
+    await assertThrowsAsync(
+      () =>
+        handle(store, shoppingCartId, (state) =>
+          addProductItem(command, state),
+        ),
+      (error) => error instanceof TransientError,
     );
-
-    assertThatArray(newEvents).hasSize(1);
   });
 
   void it('exposes expected and current versions on a version conflict', async () => {
+    // Given
     const productItem: PricedProductItem = {
       productId: '123',
       quantity: 10,
@@ -585,6 +625,7 @@ void describe('Command Handler', () => {
       addProductItem(command, state),
     );
 
+    // When
     let caught: ConcurrencyError | undefined;
 
     // #region concurrency-error
@@ -604,13 +645,16 @@ void describe('Command Handler', () => {
     }
     // #endregion concurrency-error
 
+    // Then
     assertOk(caught);
     assertOk(caught.expected);
   });
 
   void it('propagates a business error thrown by the handler', async () => {
+    // Given
     const shoppingCartId = randomUUID();
 
+    // When
     const run = () =>
       // #region business-error
       handleCommand(eventStore, shoppingCartId, () => {
@@ -618,21 +662,25 @@ void describe('Command Handler', () => {
       });
     // #endregion business-error
 
+    // Then
     await assertThrowsAsync(run, (error) => error instanceof IllegalStateError);
   });
 
   void it('propagates a validation error thrown by the handler', async () => {
+    // Given
     const shoppingCartId = randomUUID();
     const applyInvalidDiscount: ApplyDiscount = {
       type: 'ApplyDiscount',
       data: { percent: 1.5 },
     };
 
+    // When
     const run = () =>
       handleCommand(eventStore, shoppingCartId, (state) =>
         applyDiscount(applyInvalidDiscount, state),
       );
 
+    // Then
     await assertThrowsAsync(run, (error) => error instanceof ValidationError);
   });
 
@@ -643,15 +691,21 @@ void describe('Command Handler', () => {
     };
 
     void it('reports a conflict on the version it read as transient, as handling it again on fresh state can pass', async () => {
+      // Given
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
       const store = WrapEventStore(eventStore, { behaviours: [conflicts] });
       conflicts.times(1);
 
+      // When
       const run = () =>
-        handleCommand(store, randomUUID(), (state) =>
-          addProductItem(command, state),
+        handleCommand(
+          store,
+          randomUUID(),
+          (state) => addProductItem(command, state),
+          { retry: NoRetries },
         );
 
+      // Then
       await assertThrowsAsync(
         run,
         (error) =>
@@ -663,10 +717,12 @@ void describe('Command Handler', () => {
     });
 
     void it('reports a conflict on an explicit expectedStreamVersion as not transient, as it fails the same way on every attempt', async () => {
+      // Given
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
       const store = WrapEventStore(eventStore, { behaviours: [conflicts] });
       conflicts.times(1);
 
+      // When
       const run = () =>
         handleCommand(
           store,
@@ -675,6 +731,7 @@ void describe('Command Handler', () => {
           { expectedStreamVersion: STREAM_DOES_NOT_EXIST },
         );
 
+      // Then
       await assertThrowsAsync(
         run,
         (error) =>
@@ -711,23 +768,18 @@ void describe('Command Handler', () => {
       let tried = 0;
       conflicts.times(1);
 
+      // When
       const {
         nextExpectedStreamVersion,
         newState,
         newEvents,
         createdNewStream,
-      } = await handleCommand(
-        store,
-        shoppingCartId,
-        (state) => {
-          tried++;
-          return addProductItem(command, state);
-        },
-        {
-          retry: { onVersionConflict: 10 },
-        },
-      );
+      } = await handleCommand(store, shoppingCartId, (state) => {
+        tried++;
+        return addProductItem(command, state);
+      });
 
+      // Then
       assertEqual(2, tried);
       assertFalse(createdNewStream);
       assertThatArray(newEvents).hasSize(1);
@@ -763,6 +815,7 @@ void describe('Command Handler', () => {
 
       let tried = 0;
 
+      // When / Then
       await assertThrowsAsync(
         async () => {
           await handleCommand(
@@ -782,7 +835,82 @@ void describe('Command Handler', () => {
       assertEqual(0, tried);
     });
 
+    void describe('with the default policy', () => {
+      const command: AddProductItem = {
+        type: 'AddProductItem',
+        data: { productItem: { productId: '123', quantity: 10, price: 3 } },
+      };
+      const productItemAdded: ProductItemAdded = {
+        type: 'ProductItemAdded',
+        data: command.data,
+      };
+
+      void it('retries a transient failure of the store', async () => {
+        // Given
+        const failures = EventStoreBehaviours.failsOnTheNextCalls();
+        const store = WrapEventStore(eventStore, { behaviours: [failures] });
+        failures.times(1);
+
+        // When
+        const { newEvents } = await handleCommand(
+          store,
+          randomUUID(),
+          (state) => addProductItem(command, state),
+        );
+
+        // Then
+        assertDeepEqual(newEvents, [productItemAdded]);
+      });
+
+      void it('retries a TransientError that the decision throws', async () => {
+        // Given
+        let tried = 0;
+
+        // When
+        const { newEvents } = await handleCommand(
+          eventStore,
+          randomUUID(),
+          (state) => {
+            tried++;
+            if (tried === 1) throw new TransientError('Pricing is unavailable');
+            return addProductItem(command, state);
+          },
+        );
+
+        // Then
+        assertEqual(2, tried);
+        assertDeepEqual(newEvents, [productItemAdded]);
+      });
+
+      void it('does not retry a conflict on an explicit expectedStreamVersion', async () => {
+        // Given
+        const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+        const store = WrapEventStore(eventStore, { behaviours: [conflicts] });
+        conflicts.times(1);
+        let tried = 0;
+
+        // When / Then
+        await assertThrowsAsync(
+          () =>
+            handleCommand(
+              store,
+              randomUUID(),
+              (state) => {
+                tried++;
+                return addProductItem(command, state);
+              },
+              { expectedStreamVersion: STREAM_DOES_NOT_EXIST },
+            ),
+          (error) =>
+            isExpectedVersionConflictError(error) && !isTransientError(error),
+        );
+
+        assertEqual(1, tried);
+      });
+    });
+
     void it('When called successfuly returns new state for multiple returned events', async () => {
+      // Given
       const productItem: PricedProductItem = {
         productId: '123',
         quantity: 10,
@@ -795,6 +923,7 @@ void describe('Command Handler', () => {
         data: { productItem },
       };
 
+      // When
       // #region multiple-events
       const {
         nextExpectedStreamVersion,
@@ -806,6 +935,7 @@ void describe('Command Handler', () => {
       );
       // #endregion multiple-events
 
+      // Then
       assertTrue(createdNewStream);
       assertThatArray(newEvents).hasSize(2);
       assertDeepEqual(newState, {
@@ -818,6 +948,7 @@ void describe('Command Handler', () => {
     });
 
     void it('When returning an empty array of events returns the same state', async () => {
+      // Given
       const productItem: PricedProductItem = {
         productId: '123',
         quantity: 10,
@@ -830,6 +961,7 @@ void describe('Command Handler', () => {
         data: { productItem },
       };
 
+      // When
       const {
         nextExpectedStreamVersion,
         newState,
@@ -841,6 +973,7 @@ void describe('Command Handler', () => {
           : [],
       );
 
+      // Then
       assertFalse(createdNewStream);
       assertEqual(nextExpectedStreamVersion, 0n);
       assertDeepEqual(newEvents, []);
@@ -848,6 +981,7 @@ void describe('Command Handler', () => {
     });
 
     void it('Fails after retrying multiple times due to version conflicts', async () => {
+      // Given
       const productItem: PricedProductItem = {
         productId: '123',
         quantity: 10,
@@ -873,6 +1007,7 @@ void describe('Command Handler', () => {
       let tried = 0;
       conflicts.times(3);
 
+      // When / Then
       await assertThrowsAsync(
         async () => {
           await handleCommand(
@@ -882,9 +1017,7 @@ void describe('Command Handler', () => {
               tried++;
               return addProductItem(command, state);
             },
-            {
-              retry: { onVersionConflict: 2 },
-            },
+            { retry: { ...DefaultMessageHandlerRetryOptions, retries: 2 } },
           );
         },
         (error) => error instanceof ExpectedVersionConflictError,
@@ -894,6 +1027,7 @@ void describe('Command Handler', () => {
     });
 
     void it('Succeeds after retrying with custom retry options', async () => {
+      // Given
       const productItem: PricedProductItem = {
         productId: '123',
         quantity: 10,
@@ -919,6 +1053,7 @@ void describe('Command Handler', () => {
       let tried = 0;
       conflicts.times(3);
 
+      // When
       const { newState, newEvents } = await handleCommand(
         store,
         shoppingCartId,
@@ -927,12 +1062,11 @@ void describe('Command Handler', () => {
           return addProductItem(command, state);
         },
         {
-          retry: {
-            onVersionConflict: { retries: 3, factor: 1, minTimeout: 10 },
-          },
+          retry: { retries: 3, factor: 1, minTimeout: 10 },
         },
       );
 
+      // Then
       assertEqual(4, tried);
       assertThatArray(newEvents).hasSize(1);
       assertDeepEqual(newState, {
@@ -943,6 +1077,7 @@ void describe('Command Handler', () => {
     });
 
     void it('Does not retry if version conflict error is not thrown', async () => {
+      // Given
       const productItem: PricedProductItem = {
         productId: '123',
         quantity: 10,
@@ -957,6 +1092,7 @@ void describe('Command Handler', () => {
 
       let tried = 0;
 
+      // When
       const { newState, newEvents } = await handleCommand(
         eventStore,
         shoppingCartId,
@@ -964,11 +1100,9 @@ void describe('Command Handler', () => {
           tried++;
           return addProductItem(command, state);
         },
-        {
-          retry: { onVersionConflict: 5 },
-        },
       );
 
+      // Then
       assertEqual(1, tried);
       assertThatArray(newEvents).hasSize(1);
       assertDeepEqual(newState, {
@@ -979,6 +1113,7 @@ void describe('Command Handler', () => {
     });
 
     void it('Correctly handles no retries on version conflict when retry is disabled', async () => {
+      // Given
       const productItem: PricedProductItem = {
         productId: '123',
         quantity: 10,
@@ -1004,12 +1139,18 @@ void describe('Command Handler', () => {
       let tried = 0;
       conflicts.times(1);
 
+      // When / Then
       await assertThrowsAsync(
         async () => {
-          await handleCommand(store, shoppingCartId, (state) => {
-            tried++;
-            return addProductItem(command, state);
-          });
+          await handleCommand(
+            store,
+            shoppingCartId,
+            (state) => {
+              tried++;
+              return addProductItem(command, state);
+            },
+            { retry: NoRetries },
+          );
         },
         (error) => error instanceof ExpectedVersionConflictError,
       );
@@ -1071,6 +1212,7 @@ void describe('Command Handler', () => {
     });
 
     void it('upcasts string to number when aggregating', async () => {
+      // Given
       const shoppingCartId = randomUUID();
 
       await eventStore.appendToStream<ShoppingCartEventFromDB>(shoppingCartId, [
@@ -1082,9 +1224,11 @@ void describe('Command Handler', () => {
         },
       ]);
 
+      // When
       const { newState, nextExpectedStreamVersion } =
         await handleCommandWithUpcast(eventStore, shoppingCartId, () => []);
 
+      // Then
       assertEqual(nextExpectedStreamVersion, 1n);
       assertDeepEqual(newState, {
         productItems: [{ productId: '123', quantity: 10, price: 3 }],
@@ -1181,6 +1325,7 @@ void describe('Command Handler', () => {
     });
 
     void it('upcasts ISO string to Date and string to BigInt when aggregating', async () => {
+      // Given
       const shoppingCartId = randomUUID();
       const openedAtString = '2024-01-15T10:30:00.000Z';
       const loyaltyPointsString = '9007199254740993';
@@ -1200,9 +1345,11 @@ void describe('Command Handler', () => {
         },
       ]);
 
+      // When
       const { newState, nextExpectedStreamVersion } =
         await handleCommandWithUpcast(eventStore, shoppingCartId, () => []);
 
+      // Then
       assertEqual(nextExpectedStreamVersion, 2n);
       assertDeepEqual(newState.openedAt, new Date(openedAtString));
       assertEqual(newState.loyaltyPoints, BigInt(loyaltyPointsString));
@@ -1245,6 +1392,7 @@ void describe('Command Handler', () => {
     };
 
     void it('upcasts events when reading stream directly', async () => {
+      // Given
       const shoppingCartId = randomUUID();
 
       await eventStore.appendToStream<ShoppingCartEventFromDB>(shoppingCartId, [
@@ -1262,11 +1410,13 @@ void describe('Command Handler', () => {
         },
       ]);
 
+      // When
       const { events, currentStreamVersion } =
         await eventStore.readStream<ShoppingCartEvent>(shoppingCartId, {
           schema: { versioning: { upcast } },
         });
 
+      // Then
       assertEqual(currentStreamVersion, 2n);
       assertThatArray(events).hasSize(2);
 
@@ -1286,6 +1436,7 @@ void describe('Command Handler', () => {
     });
 
     void it('upcasts ISO string to Date and string to BigInt when reading stream directly', async () => {
+      // Given
       type ShoppingCartOpened = Event<
         'ShoppingCartOpened',
         { clientId: string; openedAt: Date; loyaltyPoints: bigint }
@@ -1329,11 +1480,13 @@ void describe('Command Handler', () => {
         ],
       );
 
+      // When
       const { events, currentStreamVersion } =
         await eventStore.readStream<ShoppingCartOpened>(shoppingCartId, {
           schema: { versioning: { upcast: upcastDatesAndBigInt } },
         });
 
+      // Then
       assertEqual(currentStreamVersion, 1n);
       assertThatArray(events).hasSize(1);
 

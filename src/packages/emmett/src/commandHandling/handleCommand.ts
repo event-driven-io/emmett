@@ -1,24 +1,18 @@
 import {
-  canCreateEventStoreSession,
+  eventStoreSessionFactory,
   ExpectedVersionConflictError,
   isExpectedVersionConflictError,
   NO_CONCURRENCY_CHECK,
-  nulloSessionFactory,
   STREAM_DOES_NOT_EXIST,
   type AppendStreamResultOfEventStore,
   type AppendToStreamOptions,
   type EventStore,
-  type EventStoreSession,
   type ExpectedStreamVersion,
 } from '../eventStore';
 import type { JSONSerializationOptions } from '../serialization';
 import type { Event } from '../typing';
-import { asyncRetry } from '../utils';
-import {
-  fromMessageHandlerRetryOptions,
-  MessageHandlerStreamVersionConflictRetryOptions,
-  type MessageHandlerRetryOptions,
-} from '../typing';
+import { asyncRetry, type AsyncRetryOptions } from '../utils';
+import { DefaultMessageHandlerRetryOptions } from '../typing';
 import {
   withOperationScope,
   type OperationObservabilityOptions,
@@ -35,11 +29,6 @@ import {
   type DecisionHandlingResult,
   type MiddlewareOptions,
 } from './middleware';
-
-export const CommandHandlerStreamVersionConflictRetryOptions =
-  MessageHandlerStreamVersionConflictRetryOptions;
-
-export type CommandHandlerRetryOptions = MessageHandlerRetryOptions;
 
 export type CommandHandlerResult<
   State,
@@ -87,7 +76,7 @@ export type CommandHandlerOptions<
   evolve: (state: State, event: StreamEvent) => State;
   initialState: () => State;
   mapToStreamId?: (id: string) => string;
-  retry?: CommandHandlerRetryOptions;
+  retry?: AsyncRetryOptions;
   schema?: {
     versioning?: {
       upcast?: (event: EventPayloadType) => StreamEvent;
@@ -109,7 +98,7 @@ export type HandleOptions<Store extends EventStore> = Parameters<
         expectedStreamVersion?: ExpectedStreamVersion;
       }
     | {
-        retry?: CommandHandlerRetryOptions;
+        retry?: AsyncRetryOptions;
       }
   ) & {
     commandType?: string | string[];
@@ -174,168 +163,158 @@ export const CommandHandler =
       async (scope) =>
         asyncRetry(
           () =>
-            withSession<Store, CommandHandlerResult<State, StreamEvent, Store>>(
-              store,
-              async ({ eventStore }) => {
-                const { evolve, initialState } = options;
+            eventStoreSessionFactory(store).withSession<
+              CommandHandlerResult<State, StreamEvent, Store>
+            >(async ({ eventStore }) => {
+              const { evolve, initialState } = options;
 
-                // 1. Aggregate the stream
-                const aggregationResult = await eventStore.aggregateStream<
+              // 1. Aggregate the stream
+              const aggregationResult = await eventStore.aggregateStream<
+                State,
+                StreamEvent,
+                EventPayloadType
+              >(streamName, {
+                evolve,
+                initialState,
+                observability: withOperationScope(scope),
+                read: {
+                  schema: options.schema,
+                  serialization: options.serialization,
+                  // expected stream version is passed to fail fast
+                  // if stream is in the wrong state
+                  expectedStreamVersion:
+                    handleOptions?.expectedStreamVersion ??
+                    NO_CONCURRENCY_CHECK,
+                },
+              });
+
+              // 2. Use the aggregate state
+
+              const {
+                currentStreamVersion,
+                streamExists: _streamExists,
+                ...restOfAggregationResult
+              } = aggregationResult;
+
+              const stateBeforeBatch = aggregationResult.state;
+              let state = stateBeforeBatch;
+
+              const handlers = Array.isArray(handle) ? handle : [handle];
+              let eventsToAppend: StreamEvent[] = [];
+              let events: StreamEvent[] = [];
+
+              // 3. Run business logic
+              for (const handler of handlers) {
+                const decision = composeMiddleware<
                   State,
-                  StreamEvent,
-                  EventPayloadType
-                >(streamName, {
-                  evolve,
-                  initialState,
-                  observability: withOperationScope(scope),
-                  read: {
-                    schema: options.schema,
-                    serialization: options.serialization,
-                    // expected stream version is passed to fail fast
-                    // if stream is in the wrong state
-                    expectedStreamVersion:
-                      handleOptions?.expectedStreamVersion ??
-                      NO_CONCURRENCY_CHECK,
-                  },
-                });
+                  CommandMiddlewareContext,
+                  StreamEvent
+                >(async (decisionState) => {
+                  const result = await handler(decisionState);
+                  return isDecisionHandlingResult<StreamEvent>(result)
+                    ? result
+                    : append(Array.isArray(result) ? result : [result]);
+                }, decisionMiddleware);
+                const result = await decision(state, undefined);
+                events = [...events, ...result.outputs];
 
-                // 2. Use the aggregate state
-
-                const {
-                  currentStreamVersion,
-                  streamExists: _streamExists,
-                  ...restOfAggregationResult
-                } = aggregationResult;
-
-                const stateBeforeBatch = aggregationResult.state;
-                let state = stateBeforeBatch;
-
-                const handlers = Array.isArray(handle) ? handle : [handle];
-                let eventsToAppend: StreamEvent[] = [];
-                let events: StreamEvent[] = [];
-
-                // 3. Run business logic
-                for (const handler of handlers) {
-                  const decision = composeMiddleware<
-                    State,
-                    CommandMiddlewareContext,
-                    StreamEvent
-                  >(async (decisionState) => {
-                    const result = await handler(decisionState);
-                    return isDecisionHandlingResult<StreamEvent>(result)
-                      ? result
-                      : append(Array.isArray(result) ? result : [result]);
-                  }, decisionMiddleware);
-                  const result = await decision(state, undefined);
-                  events = [...events, ...result.outputs];
-
-                  if (
-                    result.type === 'APPEND' ||
-                    result.type === 'APPEND_AND_STOP'
-                  ) {
-                    state = result.outputs.reduce(evolve, state);
-                    eventsToAppend = [...eventsToAppend, ...result.outputs];
-                  }
-                  if (result.type === 'REJECT') {
-                    eventsToAppend = [];
-                    state = stateBeforeBatch;
-                    break;
-                  }
-                  if (
-                    result.type === 'STOP' ||
-                    result.type === 'APPEND_AND_STOP'
-                  )
-                    break;
+                if (
+                  result.type === 'APPEND' ||
+                  result.type === 'APPEND_AND_STOP'
+                ) {
+                  state = result.outputs.reduce(evolve, state);
+                  eventsToAppend = [...eventsToAppend, ...result.outputs];
                 }
-
-                //const newEvents = Array.isArray(result) ? result : [result];
-
-                if (eventsToAppend.length === 0) {
-                  collector.recordVersions(
-                    scope,
-                    currentStreamVersion,
-                    currentStreamVersion,
-                  );
-                  return {
-                    ...restOfAggregationResult,
-                    events,
-                    appendedEvents: [],
-                    newEvents: [],
-                    newState: state,
-
-                    nextExpectedStreamVersion: currentStreamVersion,
-                    createdNewStream: false,
-                  } as unknown as CommandHandlerResult<
-                    State,
-                    StreamEvent,
-                    Store
-                  >;
+                if (result.type === 'REJECT') {
+                  eventsToAppend = [];
+                  state = stateBeforeBatch;
+                  break;
                 }
+                if (result.type === 'STOP' || result.type === 'APPEND_AND_STOP')
+                  break;
+              }
 
-                // Either use:
-                // - provided expected stream version,
-                // - current stream version got from stream aggregation,
-                // - or expect stream not to exists otherwise.
+              //const newEvents = Array.isArray(result) ? result : [result];
 
-                const expectedStreamVersion: ExpectedStreamVersion =
-                  handleOptions?.expectedStreamVersion ??
-                  (aggregationResult.streamExists
-                    ? currentStreamVersion
-                    : STREAM_DOES_NOT_EXIST);
-
-                // 4. Append result to the stream
-                // correlation/causation propagate to the append via the scope
-                // (seeded on the command scope, inherited by the append child);
-                // trace/span come from the append span itself.
-                const appendResult = await eventStore
-                  .appendToStream(streamName, eventsToAppend, {
-                    ...(appendOptionsFromHandle ?? {}),
-                    ...(appendSchema ? { schema: appendSchema } : {}),
-                    expectedStreamVersion,
-                    observability: withOperationScope(
-                      scope,
-                      appendOptionsFromHandle?.observability,
-                    ),
-                  })
-                  .catch((error: unknown) => {
-                    throw handleOptions?.expectedStreamVersion === undefined &&
-                      isExpectedVersionConflictError(error)
-                      ? new ExpectedVersionConflictError(
-                          error.current,
-                          expectedStreamVersion,
-                          {
-                            message: error.message,
-                            code: error.code,
-                            details: error.details,
-                            cause: error,
-                          },
-                          true,
-                        )
-                      : error;
-                  });
-
-                collector.recordEvents(scope, eventsToAppend, 'success');
+              if (eventsToAppend.length === 0) {
                 collector.recordVersions(
                   scope,
                   currentStreamVersion,
-                  appendResult.nextExpectedStreamVersion,
+                  currentStreamVersion,
                 );
-
-                // 5. Return result with updated state
                 return {
-                  ...appendResult,
+                  ...restOfAggregationResult,
                   events,
-                  appendedEvents: eventsToAppend,
-                  newEvents: eventsToAppend,
+                  appendedEvents: [],
+                  newEvents: [],
                   newState: state,
+
+                  nextExpectedStreamVersion: currentStreamVersion,
+                  createdNewStream: false,
                 } as unknown as CommandHandlerResult<State, StreamEvent, Store>;
-              },
-            ),
-          fromMessageHandlerRetryOptions(
-            handleOptions && 'retry' in handleOptions
-              ? handleOptions.retry
-              : options.retry,
-          ),
+              }
+
+              // Either use:
+              // - provided expected stream version,
+              // - current stream version got from stream aggregation,
+              // - or expect stream not to exists otherwise.
+
+              const expectedStreamVersion: ExpectedStreamVersion =
+                handleOptions?.expectedStreamVersion ??
+                (aggregationResult.streamExists
+                  ? currentStreamVersion
+                  : STREAM_DOES_NOT_EXIST);
+
+              // 4. Append result to the stream
+              // correlation/causation propagate to the append via the scope
+              // (seeded on the command scope, inherited by the append child);
+              // trace/span come from the append span itself.
+              const appendResult = await eventStore
+                .appendToStream(streamName, eventsToAppend, {
+                  ...(appendOptionsFromHandle ?? {}),
+                  ...(appendSchema ? { schema: appendSchema } : {}),
+                  expectedStreamVersion,
+                  observability: withOperationScope(
+                    scope,
+                    appendOptionsFromHandle?.observability,
+                  ),
+                })
+                .catch((error: unknown) => {
+                  throw handleOptions?.expectedStreamVersion === undefined &&
+                    isExpectedVersionConflictError(error)
+                    ? new ExpectedVersionConflictError(
+                        error.current,
+                        expectedStreamVersion,
+                        {
+                          message: error.message,
+                          code: error.code,
+                          details: error.details,
+                          cause: error,
+                        },
+                        true,
+                      )
+                    : error;
+                });
+
+              collector.recordEvents(scope, eventsToAppend, 'success');
+              collector.recordVersions(
+                scope,
+                currentStreamVersion,
+                appendResult.nextExpectedStreamVersion,
+              );
+
+              // 5. Return result with updated state
+              return {
+                ...appendResult,
+                events,
+                appendedEvents: eventsToAppend,
+                newEvents: eventsToAppend,
+                newState: state,
+              } as unknown as CommandHandlerResult<State, StreamEvent, Store>;
+            }),
+          (handleOptions && 'retry' in handleOptions
+            ? handleOptions.retry
+            : options.retry) ?? DefaultMessageHandlerRetryOptions,
         ),
       commandScopeOptions,
     );
@@ -343,17 +322,6 @@ export const CommandHandler =
     await afterAll?.(result, { streamName, handleOptions });
     return result;
   };
-
-const withSession = <EventStoreType extends EventStore, T = unknown>(
-  eventStore: EventStoreType,
-  callback: (session: EventStoreSession<EventStoreType>) => Promise<T>,
-) => {
-  const sessionFactory = canCreateEventStoreSession<EventStoreType>(eventStore)
-    ? eventStore
-    : nulloSessionFactory<EventStoreType>(eventStore);
-
-  return sessionFactory.withSession(callback);
-};
 
 const toAppendOptions = <
   Store extends EventStore,

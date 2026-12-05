@@ -2,8 +2,11 @@ import { dumbo, type Dumbo } from '@event-driven-io/dumbo';
 import {
   assertDeepEqual,
   assertEqual,
+  CommandHandler,
   EmmettError,
   EventStoreBehaviours,
+  isExpectedVersionConflictError,
+  NoRetries,
   projections,
   WrapEventStore,
   type Event,
@@ -240,11 +243,67 @@ void describe('PostgreSQL processor transaction handling', () => {
       consumer.reactor<GuestStayEvent>({
         processorId: uuid(),
         canHandle: ['GuestCheckedIn'],
-        retry: { onVersionConflict: 1 },
+        retry: {
+          retries: 1,
+          minTimeout: 100,
+          shouldRetryError: isExpectedVersionConflictError,
+        },
         stopAfter: (event) => event.data.guestId === guestId,
         eachMessage: async (event, context) => {
           attempts++;
           await context.session.messageStore.appendToStream(reactionStream, [
+            { type: 'GuestCheckedOut', data: { guestId: event.data.guestId } },
+          ]);
+        },
+      });
+
+      conflicts.times(1);
+
+      // When
+      try {
+        await consumer.start();
+      } finally {
+        await consumer.close();
+      }
+
+      // Then
+      const { events } = await eventStore.readStream(reactionStream);
+      assertEqual(2, attempts);
+      assertDeepEqual(
+        events.map(({ data }) => data),
+        [{ guestId }],
+      );
+    },
+  );
+
+  void it(
+    'retries a reactor whose command handler conflicted in the processing transaction',
+    withDeadline,
+    async () => {
+      // Given
+      const guestId = uuid();
+      const reactionStream = `reaction-${guestId}`;
+      let attempts = 0;
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+      const wrapped = WrapEventStore(eventStore, { behaviours: [conflicts] });
+      const handle = CommandHandler({
+        evolve: (state: null) => state,
+        initialState: () => null,
+        retry: NoRetries,
+      });
+
+      await eventStore.appendToStream(`guestStay-${guestId}`, [
+        { type: 'GuestCheckedIn', data: { guestId } },
+      ]);
+
+      const consumer = wrapped.consumer();
+      consumer.reactor<GuestStayEvent>({
+        processorId: uuid(),
+        canHandle: ['GuestCheckedIn'],
+        stopAfter: (event) => event.data.guestId === guestId,
+        eachMessage: async (event, context) => {
+          attempts++;
+          await handle(context.session.messageStore, reactionStream, () => [
             { type: 'GuestCheckedOut', data: { guestId: event.data.guestId } },
           ]);
         },
