@@ -539,32 +539,28 @@ void describe('Command Handler', () => {
     assertEqual(newState.totalAmount, 30);
   });
 
-  void it('makes more attempts than the default when a call raises the retries', async () => {
+  void it('absorbs more conflicts than the default when the handler raises the retries', async () => {
     // Given
     const command: AddProductItem = {
       type: 'AddProductItem',
       data: { productItem: { productId: '123', quantity: 10, price: 3 } },
     };
-    const shoppingCartId = randomUUID();
     const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
     const store = WrapEventStore(eventStore, { behaviours: [conflicts] });
     conflicts.times(4);
 
-    // When
     // #region retry-on-conflict
-    const { newEvents } = await handleCommand(
-      store,
-      shoppingCartId,
-      (state) => addProductItem(command, state),
-      {
-        retry: {
-          ...DefaultMessageHandlerRetryOptions,
-          retries: 5,
-          minTimeout: 10,
-        },
-      },
-    );
+    const handle = CommandHandler<ShoppingCart, ShoppingCartEvent>({
+      evolve,
+      initialState,
+      retry: { ...DefaultMessageHandlerRetryOptions, retries: 5 },
+    });
     // #endregion retry-on-conflict
+
+    // When
+    const { newEvents } = await handle(store, randomUUID(), (state) =>
+      addProductItem(command, state),
+    );
 
     // Then
     assertDeepEqual(newEvents, [

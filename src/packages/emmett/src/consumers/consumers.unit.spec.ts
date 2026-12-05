@@ -4,7 +4,8 @@ import {
   collectingTracer,
   ObservabilitySpec,
 } from '@event-driven-io/almanac';
-import { describe, expectTypeOf, it, vi } from 'vitest';
+import { describe, expectTypeOf, it, onTestFinished, vi } from 'vitest';
+import { getInMemoryEventStore } from '../eventStore';
 import { MessageSourceCaughtUp } from '../eventStore/events';
 import { EmmettError, TransientError, ValidationError } from '../errors';
 import {
@@ -27,6 +28,8 @@ import {
   type EmmettObservabilityConfig,
 } from '../observability';
 import { reactor } from '../processors';
+import { DefaultMessageHandlerRetryOptions } from '../typing';
+import { NoRetries } from '../utils';
 import type {
   AnyEvent,
   AnyMessage,
@@ -456,6 +459,63 @@ void describe('consumer', () => {
           ['workflow', defaultRetry],
         ],
       );
+    });
+
+    void it('retries a longer outage with the consumer default, while a reactor without retries stops at once', async () => {
+      // Given
+      type PaymentConfirmed = Event<'PaymentConfirmed', { paymentId: string }>;
+      const eventStore = getInMemoryEventStore();
+      const forwarded: string[] = [];
+      let brokerCalls = 0;
+      let auditCalls = 0;
+      const forwardToBroker = (message: PaymentConfirmed) => {
+        if (++brokerCalls <= 4)
+          return Promise.reject(new TransientError('The broker is down'));
+        forwarded.push(message.data.paymentId);
+        return Promise.resolve();
+      };
+      const audit = () => {
+        auditCalls++;
+        return Promise.reject(new TransientError('The audit log is down'));
+      };
+
+      // #region processor-defaults-retry
+      const consumer = eventStore.consumer<PaymentConfirmed>({
+        processorDefaults: {
+          retry: { ...DefaultMessageHandlerRetryOptions, retries: 10 },
+        },
+      });
+
+      consumer.reactor({
+        processorId: 'payments-forwarder',
+        eachMessage: forwardToBroker,
+      });
+
+      consumer.reactor({
+        processorId: 'audit',
+        retry: NoRetries,
+        eachMessage: audit,
+      });
+      // #endregion processor-defaults-retry
+
+      const consuming = consumer.start();
+      onTestFinished(async () => {
+        await consumer.close();
+        await consuming;
+      });
+      await consumer.whenStarted();
+
+      // When
+      await eventStore.appendToStream<PaymentConfirmed>('payment-1', [
+        { type: 'PaymentConfirmed', data: { paymentId: 'payment-1' } },
+      ]);
+      await vi.waitFor(() => assertDeepEqual(forwarded, ['payment-1']), {
+        timeout: 5_000,
+      });
+
+      // Then
+      assertEqual(brokerCalls, 5);
+      assertEqual(auditCalls, 1);
     });
 
     void it('keeps the retry that a processor sets itself', () => {
