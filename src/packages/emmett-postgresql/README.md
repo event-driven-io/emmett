@@ -241,7 +241,7 @@ const eventStore = getPostgreSQLEventStore({
       ...projections.inline([shoppingCartSummary]),
       ...projections.async([salesReport]),
     ],
-    onInlineLockNotAcquired: 'fail',
+    onInlineProjectionRefused: 'fail',
   },
 });
 ```
@@ -414,7 +414,7 @@ Creates a PostgreSQL event store instance.
 
 - `connectionString: string` - PostgreSQL connection string
 - `options?: PostgresEventStoreOptions`
-  - `projections?: PostgreSQLProjectionsOptions` - Inline and async registrations, as an array or an advanced object with `register` and `onInlineLockNotAcquired`
+  - `projections?: PostgreSQLProjectionsOptions` - Inline and async registrations, as an array or an advanced object with `register` and `onInlineProjectionRefused`
   - `schema?: { autoMigration?: MigrationStyle; components?: ReadonlyArray<AnySchemaComponent>; migrations?: SQLMigration[]; databaseSchemaName?: string; projectionsDatabaseSchemaName?: string; migrationTable?: { schemaName?: string; tableName?: string } }` - Schema migration and PostgreSQL schema settings
   - `connectionOptions?: PostgresEventStoreConnectionOptions` - Connection pool settings
 

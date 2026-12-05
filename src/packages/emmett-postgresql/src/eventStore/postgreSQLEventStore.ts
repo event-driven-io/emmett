@@ -237,7 +237,7 @@ export type PostgreSQLProjectionsOptions<
         PostgresReadEventMetadata,
         PostgreSQLProjectionHandlerContext<Driver>
       >[];
-      onInlineLockNotAcquired?: 'fail' | 'skip';
+      onInlineProjectionRefused?: 'fail' | 'skip';
     };
 
 export type PostgresEventStoreOptions<
@@ -410,7 +410,7 @@ export function getPostgreSQLEventStore(
 
   const databaseSchema = eventStoreDatabaseSchema(options.schema);
   const projectionOptions = Array.isArray(options.projections)
-    ? { register: options.projections, onInlineLockNotAcquired: undefined }
+    ? { register: options.projections, onInlineProjectionRefused: undefined }
     : options.projections;
   const projections = (projectionOptions?.register ?? []).map(
     (registration) => ({
@@ -553,7 +553,8 @@ export function getPostgreSQLEventStore(
             ),
             migrationOptions: databaseSchema,
             observabilityScope: appendScope,
-            onInlineLockNotAcquired: projectionOptions?.onInlineLockNotAcquired,
+            onInlineProjectionRefused:
+              projectionOptions?.onInlineProjectionRefused,
           });
 
           if (onBeforeCommitHook)

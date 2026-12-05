@@ -154,7 +154,10 @@ describe('Inline projection lock handling during appends', () => {
     },
     {
       description: 'explicit skip handling',
-      configure: (register) => ({ register, onInlineLockNotAcquired: 'skip' }),
+      configure: (register) => ({
+        register,
+        onInlineProjectionRefused: 'skip',
+      }),
     },
   ];
 
@@ -253,7 +256,7 @@ describe('Inline projection lock handling during appends', () => {
         connectionString,
         projections: {
           register: projections.inline([first, blocked, recordingLater]),
-          onInlineLockNotAcquired: 'fail',
+          onInlineProjectionRefused: 'fail',
         },
       });
 
@@ -299,7 +302,7 @@ describe('Inline projection lock handling during appends', () => {
       connectionString,
       projections: {
         register: projections.inline([projection]),
-        onInlineLockNotAcquired: 'fail',
+        onInlineProjectionRefused: 'fail',
       },
     });
     const handle = CommandHandler<null, ItemAdded>({
@@ -350,7 +353,7 @@ describe('Inline projection lock handling during appends', () => {
       connectionString,
       projections: {
         register: projections.inline([projection]),
-        onInlineLockNotAcquired: 'fail',
+        onInlineProjectionRefused: 'fail',
       },
     });
 
@@ -380,7 +383,7 @@ describe('Inline projection lock handling during appends', () => {
       connectionString,
       projections: {
         register: projections.inline([projection]),
-        onInlineLockNotAcquired: 'fail',
+        onInlineProjectionRefused: 'fail',
       },
     });
     const handle = CommandHandler<null, ItemAdded>({
@@ -418,7 +421,7 @@ describe('Inline projection lock handling during appends', () => {
       connectionString,
       projections: {
         register: projections.inline([projection]),
-        onInlineLockNotAcquired: 'skip',
+        onInlineProjectionRefused: 'skip',
       },
     });
 
@@ -451,7 +454,7 @@ describe('Inline projection lock handling during appends', () => {
           ...projections.inline([shoppingCartSummary]),
           ...projections.async([salesReport]),
         ],
-        onInlineLockNotAcquired: 'fail',
+        onInlineProjectionRefused: 'fail',
       },
     });
     // #endregion postgresql-inline-projection-lock
@@ -492,7 +495,7 @@ describe('Inline projection lock handling during appends', () => {
       connectionString,
       projections: {
         register: projections.inline([projection]),
-        onInlineLockNotAcquired: 'fail',
+        onInlineProjectionRefused: 'fail',
       },
     });
 
@@ -515,7 +518,7 @@ describe('Inline projection lock handling during appends', () => {
     const options: PostgresEventStoreConnectionStringOptions = {
       projections: {
         register: projections.inline([projection]),
-        onInlineLockNotAcquired: 'fail',
+        onInlineProjectionRefused: 'fail',
       },
     };
     const store = getPostgreSQLEventStore(connectionString, options);
@@ -553,7 +556,7 @@ describe('Inline projection lock handling during appends', () => {
             },
           },
         ]),
-        onInlineLockNotAcquired: 'fail',
+        onInlineProjectionRefused: 'fail',
       },
     });
 
@@ -595,7 +598,7 @@ describe('Inline projection lock handling during appends', () => {
                 projections: [{ ...projection, version: 3 }],
                 partition: 'tenant',
                 observabilityScope: noopScope,
-                onInlineLockNotAcquired: 'fail',
+                onInlineProjectionRefused: 'fail',
                 events: [
                   {
                     ...event,
@@ -636,7 +639,7 @@ describe('Inline projection lock handling during appends', () => {
       connectionString,
       projections: {
         register: projections.inline([projection]),
-        onInlineLockNotAcquired: 'fail',
+        onInlineProjectionRefused: 'fail',
       },
     });
     try {
@@ -669,7 +672,7 @@ describe('Inline projection lock handling during appends', () => {
           ...projections.inline([inline]),
           ...projections.async([async]),
         ],
-        onInlineLockNotAcquired: 'fail',
+        onInlineProjectionRefused: 'fail',
       },
     });
     const consumer = store.consumer<ItemAdded>({
@@ -784,7 +787,7 @@ describe('Inline projection lock handling during appends', () => {
           connectionString,
           projections: {
             register: projections.inline([projection]),
-            onInlineLockNotAcquired: 'fail',
+            onInlineProjectionRefused: 'fail',
           },
           observability: config,
         }),
@@ -845,7 +848,7 @@ describe('Inline projection lock handling during appends', () => {
             connectionString,
             projections: {
               register: projections.inline([projection]),
-              onInlineLockNotAcquired: action,
+              onInlineProjectionRefused: action,
             },
             observability: config,
           });
@@ -940,7 +943,7 @@ describe('Inline projection lock handling during appends', () => {
             connectionString,
             projections: {
               register: projections.inline([projection]),
-              onInlineLockNotAcquired: 'fail',
+              onInlineProjectionRefused: 'fail',
             },
             observability: config,
           }),
@@ -1159,7 +1162,7 @@ describe('Inline projection lock handling during appends', () => {
           connectionString,
           projections: {
             register: projections.inline([projection]),
-            onInlineLockNotAcquired: 'fail',
+            onInlineProjectionRefused: 'fail',
           },
           observability: config,
         }),
