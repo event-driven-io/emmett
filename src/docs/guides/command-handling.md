@@ -189,13 +189,13 @@ A stale version throws `ExpectedVersionConflictError`. See [Optimistic Concurren
 
 ## Retry on Conflict {#retry}
 
-A command handler retries by default. When the append conflicts on the version that the handler read, another writer appended first. The handler then reads the stream again, runs the decision on the fresh state and appends. It does the same when the store fails with a transient error, such as a dropped connection. It tries up to three more times, then throws the last error.
+A command handler retries by default. When the append conflicts on the version that the handler read, another writer appended first. The handler then reads the stream again, runs the decision on the fresh state and appends. It does the same when the store fails with a transient error, such as a dropped database connection or a lost deadlock. It tries up to three more times, then throws the last error.
 
-To change part of the policy, spread `DefaultMessageHandlerRetryOptions` and set only the fields that you need. For example, a cart that many people edit at once can conflict more often, so allow more attempts with shorter waits:
+To change part of the policy, spread `DefaultMessageHandlerRetryOptions` and set only the fields that you need. For example, when many writers append to the same stream at once, it can conflict more than three times in a row, so allow more attempts:
 
 <<< @./../packages/emmett/src/commandHandling/handleCommand.unit.spec.ts#retry-on-conflict
 
-`shouldRetryError` decides which errors get another attempt. The default is `isTransientError`, which matches errors with status 503 and conflicts on the version that the handler read. To have your own error retried, throw a `TransientError`, or an `EmmettError` with status 503. To leave out an error that the default retries, narrow the predicate. For example, when the caller already retries a store outage, retry only the conflicts:
+`shouldRetryError` decides which errors get another attempt. The default is `isTransientError`, which matches errors with status 503 and conflicts on the version that the handler read. To have your own error retried, throw a `TransientError`, or an `EmmettError` with status 503. To leave out an error that the default retries, narrow the predicate. For example, an HTTP endpoint with a short time budget should answer 503 at once during a database outage and let the client retry. Conflicts still clear fast, so it retries only them:
 
 <<< @./../packages/emmett/src/commandHandling/handleCommand.unit.spec.ts#custom-retry
 

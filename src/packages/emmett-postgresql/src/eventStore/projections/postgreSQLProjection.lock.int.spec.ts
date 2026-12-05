@@ -10,6 +10,7 @@ import {
   assertDeepEqual,
   assertEqual,
   assertThrowsAsync,
+  CommandHandler,
   defaultTag,
   EmmettAttributes,
   EmmettMetrics,
@@ -287,6 +288,57 @@ describe('Inline projection lock handling during appends', () => {
       }
     });
   }
+
+  it('lets a command handler retry an append blocked by the lock until the lock is released', async () => {
+    // Given
+    const projection = summaryProjection();
+    const stream = `cart-${randomUUID()}`;
+    const store = await migratedStore({
+      driver: pgEventStoreDriver,
+      connectionString,
+      projections: {
+        register: projections.inline([projection]),
+        onInlineLockNotAcquired: 'fail',
+      },
+    });
+    const handle = CommandHandler<null, ItemAdded>({
+      evolve: (state) => state,
+      initialState: () => null,
+    });
+
+    let releaseLock!: () => void;
+    let lockTaken!: () => void;
+    const locked = new Promise<void>((resolve) => (lockTaken = resolve));
+    const holdingLock = withExclusiveLock(projection.name, () => {
+      lockTaken();
+      return new Promise<void>((resolve) => (releaseLock = resolve));
+    });
+    await locked;
+    let attempts = 0;
+
+    try {
+      // When
+      await handle(store, stream, async () => {
+        attempts++;
+        if (attempts === 2) {
+          releaseLock();
+          await holdingLock;
+        }
+        return event;
+      });
+
+      // Then
+      assertEqual(2, attempts);
+      assertEqual(1, (await store.readStream(stream)).events.length);
+      assertDeepEqual(await summariesIn(projection.name), [
+        { _id: stream, _version: 1n, quantity: 3 },
+      ]);
+    } finally {
+      releaseLock();
+      await holdingLock;
+      await store.close();
+    }
+  });
 
   it('fails and identifies an inactive projection even when its advisory lock is free', async () => {
     // Given
