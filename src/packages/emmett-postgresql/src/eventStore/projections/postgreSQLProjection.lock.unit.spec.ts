@@ -1,10 +1,17 @@
-import { EmmettError, projections, type Event } from '@event-driven-io/emmett';
+import {
+  EmmettError,
+  isTransientError,
+  projections,
+  type Event,
+} from '@event-driven-io/emmett';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import type * as PostgreSQLPackage from '../../index';
 import type { PostgreSQLProjectionsOptions } from '../postgreSQLEventStore';
 import {
   InlineProjectionLockNotAcquiredError,
+  InlineProjectionNotActiveError,
   isInlineProjectionLockNotAcquiredError,
+  isInlineProjectionNotActiveError,
   type InlineProjectionLockNotAcquiredDetails,
 } from './locks';
 import type { handleProjections } from './postgreSQLProjection';
@@ -19,34 +26,48 @@ const details: InlineProjectionLockNotAcquiredDetails = {
   projectionName: 'cart_summary',
   partition: 'tenant',
   version: 2,
-  reason: 'lock_not_acquired',
 };
 
 describe('Inline projection lock errors', () => {
-  for (const reason of ['lock_not_acquired', 'projection_inactive'] as const) {
-    it(`identifies its own error and exposes its identity and message for ${reason}`, () => {
-      // Given
-      const error: unknown = InlineProjectionLockNotAcquiredError({
-        ...details,
-        reason,
-      });
+  it('reports a lock held by another append as transient, as it is released soon', () => {
+    // Given
+    const error: unknown = InlineProjectionLockNotAcquiredError(details);
 
-      // When / Then
-      expect(isInlineProjectionLockNotAcquiredError(error)).toBe(true);
-      if (!isInlineProjectionLockNotAcquiredError(error))
-        throw new Error('Expected a projection lock error');
-      expect(error).toBeInstanceOf(Error);
-      expect(error.code).toBe('EMT_ERR_INLINE_PROJECTION_LOCK_NOT_ACQUIRED');
-      expect(error.status).toBe(503);
-      expect(error.name).toBe('InlineProjectionLockNotAcquiredError');
-      expect(error.details).toEqual({ ...details, reason });
-      expect(error.message).toBe(
-        reason === 'projection_inactive'
-          ? "Inline projection 'cart_summary' is not active"
-          : "Could not acquire lock for inline projection 'cart_summary'",
-      );
-    });
-  }
+    // When / Then
+    expect(isInlineProjectionLockNotAcquiredError(error)).toBe(true);
+    expect(isInlineProjectionNotActiveError(error)).toBe(false);
+    if (!isInlineProjectionLockNotAcquiredError(error))
+      throw new Error('Expected a projection lock error');
+    expect(error).toBeInstanceOf(Error);
+    expect(error.code).toBe('EMT_ERR_INLINE_PROJECTION_LOCK_NOT_ACQUIRED');
+    expect(error.status).toBe(503);
+    expect(isTransientError(error)).toBe(true);
+    expect(error.name).toBe('InlineProjectionLockNotAcquiredError');
+    expect(error.details).toEqual(details);
+    expect(error.message).toBe(
+      "Could not acquire lock for inline projection 'cart_summary'",
+    );
+  });
+
+  it('reports a projection that is not active as not transient, as it stays so until someone acts', () => {
+    // Given
+    const error: unknown = InlineProjectionNotActiveError(details);
+
+    // When / Then
+    expect(isInlineProjectionNotActiveError(error)).toBe(true);
+    expect(isInlineProjectionLockNotAcquiredError(error)).toBe(false);
+    if (!isInlineProjectionNotActiveError(error))
+      throw new Error('Expected a projection not active error');
+    expect(error).toBeInstanceOf(Error);
+    expect(error.code).toBe('EMT_ERR_INLINE_PROJECTION_NOT_ACTIVE');
+    expect(error.status).toBe(500);
+    expect(isTransientError(error)).toBe(false);
+    expect(error.name).toBe('InlineProjectionNotActiveError');
+    expect(error.details).toEqual(details);
+    expect(error.message).toBe(
+      "Inline projection 'cart_summary' is not active",
+    );
+  });
 
   it('rejects unrelated errors even if they reuse the same code and details', () => {
     // Given

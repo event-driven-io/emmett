@@ -46,6 +46,7 @@ import type { EventStoreSchemaMigrationOptions } from '../schema';
 import { defaultTag } from '../schema/typing';
 import {
   InlineProjectionLockNotAcquiredError,
+  InlineProjectionNotActiveError,
   toProjectionLockKey,
 } from './locks';
 import { tryAcquireProjectionLock } from './locks/tryAcquireProjectionLock';
@@ -184,10 +185,9 @@ export const handleProjections = async <EventType extends Event = Event>(
             .add(1, metricAttributes);
 
           if (onInlineLockNotAcquired === 'fail') {
-            throw InlineProjectionLockNotAcquiredError({
-              ...identity,
-              reason: lock.reason,
-            });
+            throw lock.reason === 'projection_inactive'
+              ? InlineProjectionNotActiveError(identity)
+              : InlineProjectionLockNotAcquiredError(identity);
           }
 
           observabilityScope.log(
