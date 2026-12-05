@@ -7,6 +7,7 @@ import {
   noopLogger,
   ObservabilitySpec,
   testObservabilityContextGenerator,
+  spanDefinition,
 } from '@event-driven-io/almanac';
 import { afterEach, describe, expect, it } from 'vitest';
 import { setDefaultObservability } from '../../observability';
@@ -180,7 +181,7 @@ describe('processorCollector', () => {
           async (scope) => {
             for (const msg of messages) {
               await scope.scope(
-                `emmett.processor.message.handle ${msg.type}`,
+                spanDefinition(`emmett.processor.message.handle ${msg.type}`),
                 () => Promise.resolve(),
                 { attributes: { [M.operationType]: 'process' } },
               );
@@ -206,7 +207,7 @@ describe('processorCollector', () => {
             for (const msg of messages) {
               const meta = msg.metadata as unknown as Record<string, unknown>;
               await scope.scope(
-                `emmett.processor.message.handle ${msg.type}`,
+                spanDefinition(`emmett.processor.message.handle ${msg.type}`),
                 () => Promise.resolve(),
                 {
                   attributes: {
@@ -321,9 +322,10 @@ describe('processorCollector', () => {
       );
   });
 
-  it('records emmett.processor.processing.duration histogram with processor attributes', async () => {
+  it('records the processing duration in seconds with processor attributes', async () => {
+    let now = 0;
     const tracer = collectingTracer();
-    const meter = collectingMeter();
+    const meter = collectingMeter({ clock: { now: () => now } });
     const obs = {
       tracer,
       meter,
@@ -337,14 +339,17 @@ describe('processorCollector', () => {
     await collector.startScope(
       { processorId: 'p1', type: 'reactor', checkpoint: null },
       [],
-      () => Promise.resolve(),
+      () => {
+        now += 1500;
+        return Promise.resolve();
+      },
     );
     const h = meter.histograms.find(
       (h) => h.name === EmmettMetrics.processor.processingDuration,
     );
     expect(h).toBeDefined();
-    expect(h!.value).toBeGreaterThanOrEqual(0);
-    expect(h!.unit).toBe('ms');
+    expect(h!.value).toBe(1.5);
+    expect(h!.unit).toBe('s');
     expect((h!.attributes as Record<string, unknown>)[A.processor.id]).toBe(
       'p1',
     );

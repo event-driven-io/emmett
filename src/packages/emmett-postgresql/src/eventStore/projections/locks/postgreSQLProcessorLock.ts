@@ -2,6 +2,7 @@ import type { SQLExecutor } from '@event-driven-io/dumbo';
 import {
   DefaultProcessorLockPolicy,
   EmmettAttributes,
+  EmmettLogEvents,
   LogEvent,
   type LockAcquisitionPolicy,
   type ObservabilityScope,
@@ -54,15 +55,25 @@ export const postgreSQLProcessorLock = (
     [EmmettAttributes.processor.instanceId]: options.processorInstanceId,
     [EmmettAttributes.processor.lock.key]: String(lockKey),
   };
-  const logDebug = (context: PostgreSQLProcessorLockContext, message: string) =>
-    context.observabilityScope?.log(LogEvent.debug(lockAttributes, message));
+  const logDebug = (
+    context: PostgreSQLProcessorLockContext,
+    eventName: string,
+    message: string,
+  ) =>
+    context.observabilityScope?.log(
+      LogEvent.debug({ eventName, ...lockAttributes }, message),
+    );
 
   return {
     tryAcquire: async (
       context: PostgreSQLProcessorLockContext,
     ): Promise<boolean> => {
       if (acquired) {
-        logDebug(context, 'Processor lock already held, reusing it');
+        logDebug(
+          context,
+          EmmettLogEvents.processor.lock.reused,
+          'Processor lock already held, reusing it',
+        );
         return true;
       }
 
@@ -72,16 +83,28 @@ export const postgreSQLProcessorLock = (
       });
 
       acquired = result.acquired;
-      logDebug(
-        context,
-        acquired ? 'Processor lock acquired' : 'Processor lock not acquired',
-      );
+      if (acquired)
+        logDebug(
+          context,
+          EmmettLogEvents.processor.lock.acquired,
+          'Processor lock acquired',
+        );
+      else
+        logDebug(
+          context,
+          EmmettLogEvents.processor.lock.notAcquired,
+          'Processor lock not acquired',
+        );
       return acquired;
     },
 
     release: async (context: PostgreSQLProcessorLockContext): Promise<void> => {
       if (!acquired) {
-        logDebug(context, 'Processor lock not held, skipping release');
+        logDebug(
+          context,
+          EmmettLogEvents.processor.lock.releaseSkipped,
+          'Processor lock not held, skipping release',
+        );
         return;
       }
 
@@ -94,12 +117,18 @@ export const postgreSQLProcessorLock = (
       });
 
       acquired = false;
-      logDebug(
-        context,
-        ownedByThisInstance
-          ? 'Processor lock released'
-          : 'Processor lock release skipped: another instance owns the processor',
-      );
+      if (ownedByThisInstance)
+        logDebug(
+          context,
+          EmmettLogEvents.processor.lock.released,
+          'Processor lock released',
+        );
+      else
+        logDebug(
+          context,
+          EmmettLogEvents.processor.lock.releaseSkipped,
+          'Processor lock release skipped: another instance owns the processor',
+        );
     },
   };
 };

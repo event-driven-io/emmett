@@ -1,5 +1,6 @@
 import {
   OpenTelemetryNamespaces,
+  spanDefinition,
   type TelemetryNaming,
 } from '@event-driven-io/almanac';
 
@@ -93,6 +94,10 @@ export const EmmettAttributes = {
     readEnd: 'emmett.consumer.read.end',
     readMessages: 'emmett.consumer.read.messages',
     readDuration: 'emmett.consumer.read.duration',
+    poll: {
+      empty: 'emmett.consumer.poll.empty',
+      waitDuration: 'emmett.consumer.poll.wait.duration',
+    },
     delivery: {
       processorId: 'emmett.consumer.delivery.processor_id',
     },
@@ -132,56 +137,118 @@ export const EmmettMetrics = {
 
 export const EmmettSpans = {
   command: {
-    handle: 'emmett.command.handle',
+    handle: spanDefinition('emmett.command.handle', { requiresTarget: true }),
   },
   workflow: {
-    handle: 'emmett.workflow.handle',
+    handle: spanDefinition('emmett.workflow.handle', { requiresTarget: true }),
   },
   stream: {
-    read: 'emmett.stream.read',
-    append: 'emmett.stream.append',
-    aggregate: 'emmett.stream.aggregate',
+    read: spanDefinition('emmett.stream.read'),
+    append: spanDefinition('emmett.stream.append'),
+    aggregate: spanDefinition('emmett.stream.aggregate'),
   },
   projection: {
-    handle: 'emmett.projection.handle',
+    handle: spanDefinition('emmett.projection.handle', {
+      requiresTarget: true,
+    }),
   },
   processor: {
-    handle: 'emmett.processor.handle',
+    handle: spanDefinition('emmett.processor.handle', { requiresTarget: true }),
     message: {
-      handle: 'emmett.processor.message.handle',
+      handle: spanDefinition('emmett.processor.message.handle', {
+        requiresTarget: true,
+      }),
     },
-    start: 'emmett.processor.start',
-    close: 'emmett.processor.close',
+    start: spanDefinition('emmett.processor.start'),
+    close: spanDefinition('emmett.processor.close'),
     lock: {
-      acquire: 'emmett.processor.lock.acquire',
-      release: 'emmett.processor.lock.release',
+      acquire: spanDefinition('emmett.processor.lock.acquire'),
+      release: spanDefinition('emmett.processor.lock.release'),
     },
     checkpoint: {
-      read: 'emmett.processor.checkpoint.read',
+      read: spanDefinition('emmett.processor.checkpoint.read'),
     },
     hooks: {
-      onStart: 'emmett.processor.hooks.on_start',
+      onStart: spanDefinition('emmett.processor.hooks.on_start'),
     },
   },
   consumer: {
-    poll: 'emmett.consumer.poll',
-    deliver: 'emmett.consumer.deliver',
-    start: 'emmett.consumer.start',
-    stop: 'emmett.consumer.stop',
-    read: 'emmett.consumer.read',
-    readRetry: 'emmett.consumer.read.retry',
-    close: 'emmett.consumer.close',
+    poll: spanDefinition('emmett.consumer.poll'),
+    deliver: spanDefinition('emmett.consumer.deliver', {
+      requiresTarget: true,
+    }),
+    start: spanDefinition('emmett.consumer.start'),
+    stop: spanDefinition('emmett.consumer.stop'),
+    read: spanDefinition('emmett.consumer.read'),
+    readRetry: spanDefinition('emmett.consumer.read.retry'),
+    close: spanDefinition('emmett.consumer.close'),
     source: {
-      close: 'emmett.consumer.source.close',
+      close: spanDefinition('emmett.consumer.source.close'),
     },
     hooks: {
-      onClose: 'emmett.consumer.hooks.on_close',
+      onClose: spanDefinition('emmett.consumer.hooks.on_close'),
     },
   },
   eventStore: {
     hooks: {
-      onAfterCommit: 'emmett.eventstore.hooks.on_after_commit',
+      onAfterCommit: spanDefinition('emmett.event_store.hooks.on_after_commit'),
     },
+  },
+};
+
+export const EmmettLogEvents = {
+  command: {
+    handle: { exception: 'emmett.command.handle.exception' },
+  },
+  consumer: {
+    start: {
+      retry: 'emmett.consumer.start.retry',
+      alreadyRunning: 'emmett.consumer.start.already_running',
+    },
+    read: {
+      ended: 'emmett.consumer.read.ended',
+      retry: 'emmett.consumer.read.retry',
+    },
+    exception: 'emmett.consumer.exception',
+    source: { close: 'emmett.consumer.source.close' },
+    hooks: { onClose: 'emmett.consumer.hooks.on_close' },
+  },
+  processor: {
+    exception: 'emmett.processor.exception',
+    retry: 'emmett.processor.retry',
+    retrySkipped: 'emmett.processor.retry.skipped',
+    batch: {
+      exception: 'emmett.processor.batch.exception',
+      retry: 'emmett.processor.batch.retry',
+    },
+    message: {
+      exception: 'emmett.processor.message.exception',
+      retry: 'emmett.processor.message.retry',
+    },
+    lock: {
+      acquired: 'emmett.processor.lock.acquired',
+      notAcquired: 'emmett.processor.lock.not_acquired',
+      reused: 'emmett.processor.lock.reused',
+      released: 'emmett.processor.lock.released',
+      releaseSkipped: 'emmett.processor.lock.release.skipped',
+    },
+  },
+  projection: {
+    skipped: 'emmett.projection.skipped',
+  },
+  eventStore: {
+    hooks: {
+      onAfterCommit: {
+        exception: 'emmett.event_store.hooks.on_after_commit.exception',
+      },
+    },
+  },
+  server: {
+    listening: 'emmett.server.listening',
+  },
+  migration: {
+    invalidOptions: 'emmett.migration.invalid_options',
+    completed: 'emmett.migration.completed',
   },
 } as const;
 

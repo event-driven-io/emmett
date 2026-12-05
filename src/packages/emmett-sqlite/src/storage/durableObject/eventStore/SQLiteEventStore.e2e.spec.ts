@@ -9,6 +9,7 @@ import {
   MessagingAttributes,
   ObservabilitySpec,
   testObservabilityContextGenerator,
+  spanDefinition,
 } from '@event-driven-io/almanac';
 import type { ExpectedVersionConflictError } from '@event-driven-io/emmett';
 import {
@@ -78,7 +79,7 @@ void describe('SQLiteEventStore', () => {
               { observabilityScope }: ProjectionHandlerContext,
             ) => {
               handled.push(events.map((event) => event.type));
-              await observabilityScope.scope('app.update', () =>
+              await observabilityScope.scope(spanDefinition('app.update'), () =>
                 Promise.resolve(),
               );
             },

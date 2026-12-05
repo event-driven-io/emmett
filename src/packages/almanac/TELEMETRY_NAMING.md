@@ -41,11 +41,13 @@ Counters that only go up use a plural noun instead of a `.count` or `_total` suf
 
 Why: the [OpenTelemetry metric conventions](https://opentelemetry.io/docs/specs/semconv/general/metrics/) say that a counter of separate things, such as events or refusals, has a plural name. They keep `.count` for an up-down counter of the things in a namespace, such as `system.process.count`, and they forbid `_total`, because the Prometheus exporter adds `_total` itself. A counter named `emmett.projection.refusals.count` would reach Prometheus as `emmett_projection_refusals_count_total`.
 
-Units go into the unit field of the instrument, not into the name. `emmett.processor.lag` records events, so it has the unit `{event}`. Durations such as `emmett.stream.appending.duration` have the unit `ms`.
+Units go into the unit field of the instrument, not into the name. `emmett.processor.lag` records events, so it has the unit `{event}`. Durations such as `emmett.stream.appending.duration` are recorded in seconds, with the unit `s`.
 
 Why: OpenTelemetry sends the unit with each metric, so the backend can show it and convert it. A unit in the name, such as `duration_ms`, repeats it, and the exporter may add it again: `duration_ms_milliseconds`. Units in curly braces, such as `{event}`, are annotations from the [UCUM](https://ucum.org/) standard that OpenTelemetry uses for counts of things.
 
-Exporters may add suffixes. The Prometheus translation in the OpenTelemetry Collector turns `emmett.events.appended` into `emmett_events_appended_total` and `emmett.stream.appending.duration` with unit `ms` into `emmett_stream_appending_duration_milliseconds`. Units in curly braces, such as `{event}`, add no suffix.
+Why seconds: the [OpenTelemetry metric conventions](https://opentelemetry.io/docs/specs/semconv/general/metrics/#instrument-units) record durations in seconds, as `http.server.request.duration` and `db.client.operation.duration` do. .NET, Micrometer's Prometheus registry and the OpenTelemetry Node instrumentations do the same. When every duration uses one unit, a dashboard can show Emmett and HTTP latency on one panel without converting. Seconds need different histogram buckets than milliseconds: the default OpenTelemetry buckets, `0, 5, 10, 25 … 10000`, are sized for milliseconds, and almost every duration in seconds lands in the first one. `meter.duration` sets the unit and the buckets that OpenTelemetry suggests for HTTP durations, from 5 ms to 10 s.
+
+Exporters may add suffixes. The Prometheus translation in the OpenTelemetry Collector turns `emmett.events.appended` into `emmett_events_appended_total` and `emmett.stream.appending.duration` with unit `s` into `emmett_stream_appending_duration_seconds`. Units in curly braces, such as `{event}`, add no suffix.
 
 ### Attributes
 
@@ -57,9 +59,51 @@ Why: attributes become labels in metric backends and filters in trace backends. 
 
 Almanac expresses these rules in its API and checks them in tests.
 
-`scope.scope(name, fn, { target })` and `startScope(name, fn, { target })` build the `{operation} {target}` span name. Code passes the fixed operation name from a constant and never builds a span name from strings. The sampler sees only the operation, not the target.
+`scope.scope(span, fn, options)` and `startScope(span, fn, options)` take a span definition, not a string. `spanDefinition(operation)` defines a span without a target, and `spanDefinition(operation, { requiresTarget: true })` defines one that needs a target:
 
-`meter.counter(name, { unit })`, `meter.histogram(name, { unit })` and `meter.gauge(name, { unit })` pass the unit to OpenTelemetry. `assertThatMetrics(meter).haveGaugeNamed(name).hasUnit(unit)` checks it in tests.
+```ts
+const Spans = {
+  streamAppend: spanDefinition('emmett.stream.append'),
+  projectionHandle: spanDefinition('emmett.projection.handle', {
+    requiresTarget: true,
+  }),
+};
+
+await scope.scope(Spans.streamAppend, append);
+await scope.scope(Spans.projectionHandle, handle, { target: 'cart_summary' });
+```
+
+A span that requires a target does not compile without the `target` option, and a span without a target does not accept one. The target may be `undefined` when the value is not known, for example a command handler that handles several command types; the span then has only the operation name. Almanac builds the `{operation} {target}` span name, so code never builds a span name from strings. The sampler sees only the operation, not the target.
+
+`meter.counter(name, { unit })`, `meter.histogram(name, { unit })` and `meter.gauge(name, { unit })` require a unit and pass it to OpenTelemetry. A call without a unit does not compile. `assertThatMetrics(meter).haveGaugeNamed(name).hasUnit(unit)` checks it in tests.
+
+For durations, use `meter.duration(name)`. It records seconds with the unit `s`, and its timer measures the elapsed time:
+
+```ts
+const handlingDuration = meter.duration('emmett.command.handling.duration');
+
+const timer = handlingDuration.startTimer();
+let status = 'failure';
+try {
+  await handle();
+  status = 'success';
+} finally {
+  timer.stop({ 'emmett.command.status': status });
+}
+```
+
+`stop` takes the attributes, because some of them, such as the status, are known only at the end. For a duration measured elsewhere, call `handlingDuration.record(seconds, attributes)`.
+
+The timer reads the meter's clock. By default it is `performance.now()`, which a change of the system time does not affect, unlike `Date.now()`. Tests pass their own clock, so they can check an exact value without waiting and without faking global timers:
+
+```ts
+let now = 0;
+const given = ObservabilitySpec.for({ naming, clock: { now: () => now } });
+```
+
+`otelMeter(name, { clock })` and `collectingMeter({ clock })` take the clock in the same way.
+
+`meter.duration` uses `DurationInSeconds`, which sets the unit `s` and suggests bucket boundaries to OpenTelemetry through `advice.explicitBucketBoundaries`. A view registered in the application's `MeterProvider` still overrides them. Pass `DurationInSeconds` to `meter.histogram` only when you need a plain histogram.
 
 `telemetryNameViolations(kind, name, naming)` returns the rules that a span, counter, histogram, gauge or attribute name breaks. `naming` is a `TelemetryNaming`:
 
@@ -77,11 +121,11 @@ const naming: TelemetryNaming = {
 
 ## How Emmett applies them
 
-Emmett keeps every name in one place, [attributes.ts](../emmett/src/observability/attributes.ts): `EmmettAttributes`, `EmmettMetrics` and `EmmettSpans`. Code uses these constants and never writes a span, metric or attribute name as a literal string.
+Emmett keeps every name in one place, [attributes.ts](../emmett/src/observability/attributes.ts): `EmmettAttributes`, `EmmettMetrics` and `EmmettSpans`. `EmmettSpans` holds span definitions, so each span states whether it requires a target. Code uses these constants and never writes a span, metric or attribute name as a literal string.
 
 `EmmettTelemetryNaming` is the convention for Emmett: the `emmett` prefix and the OpenTelemetry namespaces. A unit test in [attributes.unit.spec.ts](../emmett/src/observability/attributes.unit.spec.ts) checks every constant against it.
 
-Observability tests across Emmett and its event stores use `ObservabilitySpec.for({ naming })` with `EmmettTelemetryNaming`. When a test opens its own spans to stand in for application code, it lists them in `externalNames`:
+Observability tests across Emmett and its event stores use `ObservabilitySpec.for({ naming })` with `EmmettTelemetryNaming`. When a test opens its own spans to stand in for application code, it defines them with `spanDefinition` and lists them in `externalNames`:
 
 ```ts
 const naming = {
@@ -95,8 +139,8 @@ const given = ObservabilitySpec.for({ naming });
 To add a span, metric or attribute:
 
 1. Add the name to `EmmettSpans`, `EmmettMetrics` or `EmmettAttributes`, and to the expectations in `attributes.unit.spec.ts`.
-2. For a span with a target, pass the target through the `target` option.
-3. For a metric, pass its unit when creating the instrument.
+2. For a span with a target, define it with `requiresTarget: true` and pass the target through the `target` option.
+3. For a metric, pass its unit when creating the instrument. For a duration, use `meter.duration(name)` and its timer.
 4. Assert the name, the attributes and, for a metric, the unit in a test that uses `ObservabilitySpec.for({ naming })`.
 5. Update the Grafana dashboards in the samples and the docs if they show the name.
 

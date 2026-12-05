@@ -173,8 +173,8 @@ describe('otelTracer', () => {
 
     expect(logExporter.getFinishedLogRecords()[0]!.attributes).toEqual({
       orderId: 'o1',
-      correlation_id: 'corr-1',
-      causation_id: 'cause-1',
+      'messaging.message.correlation_id': 'corr-1',
+      'messaging.message.causation_id': 'cause-1',
     });
   });
 
@@ -256,7 +256,7 @@ describe('otelTracer', () => {
     expect(span.attributes).toEqual({ 'error.type': 'OrderNotFound' });
   });
 
-  it('uses the constructor name as error.type and sets emmett.error.code when the error has a code', async () => {
+  it('uses the constructor name as error.type and sets almanac.error.code when the error has a code', async () => {
     class OrderNotFound extends Error {
       code = 'ORDER_NOT_FOUND';
     }
@@ -270,11 +270,11 @@ describe('otelTracer', () => {
     const span = exporter.getFinishedSpans()[0]!;
     expect(span.attributes).toEqual({
       'error.type': 'OrderNotFound',
-      'emmett.error.code': 'ORDER_NOT_FOUND',
+      'almanac.error.code': 'ORDER_NOT_FOUND',
     });
   });
 
-  it('does not set emmett.error.code when the error has an empty code', async () => {
+  it('does not set almanac.error.code when the error has an empty code', async () => {
     class OrderNotFound extends Error {
       code = '';
     }
@@ -289,7 +289,7 @@ describe('otelTracer', () => {
     expect(span.attributes).toEqual({ 'error.type': 'OrderNotFound' });
   });
 
-  it('does not set emmett.error.code when the error code is not a string', async () => {
+  it('does not set almanac.error.code when the error code is not a string', async () => {
     class OrderNotFound extends Error {
       code = 404;
     }

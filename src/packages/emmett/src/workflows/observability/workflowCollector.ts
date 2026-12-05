@@ -81,9 +81,8 @@ export const workflowCollector = (
   });
   const A = EmmettAttributes;
   const M = MessagingAttributes;
-  const processingDuration = observability.meter.histogram(
+  const processingDuration = observability.meter.duration(
     EmmettMetrics.workflow.processingDuration,
-    { unit: 'ms' },
   );
 
   return {
@@ -92,7 +91,7 @@ export const workflowCollector = (
       fn: (scope: ObservabilityScope) => Promise<T>,
       options?: OperationObservabilityOptions,
     ): Promise<T> => {
-      const start = Date.now();
+      const timer = processingDuration.startTimer();
       return startScope(
         EmmettSpans.workflow.handle,
         async (scope) => {
@@ -117,7 +116,7 @@ export const workflowCollector = (
             status = 'failure';
             throw err;
           } finally {
-            processingDuration.record(Date.now() - start, {
+            timer.stop({
               [A.workflow.type]: context.workflowType,
               [A.workflow.status]: status,
             });

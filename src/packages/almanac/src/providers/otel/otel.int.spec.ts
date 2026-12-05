@@ -1,3 +1,4 @@
+import { spanDefinition } from '../../scopes/spanDefinition';
 import { resetOtelGlobals } from './otelTesting';
 import { context, trace } from '@opentelemetry/api';
 import { logs } from '@opentelemetry/api';
@@ -47,7 +48,7 @@ describe('OTel observability with an application-owned SDK', () => {
     const configured = observability(otel());
     const scope = ObservabilityScope(configured);
 
-    await scope.startScope('handle request', (active) => {
+    await scope.startScope(spanDefinition('handle request'), (active) => {
       active.log(LogEvent.info('request handled'));
       return Promise.resolve();
     });
@@ -67,7 +68,7 @@ describe('OTel observability with an application-owned SDK', () => {
     );
     const scope = ObservabilityScope(configured);
 
-    await scope.startScope('handle request', (active) => {
+    await scope.startScope(spanDefinition('handle request'), (active) => {
       active.log(LogEvent.info('request handled'));
       return Promise.resolve();
     });

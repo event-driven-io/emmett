@@ -71,9 +71,8 @@ export const eventStoreCollector = (
   });
   const A = EmmettAttributes;
   const M = MessagingAttributes;
-  const streamReadingDuration = observability.meter.histogram(
+  const streamReadingDuration = observability.meter.duration(
     EmmettMetrics.stream.readingDuration,
-    { unit: 'ms' },
   );
   const streamReadingSize = observability.meter.histogram(
     EmmettMetrics.stream.readingSize,
@@ -83,9 +82,8 @@ export const eventStoreCollector = (
     EmmettMetrics.event.read,
     { unit: '{event}' },
   );
-  const streamAppendingDuration = observability.meter.histogram(
+  const streamAppendingDuration = observability.meter.duration(
     EmmettMetrics.stream.appendingDuration,
-    { unit: 'ms' },
   );
   const streamAppendingSize = observability.meter.histogram(
     EmmettMetrics.stream.appendingSize,
@@ -95,9 +93,8 @@ export const eventStoreCollector = (
     EmmettMetrics.event.appended,
     { unit: '{event}' },
   );
-  const streamAggregatingDuration = observability.meter.histogram(
+  const streamAggregatingDuration = observability.meter.duration(
     EmmettMetrics.stream.aggregatingDuration,
-    { unit: 'ms' },
   );
   const readAttributes = (streamName: string): Record<string, unknown> => ({
     [A.stream.operation]: 'read',
@@ -115,7 +112,7 @@ export const eventStoreCollector = (
       scope: ObservabilityScope,
     ) => Promise<ReadStreamResult<EventType, ReadEventMetadataType>>,
   ) => {
-    const start = Date.now();
+    const timer = streamReadingDuration.startTimer();
     return async (
       scope: ObservabilityScope,
     ): Promise<ReadStreamResult<EventType, ReadEventMetadataType>> => {
@@ -141,7 +138,7 @@ export const eventStoreCollector = (
         scope.setAttributes({ [A.stream.read.status]: status });
         throw err;
       } finally {
-        streamReadingDuration.record(Date.now() - start, {
+        timer.stop({
           [A.stream.read.status]: status,
         });
       }
@@ -175,7 +172,7 @@ export const eventStoreCollector = (
       fn: (scope: ObservabilityScope) => Promise<Result>,
       options?: OperationObservabilityOptions,
     ): Promise<Result> => {
-      const start = Date.now();
+      const timer = streamAppendingDuration.startTimer();
       return startScope(
         EmmettSpans.stream.append,
         async (scope) => {
@@ -203,7 +200,7 @@ export const eventStoreCollector = (
             scope.setAttributes({ [A.stream.append.status]: status });
             throw err;
           } finally {
-            streamAppendingDuration.record(Date.now() - start, {
+            timer.stop({
               [A.stream.append.status]: status,
             });
           }
@@ -225,7 +222,7 @@ export const eventStoreCollector = (
       fn: (scope: ObservabilityScope) => Promise<Result>,
       options?: OperationObservabilityOptions,
     ): Promise<Result> => {
-      const start = Date.now();
+      const timer = streamAggregatingDuration.startTimer();
       return startScope(
         EmmettSpans.stream.aggregate,
         async (scope) => {
@@ -242,7 +239,7 @@ export const eventStoreCollector = (
             scope.setAttributes({ [A.stream.aggregate.status]: status });
             throw err;
           } finally {
-            streamAggregatingDuration.record(Date.now() - start, {
+            timer.stop({
               [A.stream.aggregate.status]: status,
             });
           }

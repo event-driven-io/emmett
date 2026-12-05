@@ -1,3 +1,4 @@
+import { spanDefinition } from '../scopes/spanDefinition';
 import { describe, expect, it } from 'vitest';
 import { LogEvent, type AnyLogEvent } from '../loggers';
 import { ObservabilityScope } from '../scopes';
@@ -11,7 +12,7 @@ describe('configured observability', () => {
     const configured = observability({ logging: (event) => logs.push(event) });
     const scope = ObservabilityScope(configured);
 
-    await scope.startScope('handle request', (active) => {
+    await scope.startScope(spanDefinition('handle request'), (active) => {
       active.log(LogEvent.info('request handled'));
       return Promise.resolve();
     });
@@ -31,7 +32,7 @@ describe('configured observability', () => {
     });
     const scope = ObservabilityScope(configured);
 
-    await scope.startScope('handle request', (active) => {
+    await scope.startScope(spanDefinition('handle request'), (active) => {
       active.log(LogEvent.info('request handled'));
       return Promise.resolve();
     });
@@ -45,7 +46,7 @@ describe('configured observability', () => {
     const configured = observability({ tracing });
     const scope = ObservabilityScope(configured);
 
-    await scope.startScope('handle request', (active) => {
+    await scope.startScope(spanDefinition('handle request'), (active) => {
       active.log(LogEvent.info('request handled'));
       return Promise.resolve();
     });
@@ -62,7 +63,7 @@ describe('configured observability', () => {
     });
     const scope = ObservabilityScope(configured);
 
-    await scope.startScope('handle request', (active) => {
+    await scope.startScope(spanDefinition('handle request'), (active) => {
       active.log(LogEvent.info('request handled'));
       return Promise.resolve();
     });

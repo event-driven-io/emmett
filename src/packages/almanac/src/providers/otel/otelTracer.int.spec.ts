@@ -1,3 +1,4 @@
+import { spanDefinition } from '../../scopes/spanDefinition';
 import { resetOtelGlobals } from './otelTesting';
 import { SpanStatusCode, context, trace } from '@opentelemetry/api';
 import { SeverityNumber, logs } from '@opentelemetry/api';
@@ -48,29 +49,32 @@ describe('otelTracer integration', () => {
     const tracer = otelTracer('almanac-integration', { logger: otelLogger() });
     const scope = ObservabilityScope({ tracer, attributePrefix: 'emmett' });
 
-    const result = await scope.startScope('command.handle', (s) => {
-      s.setAttributes({
-        'emmett.scope.type': 'command',
-        'messaging.system': 'emmett',
-        'messaging.destination.name': 'orders-stream',
-        'emmett.stream.name': 'orders-stream',
-      });
-      s.log(
-        LogEvent.info({
-          eventName: 'command.validated',
-          'emmett.command.type': 'PlaceOrder',
-        }),
-      );
-      s.setAttributes({
-        'emmett.command.status': 'success',
-        'emmett.command.event_count': 1,
-        'emmett.command.event_types': ['OrderPlaced'],
-        'emmett.stream.version.before': 0,
-        'emmett.stream.version.after': 1,
-        error: false,
-      });
-      return Promise.resolve('ok');
-    });
+    const result = await scope.startScope(
+      spanDefinition('command.handle'),
+      (s) => {
+        s.setAttributes({
+          'emmett.scope.type': 'command',
+          'messaging.system': 'emmett',
+          'messaging.destination.name': 'orders-stream',
+          'emmett.stream.name': 'orders-stream',
+        });
+        s.log(
+          LogEvent.info({
+            eventName: 'command.validated',
+            'emmett.command.type': 'PlaceOrder',
+          }),
+        );
+        s.setAttributes({
+          'emmett.command.status': 'success',
+          'emmett.command.event_count': 1,
+          'emmett.command.event_types': ['OrderPlaced'],
+          'emmett.stream.version.before': 0,
+          'emmett.stream.version.after': 1,
+          error: false,
+        });
+        return Promise.resolve('ok');
+      },
+    );
 
     expect(result).toBe('ok');
 
@@ -110,7 +114,7 @@ describe('otelTracer integration', () => {
     const error = new Error('stream version conflict');
 
     await expect(
-      scope.startScope('command.handle', (s) => {
+      scope.startScope(spanDefinition('command.handle'), (s) => {
         s.setAttributes({
           'emmett.scope.type': 'command',
           'messaging.system': 'emmett',
@@ -157,14 +161,14 @@ describe('otelTracer integration', () => {
     const tracer = otelTracer('almanac-integration');
     const scope = ObservabilityScope({ tracer, attributePrefix: 'emmett' });
 
-    await scope.startScope('command.handle', async (s) => {
+    await scope.startScope(spanDefinition('command.handle'), async (s) => {
       s.setAttributes({
         'emmett.scope.type': 'command',
         'emmett.stream.name': 'orders-stream',
         'messaging.system': 'emmett',
       });
 
-      await s.scope('eventStore.readStream', (child) => {
+      await s.scope(spanDefinition('eventStore.readStream'), (child) => {
         child.setAttributes({
           'emmett.stream.operation': 'read',
           'emmett.stream.read.event_count': 2,
@@ -172,7 +176,7 @@ describe('otelTracer integration', () => {
         return Promise.resolve();
       });
 
-      await s.scope('eventStore.appendToStream', (child) => {
+      await s.scope(spanDefinition('eventStore.appendToStream'), (child) => {
         child.setAttributes({
           'emmett.stream.operation': 'append',
           'emmett.stream.append.batch_size': 1,
@@ -204,33 +208,42 @@ describe('otelTracer integration', () => {
     const tracer = otelTracer('almanac-integration');
     const scope = ObservabilityScope({ tracer, attributePrefix: 'emmett' });
 
-    await scope.startScope('processor.handle', async (batch) => {
-      batch.setAttributes({
-        'emmett.scope.type': 'processor',
-        'emmett.processor.id': 'orders-processor',
-        'emmett.processor.type': 'projector',
-        'emmett.processor.batch_size': 1,
-        'messaging.system': 'emmett',
-      });
-
-      await batch.scope('processor.message.OrderPlaced', async (msg) => {
-        msg.setAttributes({
-          'emmett.scope.type': 'projector',
+    await scope.startScope(
+      spanDefinition('processor.handle'),
+      async (batch) => {
+        batch.setAttributes({
+          'emmett.scope.type': 'processor',
           'emmett.processor.id': 'orders-processor',
           'emmett.processor.type': 'projector',
-          'messaging.operation.type': 'process',
-          'messaging.message.id': 'msg-001',
+          'emmett.processor.batch_size': 1,
+          'messaging.system': 'emmett',
         });
 
-        await msg.scope('eventStore.readStream', (child) => {
-          child.setAttributes({
-            'emmett.stream.operation': 'read',
-            'emmett.stream.name': 'orders-read-model',
-          });
-          return Promise.resolve();
-        });
-      });
-    });
+        await batch.scope(
+          spanDefinition('processor.message.OrderPlaced'),
+          async (msg) => {
+            msg.setAttributes({
+              'emmett.scope.type': 'projector',
+              'emmett.processor.id': 'orders-processor',
+              'emmett.processor.type': 'projector',
+              'messaging.operation.type': 'process',
+              'messaging.message.id': 'msg-001',
+            });
+
+            await msg.scope(
+              spanDefinition('eventStore.readStream'),
+              (child) => {
+                child.setAttributes({
+                  'emmett.stream.operation': 'read',
+                  'emmett.stream.name': 'orders-read-model',
+                });
+                return Promise.resolve();
+              },
+            );
+          },
+        );
+      },
+    );
 
     const spans = exporter.getFinishedSpans();
     expect(spans).toHaveLength(3);
@@ -324,7 +337,7 @@ describe('otelTracer integration', () => {
     const tracer = otelTracer('almanac-integration');
     const scope = ObservabilityScope({ tracer, attributePrefix: 'emmett' });
 
-    await scope.startScope('workflow.handle', (s) => {
+    await scope.startScope(spanDefinition('workflow.handle'), (s) => {
       s.setAttributes({
         'emmett.scope.type': 'workflow',
         'emmett.workflow.id': 'workflow-123',
@@ -365,7 +378,7 @@ describe('otelTracer integration', () => {
     const producerSpanId = 'b'.repeat(16);
 
     await scope.startScope(
-      'processor.message.OrderPlaced',
+      spanDefinition('processor.message.OrderPlaced'),
       (s) => {
         s.setAttributes({
           'emmett.scope.type': 'projector',
@@ -398,7 +411,7 @@ describe('otelTracer integration', () => {
     const producerSpanId = 'd'.repeat(16);
 
     await scope.startScope(
-      'processor.handle',
+      spanDefinition('processor.handle'),
       (s) => {
         s.setAttributes({
           'emmett.scope.type': 'processor',
@@ -490,7 +503,7 @@ describe('otelTracer integration', () => {
     const sourceSpan = { traceId: '7'.repeat(32), spanId: '8'.repeat(16) };
 
     await scope.startScope(
-      'processor.handle',
+      spanDefinition('processor.handle'),
       async (batch) => {
         batch.setAttributes({
           'emmett.scope.type': 'processor',
@@ -503,24 +516,30 @@ describe('otelTracer integration', () => {
           'emmett.processor.checkpoint.before': 10,
         });
 
-        await batch.scope('processor.message.OrderPlaced', async (msg) => {
-          msg.setAttributes({
-            'emmett.scope.type': 'projector',
-            'emmett.processor.id': 'orders-processor',
-            'emmett.processor.type': 'projector',
-            'messaging.operation.type': 'process',
-            'messaging.message.id': 'msg-001',
-          });
-
-          await msg.scope('eventStore.readStream', (child) => {
-            child.setAttributes({
-              'emmett.stream.operation': 'read',
-              'emmett.stream.name': 'orders-read-model',
-              'emmett.stream.read.event_count': 3,
+        await batch.scope(
+          spanDefinition('processor.message.OrderPlaced'),
+          async (msg) => {
+            msg.setAttributes({
+              'emmett.scope.type': 'projector',
+              'emmett.processor.id': 'orders-processor',
+              'emmett.processor.type': 'projector',
+              'messaging.operation.type': 'process',
+              'messaging.message.id': 'msg-001',
             });
-            return Promise.resolve();
-          });
-        });
+
+            await msg.scope(
+              spanDefinition('eventStore.readStream'),
+              (child) => {
+                child.setAttributes({
+                  'emmett.stream.operation': 'read',
+                  'emmett.stream.name': 'orders-read-model',
+                  'emmett.stream.read.event_count': 3,
+                });
+                return Promise.resolve();
+              },
+            );
+          },
+        );
 
         batch.setAttributes({
           'emmett.processor.checkpoint.after': 42,

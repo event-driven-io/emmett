@@ -1,5 +1,6 @@
 import type { AttributeTarget } from '../attributes';
 import type { Logger } from '../loggers';
+import type { Clock } from '../meters';
 import type { TelemetryNaming } from '../naming';
 import {
   defaultObservabilityContextGenerator,
@@ -27,6 +28,7 @@ export type ObservabilityTestConfig = {
   attributeTarget: AttributeTarget;
   includeMessagePayloads: boolean;
   naming?: TelemetryNaming;
+  clock?: Clock;
 };
 
 type MaybePromise<T> = T | PromiseLike<T>;
@@ -79,14 +81,14 @@ export const ObservabilitySpec = {
             | undefined;
           return async () => {
             if (!cached) {
-              const contextGenerator = {
+              const { contextGenerator, clock } = {
                 ...config,
                 ...testConfig,
-              }.contextGenerator;
+              };
               const tracer = collectingTracer(
                 contextGenerator ? { contextGenerator } : undefined,
               );
-              const meter = collectingMeter();
+              const meter = collectingMeter(clock ? { clock } : {});
               const logger: Logger = (log) => {
                 const span = tracer.spans.find(
                   (s) =>

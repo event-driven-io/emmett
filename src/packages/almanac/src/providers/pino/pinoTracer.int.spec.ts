@@ -1,3 +1,4 @@
+import { spanDefinition } from '../../scopes/spanDefinition';
 import pino from 'pino';
 import pinoTest from 'pino-test';
 import { describe, expect, it } from 'vitest';
@@ -6,13 +7,14 @@ import { ObservabilityScope } from '../../scopes/scope';
 import { pinoTracer } from './pinoTracer';
 
 describe('pinoTracer', () => {
-  it('logs command.handle scope with all attributes on success', async () => {
+  it('logs command.handle scope with all attributes and its duration in seconds on success', async () => {
+    let now = 0;
     const stream = pinoTest.sink();
     const logger = pino(stream);
-    const tracer = pinoTracer(logger);
+    const tracer = pinoTracer(logger, { clock: { now: () => now } });
     const scope = ObservabilityScope({ tracer, attributePrefix: 'emmett' });
 
-    await scope.startScope('command.handle', (s) => {
+    await scope.startScope(spanDefinition('command.handle'), (s) => {
       s.setAttributes({
         'emmett.scope.type': 'command',
         'messaging.system': 'emmett',
@@ -27,6 +29,7 @@ describe('pinoTracer', () => {
         'emmett.stream.version.after': 1,
         error: false,
       });
+      now += 1500;
       return Promise.resolve();
     });
 
@@ -45,8 +48,8 @@ describe('pinoTracer', () => {
         'emmett.stream.version.before': 0,
         'emmett.stream.version.after': 1,
         error: false,
-        status: 'success',
-        durationMs: expect.any(Number) as unknown,
+        'otel.status_code': 'OK',
+        'almanac.span.duration': 1.5,
       });
     });
   });
@@ -57,7 +60,7 @@ describe('pinoTracer', () => {
     const tracer = pinoTracer(logger);
     const scope = ObservabilityScope({ tracer, attributePrefix: 'emmett' });
 
-    await scope.startScope('command.handle', (s) => {
+    await scope.startScope(spanDefinition('command.handle'), (s) => {
       s.setAttributes({
         'emmett.scope.type': 'command',
         'messaging.system': 'emmett',
@@ -79,7 +82,7 @@ describe('pinoTracer', () => {
           msg: 'command.validated',
           level: 30,
           'emmett.command.type': 'PlaceOrder',
-          spanName: 'command.handle',
+          'almanac.span.name': 'command.handle',
         });
       },
       (received: Record<string, unknown>) => {
@@ -92,8 +95,8 @@ describe('pinoTracer', () => {
           'emmett.stream.name': 'orders-stream',
           'emmett.command.status': 'success',
           error: false,
-          status: 'success',
-          durationMs: expect.any(Number) as unknown,
+          'otel.status_code': 'OK',
+          'almanac.span.duration': expect.any(Number) as unknown,
         });
       },
     ]);
@@ -107,7 +110,7 @@ describe('pinoTracer', () => {
     const error = new Error('stream version conflict');
 
     await expect(
-      scope.startScope('command.handle', (s) => {
+      scope.startScope(spanDefinition('command.handle'), (s) => {
         s.setAttributes({
           'emmett.scope.type': 'command',
           'messaging.system': 'emmett',
@@ -129,7 +132,7 @@ describe('pinoTracer', () => {
         expect(received).toMatchObject({
           msg: 'stream version conflict',
           level: 50,
-          spanName: 'command.handle',
+          'almanac.span.name': 'command.handle',
           err: expect.objectContaining({
             message: 'stream version conflict',
           }) as unknown,
@@ -147,8 +150,8 @@ describe('pinoTracer', () => {
           error: true,
           'exception.message': 'stream version conflict',
           'exception.type': 'error',
-          status: 'failure',
-          durationMs: expect.any(Number) as unknown,
+          'otel.status_code': 'ERROR',
+          'almanac.span.duration': expect.any(Number) as unknown,
           err: expect.objectContaining({
             message: 'stream version conflict',
           }) as unknown,
@@ -163,7 +166,7 @@ describe('pinoTracer', () => {
     const tracer = pinoTracer(logger);
     const scope = ObservabilityScope({ tracer, attributePrefix: 'emmett' });
 
-    await scope.startScope('processor.handle', (s) => {
+    await scope.startScope(spanDefinition('processor.handle'), (s) => {
       s.setAttributes({
         'emmett.scope.type': 'processor',
         'emmett.processor.id': 'orders-processor',
@@ -190,8 +193,8 @@ describe('pinoTracer', () => {
         'messaging.system': 'emmett',
         'messaging.batch.message_count': 2,
         'emmett.processor.checkpoint.before': 10,
-        status: 'success',
-        durationMs: expect.any(Number) as unknown,
+        'otel.status_code': 'OK',
+        'almanac.span.duration': expect.any(Number) as unknown,
       });
     });
   });
@@ -237,8 +240,8 @@ describe('pinoTracer', () => {
           'ItemAdded',
           'OrderConfirmed',
         ],
-        status: 'success',
-        durationMs: expect.any(Number) as unknown,
+        'otel.status_code': 'OK',
+        'almanac.span.duration': expect.any(Number) as unknown,
       });
     });
   });
@@ -278,8 +281,8 @@ describe('pinoTracer', () => {
         'messaging.system': 'emmett',
         'emmett.stream.append.status': 'success',
         'emmett.stream.version.after': 5,
-        status: 'success',
-        durationMs: expect.any(Number) as unknown,
+        'otel.status_code': 'OK',
+        'almanac.span.duration': expect.any(Number) as unknown,
       });
     });
   });
@@ -290,13 +293,13 @@ describe('pinoTracer', () => {
     const tracer = pinoTracer(logger);
     const scope = ObservabilityScope({ tracer, attributePrefix: 'emmett' });
 
-    await scope.startScope('command.handle', async (s) => {
+    await scope.startScope(spanDefinition('command.handle'), async (s) => {
       s.setAttributes({
         'emmett.scope.type': 'command',
         'messaging.system': 'emmett',
         'emmett.stream.name': 'orders-stream',
       });
-      await s.scope('eventStore.readStream', (child) => {
+      await s.scope(spanDefinition('eventStore.readStream'), (child) => {
         child.setAttributes({
           'emmett.stream.operation': 'read',
           'emmett.stream.read.event_count': 2,
@@ -313,8 +316,8 @@ describe('pinoTracer', () => {
           level: 30,
           'emmett.stream.operation': 'read',
           'emmett.stream.read.event_count': 2,
-          status: 'success',
-          durationMs: expect.any(Number) as unknown,
+          'otel.status_code': 'OK',
+          'almanac.span.duration': expect.any(Number) as unknown,
         });
       },
       (received: Record<string, unknown>) => {
@@ -329,8 +332,8 @@ describe('pinoTracer', () => {
           'emmett.stream.read.event_count': 2,
           'emmett.command.status': 'success',
           error: false,
-          status: 'success',
-          durationMs: expect.any(Number) as unknown,
+          'otel.status_code': 'OK',
+          'almanac.span.duration': expect.any(Number) as unknown,
         });
       },
     ]);
@@ -378,7 +381,7 @@ describe('pinoTracer', () => {
         expect(received).toMatchObject({
           msg: 'unexpected state',
           level: 50,
-          spanName: 'command.handle',
+          'almanac.span.name': 'command.handle',
           err: expect.objectContaining({
             message: 'unexpected state',
           }) as unknown,
@@ -388,8 +391,8 @@ describe('pinoTracer', () => {
         expect(received).toMatchObject({
           msg: 'command.handle',
           level: 30,
-          status: 'success',
-          durationMs: expect.any(Number) as unknown,
+          'otel.status_code': 'OK',
+          'almanac.span.duration': expect.any(Number) as unknown,
         });
       },
     ]);
@@ -422,7 +425,7 @@ describe('pinoTracer', () => {
           msg: 'loading.state',
           level: 20,
           'emmett.stream.name': 'orders-stream',
-          spanName: 'command.handle',
+          'almanac.span.name': 'command.handle',
         });
       },
       (received: Record<string, unknown>) => {
@@ -430,21 +433,21 @@ describe('pinoTracer', () => {
           msg: 'command.validated',
           level: 40,
           'emmett.command.type': 'PlaceOrder',
-          spanName: 'command.handle',
+          'almanac.span.name': 'command.handle',
         });
       },
       (received: Record<string, unknown>) => {
         expect(received).toMatchObject({
           msg: 'command.handle',
           level: 30,
-          status: 'success',
-          durationMs: expect.any(Number) as unknown,
+          'otel.status_code': 'OK',
+          'almanac.span.duration': expect.any(Number) as unknown,
         });
       },
     ]);
   });
 
-  it('lifts the reserved eventName key into an eventName field', async () => {
+  it('lifts the reserved eventName key into an event.name field', async () => {
     const stream = pinoTest.sink();
     const logger = pino(stream);
     const tracer = pinoTracer(logger);
@@ -457,28 +460,28 @@ describe('pinoTracer', () => {
     await pinoTest.consecutive(stream, [
       (received: Record<string, unknown>) => {
         expect(received).toMatchObject({
-          eventName: 'user.registered',
+          'event.name': 'user.registered',
           userId: 'u1',
-          spanName: 'my-span',
+          'almanac.span.name': 'my-span',
         });
       },
       (received: Record<string, unknown>) => {
         expect(received).toMatchObject({
           msg: 'my-span',
           level: 30,
-          status: 'success',
+          'otel.status_code': 'OK',
         });
       },
     ]);
   });
 
-  it('scope logs carry trace_id, span_id, correlation_id and causation_id fields', async () => {
+  it('scope logs carry trace_id, span_id and the message correlation and causation ids', async () => {
     const stream = pinoTest.sink();
     const tracer = pinoTracer(pino(stream));
     const scope = ObservabilityScope({ tracer, attributePrefix: 'emmett' });
 
     await scope.startScope(
-      'command.handle',
+      spanDefinition('command.handle'),
       (s) => {
         s.log(
           LogEvent.info('command.validated', {
@@ -496,8 +499,8 @@ describe('pinoTracer', () => {
         msg: 'command.validated',
         trace_id: 'trace-1',
         span_id: 'span-1',
-        correlation_id: 'corr-1',
-        causation_id: 'cause-1',
+        'messaging.message.correlation_id': 'corr-1',
+        'messaging.message.causation_id': 'cause-1',
       });
     });
   });
@@ -508,7 +511,7 @@ describe('pinoTracer', () => {
     const scope = ObservabilityScope({ tracer, attributePrefix: 'emmett' });
 
     await scope.startScope(
-      'command.handle',
+      spanDefinition('command.handle'),
       (s) => {
         s.log(LogEvent.info('command.validated'));
         return Promise.resolve();
@@ -519,8 +522,8 @@ describe('pinoTracer', () => {
     await pinoTest.once(stream, (received: Record<string, unknown>) => {
       expect(received).toMatchObject({
         msg: 'command.validated',
-        correlation_id: 'corr-1',
-        causation_id: 'cause-1',
+        'messaging.message.correlation_id': 'corr-1',
+        'messaging.message.causation_id': 'cause-1',
       });
       expect(received).not.toHaveProperty('trace_id');
       expect(received).not.toHaveProperty('span_id');

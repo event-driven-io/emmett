@@ -2,6 +2,7 @@ export type * from '@event-driven-io/almanac';
 export {
   ConsoleFormat,
   DISABLED,
+  DurationInSeconds,
   LogEvent,
   LogLevel,
   MessagingAttributes,
@@ -21,6 +22,7 @@ export {
   consoleSpanLogger,
   consoleTracer,
   defaultObservabilityContextGenerator,
+  durationHistogram,
   lifecycle,
   logger,
   mergeObservability,
@@ -36,6 +38,9 @@ export {
   scopeAttributes,
   setupObservability,
   shouldLog,
+  spanDefinition,
+  startStopwatch,
+  systemClock,
   telemetryNameViolations,
   testObservabilityContextGenerator,
 } from '@event-driven-io/almanac';

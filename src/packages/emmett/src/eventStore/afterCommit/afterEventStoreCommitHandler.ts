@@ -3,7 +3,11 @@ import {
   noopScope,
   type ObservabilityScope,
 } from '@event-driven-io/almanac';
-import { EmmettAttributes, EmmettSpans } from '../../observability/attributes';
+import {
+  EmmettAttributes,
+  EmmettLogEvents,
+  EmmettSpans,
+} from '../../observability/attributes';
 import type {
   BatchRecordedMessageHandlerWithContext,
   BatchRecordedMessageHandlerWithoutContext,
@@ -89,7 +93,7 @@ export async function tryPublishMessagesAfterCommit<
         } catch (error) {
           scope.log(
             LogEvent(
-              'emmett.eventstore.hooks.on_after_commit.exception',
+              EmmettLogEvents.eventStore.hooks.onAfterCommit.exception,
               {
                 body: 'onAfterCommit hook failed',
                 error: error as Error,

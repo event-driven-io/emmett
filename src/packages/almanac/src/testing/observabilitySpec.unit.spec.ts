@@ -26,7 +26,9 @@ describe('ObservabilitySpec', () => {
             span.setAttributes({ 'emmett.stream.name': 'cart-1' });
             return Promise.resolve();
           });
-          meter.counter('emmett.event.appending.count').add(1);
+          meter
+            .counter('emmett.event.appending.count', { unit: '{event}' })
+            .add(1);
         })
         .then(() => {}),
     ).rejects.toThrow(
@@ -50,7 +52,7 @@ describe('ObservabilitySpec', () => {
           span.setAttributes({ 'emmett.stream.name': 'cart-1' });
           return Promise.resolve();
         });
-        meter.counter('emmett.events.appended').add(1);
+        meter.counter('emmett.events.appended', { unit: '{event}' }).add(1);
       })
       .then(({ spans }) => {
         spans.hasSingleSpanNamed('emmett.stream.append');

@@ -15,6 +15,7 @@ import type {
 } from '../observability';
 import {
   EmmettAttributes,
+  EmmettLogEvents,
   EmmettSpans,
   MessagingSystemName,
   withOperationScope,
@@ -691,7 +692,7 @@ export const reactor = <
   };
 
   const failureLog = (
-    event: string,
+    event: { exception: string; retry: string },
     failure: string,
     err: unknown,
     attributes: Record<string, unknown>,
@@ -702,7 +703,7 @@ export const reactor = <
     const retrying = retryAttempt !== undefined;
 
     return LogEvent(
-      `${event}.${retrying ? 'retry' : 'exception'}`,
+      retrying ? event.retry : event.exception,
       {
         body: `Processor ${retrying ? 'retrying' : 'stopped'}: ${failure}`,
         error: err as Error,
@@ -725,17 +726,22 @@ export const reactor = <
     const last = messages[messages.length - 1]
       ? getCheckpoint(messages[messages.length - 1]!)
       : null;
-    return failureLog('emmett.processor.batch', 'batch handling failed', err, {
-      ...processorIds,
-      [EmmettAttributes.processor.batchSize]: messages.length,
-      ...(first !== null
-        ? { [EmmettAttributes.processor.batch.checkpoint.first]: first }
-        : {}),
-      ...(last !== null
-        ? { [EmmettAttributes.processor.batch.checkpoint.last]: last }
-        : {}),
-      ...checkpointBefore(),
-    });
+    return failureLog(
+      EmmettLogEvents.processor.batch,
+      'batch handling failed',
+      err,
+      {
+        ...processorIds,
+        [EmmettAttributes.processor.batchSize]: messages.length,
+        ...(first !== null
+          ? { [EmmettAttributes.processor.batch.checkpoint.first]: first }
+          : {}),
+        ...(last !== null
+          ? { [EmmettAttributes.processor.batch.checkpoint.last]: last }
+          : {}),
+        ...checkpointBefore(),
+      },
+    );
   };
 
   const messageHandlingFailed = (
@@ -744,7 +750,7 @@ export const reactor = <
   ): LogEvent => {
     const meta = message.metadata as Record<string, unknown>;
     return failureLog(
-      'emmett.processor.message',
+      EmmettLogEvents.processor.message,
       'message handling failed',
       err,
       {
@@ -1091,7 +1097,7 @@ export const reactor = <
       scope.log(
         failedBatch
           ? batchHandlingFailed(failedBatch, err)
-          : failureLog('emmett.processor', 'processing failed', err, {
+          : failureLog(EmmettLogEvents.processor, 'processing failed', err, {
               ...processorIds,
               ...checkpointBefore(),
             }),
@@ -1159,14 +1165,18 @@ export const reactor = <
         if (decision === 'retry') await reloadCheckpoint(partialContext, scope);
         else
           scope.log(
-            LogEvent.debug(
+            LogEvent(
+              EmmettLogEvents.processor.retrySkipped,
               {
-                ...processorIds,
-                [EmmettAttributes.processor.retryAttempt]:
-                  currentAttempt.number,
-                [EmmettAttributes.processor.retryDecision]: decision,
+                body: `Processor not retrying: ${notRetryingReasons[decision]}`,
+                attributes: {
+                  ...processorIds,
+                  [EmmettAttributes.processor.retryAttempt]:
+                    currentAttempt.number,
+                  [EmmettAttributes.processor.retryDecision]: decision,
+                },
               },
-              `Processor not retrying: ${notRetryingReasons[decision]}`,
+              { level: 'debug' },
             ),
           );
         throw result.error;

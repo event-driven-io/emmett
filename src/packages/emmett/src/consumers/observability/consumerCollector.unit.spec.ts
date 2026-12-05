@@ -99,7 +99,6 @@ describe('consumerCollector', () => {
             return Promise.resolve();
           },
         );
-        collector.recordPollMetrics(1);
       })
       .then(({ spans, metrics }) => {
         spans
@@ -115,7 +114,8 @@ describe('consumerCollector', () => {
           .logged('info', 'using global observability');
         metrics
           .haveHistogramNamed(EmmettMetrics.consumer.pollDuration)
-          .hasValue(1);
+          .recordedTimes(1)
+          .hasUnit('s');
       });
   });
 
@@ -207,7 +207,7 @@ describe('consumerCollector', () => {
       );
   });
 
-  it('tracePoll sets emmett.consumer.poll.empty=true for empty polls', async () => {
+  it('tracePoll marks empty polls', async () => {
     await given((config) =>
       consumerCollector({
         ...config,
@@ -223,11 +223,11 @@ describe('consumerCollector', () => {
       .then(({ spans }) =>
         spans
           .hasSingleSpanNamed('emmett.consumer.poll')
-          .hasAttribute('emmett.consumer.poll.empty', true),
+          .hasAttribute(A.consumer.poll.empty, true),
       );
   });
 
-  it('tracePoll sets emmett.consumer.poll.wait_ms for backoff timing', async () => {
+  it('tracePoll sets how long the poll waited for messages in seconds', async () => {
     await given((config) =>
       consumerCollector({
         ...config,
@@ -236,14 +236,14 @@ describe('consumerCollector', () => {
     )
       .when((collector) =>
         collector.tracePoll(
-          { batchSize: 0, processorCount: 1, empty: true, waitMs: 500 },
+          { batchSize: 0, processorCount: 1, empty: true, waitInSeconds: 0.5 },
           () => Promise.resolve(),
         ),
       )
       .then(({ spans }) =>
         spans
           .hasSingleSpanNamed('emmett.consumer.poll')
-          .hasAttribute('emmett.consumer.poll.wait_ms', 500),
+          .hasAttribute(A.consumer.poll.waitDuration, 0.5),
       );
   });
 
@@ -305,8 +305,9 @@ describe('consumerCollector', () => {
     assertEqual(deliverySpan.logs.length, 0);
   });
 
-  it('recordPollMetrics records emmett.consumer.poll.duration histogram regardless of pollTracing', () => {
-    const meter = collectingMeter();
+  it('tracePoll records the poll duration in seconds regardless of pollTracing', async () => {
+    let now = 0;
+    const meter = collectingMeter({ clock: { now: () => now } });
     const collector = consumerCollector({
       tracer: collectingTracer(),
       meter,
@@ -316,19 +317,26 @@ describe('consumerCollector', () => {
       attributeTarget: 'both',
     });
 
-    collector.recordPollMetrics(123);
+    await collector.tracePoll(
+      { batchSize: 1, processorCount: 1, empty: false },
+      () => {
+        now += 123;
+        return Promise.resolve();
+      },
+    );
 
     const h: CollectedHistogram | undefined = meter.histograms.find(
       (h) => h.name === EmmettMetrics.consumer.pollDuration,
     );
     assertDefined(h);
-    assertEqual(h.value, 123);
-    assertEqual(h.unit, 'ms');
+    assertEqual(h.value, 0.123);
+    assertEqual(h.unit, 's');
   });
 
-  it('records the delivery duration in milliseconds for each processor it delivers to', async () => {
+  it('records the delivery duration in seconds for each processor it delivers to', async () => {
     // Given
-    const meter = collectingMeter();
+    let now = 0;
+    const meter = collectingMeter({ clock: { now: () => now } });
     const collector = consumerCollector({
       tracer: collectingTracer(),
       meter,
@@ -342,8 +350,14 @@ describe('consumerCollector', () => {
     await collector.tracePoll(
       { batchSize: 1, processorCount: 2, empty: false },
       async (scope) => {
-        await collector.traceDelivery(scope, 'p1', () => Promise.resolve());
-        await collector.traceDelivery(scope, 'p2', () => Promise.resolve());
+        await collector.traceDelivery(scope, 'p1', () => {
+          now += 200;
+          return Promise.resolve();
+        });
+        await collector.traceDelivery(scope, 'p2', () => {
+          now += 400;
+          return Promise.resolve();
+        });
       },
     );
 
@@ -351,10 +365,18 @@ describe('consumerCollector', () => {
     assertDeepEqual(
       meter.histograms
         .filter((h) => h.name === EmmettMetrics.consumer.deliveryDuration)
-        .map(({ unit, attributes }) => ({ unit, attributes })),
+        .map(({ value, unit, attributes }) => ({ value, unit, attributes })),
       [
-        { unit: 'ms', attributes: { [A.consumer.delivery.processorId]: 'p1' } },
-        { unit: 'ms', attributes: { [A.consumer.delivery.processorId]: 'p2' } },
+        {
+          value: 0.2,
+          unit: 's',
+          attributes: { [A.consumer.delivery.processorId]: 'p1' },
+        },
+        {
+          value: 0.4,
+          unit: 's',
+          attributes: { [A.consumer.delivery.processorId]: 'p2' },
+        },
       ],
     );
   });

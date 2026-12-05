@@ -7,6 +7,7 @@ import type {
   Tracer,
 } from '../../tracers';
 import { logger } from '../../loggers/logger';
+import { startStopwatch, type Clock } from '../../meters/clock';
 import {
   defaultObservabilityContextGenerator,
   LogLevel,
@@ -21,6 +22,7 @@ export type ConsoleTracerOptions = {
   suppressLogs?: boolean;
   logLevel?: LogLevel;
   contextGenerator?: ObservabilityContextGenerator;
+  clock?: Clock;
 };
 
 export const consoleTracer = (options?: ConsoleTracerOptions): Tracer => {
@@ -45,7 +47,8 @@ export const consoleTracer = (options?: ConsoleTracerOptions): Tracer => {
       const traceId = contextGenerator.generateTraceId();
       const spanId = contextGenerator.generateSpanId();
       const context = { traceId, spanId };
-      const startMs = Date.now();
+      const startUnixMs = Date.now();
+      const stopwatch = startStopwatch(options?.clock);
       const attributes: Record<string, unknown> = {
         ...spanOptions?.attributes,
       };
@@ -68,11 +71,11 @@ export const consoleTracer = (options?: ConsoleTracerOptions): Tracer => {
         spanError = e instanceof Error ? e : new Error(String(e));
         throw e;
       } finally {
-        const durationMs = Date.now() - startMs;
+        const durationInSeconds = stopwatch.elapsedSeconds();
 
         if (mode === 'simple') {
           console.log(
-            `[span] ${name} (${durationMs}ms)${ok ? '' : ' [failed]'}`,
+            `[span] ${name} (${durationInSeconds}s)${ok ? '' : ' [failed]'}`,
           );
         } else {
           const summary = {
@@ -82,9 +85,10 @@ export const consoleTracer = (options?: ConsoleTracerOptions): Tracer => {
             ...(spanOptions?.parent?.spanId
               ? { parentSpanId: spanOptions.parent.spanId }
               : {}),
-            startTimeUnixNano: (BigInt(startMs) * 1_000_000n).toString(),
+            startTimeUnixNano: (BigInt(startUnixMs) * 1_000_000n).toString(),
             endTimeUnixNano: (
-              BigInt(startMs + durationMs) * 1_000_000n
+              BigInt(startUnixMs) * 1_000_000n +
+              BigInt(Math.round(durationInSeconds * 1_000_000_000))
             ).toString(),
             attributes,
             status: {

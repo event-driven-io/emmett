@@ -114,7 +114,7 @@ export const otelTracer = (
             otelSpan.setAttribute('error.type', errorType(err));
             const code = errorCode(err);
             if (code !== undefined)
-              otelSpan.setAttribute('emmett.error.code', code);
+              otelSpan.setAttribute('almanac.error.code', code);
             otelSpan.setStatus({
               code: SpanStatusCode.ERROR,
               message: error.message,
