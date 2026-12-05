@@ -104,7 +104,7 @@ export const EmmettMetrics = {
     readingCount: 'emmett.event.reading.count',
   },
   projection: {
-    lockNotAcquiredCount: 'emmett.projection.lock_not_acquired.count',
+    refusedCount: 'emmett.projection.refused.count',
   },
   stream: {
     readingDuration: 'emmett.stream.reading.duration',

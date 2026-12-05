@@ -754,7 +754,7 @@ describe('Inline projection lock handling during appends', () => {
             )
             .loggedCount(1);
           metrics
-            .haveCounterNamed(EmmettMetrics.projection.lockNotAcquiredCount)
+            .haveCounterNamed(EmmettMetrics.projection.refusedCount)
             .recordedTimes(1)
             .hasValue(1)
             .hasAttributes({
@@ -819,7 +819,7 @@ describe('Inline projection lock handling during appends', () => {
             })
             .noLogs();
           metrics
-            .haveCounterNamed(EmmettMetrics.projection.lockNotAcquiredCount)
+            .haveCounterNamed(EmmettMetrics.projection.refusedCount)
             .recordedTimes(1)
             .hasValue(1)
             .hasAttributes({
@@ -882,7 +882,7 @@ describe('Inline projection lock handling during appends', () => {
               )
               .loggedCount(1);
             metrics
-              .haveCounterNamed(EmmettMetrics.projection.lockNotAcquiredCount)
+              .haveCounterNamed(EmmettMetrics.projection.refusedCount)
               .recordedTimes(1)
               .hasValue(1)
               .hasAttributes({
@@ -910,7 +910,7 @@ describe('Inline projection lock handling during appends', () => {
               })
               .noLogs();
             metrics
-              .haveCounterNamed(EmmettMetrics.projection.lockNotAcquiredCount)
+              .haveCounterNamed(EmmettMetrics.projection.refusedCount)
               .recordedTimes(1)
               .hasValue(1)
               .hasAttributes({
@@ -971,9 +971,7 @@ describe('Inline projection lock handling during appends', () => {
                 .haveSpansNamed(`projection.handle.${projection.name}`)
                 .hasCount(0);
             }
-            metrics.haveNoCounterNamed(
-              EmmettMetrics.projection.lockNotAcquiredCount,
-            );
+            metrics.haveNoCounterNamed(EmmettMetrics.projection.refusedCount);
           });
       });
     }
@@ -1030,7 +1028,7 @@ describe('Inline projection lock handling during appends', () => {
               .loggedCount(1);
           }
           metrics
-            .haveCounterNamed(EmmettMetrics.projection.lockNotAcquiredCount)
+            .haveCounterNamed(EmmettMetrics.projection.refusedCount)
             .recordedTimes(2)
             .recordedValues([1, 1])
             .hasValue(2);
@@ -1070,9 +1068,7 @@ describe('Inline projection lock handling during appends', () => {
               .hasAttribute(A.projection.eventCount, 1)
               .hasChildNamed('app.update')
               .hasNoError();
-            metrics.haveNoCounterNamed(
-              EmmettMetrics.projection.lockNotAcquiredCount,
-            );
+            metrics.haveNoCounterNamed(EmmettMetrics.projection.refusedCount);
           });
       });
     }
@@ -1108,9 +1104,7 @@ describe('Inline projection lock handling during appends', () => {
             .hasError(failure)
             .hasChildNamed(`projection.handle.${name}`)
             .hasError(failure);
-          metrics.haveNoCounterNamed(
-            EmmettMetrics.projection.lockNotAcquiredCount,
-          );
+          metrics.haveNoCounterNamed(EmmettMetrics.projection.refusedCount);
         });
     });
 
@@ -1142,7 +1136,7 @@ describe('Inline projection lock handling during appends', () => {
           })
           .then(({ metrics }) => {
             metrics
-              .haveCounterNamed(EmmettMetrics.projection.lockNotAcquiredCount)
+              .haveCounterNamed(EmmettMetrics.projection.refusedCount)
               .recordedTimes(1)
               .hasValue(1)
               .hasAttributes({
@@ -1150,7 +1144,7 @@ describe('Inline projection lock handling during appends', () => {
                 [A.projection.lock.action]: 'skip',
               });
             assertThatMetrics(parentMeter).haveNoCounterNamed(
-              EmmettMetrics.projection.lockNotAcquiredCount,
+              EmmettMetrics.projection.refusedCount,
             );
           });
       });
@@ -1187,7 +1181,7 @@ describe('Inline projection lock handling during appends', () => {
         .then(({ result, metrics }) => {
           assertEqual(2, result.events.length);
           metrics
-            .haveCounterNamed(EmmettMetrics.projection.lockNotAcquiredCount)
+            .haveCounterNamed(EmmettMetrics.projection.refusedCount)
             .recordedTimes(2)
             .recordedValues([1, 1])
             .hasValue(2)
@@ -1229,9 +1223,7 @@ describe('Inline projection lock handling during appends', () => {
             .hasChildNamed(`projection.handle.${projection.name}`)
             .hasError(error)
             .noLogs();
-          metrics.haveNoCounterNamed(
-            EmmettMetrics.projection.lockNotAcquiredCount,
-          );
+          metrics.haveNoCounterNamed(EmmettMetrics.projection.refusedCount);
         });
     });
   });

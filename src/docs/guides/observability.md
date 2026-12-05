@@ -39,7 +39,7 @@ During a PostgreSQL rebuild, a background worker replays events into the read mo
 
 A skipped attempt emits a warning on the individual projection span. To locate its events, inspect `emmett.projection.message_ids`, `emmett.projection.stream_names` and `emmett.projection.stream_positions` on the warning or span. These arrays identify only that projection's matching messages, in matching order. Positions are decimal strings to preserve bigint precision. Rejected appends carry these identifiers on their error spans without a skip warning.
 
-The counter `emmett.projection.lock_not_acquired.count` increases once per refused projection and append attempt, including rejected appends and retries. Two blocked projections add two; retrying while both remain blocked adds another two. Labels identify the projection name, version, partition, handling type, reason and action. Message IDs and stream names stay in traces and logs, outside metric labels.
+The counter `emmett.projection.refused.count` increases once per refused projection and append attempt, including rejected appends and retries. Two blocked projections add two; retrying while both remain blocked adds another two. Labels identify the projection name, version, partition, handling type, reason and action. Message IDs and stream names stay in traces and logs, outside metric labels.
 
 ## Alert on Prolonged Skipping {#prolonged-skipping}
 
