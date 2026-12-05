@@ -181,7 +181,7 @@ export const handleProjections = async <EventType extends Event = Event>(
             target: 'currentSpan',
           });
           observabilityScope.meter
-            .counter(EmmettMetrics.projection.lockNotAcquiredCount)
+            .counter(EmmettMetrics.projection.refusedCount)
             .add(1, metricAttributes);
 
           if (onInlineLockNotAcquired === 'fail') {
