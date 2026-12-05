@@ -18,6 +18,7 @@ import type { ProcessorCheckpoint } from '..';
 import {
   EmmettAttributes,
   EmmettMetrics,
+  EmmettSpans,
   MessagingSystemName,
   ScopeTypes,
 } from '../../observability/attributes';
@@ -94,10 +95,11 @@ export const processorCollector = (
   const M = MessagingAttributes;
   const processingDuration = observability.meter.histogram(
     EmmettMetrics.processor.processingDuration,
+    { unit: 'ms' },
   );
-  const lagEvents = observability.meter.gauge(
-    EmmettMetrics.processor.lagEvents,
-  );
+  const lagEvents = observability.meter.gauge(EmmettMetrics.processor.lag, {
+    unit: '{event}',
+  });
 
   return {
     startScope: <
@@ -130,7 +132,7 @@ export const processorCollector = (
 
       const start = Date.now();
       return startScope(
-        'processor.handle',
+        EmmettSpans.processor.handle,
         async (scope) => {
           scope.setAttributes({
             [A.scope.type]: ScopeTypes.processor,
@@ -160,7 +162,7 @@ export const processorCollector = (
             });
           }
         },
-        { links: sourceLinks },
+        { links: sourceLinks, target: context.processorId },
       );
     },
 
@@ -185,7 +187,7 @@ export const processorCollector = (
         : [];
 
       return startScope(
-        `processor.message.${message.type}`,
+        EmmettSpans.processor.message.handle,
         async (scope) => {
           scope.setAttributes({
             [A.scope.type]: context.archetypeType,
@@ -198,6 +200,7 @@ export const processorCollector = (
         },
         {
           parent,
+          target: message.type,
           links,
           // whatever the handler appends is caused by the message it handles
           context: {

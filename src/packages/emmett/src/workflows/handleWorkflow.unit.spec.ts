@@ -1,3 +1,4 @@
+import { EmmettTelemetryNaming } from '../observability/attributes';
 import { randomUUID } from 'node:crypto';
 import { ObservabilitySpec } from '@event-driven-io/almanac';
 import { describe, expect, it } from 'vitest';
@@ -191,12 +192,13 @@ describe('WorkflowHandler', () => {
   });
 
   it('opens no workflow span for a message without a workflow id', async () => {
-    await ObservabilitySpec.for()((observability) =>
-      WorkflowHandler({
-        ...workflowOptions,
-        getWorkflowId: () => null,
-        observability,
-      }),
+    await ObservabilitySpec.for({ naming: EmmettTelemetryNaming })(
+      (observability) =>
+        WorkflowHandler({
+          ...workflowOptions,
+          getWorkflowId: () => null,
+          observability,
+        }),
     )
       .when((handle, { tracer }) =>
         handle(getInMemoryEventStore(), input).then(() => tracer.spans.length),

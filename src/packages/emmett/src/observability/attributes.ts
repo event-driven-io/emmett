@@ -1,3 +1,8 @@
+import {
+  OpenTelemetryNamespaces,
+  type TelemetryNaming,
+} from '@event-driven-io/almanac';
+
 export const EmmettAttributes = {
   scope: {
     type: 'emmett.scope.type',
@@ -14,20 +19,18 @@ export const EmmettAttributes = {
     versionBefore: 'emmett.stream.version.before',
     versionAfter: 'emmett.stream.version.after',
     position: 'emmett.stream.position',
-  },
-  eventStore: {
-    operation: 'emmett.eventstore.operation',
+    operation: 'emmett.stream.operation',
     read: {
-      eventCount: 'emmett.eventstore.read.event_count',
-      eventTypes: 'emmett.eventstore.read.event_types',
-      status: 'emmett.eventstore.read.status',
+      eventCount: 'emmett.stream.read.event_count',
+      eventTypes: 'emmett.stream.read.event_types',
+      status: 'emmett.stream.read.status',
     },
     append: {
-      batchSize: 'emmett.eventstore.append.batch_size',
-      status: 'emmett.eventstore.append.status',
+      batchSize: 'emmett.stream.append.batch_size',
+      status: 'emmett.stream.append.status',
     },
     aggregate: {
-      status: 'emmett.eventstore.aggregate.status',
+      status: 'emmett.stream.aggregate.status',
     },
   },
   event: {
@@ -64,7 +67,7 @@ export const EmmettAttributes = {
         last: 'emmett.processor.batch.checkpoint.last',
       },
     },
-    lagEvents: 'emmett.processor.lag_events',
+    lag: 'emmett.processor.lag',
     startFrom: 'emmett.processor.start_from',
     checkpoint: 'emmett.processor.checkpoint',
     lock: {
@@ -74,6 +77,7 @@ export const EmmettAttributes = {
   workflow: {
     id: 'emmett.workflow.id',
     type: 'emmett.workflow.type',
+    status: 'emmett.workflow.status',
     inputType: 'emmett.workflow.input.type',
     outputs: 'emmett.workflow.outputs',
     outputsCount: 'emmett.workflow.outputs.count',
@@ -100,11 +104,11 @@ export const EmmettMetrics = {
     handlingDuration: 'emmett.command.handling.duration',
   },
   event: {
-    appendingCount: 'emmett.event.appending.count',
-    readingCount: 'emmett.event.reading.count',
+    appended: 'emmett.events.appended',
+    read: 'emmett.events.read',
   },
   projection: {
-    refusedCount: 'emmett.projection.refused.count',
+    refusals: 'emmett.projection.refusals',
   },
   stream: {
     readingDuration: 'emmett.stream.reading.duration',
@@ -115,7 +119,7 @@ export const EmmettMetrics = {
   },
   processor: {
     processingDuration: 'emmett.processor.processing.duration',
-    lagEvents: 'emmett.processor.lag_events',
+    lag: 'emmett.processor.lag',
   },
   workflow: {
     processingDuration: 'emmett.workflow.processing.duration',
@@ -127,27 +131,64 @@ export const EmmettMetrics = {
 } as const;
 
 export const EmmettSpans = {
+  command: {
+    handle: 'emmett.command.handle',
+  },
+  workflow: {
+    handle: 'emmett.workflow.handle',
+  },
+  stream: {
+    read: 'emmett.stream.read',
+    append: 'emmett.stream.append',
+    aggregate: 'emmett.stream.aggregate',
+  },
+  projection: {
+    handle: 'emmett.projection.handle',
+  },
   processor: {
+    handle: 'emmett.processor.handle',
+    message: {
+      handle: 'emmett.processor.message.handle',
+    },
     start: 'emmett.processor.start',
-    acquireLock: 'emmett.processor.acquire_lock',
-    onStart: 'emmett.processor.hooks.on_start',
-    readCheckpoint: 'emmett.processor.read_checkpoint',
     close: 'emmett.processor.close',
-    releaseLock: 'emmett.processor.release_lock',
+    lock: {
+      acquire: 'emmett.processor.lock.acquire',
+      release: 'emmett.processor.lock.release',
+    },
+    checkpoint: {
+      read: 'emmett.processor.checkpoint.read',
+    },
+    hooks: {
+      onStart: 'emmett.processor.hooks.on_start',
+    },
   },
   consumer: {
+    poll: 'emmett.consumer.poll',
+    deliver: 'emmett.consumer.deliver',
     start: 'emmett.consumer.start',
     stop: 'emmett.consumer.stop',
-    readRetry: 'emmett.consumer.read_retry',
     read: 'emmett.consumer.read',
+    readRetry: 'emmett.consumer.read.retry',
     close: 'emmett.consumer.close',
-    closeSource: 'emmett.consumer.close_source',
-    onClose: 'emmett.consumer.hooks.on_close',
+    source: {
+      close: 'emmett.consumer.source.close',
+    },
+    hooks: {
+      onClose: 'emmett.consumer.hooks.on_close',
+    },
   },
   eventStore: {
-    onAfterCommit: 'emmett.eventstore.hooks.on_after_commit',
+    hooks: {
+      onAfterCommit: 'emmett.eventstore.hooks.on_after_commit',
+    },
   },
 } as const;
+
+export const EmmettTelemetryNaming: TelemetryNaming = {
+  prefix: 'emmett',
+  standardNamespaces: OpenTelemetryNamespaces,
+};
 
 export const ScopeTypes = {
   command: 'command',

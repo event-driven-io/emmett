@@ -1,3 +1,4 @@
+import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
 import {
   MessagingAttributes,
   ObservabilitySpec,
@@ -35,11 +36,16 @@ import {
   type MongoDBEventStore,
 } from './';
 
+const naming = {
+  ...EmmettTelemetryNaming,
+  externalNames: ['app.update'],
+};
+
 void describe('MongoDBEventStore', () => {
   it('creates individual projection scopes and preserves whole-batch event delivery', async () => {
     // Given
     const handled: string[][] = [];
-    await ObservabilitySpec.for()((config) =>
+    await ObservabilitySpec.for({ naming })((config) =>
       getMongoDBEventStore({
         client,
         projections: projections.inline(
@@ -76,8 +82,8 @@ void describe('MongoDBEventStore', () => {
         ]);
         for (const index of [0, 1]) {
           spans
-            .hasSingleSpanNamed('eventStore.inlineProjection')
-            .hasChildNamed(`projection.handle.projection_${index}`)
+            .hasSingleSpanNamed('emmett.stream.append')
+            .hasChildNamed(`emmett.projection.handle projection_${index}`)
             .hasNoError()
             .hasAttributes({
               [EmmettAttributes.projection.name]: `projection_${index}`,
@@ -92,7 +98,7 @@ void describe('MongoDBEventStore', () => {
   });
 
   const M = MessagingAttributes;
-  const given = ObservabilitySpec.for();
+  const given = ObservabilitySpec.for({ naming });
   let database: SharedMongoDBDatabase;
   let eventStore: MongoDBEventStore;
   let client: MongoClient;
@@ -245,11 +251,11 @@ void describe('MongoDBEventStore', () => {
         ),
       )
       .then(({ spans }) => {
-        spans.hasSingleSpanNamed('eventStore.appendToStream').hasAttributes({
-          [EmmettAttributes.eventStore.operation]: 'appendToStream',
+        spans.hasSingleSpanNamed('emmett.stream.append').hasAttributes({
+          [EmmettAttributes.stream.operation]: 'append',
           [EmmettAttributes.stream.name]: streamName,
-          [EmmettAttributes.eventStore.append.batchSize]: 1,
-          [EmmettAttributes.eventStore.append.status]: 'success',
+          [EmmettAttributes.stream.append.batchSize]: 1,
+          [EmmettAttributes.stream.append.status]: 'success',
           [EmmettAttributes.stream.versionAfter]: 1,
           [M.operation.type]: 'send',
           [M.batch.messageCount]: 1,
@@ -384,12 +390,12 @@ void describe('MongoDBEventStore', () => {
         eventStore.readStream<ShoppingCartEvent>(streamName),
       )
       .then(({ spans }) => {
-        spans.hasSingleSpanNamed('eventStore.readStream').hasAttributes({
-          [EmmettAttributes.eventStore.operation]: 'readStream',
+        spans.hasSingleSpanNamed('emmett.stream.read').hasAttributes({
+          [EmmettAttributes.stream.operation]: 'read',
           [EmmettAttributes.stream.name]: streamName,
-          [EmmettAttributes.eventStore.read.status]: 'success',
-          [EmmettAttributes.eventStore.read.eventCount]: 1,
-          [EmmettAttributes.eventStore.read.eventTypes]: ['ProductItemAdded'],
+          [EmmettAttributes.stream.read.status]: 'success',
+          [EmmettAttributes.stream.read.eventCount]: 1,
+          [EmmettAttributes.stream.read.eventTypes]: ['ProductItemAdded'],
           [M.operation.type]: 'receive',
           [M.destination.name]: streamName,
           [M.system]: MessagingSystemName,
@@ -430,13 +436,13 @@ void describe('MongoDBEventStore', () => {
       )
       .then(({ spans }) => {
         const appendSpan = spans
-          .hasSingleSpanNamed('eventStore.appendToStream')
+          .hasSingleSpanNamed('emmett.stream.append')
           .hasAttributes({
             [EmmettAttributes.scope.main]: true,
-            [EmmettAttributes.eventStore.operation]: 'appendToStream',
+            [EmmettAttributes.stream.operation]: 'append',
             [EmmettAttributes.stream.name]: streamName,
-            [EmmettAttributes.eventStore.append.batchSize]: 1,
-            [EmmettAttributes.eventStore.append.status]: 'success',
+            [EmmettAttributes.stream.append.batchSize]: 1,
+            [EmmettAttributes.stream.append.status]: 'success',
             [EmmettAttributes.stream.versionAfter]: 1,
             [M.operation.type]: 'send',
             [M.batch.messageCount]: 1,
@@ -444,14 +450,15 @@ void describe('MongoDBEventStore', () => {
             [M.system]: MessagingSystemName,
           });
 
-        appendSpan.hasChildNamed('eventStore.inlineProjection').hasAttributes({
-          [EmmettAttributes.scope.main]: undefined,
-          [EmmettAttributes.eventStore.operation]: 'inlineProjection',
-          [EmmettAttributes.stream.name]: streamName,
-          [M.operation.type]: 'process',
-          [M.destination.name]: streamName,
-          [M.system]: MessagingSystemName,
-        });
+        appendSpan
+          .hasChildNamed(`emmett.projection.handle ${projectionName}`)
+          .hasAttributes({
+            [EmmettAttributes.scope.main]: undefined,
+            [EmmettAttributes.stream.name]: streamName,
+            [M.operation.type]: 'process',
+            [M.destination.name]: streamName,
+            [M.system]: MessagingSystemName,
+          });
       });
   });
 
@@ -490,25 +497,25 @@ void describe('MongoDBEventStore', () => {
       )
       .then(({ spans }) => {
         const aggregateSpan = spans
-          .hasSingleSpanNamed('eventStore.aggregateStream')
+          .hasSingleSpanNamed('emmett.stream.aggregate')
           .hasAttributes({
             [EmmettAttributes.scope.main]: true,
-            [EmmettAttributes.eventStore.operation]: 'aggregateStream',
+            [EmmettAttributes.stream.operation]: 'aggregate',
             [EmmettAttributes.stream.name]: streamName,
             [M.operation.type]: 'process',
             [M.destination.name]: streamName,
             [M.system]: MessagingSystemName,
-            [EmmettAttributes.eventStore.aggregate.status]: 'success',
+            [EmmettAttributes.stream.aggregate.status]: 'success',
             [EmmettAttributes.stream.versionAfter]: 1,
           });
 
-        aggregateSpan.hasChildNamed('eventStore.readStream').hasAttributes({
+        aggregateSpan.hasChildNamed('emmett.stream.read').hasAttributes({
           [EmmettAttributes.scope.main]: undefined,
-          [EmmettAttributes.eventStore.operation]: 'readStream',
+          [EmmettAttributes.stream.operation]: 'read',
           [EmmettAttributes.stream.name]: streamName,
-          [EmmettAttributes.eventStore.read.status]: 'success',
-          [EmmettAttributes.eventStore.read.eventCount]: 1,
-          [EmmettAttributes.eventStore.read.eventTypes]: ['ProductItemAdded'],
+          [EmmettAttributes.stream.read.status]: 'success',
+          [EmmettAttributes.stream.read.eventCount]: 1,
+          [EmmettAttributes.stream.read.eventTypes]: ['ProductItemAdded'],
           [M.operation.type]: 'receive',
           [M.destination.name]: streamName,
           [M.system]: MessagingSystemName,

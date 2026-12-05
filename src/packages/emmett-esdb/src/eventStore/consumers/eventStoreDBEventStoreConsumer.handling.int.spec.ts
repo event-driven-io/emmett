@@ -1,3 +1,4 @@
+import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
 import { ObservabilitySpec } from '@event-driven-io/almanac';
 import {
   assertDeepEqual,
@@ -116,7 +117,7 @@ void describe('EventStoreDB event store started consumer', () => {
   };
 
   void describe('observability', () => {
-    const given = ObservabilitySpec.for();
+    const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
 
     void it(
       'processor lifecycle logs and spans reach the configured observability',

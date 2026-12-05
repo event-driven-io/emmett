@@ -1,3 +1,4 @@
+import { EmmettTelemetryNaming } from '../../observability/attributes';
 import {
   collectingMeter,
   collectingTracer,
@@ -20,7 +21,11 @@ import {
   setDefaultObservability,
   setupEmmettObservability,
 } from '../../observability';
-import { assertDefined, assertEqual } from '../../testing/assertions';
+import {
+  assertDeepEqual,
+  assertDefined,
+  assertEqual,
+} from '../../testing/assertions';
 import { consumerCollector, consumerObservability } from './consumerCollector';
 
 const A = EmmettAttributes;
@@ -28,7 +33,7 @@ const A = EmmettAttributes;
 afterEach(() => setDefaultObservability(undefined));
 const M = MessagingAttributes;
 
-const given = ObservabilitySpec.for();
+const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
 
 const spanLogger =
   (tracer: CollectingTracer): Logger =>
@@ -98,7 +103,7 @@ describe('consumerCollector', () => {
       })
       .then(({ spans, metrics }) => {
         spans
-          .hasSingleSpanNamed('consumer.poll')
+          .hasSingleSpanNamed('emmett.consumer.poll')
           .hasAttributes({
             [A.scope.type]: 'consumer',
             [A.scope.main]: true,
@@ -128,7 +133,7 @@ describe('consumerCollector', () => {
         ),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('consumer.poll').hasAttributes({
+        spans.hasSingleSpanNamed('emmett.consumer.poll').hasAttributes({
           [A.scope.type]: 'consumer',
           [A.scope.main]: true,
           [A.consumer.batchSize]: 3,
@@ -153,7 +158,7 @@ describe('consumerCollector', () => {
         ),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('consumer.poll').hasAttributes({
+        spans.hasSingleSpanNamed('emmett.consumer.poll').hasAttributes({
           [A.scope.type]: 'consumer',
           [A.scope.main]: true,
         }),
@@ -174,7 +179,7 @@ describe('consumerCollector', () => {
         ),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('consumer.poll').hasAttributes({
+        spans.hasSingleSpanNamed('emmett.consumer.poll').hasAttributes({
           [A.consumer.batchSize]: 25,
           [A.consumer.processorCount]: 4,
         }),
@@ -195,7 +200,7 @@ describe('consumerCollector', () => {
         ),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('consumer.poll').hasAttributes({
+        spans.hasSingleSpanNamed('emmett.consumer.poll').hasAttributes({
           [M.system]: MessagingSystemName,
           [M.operation.type]: 'receive',
         }),
@@ -217,7 +222,7 @@ describe('consumerCollector', () => {
       )
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('consumer.poll')
+          .hasSingleSpanNamed('emmett.consumer.poll')
           .hasAttribute('emmett.consumer.poll.empty', true),
       );
   });
@@ -237,7 +242,7 @@ describe('consumerCollector', () => {
       )
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('consumer.poll')
+          .hasSingleSpanNamed('emmett.consumer.poll')
           .hasAttribute('emmett.consumer.poll.wait_ms', 500),
       );
   });
@@ -260,7 +265,7 @@ describe('consumerCollector', () => {
       )
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('consumer.deliver.ShoppingCartProjection')
+          .hasSingleSpanNamed('emmett.consumer.deliver ShoppingCartProjection')
           .hasAttribute(
             A.consumer.delivery.processorId,
             'ShoppingCartProjection',
@@ -293,7 +298,7 @@ describe('consumerCollector', () => {
     );
 
     const deliverySpan: CollectedSpan | undefined = tracer.spans.find(
-      (s) => s.name === 'consumer.deliver.p1',
+      (s) => s.name === 'emmett.consumer.deliver p1',
     );
     assertDefined(deliverySpan);
     assertEqual(deliverySpan.error, err);
@@ -318,6 +323,40 @@ describe('consumerCollector', () => {
     );
     assertDefined(h);
     assertEqual(h.value, 123);
+    assertEqual(h.unit, 'ms');
+  });
+
+  it('records the delivery duration in milliseconds for each processor it delivers to', async () => {
+    // Given
+    const meter = collectingMeter();
+    const collector = consumerCollector({
+      tracer: collectingTracer(),
+      meter,
+      logger: noopLogger,
+      pollTracing: 'active',
+      contextGenerator: defaultObservabilityContextGenerator,
+      attributeTarget: 'both',
+    });
+
+    // When
+    await collector.tracePoll(
+      { batchSize: 1, processorCount: 2, empty: false },
+      async (scope) => {
+        await collector.traceDelivery(scope, 'p1', () => Promise.resolve());
+        await collector.traceDelivery(scope, 'p2', () => Promise.resolve());
+      },
+    );
+
+    // Then
+    assertDeepEqual(
+      meter.histograms
+        .filter((h) => h.name === EmmettMetrics.consumer.deliveryDuration)
+        .map(({ unit, attributes }) => ({ unit, attributes })),
+      [
+        { unit: 'ms', attributes: { [A.consumer.delivery.processorId]: 'p1' } },
+        { unit: 'ms', attributes: { [A.consumer.delivery.processorId]: 'p2' } },
+      ],
+    );
   });
 
   it('works with noop observability', async () => {
@@ -343,7 +382,7 @@ describe('consumerObservability', () => {
         ),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('consumer.poll').hasAttributes({
+        spans.hasSingleSpanNamed('emmett.consumer.poll').hasAttributes({
           [A.scope.type]: 'consumer',
           [A.scope.main]: true,
           [A.consumer.batchSize]: 3,

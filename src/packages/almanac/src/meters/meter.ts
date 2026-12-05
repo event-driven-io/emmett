@@ -10,10 +10,14 @@ export type Gauge = {
   record(value: number, attributes?: Record<string, unknown>): void;
 };
 
+export type InstrumentOptions = {
+  unit?: string;
+};
+
 export type Meter = {
-  counter(name: string): Counter;
-  histogram(name: string): Histogram;
-  gauge(name: string): Gauge;
+  counter(name: string, options?: InstrumentOptions): Counter;
+  histogram(name: string, options?: InstrumentOptions): Histogram;
+  gauge(name: string, options?: InstrumentOptions): Gauge;
 };
 
 const noMetrics: Meter = {

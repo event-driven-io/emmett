@@ -71,4 +71,36 @@ describe('otelMeter', () => {
 
     expect(metric).toBeDefined();
   });
+
+  it.each([
+    [
+      'counter',
+      (meter: ReturnType<typeof otelMeter>) =>
+        meter.counter('events.appended', { unit: '{event}' }).add(1),
+    ],
+    [
+      'histogram',
+      (meter: ReturnType<typeof otelMeter>) =>
+        meter.histogram('events.appended', { unit: '{event}' }).record(1),
+    ],
+    [
+      'gauge',
+      (meter: ReturnType<typeof otelMeter>) =>
+        meter.gauge('events.appended', { unit: '{event}' }).record(1),
+    ],
+  ])('passes the unit of a %s to OpenTelemetry', async (kind, record) => {
+    // Given
+    const meter = otelMeter(`test-unit-${kind}`);
+
+    // When
+    record(meter);
+
+    // Then
+    const metric = (await collectMetrics())
+      .flatMap((rm) => rm.scopeMetrics)
+      .filter((sm) => sm.scope.name === `test-unit-${kind}`)
+      .flatMap((sm) => sm.metrics)
+      .find((m) => m.descriptor.name === 'events.appended');
+    expect(metric?.descriptor.unit).toBe('{event}');
+  });
 });

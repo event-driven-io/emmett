@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { MessagingAttributes } from '@event-driven-io/almanac';
-import { EmmettAttributes, EmmettMetrics, EmmettSpans } from './attributes';
+import {
+  MessagingAttributes,
+  telemetryNameViolations,
+} from '@event-driven-io/almanac';
+import {
+  EmmettAttributes,
+  EmmettMetrics,
+  EmmettSpans,
+  EmmettTelemetryNaming,
+} from './attributes';
 
 const collectLeafValues = (obj: Record<string, unknown>): string[] => {
   const values: string[] = [];
@@ -43,6 +51,28 @@ describe('EmmettAttributes for processor and consumer lifecycle logs', () => {
     });
   });
 
+  it('names stream operation attributes in the same namespace as stream spans and metrics', () => {
+    expect(EmmettAttributes.stream).toEqual({
+      name: 'emmett.stream.name',
+      versionBefore: 'emmett.stream.version.before',
+      versionAfter: 'emmett.stream.version.after',
+      position: 'emmett.stream.position',
+      operation: 'emmett.stream.operation',
+      read: {
+        eventCount: 'emmett.stream.read.event_count',
+        eventTypes: 'emmett.stream.read.event_types',
+        status: 'emmett.stream.read.status',
+      },
+      append: {
+        batchSize: 'emmett.stream.append.batch_size',
+        status: 'emmett.stream.append.status',
+      },
+      aggregate: {
+        status: 'emmett.stream.aggregate.status',
+      },
+    });
+  });
+
   it('names the first and last checkpoint of a processed batch', () => {
     expect(EmmettAttributes.processor.batch).toEqual({
       checkpoint: {
@@ -54,29 +84,122 @@ describe('EmmettAttributes for processor and consumer lifecycle logs', () => {
 });
 
 describe('EmmettSpans', () => {
-  it('names processor, consumer and event store lifecycle spans', () => {
+  it('names every span after its component and operation', () => {
     expect(EmmettSpans).toEqual({
+      command: {
+        handle: 'emmett.command.handle',
+      },
+      workflow: {
+        handle: 'emmett.workflow.handle',
+      },
+      stream: {
+        read: 'emmett.stream.read',
+        append: 'emmett.stream.append',
+        aggregate: 'emmett.stream.aggregate',
+      },
+      projection: {
+        handle: 'emmett.projection.handle',
+      },
       processor: {
+        handle: 'emmett.processor.handle',
+        message: {
+          handle: 'emmett.processor.message.handle',
+        },
         start: 'emmett.processor.start',
-        acquireLock: 'emmett.processor.acquire_lock',
-        onStart: 'emmett.processor.hooks.on_start',
-        readCheckpoint: 'emmett.processor.read_checkpoint',
         close: 'emmett.processor.close',
-        releaseLock: 'emmett.processor.release_lock',
+        lock: {
+          acquire: 'emmett.processor.lock.acquire',
+          release: 'emmett.processor.lock.release',
+        },
+        checkpoint: {
+          read: 'emmett.processor.checkpoint.read',
+        },
+        hooks: {
+          onStart: 'emmett.processor.hooks.on_start',
+        },
       },
       consumer: {
+        poll: 'emmett.consumer.poll',
+        deliver: 'emmett.consumer.deliver',
         start: 'emmett.consumer.start',
         stop: 'emmett.consumer.stop',
-        readRetry: 'emmett.consumer.read_retry',
         read: 'emmett.consumer.read',
+        readRetry: 'emmett.consumer.read.retry',
         close: 'emmett.consumer.close',
-        closeSource: 'emmett.consumer.close_source',
-        onClose: 'emmett.consumer.hooks.on_close',
+        source: {
+          close: 'emmett.consumer.source.close',
+        },
+        hooks: {
+          onClose: 'emmett.consumer.hooks.on_close',
+        },
       },
       eventStore: {
-        onAfterCommit: 'emmett.eventstore.hooks.on_after_commit',
+        hooks: {
+          onAfterCommit: 'emmett.eventstore.hooks.on_after_commit',
+        },
       },
     });
+  });
+});
+
+describe('EmmettMetrics', () => {
+  it('names counters in the plural and keeps units out of names', () => {
+    expect(EmmettMetrics).toEqual({
+      command: {
+        handlingDuration: 'emmett.command.handling.duration',
+      },
+      event: {
+        appended: 'emmett.events.appended',
+        read: 'emmett.events.read',
+      },
+      projection: {
+        refusals: 'emmett.projection.refusals',
+      },
+      stream: {
+        readingDuration: 'emmett.stream.reading.duration',
+        readingSize: 'emmett.stream.reading.size',
+        appendingDuration: 'emmett.stream.appending.duration',
+        appendingSize: 'emmett.stream.appending.size',
+        aggregatingDuration: 'emmett.stream.aggregating.duration',
+      },
+      processor: {
+        processingDuration: 'emmett.processor.processing.duration',
+        lag: 'emmett.processor.lag',
+      },
+      workflow: {
+        processingDuration: 'emmett.workflow.processing.duration',
+      },
+      consumer: {
+        pollDuration: 'emmett.consumer.poll.duration',
+        deliveryDuration: 'emmett.consumer.delivery.duration',
+      },
+    });
+  });
+});
+
+describe('EmmettTelemetryNaming', () => {
+  it.each([
+    ['span', EmmettSpans],
+    ['attribute', EmmettAttributes],
+    ['histogram', EmmettMetrics],
+  ] as const)('accepts every %s name Emmett defines', (kind, names) => {
+    expect(
+      collectLeafValues(names).flatMap((name) =>
+        telemetryNameViolations(kind, name, EmmettTelemetryNaming),
+      ),
+    ).toEqual([]);
+  });
+
+  it('accepts every counter name Emmett defines', () => {
+    expect(
+      [
+        EmmettMetrics.event.appended,
+        EmmettMetrics.event.read,
+        EmmettMetrics.projection.refusals,
+      ].flatMap((name) =>
+        telemetryNameViolations('counter', name, EmmettTelemetryNaming),
+      ),
+    ).toEqual([]);
   });
 });
 
@@ -86,16 +209,6 @@ describe('MessagingAttributes', () => {
     expect(values.length).toBeGreaterThan(0);
     for (const value of values) {
       expect(value).toMatch(/^messaging\./);
-    }
-  });
-});
-
-describe('EmmettMetrics', () => {
-  it('all leaf values are prefixed with emmett.', () => {
-    const values = collectLeafValues(EmmettMetrics);
-    expect(values.length).toBeGreaterThan(0);
-    for (const value of values) {
-      expect(value).toMatch(/^emmett\./);
     }
   });
 });

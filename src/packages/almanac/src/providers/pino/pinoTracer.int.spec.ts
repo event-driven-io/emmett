@@ -203,16 +203,16 @@ describe('pinoTracer', () => {
 
     await tracer.startSpan('eventStore.readStream', (span) => {
       span.setAttributes({
-        'emmett.eventstore.operation': 'readStream',
+        'emmett.stream.operation': 'read',
         'emmett.stream.name': 'orders-stream',
         'messaging.operation.type': 'receive',
         'messaging.destination.name': 'orders-stream',
         'messaging.system': 'emmett',
       });
       span.setAttributes({
-        'emmett.eventstore.read.status': 'success',
-        'emmett.eventstore.read.event_count': 3,
-        'emmett.eventstore.read.event_types': [
+        'emmett.stream.read.status': 'success',
+        'emmett.stream.read.event_count': 3,
+        'emmett.stream.read.event_types': [
           'OrderPlaced',
           'ItemAdded',
           'OrderConfirmed',
@@ -225,14 +225,14 @@ describe('pinoTracer', () => {
       expect(received).toMatchObject({
         msg: 'eventStore.readStream',
         level: 30,
-        'emmett.eventstore.operation': 'readStream',
+        'emmett.stream.operation': 'read',
         'emmett.stream.name': 'orders-stream',
         'messaging.operation.type': 'receive',
         'messaging.destination.name': 'orders-stream',
         'messaging.system': 'emmett',
-        'emmett.eventstore.read.status': 'success',
-        'emmett.eventstore.read.event_count': 3,
-        'emmett.eventstore.read.event_types': [
+        'emmett.stream.read.status': 'success',
+        'emmett.stream.read.event_count': 3,
+        'emmett.stream.read.event_types': [
           'OrderPlaced',
           'ItemAdded',
           'OrderConfirmed',
@@ -250,16 +250,16 @@ describe('pinoTracer', () => {
 
     await tracer.startSpan('eventStore.appendToStream', (span) => {
       span.setAttributes({
-        'emmett.eventstore.operation': 'appendToStream',
+        'emmett.stream.operation': 'append',
         'emmett.stream.name': 'orders-stream',
-        'emmett.eventstore.append.batch_size': 1,
+        'emmett.stream.append.batch_size': 1,
         'messaging.operation.type': 'send',
         'messaging.batch.message_count': 1,
         'messaging.destination.name': 'orders-stream',
         'messaging.system': 'emmett',
       });
       span.setAttributes({
-        'emmett.eventstore.append.status': 'success',
+        'emmett.stream.append.status': 'success',
         'emmett.stream.version.after': 5,
       });
       return Promise.resolve();
@@ -269,14 +269,14 @@ describe('pinoTracer', () => {
       expect(received).toMatchObject({
         msg: 'eventStore.appendToStream',
         level: 30,
-        'emmett.eventstore.operation': 'appendToStream',
+        'emmett.stream.operation': 'append',
         'emmett.stream.name': 'orders-stream',
-        'emmett.eventstore.append.batch_size': 1,
+        'emmett.stream.append.batch_size': 1,
         'messaging.operation.type': 'send',
         'messaging.batch.message_count': 1,
         'messaging.destination.name': 'orders-stream',
         'messaging.system': 'emmett',
-        'emmett.eventstore.append.status': 'success',
+        'emmett.stream.append.status': 'success',
         'emmett.stream.version.after': 5,
         status: 'success',
         durationMs: expect.any(Number) as unknown,
@@ -298,8 +298,8 @@ describe('pinoTracer', () => {
       });
       await s.scope('eventStore.readStream', (child) => {
         child.setAttributes({
-          'emmett.eventstore.operation': 'readStream',
-          'emmett.eventstore.read.event_count': 2,
+          'emmett.stream.operation': 'read',
+          'emmett.stream.read.event_count': 2,
         });
         return Promise.resolve();
       });
@@ -311,8 +311,8 @@ describe('pinoTracer', () => {
         expect(received).toMatchObject({
           msg: 'eventStore.readStream',
           level: 30,
-          'emmett.eventstore.operation': 'readStream',
-          'emmett.eventstore.read.event_count': 2,
+          'emmett.stream.operation': 'read',
+          'emmett.stream.read.event_count': 2,
           status: 'success',
           durationMs: expect.any(Number) as unknown,
         });
@@ -325,8 +325,8 @@ describe('pinoTracer', () => {
           'emmett.scope.type': 'command',
           'messaging.system': 'emmett',
           'emmett.stream.name': 'orders-stream',
-          'emmett.eventstore.operation': 'readStream',
-          'emmett.eventstore.read.event_count': 2,
+          'emmett.stream.operation': 'read',
+          'emmett.stream.read.event_count': 2,
           'emmett.command.status': 'success',
           error: false,
           status: 'success',

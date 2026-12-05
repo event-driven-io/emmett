@@ -62,14 +62,14 @@ describe('EmmettInstrumentation integration', () => {
     const observability = mergeWithDefaultObservability(undefined, undefined);
     const scope = ObservabilityScope(observability as ScopeObservability);
 
-    await scope.startScope('command.handle', (s) => {
+    await scope.startScope('emmett.command.handle', (s) => {
       s.setAttributes({ 'emmett.scope.type': 'command' });
       return Promise.resolve();
     });
 
     otelAssertions
       .spans(globalExporter.getFinishedSpans())
-      .hasSingleSpanNamed('command.handle')
+      .hasSingleSpanNamed('emmett.command.handle')
       .isMainScope('emmett')
       .hasAttribute('emmett.scope.type', 'command');
   });
@@ -86,11 +86,11 @@ describe('EmmettInstrumentation integration', () => {
     const observability = mergeWithDefaultObservability(undefined, undefined);
     const scope = ObservabilityScope(observability as ScopeObservability);
 
-    await scope.startScope('command.handle', () => Promise.resolve());
+    await scope.startScope('emmett.command.handle', () => Promise.resolve());
 
     otelAssertions
       .spans(injectedExporter.getFinishedSpans())
-      .hasSingleSpanNamed('command.handle')
+      .hasSingleSpanNamed('emmett.command.handle')
       .isMainScope('emmett');
     otelAssertions.spans(globalExporter.getFinishedSpans()).haveNoSpans();
 
@@ -119,11 +119,11 @@ describe('EmmettInstrumentation integration', () => {
     const scope = ObservabilityScope(
       currentDefaultObservability() as ScopeObservability,
     );
-    await scope.startScope('command.handle', () => Promise.resolve());
+    await scope.startScope('emmett.command.handle', () => Promise.resolve());
 
     otelAssertions
       .spans(priorExporter.getFinishedSpans())
-      .hasSingleSpanNamed('command.handle')
+      .hasSingleSpanNamed('emmett.command.handle')
       .isMainScope('emmett');
     otelAssertions.spans(globalExporter.getFinishedSpans()).haveNoSpans();
 

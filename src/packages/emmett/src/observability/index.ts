@@ -6,11 +6,13 @@ export {
   LogLevel,
   MessagingAttributes,
   ObservabilityScope,
+  OpenTelemetryNamespaces,
   ObservabilitySpec,
   alwaysSample,
   assertThatMetrics,
   assertThatSpan,
   assertThatSpans,
+  assertTelemetryNames,
   collectingMeter,
   collectingTracer,
   compositeMeter,
@@ -34,6 +36,7 @@ export {
   scopeAttributes,
   setupObservability,
   shouldLog,
+  telemetryNameViolations,
   testObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
 export * from './attributes';

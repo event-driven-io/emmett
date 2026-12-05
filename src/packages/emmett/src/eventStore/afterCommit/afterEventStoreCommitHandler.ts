@@ -76,12 +76,12 @@ export async function tryPublishMessagesAfterCommit<
 
   const attributes = {
     [EmmettAttributes.stream.name]: messages[0]?.metadata.streamName,
-    [EmmettAttributes.eventStore.append.batchSize]: messages.length,
+    [EmmettAttributes.stream.append.batchSize]: messages.length,
   };
 
   return (options?.observabilityScope ?? noopScope)
     .scope(
-      EmmettSpans.eventStore.onAfterCommit,
+      EmmettSpans.eventStore.hooks.onAfterCommit,
       async (scope) => {
         try {
           await onAfterCommit(messages, context!);

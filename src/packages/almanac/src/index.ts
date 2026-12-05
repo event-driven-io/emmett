@@ -3,6 +3,7 @@ export * from './configuration';
 export * from './console';
 export * from './lifecycle';
 export * from './meters';
+export * from './naming';
 export * from './scopes';
 export * from './testing';
 export * from './tracers';

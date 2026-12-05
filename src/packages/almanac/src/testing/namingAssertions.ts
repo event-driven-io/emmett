@@ -1,0 +1,41 @@
+import { telemetryNameViolations, type TelemetryNaming } from '../naming';
+import type { CollectedSpan } from './collectedSpan';
+import type { CollectingMeter } from './collectingMeter';
+
+export const assertTelemetryNames = (
+  spans: CollectedSpan[],
+  meter: CollectingMeter,
+  naming: TelemetryNaming,
+): void => {
+  const metrics = [
+    ...meter.counters.map((m) => ({ kind: 'counter' as const, ...m })),
+    ...meter.histograms.map((m) => ({ kind: 'histogram' as const, ...m })),
+    ...meter.gauges.map((m) => ({ kind: 'gauge' as const, ...m })),
+  ];
+
+  const violations = new Set([
+    ...spans.flatMap((span) => [
+      ...telemetryNameViolations('span', span.name, naming),
+      ...attributeViolations(span.attributes, naming),
+    ]),
+    ...metrics.flatMap((metric) => [
+      ...telemetryNameViolations(metric.kind, metric.name, naming),
+      ...attributeViolations(metric.attributes, naming),
+    ]),
+  ]);
+
+  if (violations.size > 0)
+    throw new Error(
+      ['Telemetry names break the naming convention:', ...violations].join(
+        '\n',
+      ),
+    );
+};
+
+const attributeViolations = (
+  attributes: Record<string, unknown> | undefined,
+  naming: TelemetryNaming,
+): string[] =>
+  Object.keys(attributes ?? {}).flatMap((key) =>
+    telemetryNameViolations('attribute', key, naming),
+  );

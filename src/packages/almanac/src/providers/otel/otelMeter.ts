@@ -4,18 +4,18 @@ import type { Meter } from '../../meters/meter';
 export const otelMeter = (meterName = 'almanac'): Meter => {
   const meter = metrics.getMeter(meterName);
   return {
-    counter: (name) => {
-      const counter = meter.createCounter(name);
+    counter: (name, options) => {
+      const counter = meter.createCounter(name, options);
       return { add: (value, attrs) => counter.add(value, attrs) };
     },
-    histogram: (name) => {
-      const histogram = meter.createHistogram(name);
+    histogram: (name, options) => {
+      const histogram = meter.createHistogram(name, options);
       return {
         record: (value, attrs) => histogram.record(value, attrs),
       };
     },
-    gauge: (name) => {
-      const gauge = meter.createGauge(name);
+    gauge: (name, options) => {
+      const gauge = meter.createGauge(name, options);
       return {
         record: (value, attrs) => gauge.record(value, attrs),
       };

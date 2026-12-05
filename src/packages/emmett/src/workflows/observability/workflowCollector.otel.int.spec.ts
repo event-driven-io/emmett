@@ -60,7 +60,7 @@ describe('workflowCollector with OTel', () => {
 
     otelAssertions
       .spans(spans)
-      .hasSingleSpanNamed('workflow.handle')
+      .hasSingleSpanNamed('emmett.workflow.handle GuestCheckedOut')
       .isMainScope('emmett')
       .hasAttributes({
         [EmmettAttributes.scope.type]: 'workflow',
@@ -103,13 +103,13 @@ describe('workflowCollector with OTel', () => {
 
     otelAssertions
       .spans(spans)
-      .hasSingleSpanNamed('eventStore.appendToStream', { noParent: true })
+      .hasSingleSpanNamed('emmett.stream.append', { noParent: true })
       .hasAttributes({
         [EmmettAttributes.scope.main]: true,
-        [EmmettAttributes.eventStore.operation]: 'appendToStream',
+        [EmmettAttributes.stream.operation]: 'append',
         [EmmettAttributes.stream.name]: 'orders-1',
-        [EmmettAttributes.eventStore.append.batchSize]: 1,
-        [EmmettAttributes.eventStore.append.status]: 'success',
+        [EmmettAttributes.stream.append.batchSize]: 1,
+        [EmmettAttributes.stream.append.status]: 'success',
         [EmmettAttributes.stream.versionAfter]: 1,
         [M.operation.type]: 'send',
         [M.batch.messageCount]: 1,
@@ -119,14 +119,14 @@ describe('workflowCollector with OTel', () => {
 
     otelAssertions
       .spans(spans)
-      .haveSpansNamed('eventStore.readStream')
+      .haveSpansNamed('emmett.stream.read')
       .hasCount(2)
       .haveAttributes({
-        [EmmettAttributes.eventStore.operation]: 'readStream',
+        [EmmettAttributes.stream.operation]: 'read',
         [EmmettAttributes.stream.name]: 'orders-1',
-        [EmmettAttributes.eventStore.read.status]: 'success',
-        [EmmettAttributes.eventStore.read.eventCount]: 1,
-        [EmmettAttributes.eventStore.read.eventTypes]: ['OrderPlaced'],
+        [EmmettAttributes.stream.read.status]: 'success',
+        [EmmettAttributes.stream.read.eventCount]: 1,
+        [EmmettAttributes.stream.read.eventTypes]: ['OrderPlaced'],
         [M.operation.type]: 'receive',
         [M.destination.name]: 'orders-1',
         [M.system]: MessagingSystemName,
@@ -134,26 +134,26 @@ describe('workflowCollector with OTel', () => {
 
     otelAssertions
       .spans(spans)
-      .hasSingleSpanNamed('eventStore.readStream', { noParent: true })
+      .hasSingleSpanNamed('emmett.stream.read', { noParent: true })
       .hasAttributes({
         [EmmettAttributes.scope.main]: true,
       });
 
     const aggregateSpan = otelAssertions
       .spans(spans)
-      .hasSingleSpanNamed('eventStore.aggregateStream', { noParent: true })
+      .hasSingleSpanNamed('emmett.stream.aggregate', { noParent: true })
       .hasAttributes({
         [EmmettAttributes.scope.main]: true,
-        [EmmettAttributes.eventStore.operation]: 'aggregateStream',
+        [EmmettAttributes.stream.operation]: 'aggregate',
         [EmmettAttributes.stream.name]: 'orders-1',
-        [EmmettAttributes.eventStore.aggregate.status]: 'success',
+        [EmmettAttributes.stream.aggregate.status]: 'success',
         [EmmettAttributes.stream.versionAfter]: 1,
         [M.operation.type]: 'process',
         [M.destination.name]: 'orders-1',
         [M.system]: MessagingSystemName,
       });
 
-    aggregateSpan.hasChildNamed('eventStore.readStream').hasAttributes({
+    aggregateSpan.hasChildNamed('emmett.stream.read').hasAttributes({
       [EmmettAttributes.scope.main]: undefined,
     });
   });

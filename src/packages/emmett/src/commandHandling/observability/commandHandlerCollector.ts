@@ -21,6 +21,7 @@ import {
 import {
   EmmettAttributes,
   EmmettMetrics,
+  EmmettSpans,
   MessagingSystemName,
   ScopeTypes,
 } from '../../observability/attributes';
@@ -93,6 +94,7 @@ export const commandHandlerCollector = (
   const M = MessagingAttributes;
   const commandHandlingDuration = observability.meter.histogram(
     EmmettMetrics.command.handlingDuration,
+    { unit: 'ms' },
   );
 
   return {
@@ -103,7 +105,7 @@ export const commandHandlerCollector = (
     ): Promise<T> => {
       const start = Date.now();
       return startScope(
-        'command.handle',
+        EmmettSpans.command.handle,
         async (scope) => {
           const { correlationId, causationId } = scope.context;
           scope.setAttributes({
@@ -155,13 +157,19 @@ export const commandHandlerCollector = (
             });
           }
         },
-        withOperationAttributes(options, {
-          [A.scope.type]: ScopeTypes.command,
-          [A.stream.name]: context.streamName,
-          ...(context.commandType
-            ? { [A.command.type]: context.commandType }
-            : {}),
-        }),
+        {
+          ...withOperationAttributes(options, {
+            [A.scope.type]: ScopeTypes.command,
+            [A.stream.name]: context.streamName,
+            ...(context.commandType
+              ? { [A.command.type]: context.commandType }
+              : {}),
+          }),
+          target:
+            typeof context.commandType === 'string'
+              ? context.commandType
+              : undefined,
+        },
       );
     },
 

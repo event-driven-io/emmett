@@ -1,3 +1,4 @@
+import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
 import { ObservabilitySpec } from '@event-driven-io/almanac';
 import {
   assertDeepEqual,
@@ -2079,7 +2080,7 @@ void describe('MongoDB event store started consumer', () => {
   });
 
   void describe('observability', () => {
-    const given = ObservabilitySpec.for();
+    const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
 
     const reactorStoppingAfterAppended = async (processorId: string) => {
       const streamName = `guestStay-${uuid()}`;

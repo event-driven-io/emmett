@@ -16,6 +16,7 @@ import {
 import {
   EmmettAttributes,
   EmmettMetrics,
+  EmmettSpans,
   MessagingSystemName,
   ScopeTypes,
   type EmmettObservabilityConfig,
@@ -73,9 +74,11 @@ export const consumerCollector = (
   const M = MessagingAttributes;
   const pollDuration = observability.meter.histogram(
     EmmettMetrics.consumer.pollDuration,
+    { unit: 'ms' },
   );
   const deliveryDuration = observability.meter.histogram(
     EmmettMetrics.consumer.deliveryDuration,
+    { unit: 'ms' },
   );
 
   return {
@@ -94,7 +97,7 @@ export const consumerCollector = (
 
       if (skip) return fn(noopScope);
 
-      return startScope('consumer.poll', async (scope) => {
+      return startScope(EmmettSpans.consumer.poll, async (scope) => {
         scope.setAttributes({
           [A.scope.type]: ScopeTypes.consumer,
           [A.consumer.batchSize]: context.batchSize,
@@ -138,7 +141,7 @@ export const consumerCollector = (
     ): Promise<T> => {
       const start = Date.now();
       return scope.scope(
-        `consumer.deliver.${processorId}`,
+        EmmettSpans.consumer.deliver,
         async () => {
           try {
             const result = await fn();
@@ -150,6 +153,7 @@ export const consumerCollector = (
           }
         },
         {
+          target: processorId,
           attributes: {
             [A.consumer.delivery.processorId]: processorId,
           },

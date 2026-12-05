@@ -93,13 +93,13 @@ Paste that ID into Grafana → Explore → Tempo to jump straight to the request
 
 ```
 HTTP POST /clients/dummy/shopping-carts/current/product-items
-└── command.handle                            ← Emmett command handler
-    ├── eventStore.readStream                 ← (when wired — see event store note)
-    ├── eventStore.appendToStream             ← (when wired)
-    └── pg.query SELECT / INSERT              ← auto-instrumented PostgreSQL
+└── emmett.command.handle AddProductItemToShoppingCart ← Emmett command handler
+    ├── emmett.stream.read                           ← (when wired — see event store note)
+    ├── emmett.stream.append                         ← (when wired)
+    └── pg.query SELECT / INSERT                     ← auto-instrumented PostgreSQL
 ```
 
-Key attributes on the `command.handle` span:
+Key attributes on the `emmett.command.handle` span:
 
 | Attribute                          | Example value                        |
 | ---------------------------------- | ------------------------------------ |
@@ -139,26 +139,26 @@ Open Grafana → Dashboards → **Emmett** folder → **Emmett** dashboard. It h
 
 #### Metric reference
 
-| Metric                                 | Type           | Labels                                         | Description                                         |
-| -------------------------------------- | -------------- | ---------------------------------------------- | --------------------------------------------------- |
-| `emmett_command_handling_duration`     | histogram (ms) | `emmett_command_status`, `emmett_command_type` | Command handler execution time                      |
-| `emmett_event_appending_count_total`   | counter        | `emmett_event_type`                            | Events written per type                             |
-| `emmett_stream_reading_duration`       | histogram (ms) | `emmett_stream_name`                           | Stream read time (requires `eventStoreCollector`)   |
-| `emmett_stream_appending_duration`     | histogram (ms) | `emmett_stream_name`                           | Stream append time (requires `eventStoreCollector`) |
-| `emmett_processor_processing_duration` | histogram (ms) | `emmett_processor_id`                          | Processor batch time (requires consumer framework)  |
-| `emmett_processor_lag_events`          | gauge          | `emmett_processor_id`                          | Events behind tail (requires consumer framework)    |
+| Metric                                              | Type           | Labels                                         | Description                                         |
+| --------------------------------------------------- | -------------- | ---------------------------------------------- | --------------------------------------------------- |
+| `emmett_command_handling_duration_milliseconds`     | histogram (ms) | `emmett_command_status`, `emmett_command_type` | Command handler execution time                      |
+| `emmett_events_appended_total`                      | counter        | `emmett_event_type`                            | Events written per type                             |
+| `emmett_stream_reading_duration_milliseconds`       | histogram (ms) | `emmett_stream_name`                           | Stream read time (requires `eventStoreCollector`)   |
+| `emmett_stream_appending_duration_milliseconds`     | histogram (ms) | `emmett_stream_name`                           | Stream append time (requires `eventStoreCollector`) |
+| `emmett_processor_processing_duration_milliseconds` | histogram (ms) | `emmett_processor_id`                          | Processor batch time (requires consumer framework)  |
+| `emmett_processor_lag`                              | gauge          | `emmett_processor_id`                          | Events behind tail (requires consumer framework)    |
 
 ### What's instrumented in this sample
 
 Only `commandHandlerCollector` is wired here. The others exist in Emmett but need to be enabled:
 
-| Collector                 | Status                                | Metrics prefix                                 | Span names                                           |
-| ------------------------- | ------------------------------------- | ---------------------------------------------- | ---------------------------------------------------- |
-| `commandHandlerCollector` | **active**                            | `emmett.command.*`, `emmett.event.appending.*` | `command.handle`                                     |
-| `eventStoreCollector`     | not wired in this sample              | `emmett.stream.*`, `emmett.event.reading.*`    | `eventStore.readStream`, `eventStore.appendToStream` |
-| `processorCollector`      | not wired (uses in-memory MessageBus) | `emmett.processor.*`                           | `processor.handle`                                   |
-| `consumerCollector`       | not wired                             | `emmett.consumer.*`                            | `consumer.poll`                                      |
-| `workflowCollector`       | not wired                             | `emmett.workflow.*`                            | `workflow.handle`                                    |
+| Collector                 | Status                                | Metrics prefix                               | Span names                                   |
+| ------------------------- | ------------------------------------- | -------------------------------------------- | -------------------------------------------- |
+| `commandHandlerCollector` | **active**                            | `emmett.command.*`, `emmett.events.appended` | `emmett.command.handle`                      |
+| `eventStoreCollector`     | not wired in this sample              | `emmett.stream.*`, `emmett.events.read`      | `emmett.stream.read`, `emmett.stream.append` |
+| `processorCollector`      | not wired (uses in-memory MessageBus) | `emmett.processor.*`                         | `emmett.processor.handle`                    |
+| `consumerCollector`       | not wired                             | `emmett.consumer.*`                          | `emmett.consumer.poll`                       |
+| `workflowCollector`       | not wired                             | `emmett.workflow.*`                          | `emmett.workflow.handle`                     |
 
 ### Customising
 

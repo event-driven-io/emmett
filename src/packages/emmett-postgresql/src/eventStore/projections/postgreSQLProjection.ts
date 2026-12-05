@@ -182,7 +182,7 @@ export const handleProjections = async <EventType extends Event = Event>(
             target: 'currentSpan',
           });
           observabilityScope.meter
-            .counter(EmmettMetrics.projection.refusedCount)
+            .counter(EmmettMetrics.projection.refusals, { unit: '{refusal}' })
             .add(1, metricAttributes);
 
           if (onInlineProjectionRefused === 'fail') {

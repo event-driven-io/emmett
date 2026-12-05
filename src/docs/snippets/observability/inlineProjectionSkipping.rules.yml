@@ -5,7 +5,7 @@ groups:
         # #region skipping-alert
         expr: |
           sum by (job, emmett_projection_name, emmett_projection_version, emmett_projection_partition) (
-            increase(emmett_projection_refused_count_total{emmett_projection_lock_action="skip"}[5m])
+            increase(emmett_projection_refusals_total{emmett_projection_lock_action="skip"}[5m])
           ) > 0
         for: 15m
         # #endregion skipping-alert

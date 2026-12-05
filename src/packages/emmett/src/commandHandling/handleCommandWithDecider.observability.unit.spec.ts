@@ -1,3 +1,4 @@
+import { EmmettTelemetryNaming } from '../observability/attributes';
 import { ObservabilitySpec } from '@event-driven-io/almanac';
 import { randomUUID } from 'node:crypto';
 import { describe, it } from 'vitest';
@@ -27,7 +28,7 @@ const evolve = (state: Cart, event: CartEvent): Cart =>
 const initialState = (): Cart => ({ items: [], confirmed: false });
 
 describe('DeciderCommandHandler observability', () => {
-  const given = ObservabilitySpec.for();
+  const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
 
   void it('forwards command.type to the span attribute for a single command', () => {
     const streamId = randomUUID();
@@ -48,7 +49,7 @@ describe('DeciderCommandHandler observability', () => {
       )
       .then(({ spans }) => {
         spans
-          .hasSingleSpanNamed('command.handle')
+          .hasSingleSpanNamed('emmett.command.handle AddItem')
           .hasAttribute(EmmettAttributes.command.type, 'AddItem');
       });
   });
@@ -72,7 +73,7 @@ describe('DeciderCommandHandler observability', () => {
       )
       .then(({ spans }) => {
         spans
-          .hasSingleSpanNamed('command.handle')
+          .hasSingleSpanNamed('emmett.command.handle')
           .hasAttribute(EmmettAttributes.command.type, ['AddItem', 'Confirm']);
       });
   });

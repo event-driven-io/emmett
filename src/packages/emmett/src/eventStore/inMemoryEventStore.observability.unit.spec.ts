@@ -1,3 +1,4 @@
+import { EmmettTelemetryNaming } from '../observability/attributes';
 import { assertDeepEqual } from '../testing';
 import { EmmettAttributes } from '../observability';
 import { projections, type ProjectionHandlerContext } from '../projections';
@@ -10,11 +11,16 @@ import {
 import { describe, expect, it } from 'vitest';
 import { getInMemoryEventStore } from './inMemoryEventStore';
 
+const naming = {
+  ...EmmettTelemetryNaming,
+  externalNames: ['app.update'],
+};
+
 describe('inMemoryEventStore observability context', () => {
   it('creates individual projection scopes and preserves matching-only event delivery', async () => {
     // Given
     const handled: string[][] = [];
-    await ObservabilitySpec.for()((config) =>
+    await ObservabilitySpec.for({ naming })((config) =>
       getInMemoryEventStore({
         projections: projections.inline(
           ['ItemAdded', 'CartOpened'].map((type, index) => ({
@@ -47,8 +53,8 @@ describe('inMemoryEventStore observability context', () => {
         assertDeepEqual(handled, [['ItemAdded'], ['CartOpened']]);
         for (const index of [0, 1]) {
           spans
-            .hasSingleSpanNamed('eventStore.inlineProjection')
-            .hasChildNamed(`projection.handle.projection_${index}`)
+            .hasSingleSpanNamed('emmett.stream.append')
+            .hasChildNamed(`emmett.projection.handle projection_${index}`)
             .hasNoError()
             .hasAttributes({
               [EmmettAttributes.projection.name]: `projection_${index}`,
