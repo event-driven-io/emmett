@@ -9,6 +9,7 @@ import {
   ObservabilityScope,
   ObservabilitySpec,
   testObservabilityContextGenerator,
+  spanDefinition,
 } from '@event-driven-io/almanac';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -47,6 +48,29 @@ const given = ObservabilitySpec.for({ naming });
 afterEach(() => setupEmmettObservability(undefined));
 
 describe('commandHandlerCollector', () => {
+  it('records the handling duration in seconds', async () => {
+    // Given
+    let now = 0;
+
+    await given((config) => commandHandlerCollector(config), {
+      clock: { now: () => now },
+    })
+      .when((collector) =>
+        // When
+        collector.startScope({ streamName: 'orders-1' }, () => {
+          now += 1500;
+          return Promise.resolve();
+        }),
+      )
+      .then(({ metrics }) => {
+        // Then
+        metrics
+          .haveHistogramNamed(EmmettMetrics.command.handlingDuration)
+          .hasValue(1.5)
+          .hasUnit('s');
+      });
+  });
+
   for (const parentKind of ['noop', 'different meter'] as const) {
     it(`uses the configured meter with a ${parentKind} parent and preserves child inheritance`, async () => {
       // Given
@@ -58,10 +82,12 @@ describe('commandHandlerCollector', () => {
             collector.startScope(
               { streamName: 'orders-1' },
               async (child) => {
-                child.meter.counter('command.work').add(1);
+                child.meter.counter('command.work', { unit: '{item}' }).add(1);
                 child.log(LogEvent.info('handling'));
-                await child.scope('command.work', (nested) => {
-                  nested.meter.counter('command.work').add(1);
+                await child.scope(spanDefinition('command.work'), (nested) => {
+                  nested.meter
+                    .counter('command.work', { unit: '{item}' })
+                    .add(1);
                   return Promise.resolve();
                 });
               },
@@ -71,9 +97,9 @@ describe('commandHandlerCollector', () => {
           return ObservabilityScope({
             ...config,
             meter: parentMeter,
-          }).startScope('request', async (scope) => {
+          }).startScope(spanDefinition('request'), async (scope) => {
             await handle(scope);
-            scope.meter.counter('parent.work').add(1);
+            scope.meter.counter('parent.work', { unit: '{item}' }).add(1);
           });
         })
         .then(({ metrics, spans }) => {
@@ -82,7 +108,7 @@ describe('commandHandlerCollector', () => {
           metrics
             .haveHistogramNamed(EmmettMetrics.command.handlingDuration)
             .recordedTimes(1)
-            .hasUnit('ms');
+            .hasUnit('s');
           assertThatMetrics(parentMeter).haveNoCounterNamed('command.work');
           if (parentKind === 'noop') {
             spans.haveNoSpans();
@@ -201,7 +227,7 @@ describe('commandHandlerCollector', () => {
     await given((config) => commandHandlerCollector(config))
       .when((collector) =>
         collector.startScope({ streamName: 'test' }, async (scope) => {
-          await scope.scope('decide', () => Promise.resolve());
+          await scope.scope(spanDefinition('decide'), () => Promise.resolve());
         }),
       )
       .then(({ spans }) => spans.containSpanNamed('decide'));
@@ -305,12 +331,14 @@ describe('commandHandlerCollector', () => {
 
     await given((config) => commandHandlerCollector(config))
       .when((collector, config) =>
-        ObservabilityScope(config).startScope('outer', (outer) =>
-          collector.startScope(
-            { streamName: 'order-1' },
-            () => Promise.reject(failure),
-            { scope: outer },
-          ),
+        ObservabilityScope(config).startScope(
+          spanDefinition('outer'),
+          (outer) =>
+            collector.startScope(
+              { streamName: 'order-1' },
+              () => Promise.reject(failure),
+              { scope: outer },
+            ),
         ),
       )
       .thenThrows(({ spans }) => {

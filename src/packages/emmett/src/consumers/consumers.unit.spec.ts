@@ -25,6 +25,7 @@ import {
 } from '../testing';
 import {
   EmmettAttributes,
+  EmmettMetrics,
   EmmettSpans,
   type EmmettObservabilityConfig,
 } from '../observability';
@@ -1106,7 +1107,7 @@ void describe('consumer observability', () => {
       .when((consumer) => consumer.start())
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed(S.consumer.start)
+          .hasSingleSpanNamed(S.consumer.start.operation)
           .hasNoParent()
           .hasNoError()
           .hasAttributes({
@@ -1116,6 +1117,76 @@ void describe('consumer observability', () => {
           })
           .noLogs(),
       );
+  });
+
+  void it('records how long each batch took in seconds and a delivery duration for each processor', async () => {
+    let now = 0;
+    await given(
+      (config) =>
+        testConsumer({
+          consumerId: 'orders-consumer',
+          source: testSource([messageAt('1'), caughtUpAt('1')]).source,
+          processors: [
+            testProcessor('a', {
+              onHandle: () => {
+                now += 200;
+                return undefined;
+              },
+            }).processor,
+            testProcessor('b', {
+              onHandle: () => {
+                now += 400;
+                return undefined;
+              },
+            }).processor,
+          ],
+          until: { noMessagesLeft: true },
+          observability: config,
+        }),
+      { clock: { now: () => now } },
+    )
+      .when((consumer) => consumer.start())
+      .then(({ metrics }) => {
+        metrics
+          .haveHistogramNamed(EmmettMetrics.consumer.pollDuration)
+          .recordedTimes(1)
+          .hasValue(0.6)
+          .hasUnit('s');
+        metrics
+          .haveHistogramNamed(EmmettMetrics.consumer.deliveryDuration)
+          .recordedTimes(2)
+          .hasUnit('s');
+      });
+  });
+
+  void it('traces each batch with a delivery span per processor when poll tracing is active', async () => {
+    await given((config) =>
+      testConsumer({
+        consumerId: 'orders-consumer',
+        source: testSource([messageAt('1'), caughtUpAt('1')]).source,
+        processors: [
+          testProcessor('a').processor,
+          testProcessor('b').processor,
+        ],
+        until: { noMessagesLeft: true },
+        observability: { ...config, pollTracing: 'active' },
+      }),
+    )
+      .when((consumer) => consumer.start())
+      .then(({ spans }) => {
+        spans.hasSingleSpanNamed(S.consumer.poll.operation).hasAttributes({
+          [A.consumer.batchSize]: 1,
+          [A.consumer.processorCount]: 2,
+        });
+        spans
+          .hasSingleSpanNamed(`${S.consumer.deliver.operation} a`)
+          .hasParentSpanNamed(S.consumer.poll.operation)
+          .hasAttributes({ [A.consumer.delivery.processorId]: 'a' });
+        spans
+          .hasSingleSpanNamed(`${S.consumer.deliver.operation} b`)
+          .hasParentSpanNamed(S.consumer.poll.operation)
+          .hasAttributes({ [A.consumer.delivery.processorId]: 'b' });
+      });
   });
 
   void it('processor start spans are children of the consumer start span', async () => {
@@ -1136,8 +1207,8 @@ void describe('consumer observability', () => {
       .when((consumer) => consumer.start())
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed(S.processor.start)
-          .hasParentSpanNamed(S.consumer.start),
+          .hasSingleSpanNamed(S.processor.start.operation)
+          .hasParentSpanNamed(S.consumer.start.operation),
       );
   });
 
@@ -1162,10 +1233,12 @@ void describe('consumer observability', () => {
         return config.tracer.spans;
       })
       .then(({ result: collected, spans }) => {
-        const start = collected.find((s) => s.name === S.consumer.start)!;
+        const start = collected.find(
+          (s) => s.name === S.consumer.start.operation,
+        )!;
 
         spans
-          .hasSingleSpanNamed(S.consumer.stop)
+          .hasSingleSpanNamed(S.consumer.stop.operation)
           .hasNoParent()
           .hasNoError()
           .hasCreationLinks([start.ownContext])
@@ -1176,8 +1249,8 @@ void describe('consumer observability', () => {
           })
           .noLogs();
         assertThatSpans(collected)
-          .hasSingleSpanNamed(S.processor.close)
-          .hasParentSpanNamed(S.consumer.stop);
+          .hasSingleSpanNamed(S.processor.close.operation)
+          .hasParentSpanNamed(S.consumer.stop.operation);
       });
   });
 
@@ -1210,7 +1283,7 @@ void describe('consumer observability', () => {
         assertEqual(errorLogs[0]!.name, 'emmett.consumer.exception');
         assertDeepEqual(errorLogs[0]!.data.error, failure);
         spans
-          .hasSingleSpanNamed(S.consumer.stop)
+          .hasSingleSpanNamed(S.consumer.stop.operation)
           .logged('error', 'Consumer stopped', {
             [A.consumer.id]: 'orders-consumer',
             [A.processor.id]: 'a',
@@ -1245,9 +1318,12 @@ void describe('consumer observability', () => {
         .then(({ result: { error, logs }, spans }) => {
           assertDeepEqual(error, failure);
           assertEqual(logs.length, 1);
-          spans.hasSingleSpanNamed(S.consumer.start).hasError(failure).noLogs();
           spans
-            .hasSingleSpanNamed(S.consumer.stop)
+            .hasSingleSpanNamed(S.consumer.start.operation)
+            .hasError(failure)
+            .noLogs();
+          spans
+            .hasSingleSpanNamed(S.consumer.stop.operation)
             .logged('error', 'Consumer stopped', {
               [A.consumer.id]: 'orders-consumer',
               [A.processor.id]: 'a',
@@ -1278,7 +1354,7 @@ void describe('consumer observability', () => {
       .when((consumer) => consumer.start().catch(() => {}))
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed(S.consumer.start)
+          .hasSingleSpanNamed(S.consumer.start.operation)
           .logged('warn', 'Processor cleanup after failed init failed', {
             [A.processor.id]: 'a',
           })
@@ -1306,7 +1382,7 @@ void describe('consumer observability', () => {
       .when((consumer) => consumer.start())
       .then(({ spans }) => {
         spans
-          .hasSingleSpanNamed(S.consumer.readRetry)
+          .hasSingleSpanNamed(S.consumer.readRetry.operation)
           .hasNoError()
           .hasAttributes({
             [A.consumer.id]: 'orders-consumer',
@@ -1342,7 +1418,7 @@ void describe('consumer observability', () => {
       .when((consumer) => consumer.start())
       .then(({ spans }) => {
         spans
-          .hasSingleSpanNamed(S.consumer.start)
+          .hasSingleSpanNamed(S.consumer.start.operation)
           .hasNoError()
           .logged('warn', 'Consumer retrying: start failed', {
             [A.consumer.id]: 'orders-consumer',
@@ -1365,7 +1441,7 @@ void describe('consumer observability', () => {
       .when(() => Promise.resolve())
       .then(({ spans }) => {
         spans
-          .hasSingleSpanNamed(S.consumer.close)
+          .hasSingleSpanNamed(S.consumer.close.operation)
           .hasNoError()
           .hasAttributes({ [A.consumer.id]: 'orders-consumer' })
           .logged('debug', 'Closing consumer source', {
@@ -1375,11 +1451,11 @@ void describe('consumer observability', () => {
             [A.consumer.id]: 'orders-consumer',
           });
         spans
-          .hasSingleSpanNamed(S.consumer.source.close)
-          .hasParentSpanNamed(S.consumer.close);
+          .hasSingleSpanNamed(S.consumer.source.close.operation)
+          .hasParentSpanNamed(S.consumer.close.operation);
         spans
-          .hasSingleSpanNamed(S.consumer.hooks.onClose)
-          .hasParentSpanNamed(S.consumer.close);
+          .hasSingleSpanNamed(S.consumer.hooks.onClose.operation)
+          .hasParentSpanNamed(S.consumer.close.operation);
       });
   });
 
@@ -1403,7 +1479,7 @@ void describe('consumer observability', () => {
       .when(async (consumer, config) => {
         await consumer.start();
         return config.tracer.spans
-          .filter((span) => span.name === S.consumer.read)
+          .filter((span) => span.name === S.consumer.read.operation)
           .flatMap((span) =>
             span.logs.map((log) => ({
               level: log.metadata.level,
@@ -1420,7 +1496,7 @@ void describe('consumer observability', () => {
       })
       .then(({ result: readLogs, spans }) => {
         spans
-          .haveSpansNamed(S.consumer.read)
+          .haveSpansNamed(S.consumer.read.operation)
           .hasCount(2)
           .haveAttributes({ [A.consumer.id]: 'orders-consumer' });
         assertDeepEqual(readLogs, [
@@ -1464,7 +1540,7 @@ void describe('consumer observability', () => {
         return {
           sameStart: first === second,
           startSpans: config.tracer.spans.filter(
-            (s) => s.name === S.consumer.start,
+            (s) => s.name === S.consumer.start.operation,
           ),
         };
       })
@@ -1472,7 +1548,7 @@ void describe('consumer observability', () => {
         assertTrue(sameStart);
         assertEqual(startSpans.length, 2);
         assertThatSpans(startSpans)
-          .haveSpansNamed(S.consumer.start)
+          .haveSpansNamed(S.consumer.start.operation)
           .hasCount(2);
         assertDeepEqual(
           startSpans[1]!.logs.map((l) => [

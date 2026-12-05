@@ -7,6 +7,7 @@ import {
 } from '@opentelemetry/sdk-metrics';
 import { metrics } from '@opentelemetry/api';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { DurationInSeconds } from '../../meters';
 import { otelMeter } from './otelMeter';
 
 describe('otelMeter', () => {
@@ -35,20 +36,22 @@ describe('otelMeter', () => {
 
   it('counter.add creates an OTel counter and calls add', async () => {
     const meter = otelMeter('test-counter');
-    meter.counter('requests.total').add(5, { service: 'api' });
+    meter.counter('requests', { unit: '{request}' }).add(5, { service: 'api' });
 
     const collected = await collectMetrics();
     const metric = collected
       .flatMap((rm) => rm.scopeMetrics)
       .flatMap((sm) => sm.metrics)
-      .find((m) => m.descriptor.name === 'requests.total');
+      .find((m) => m.descriptor.name === 'requests');
 
     expect(metric).toBeDefined();
   });
 
   it('histogram.record creates an OTel histogram and calls record', async () => {
     const meter = otelMeter('test-histogram');
-    meter.histogram('request.duration').record(150, { endpoint: '/health' });
+    meter
+      .histogram('request.duration', DurationInSeconds)
+      .record(150, { endpoint: '/health' });
 
     const collected = await collectMetrics();
     const metric = collected
@@ -61,7 +64,9 @@ describe('otelMeter', () => {
 
   it('gauge.record creates an OTel gauge and calls record', async () => {
     const meter = otelMeter('test-gauge');
-    meter.gauge('queue.depth').record(42, { queue: 'events' });
+    meter
+      .gauge('queue.depth', { unit: '{message}' })
+      .record(42, { queue: 'events' });
 
     const collected = await collectMetrics();
     const metric = collected
@@ -102,5 +107,71 @@ describe('otelMeter', () => {
       .flatMap((sm) => sm.metrics)
       .find((m) => m.descriptor.name === 'events.appended');
     expect(metric?.descriptor.unit).toBe('{event}');
+  });
+
+  it('records durations in seconds with buckets sized for seconds', async () => {
+    // Given
+    const meter = otelMeter('test-duration-in-seconds');
+
+    // When
+    meter.histogram('handling.duration', DurationInSeconds).record(0.03);
+
+    // Then
+    const metric = (await collectMetrics())
+      .flatMap((rm) => rm.scopeMetrics)
+      .filter((sm) => sm.scope.name === 'test-duration-in-seconds')
+      .flatMap((sm) => sm.metrics)
+      .find((m) => m.descriptor.name === 'handling.duration');
+    expect(metric?.descriptor.unit).toBe('s');
+    expect(metric?.dataPoints[0]?.value).toMatchObject({
+      buckets: {
+        boundaries: [
+          0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5,
+          10,
+        ],
+      },
+    });
+  });
+
+  it('times a duration in seconds with its clock and buckets sized for seconds', async () => {
+    // Given
+    let now = 1000;
+    const meter = otelMeter('test-timed-duration', {
+      clock: { now: () => now },
+    });
+    const timer = meter.duration('handling.duration').startTimer();
+
+    // When
+    now += 30;
+    timer.stop({ status: 'success' });
+
+    // Then
+    const metric = (await collectMetrics())
+      .flatMap((rm) => rm.scopeMetrics)
+      .filter((sm) => sm.scope.name === 'test-timed-duration')
+      .flatMap((sm) => sm.metrics)
+      .find((m) => m.descriptor.name === 'handling.duration');
+    expect(metric?.descriptor.unit).toBe('s');
+    expect(metric?.dataPoints[0]?.attributes).toEqual({ status: 'success' });
+    expect(metric?.dataPoints[0]?.value).toMatchObject({
+      sum: 0.03,
+      buckets: {
+        boundaries: [
+          0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5,
+          10,
+        ],
+      },
+    });
+  });
+
+  it('requires a unit for every instrument', () => {
+    const meter = otelMeter('test-required-unit');
+
+    // @ts-expect-error a counter needs a unit
+    meter.counter('requests');
+    // @ts-expect-error a histogram needs a unit
+    meter.histogram('request.duration');
+    // @ts-expect-error a gauge needs a unit
+    meter.gauge('queue.depth');
   });
 });

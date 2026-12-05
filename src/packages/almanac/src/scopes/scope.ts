@@ -17,6 +17,11 @@ import {
   noopTracer,
 } from '../tracers';
 import { logEventForSpan } from '../tracers/spanLogEvent';
+import type {
+  SpanDefinition,
+  SpanDefinitionWithoutTarget,
+  SpanDefinitionWithTarget,
+} from './spanDefinition';
 
 export type SetAttributesOptions = {
   target?: AttributeTarget;
@@ -49,12 +54,15 @@ export type ObservabilityContext = {
 
 export type ScopeOptions = {
   meter?: Meter;
-  target?: string;
   attributes?: Record<string, unknown>;
   links?: SpanLink[];
   parent?: SpanContext;
   propagation?: TracePropagation;
   context?: MessageContext;
+};
+
+export type SpanTargetOptions = {
+  target: string | undefined;
 };
 
 export type ObservabilityScope = {
@@ -64,7 +72,12 @@ export type ObservabilityScope = {
     options?: SetAttributesOptions,
   ): void;
   scope<T>(
-    name: string,
+    span: SpanDefinitionWithTarget,
+    fn: (child: ObservabilityScope) => Promise<T>,
+    options: ScopeOptions & SpanTargetOptions,
+  ): Promise<T>;
+  scope<T>(
+    span: SpanDefinitionWithoutTarget,
     fn: (child: ObservabilityScope) => Promise<T>,
     options?: ScopeOptions,
   ): Promise<T>;
@@ -81,6 +94,19 @@ export type StartScopeOptions =
       parent?: never;
     });
 
+export type StartScope = {
+  <T>(
+    span: SpanDefinitionWithTarget,
+    fn: (scope: ObservabilityScope) => Promise<T>,
+    options: StartScopeOptions & SpanTargetOptions,
+  ): Promise<T>;
+  <T>(
+    span: SpanDefinitionWithoutTarget,
+    fn: (scope: ObservabilityScope) => Promise<T>,
+    options?: StartScopeOptions,
+  ): Promise<T>;
+};
+
 export type ScopeObservability = {
   meter?: Meter;
   tracer: Tracer;
@@ -92,8 +118,12 @@ export type ScopeObservability = {
   contextGenerator?: ObservabilityContextGenerator;
 };
 
-const spanName = (operation: string, target: string | undefined): string =>
-  target ? `${operation} ${target}` : operation;
+type AnyScopeOptions = ScopeOptions & Partial<SpanTargetOptions>;
+
+type AnyStartScopeOptions = StartScopeOptions & Partial<SpanTargetOptions>;
+
+const spanName = (span: SpanDefinition, target: string | undefined): string =>
+  target ? `${span.operation} ${target}` : span.operation;
 
 const hasSpanContext = (context: SpanContext): boolean =>
   context.traceId !== '' && context.spanId !== '';
@@ -167,9 +197,9 @@ const makeScope = (
       }
     },
     scope: <T>(
-      childName: string,
+      childSpan: SpanDefinition,
       childFn: (child: ObservabilityScope) => Promise<T>,
-      childOpts?: ScopeOptions,
+      childOpts?: AnyScopeOptions,
     ): Promise<T> => {
       const currentContext = span.spanContext();
       const parent =
@@ -181,14 +211,14 @@ const makeScope = (
       };
 
       return observability.tracer.startSpan(
-        spanName(childName, childOpts?.target),
-        async (childSpan) => {
+        spanName(childSpan, childOpts?.target),
+        async (activeChildSpan) => {
           if (childOpts?.attributes) {
-            childSpan.setAttributes(childOpts.attributes);
+            activeChildSpan.setAttributes(childOpts.attributes);
           }
           return childFn(
             makeScope(
-              childSpan,
+              activeChildSpan,
               root,
               {
                 ...observability,
@@ -239,44 +269,47 @@ export const ObservabilityScope = (
   const sampler = observability.sampler ?? alwaysSample;
   const defaultAttrs = factoryOptions?.defaultAttributes ?? {};
 
-  return {
-    startScope: <T>(
-      name: string,
-      fn: (scope: ObservabilityScope) => Promise<T>,
-      options?: StartScopeOptions,
-    ): Promise<T> => {
-      const mergedAttrs = { ...defaultAttrs, ...(options?.attributes ?? {}) };
-      if (options?.scope) {
-        const { scope, ...childOptions } = options;
-        return scope.scope(name, fn, {
-          ...childOptions,
-          attributes: mergedAttrs,
-          meter: observability.meter,
-        });
-      }
+  const startScope: StartScope = <T>(
+    span: SpanDefinition,
+    fn: (scope: ObservabilityScope) => Promise<T>,
+    options?: AnyStartScopeOptions,
+  ): Promise<T> => {
+    const mergedAttrs = { ...defaultAttrs, ...(options?.attributes ?? {}) };
+    if (options?.scope) {
+      const { scope, ...childOptions } = options;
+      const delegated = {
+        ...childOptions,
+        attributes: mergedAttrs,
+        meter: observability.meter,
+      };
+      return span.requiresTarget
+        ? scope.scope(span, fn, { ...delegated, target: options.target })
+        : scope.scope(span, fn, delegated);
+    }
 
-      if (!sampler.shouldSample(name, mergedAttrs)) {
-        return fn(makeNoTraceScope(observability, options?.context));
-      }
+    if (!sampler.shouldSample(span.operation, mergedAttrs)) {
+      return fn(makeNoTraceScope(observability, options?.context));
+    }
 
-      return observability.tracer.startSpan(
-        spanName(name, options?.target),
-        async (rootSpan) => {
-          rootSpan.setAttributes({ [attrs.main]: true });
-          if (Object.keys(mergedAttrs).length > 0) {
-            rootSpan.setAttributes(mergedAttrs);
-          }
-          return fn(
-            makeScope(rootSpan, rootSpan, observability, options?.context),
-          );
-        },
-        {
-          attributes: mergedAttrs,
-          links: options?.links,
-          parent: options?.parent,
-          propagation: options?.propagation ?? observability.propagation,
-        },
-      );
-    },
+    return observability.tracer.startSpan(
+      spanName(span, options?.target),
+      async (rootSpan) => {
+        rootSpan.setAttributes({ [attrs.main]: true });
+        if (Object.keys(mergedAttrs).length > 0) {
+          rootSpan.setAttributes(mergedAttrs);
+        }
+        return fn(
+          makeScope(rootSpan, rootSpan, observability, options?.context),
+        );
+      },
+      {
+        attributes: mergedAttrs,
+        links: options?.links,
+        parent: options?.parent,
+        propagation: options?.propagation ?? observability.propagation,
+      },
+    );
   };
+
+  return { startScope };
 };

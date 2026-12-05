@@ -19,6 +19,7 @@ describe('telemetryNameViolations', () => {
     ['counter', 'emmett.events.appended'],
     ['histogram', 'emmett.stream.appending.duration'],
     ['gauge', 'emmett.processor.lag'],
+    ['event', 'emmett.consumer.read.retry'],
   ] as const)('accepts the %s name %s', (kind, name) => {
     expect(telemetryNameViolations(kind, name, naming)).toEqual([]);
   });
@@ -47,6 +48,12 @@ describe('telemetryNameViolations', () => {
       'must be lowercase snake_case between dots',
     ],
     ['gauge', 'emmett.processor.lag events', 'must not contain spaces'],
+    ['event', 'Closing consumer source', 'must start with "emmett."'],
+    [
+      'event',
+      'emmett.consumer.Closed',
+      'must be lowercase snake_case between dots',
+    ],
     [
       'counter',
       'emmett.event.appending.count',

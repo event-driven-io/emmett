@@ -1,3 +1,4 @@
+import { spanDefinition } from '@event-driven-io/almanac';
 import { resetOtelGlobals } from '@event-driven-io/almanac/otel';
 import { otelAssertions } from '@event-driven-io/almanac/otel';
 import {
@@ -54,7 +55,7 @@ describe('EmmettInstrumentation with NodeSDK', () => {
 
     const merged = mergeWithDefaultObservability(undefined, undefined);
     const scope = ObservabilityScope(merged as ScopeObservability);
-    await scope.startScope('emmett.command.handle', (s) => {
+    await scope.startScope(spanDefinition('emmett.command.handle'), (s) => {
       s.setAttributes({ 'emmett.scope.type': 'command' });
       return Promise.resolve();
     });

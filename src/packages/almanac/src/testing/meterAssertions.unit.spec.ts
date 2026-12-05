@@ -6,7 +6,7 @@ describe('meterAssertions', () => {
   it('accepts an absent counter when other counters have been recorded', () => {
     // Given
     const meter = collectingMeter();
-    meter.counter('events.appended').add(1);
+    meter.counter('events.appended', { unit: '{event}' }).add(1);
 
     // When / Then
     assertThatMetrics(meter).haveNoCounterNamed(
@@ -17,7 +17,7 @@ describe('meterAssertions', () => {
   it('rejects an absent-counter assertion when that counter has been recorded', () => {
     // Given
     const meter = collectingMeter();
-    meter.counter('projections.lock_not_acquired').add(1);
+    meter.counter('projections.lock_not_acquired', { unit: '{item}' }).add(1);
 
     // When / Then
     expect(() =>

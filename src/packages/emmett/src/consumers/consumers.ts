@@ -1,5 +1,6 @@
 import {
   LogEvent,
+  startStopwatch,
   type ObservabilityScope,
   type SpanLink,
 } from '@event-driven-io/almanac';
@@ -20,6 +21,7 @@ import {
 } from '../processors';
 import {
   EmmettAttributes,
+  EmmettLogEvents,
   EmmettSpans,
   mergeObservability,
 } from '../observability';
@@ -357,7 +359,7 @@ export const consumer = <
       (readScope) => {
         readScope.log(
           LogEvent(
-            'emmett.consumer.read',
+            EmmettLogEvents.consumer.read.ended,
             {
               body,
               ...(error !== undefined ? { error: error as Error } : {}),
@@ -450,9 +452,13 @@ export const consumer = <
           lifecycleContext(),
           (startScope) => {
             startScope.log(
-              LogEvent.debug(
-                { [EmmettAttributes.consumer.id]: consumerId },
-                'Consumer already running',
+              LogEvent(
+                EmmettLogEvents.consumer.start.alreadyRunning,
+                {
+                  body: 'Consumer already running',
+                  attributes: { [EmmettAttributes.consumer.id]: consumerId },
+                },
+                { level: 'debug' },
               ),
             );
             return Promise.resolve();
@@ -508,7 +514,7 @@ export const consumer = <
                   onRetry: (error, attempt) =>
                     startScope.log(
                       retryLog(
-                        'emmett.consumer.start.retry',
+                        EmmettLogEvents.consumer.start.retry,
                         'Consumer retrying: start failed',
                         error,
                         attempt,
@@ -524,16 +530,19 @@ export const consumer = <
               ConsumerMessageType,
               MessageMetadataType
             >[],
+            pollScope: ObservabilityScope,
           ) =>
             scope(async (context) => {
               const active = processors.filter((p) => p.isActive);
               if (active.length === 0) return 'STOP' as const;
 
               const results = await Promise.allSettled(
-                active.map(async (p) =>
-                  p.handle(
-                    startPositions.afterStartPosition(p.id, messages),
-                    context,
+                active.map((p) =>
+                  collector.traceDelivery(pollScope, p.id, async () =>
+                    p.handle(
+                      startPositions.afterStartPosition(p.id, messages),
+                      context,
+                    ),
                   ),
                 ),
               );
@@ -565,14 +574,20 @@ export const consumer = <
               batchSize,
               signal: controller.signal,
               retryOptions: options.resilience?.retryOptions,
-              onReadEnded: ({ from, end, messages, durationMs, error }) =>
+              onReadEnded: ({
+                from,
+                end,
+                messages,
+                durationInSeconds,
+                error,
+              }) =>
                 logRead(
                   'Consumer stopped reading source',
                   {
                     [EmmettAttributes.consumer.readFrom]: positionOf(from),
                     [EmmettAttributes.consumer.readEnd]: end,
                     [EmmettAttributes.consumer.readMessages]: messages,
-                    [EmmettAttributes.consumer.readDuration]: durationMs,
+                    [EmmettAttributes.consumer.readDuration]: durationInSeconds,
                   },
                   end === 'failed' ? error : undefined,
                 ),
@@ -583,7 +598,7 @@ export const consumer = <
                   (retryScope) => {
                     retryScope.log(
                       retryLog(
-                        'emmett.consumer.read.retry',
+                        EmmettLogEvents.consumer.read.retry,
                         'Consumer retrying: read failed',
                         error,
                         attempt,
@@ -599,16 +614,26 @@ export const consumer = <
             deadlineInMs: batchDeadlineInMs ?? DefaultConsumerBatchDeadlineInMs,
           });
 
+          let waitingForBatch = startStopwatch();
           for await (const batch of batches) {
             const { messages, caughtUp } = splitControlMessages(batch);
 
-            if (messages.length > 0) {
-              const result = await handleBatch(messages);
+            const result = await collector.tracePoll(
+              {
+                batchSize: messages.length,
+                processorCount: processors.filter((p) => p.isActive).length,
+                empty: messages.length === 0,
+                waitInSeconds: waitingForBatch.elapsedSeconds(),
+              },
+              (pollScope) =>
+                messages.length > 0
+                  ? handleBatch(messages, pollScope)
+                  : Promise.resolve('CONTINUE' as const),
+            );
 
-              if (result === 'STOP') {
-                controller.abort();
-                break;
-              }
+            if (result === 'STOP') {
+              controller.abort();
+              break;
             }
 
             if (
@@ -618,6 +643,8 @@ export const consumer = <
               controller.abort();
               break;
             }
+
+            waitingForBatch = startStopwatch();
           }
         } catch (error) {
           failure = error;
@@ -634,7 +661,7 @@ export const consumer = <
               if (failure !== undefined)
                 stopScope.log(
                   LogEvent(
-                    'emmett.consumer.exception',
+                    EmmettLogEvents.consumer.exception,
                     {
                       body: 'Consumer stopped',
                       error: failure as Error,
@@ -671,7 +698,11 @@ export const consumer = <
 
           if (source.close) {
             closeScope.log(
-              LogEvent.debug(consumerIds, 'Closing consumer source'),
+              LogEvent(
+                EmmettLogEvents.consumer.source.close,
+                { body: 'Closing consumer source', attributes: consumerIds },
+                { level: 'debug' },
+              ),
             );
             await closeScope.scope(EmmettSpans.consumer.source.close, () =>
               Promise.resolve(source.close?.()),
@@ -681,7 +712,14 @@ export const consumer = <
           const onClose = hooks?.onClose;
           if (onClose) {
             closeScope.log(
-              LogEvent.debug(consumerIds, 'Running consumer onClose hook'),
+              LogEvent(
+                EmmettLogEvents.consumer.hooks.onClose,
+                {
+                  body: 'Running consumer onClose hook',
+                  attributes: consumerIds,
+                },
+                { level: 'debug' },
+              ),
             );
             await closeScope.scope(EmmettSpans.consumer.hooks.onClose, () =>
               Promise.resolve(onClose()),

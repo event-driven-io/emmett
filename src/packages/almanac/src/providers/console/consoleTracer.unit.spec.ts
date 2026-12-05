@@ -79,6 +79,22 @@ describe('consoleTracer', () => {
     );
   });
 
+  it('span summary ends the measured duration after its start', async () => {
+    let now = 0;
+    const tracer = consoleTracer({ clock: { now: () => now } });
+    await tracer.startSpan('my-span', () => {
+      now += 12;
+      return Promise.resolve();
+    });
+
+    const [output] = consoleSpy.mock.calls[0] as [string];
+    const parsed = JSON.parse(output) as OtlpSpan;
+    assert.strictEqual(
+      BigInt(parsed.endTimeUnixNano) - BigInt(parsed.startTimeUnixNano),
+      12_000_000n,
+    );
+  });
+
   it('span summary has status OK on success', async () => {
     const tracer = consoleTracer();
     await tracer.startSpan('my-span', async () => {});
@@ -216,12 +232,19 @@ describe('consoleTracer', () => {
   });
 
   describe('simple mode', () => {
-    it('logs span summary as [span] name (Xms)', async () => {
-      const tracer = consoleTracer({ mode: 'simple' });
-      await tracer.startSpan('my-span', async () => {});
+    it('logs span summary as [span] name (duration in seconds)', async () => {
+      let now = 0;
+      const tracer = consoleTracer({
+        mode: 'simple',
+        clock: { now: () => now },
+      });
+      await tracer.startSpan('my-span', () => {
+        now += 12;
+        return Promise.resolve();
+      });
 
       const [output] = consoleSpy.mock.calls[0] as [string];
-      assert.ok(output.startsWith('[span] my-span'));
+      assert.strictEqual(output, '[span] my-span (0.012s)');
     });
   });
 });

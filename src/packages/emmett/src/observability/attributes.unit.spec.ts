@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
   MessagingAttributes,
   telemetryNameViolations,
 } from '@event-driven-io/almanac';
 import {
   EmmettAttributes,
+  EmmettLogEvents,
   EmmettMetrics,
   EmmettSpans,
   EmmettTelemetryNaming,
@@ -84,58 +85,88 @@ describe('EmmettAttributes for processor and consumer lifecycle logs', () => {
 });
 
 describe('EmmettSpans', () => {
-  it('names every span after its component and operation', () => {
+  it('defines every span by its operation, and marks the spans that require a target', () => {
     expect(EmmettSpans).toEqual({
       command: {
-        handle: 'emmett.command.handle',
+        handle: { operation: 'emmett.command.handle', requiresTarget: true },
       },
       workflow: {
-        handle: 'emmett.workflow.handle',
+        handle: { operation: 'emmett.workflow.handle', requiresTarget: true },
       },
       stream: {
-        read: 'emmett.stream.read',
-        append: 'emmett.stream.append',
-        aggregate: 'emmett.stream.aggregate',
+        read: { operation: 'emmett.stream.read', requiresTarget: false },
+        append: { operation: 'emmett.stream.append', requiresTarget: false },
+        aggregate: {
+          operation: 'emmett.stream.aggregate',
+          requiresTarget: false,
+        },
       },
       projection: {
-        handle: 'emmett.projection.handle',
+        handle: { operation: 'emmett.projection.handle', requiresTarget: true },
       },
       processor: {
-        handle: 'emmett.processor.handle',
+        handle: { operation: 'emmett.processor.handle', requiresTarget: true },
         message: {
-          handle: 'emmett.processor.message.handle',
+          handle: {
+            operation: 'emmett.processor.message.handle',
+            requiresTarget: true,
+          },
         },
-        start: 'emmett.processor.start',
-        close: 'emmett.processor.close',
+        start: { operation: 'emmett.processor.start', requiresTarget: false },
+        close: { operation: 'emmett.processor.close', requiresTarget: false },
         lock: {
-          acquire: 'emmett.processor.lock.acquire',
-          release: 'emmett.processor.lock.release',
+          acquire: {
+            operation: 'emmett.processor.lock.acquire',
+            requiresTarget: false,
+          },
+          release: {
+            operation: 'emmett.processor.lock.release',
+            requiresTarget: false,
+          },
         },
         checkpoint: {
-          read: 'emmett.processor.checkpoint.read',
+          read: {
+            operation: 'emmett.processor.checkpoint.read',
+            requiresTarget: false,
+          },
         },
         hooks: {
-          onStart: 'emmett.processor.hooks.on_start',
+          onStart: {
+            operation: 'emmett.processor.hooks.on_start',
+            requiresTarget: false,
+          },
         },
       },
       consumer: {
-        poll: 'emmett.consumer.poll',
-        deliver: 'emmett.consumer.deliver',
-        start: 'emmett.consumer.start',
-        stop: 'emmett.consumer.stop',
-        read: 'emmett.consumer.read',
-        readRetry: 'emmett.consumer.read.retry',
-        close: 'emmett.consumer.close',
+        poll: { operation: 'emmett.consumer.poll', requiresTarget: false },
+        deliver: { operation: 'emmett.consumer.deliver', requiresTarget: true },
+        start: { operation: 'emmett.consumer.start', requiresTarget: false },
+        stop: { operation: 'emmett.consumer.stop', requiresTarget: false },
+        read: { operation: 'emmett.consumer.read', requiresTarget: false },
+        readRetry: {
+          operation: 'emmett.consumer.read.retry',
+          requiresTarget: false,
+        },
+        close: { operation: 'emmett.consumer.close', requiresTarget: false },
         source: {
-          close: 'emmett.consumer.source.close',
+          close: {
+            operation: 'emmett.consumer.source.close',
+            requiresTarget: false,
+          },
         },
         hooks: {
-          onClose: 'emmett.consumer.hooks.on_close',
+          onClose: {
+            operation: 'emmett.consumer.hooks.on_close',
+            requiresTarget: false,
+          },
         },
       },
       eventStore: {
         hooks: {
-          onAfterCommit: 'emmett.eventstore.hooks.on_after_commit',
+          onAfterCommit: {
+            operation: 'emmett.event_store.hooks.on_after_commit',
+            requiresTarget: false,
+          },
         },
       },
     });
@@ -177,11 +208,90 @@ describe('EmmettMetrics', () => {
   });
 });
 
+describe('EmmettSpans types', () => {
+  it('keeps each span operation as its literal type', () => {
+    expectTypeOf(
+      EmmettSpans.command.handle.operation,
+    ).toEqualTypeOf<'emmett.command.handle'>();
+    expectTypeOf(
+      EmmettSpans.stream.append.operation,
+    ).toEqualTypeOf<'emmett.stream.append'>();
+  });
+});
+
+describe('EmmettLogEvents', () => {
+  it('names every log event Emmett writes', () => {
+    expect(EmmettLogEvents).toEqual({
+      command: {
+        handle: { exception: 'emmett.command.handle.exception' },
+      },
+      consumer: {
+        start: {
+          retry: 'emmett.consumer.start.retry',
+          alreadyRunning: 'emmett.consumer.start.already_running',
+        },
+        read: {
+          ended: 'emmett.consumer.read.ended',
+          retry: 'emmett.consumer.read.retry',
+        },
+        exception: 'emmett.consumer.exception',
+        source: { close: 'emmett.consumer.source.close' },
+        hooks: { onClose: 'emmett.consumer.hooks.on_close' },
+      },
+      processor: {
+        exception: 'emmett.processor.exception',
+        retry: 'emmett.processor.retry',
+        retrySkipped: 'emmett.processor.retry.skipped',
+        batch: {
+          exception: 'emmett.processor.batch.exception',
+          retry: 'emmett.processor.batch.retry',
+        },
+        message: {
+          exception: 'emmett.processor.message.exception',
+          retry: 'emmett.processor.message.retry',
+        },
+        lock: {
+          acquired: 'emmett.processor.lock.acquired',
+          notAcquired: 'emmett.processor.lock.not_acquired',
+          reused: 'emmett.processor.lock.reused',
+          released: 'emmett.processor.lock.released',
+          releaseSkipped: 'emmett.processor.lock.release.skipped',
+        },
+      },
+      projection: {
+        skipped: 'emmett.projection.skipped',
+      },
+      eventStore: {
+        hooks: {
+          onAfterCommit: {
+            exception: 'emmett.event_store.hooks.on_after_commit.exception',
+          },
+        },
+      },
+      server: {
+        listening: 'emmett.server.listening',
+      },
+      migration: {
+        invalidOptions: 'emmett.migration.invalid_options',
+        completed: 'emmett.migration.completed',
+      },
+    });
+  });
+});
+
 describe('EmmettTelemetryNaming', () => {
+  it('accepts every span operation Emmett defines', () => {
+    expect(
+      collectLeafValues(EmmettSpans).flatMap((name) =>
+        telemetryNameViolations('span', name, EmmettTelemetryNaming),
+      ),
+    ).toEqual([]);
+  });
+
   it.each([
-    ['span', EmmettSpans],
     ['attribute', EmmettAttributes],
     ['histogram', EmmettMetrics],
+    ['event', EmmettLogEvents],
   ] as const)('accepts every %s name Emmett defines', (kind, names) => {
     expect(
       collectLeafValues(names).flatMap((name) =>

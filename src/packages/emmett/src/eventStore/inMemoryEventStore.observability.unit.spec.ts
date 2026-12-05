@@ -3,7 +3,7 @@ import { assertDeepEqual } from '../testing';
 import { EmmettAttributes } from '../observability';
 import { projections, type ProjectionHandlerContext } from '../projections';
 import type { Event, ReadEvent } from '../typing';
-import { ObservabilitySpec } from '@event-driven-io/almanac';
+import { ObservabilitySpec, spanDefinition } from '@event-driven-io/almanac';
 import {
   noopTracer,
   testObservabilityContextGenerator,
@@ -32,7 +32,7 @@ describe('inMemoryEventStore observability context', () => {
               { observabilityScope }: ProjectionHandlerContext,
             ) => {
               handled.push(events.map((event) => event.type));
-              await observabilityScope.scope('app.update', () =>
+              await observabilityScope.scope(spanDefinition('app.update'), () =>
                 Promise.resolve(),
               );
             },

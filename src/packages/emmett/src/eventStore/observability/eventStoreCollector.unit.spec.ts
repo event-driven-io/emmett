@@ -9,6 +9,7 @@ import {
   noopLogger,
   ObservabilitySpec,
   testObservabilityContextGenerator,
+  spanDefinition,
 } from '@event-driven-io/almanac';
 import { afterEach, describe, expect, it } from 'vitest';
 import { setupEmmettObservability } from '../../observability';
@@ -45,6 +46,8 @@ const makeEvents = (types: string[]) =>
 
 const given = ObservabilitySpec.for({ naming });
 
+type EventStoreCollector = ReturnType<typeof eventStoreCollector>;
+
 describe('eventStoreCollector', () => {
   for (const useSameMeter of [false, true]) {
     it(`keeps the configured meter through nested operation scopes when the parent has ${useSameMeter ? 'the same' : 'another'} meter`, async () => {
@@ -54,14 +57,18 @@ describe('eventStoreCollector', () => {
           ObservabilityScope({
             tracer: config.tracer,
             meter: useSameMeter ? config.meter : parentMeter,
-          }).startScope('request', (parent) =>
+          }).startScope(spanDefinition('request'), (parent) =>
             collector.instrumentAppend(
               'orders-1',
               makeEvents(['OrderPlaced']),
               async (scope) => {
-                scope.meter.counter('operation.work').add(1);
-                await scope.scope('nested', async (nested) => {
-                  nested.meter.counter('operation.work').add(1);
+                scope.meter
+                  .counter('operation.work', { unit: '{item}' })
+                  .add(1);
+                await scope.scope(spanDefinition('nested'), async (nested) => {
+                  nested.meter
+                    .counter('operation.work', { unit: '{item}' })
+                    .add(1);
                   await handleInlineProjections({
                     streamName: 'orders-1',
                     events: makeEvents(['OrderPlaced']),
@@ -70,7 +77,9 @@ describe('eventStoreCollector', () => {
                     ],
                     observabilityScope: nested,
                     handle: (_projection, _events, scope) => {
-                      scope.meter.counter('operation.work').add(1);
+                      scope.meter
+                        .counter('operation.work', { unit: '{item}' })
+                        .add(1);
                     },
                   });
                 });
@@ -98,6 +107,71 @@ describe('eventStoreCollector', () => {
         });
     });
   }
+
+  it.each([
+    [
+      'read',
+      EmmettMetrics.stream.readingDuration,
+      (collector: EventStoreCollector, wait: () => void): Promise<unknown> =>
+        collector.instrumentRead('orders-123', () => {
+          wait();
+          return Promise.resolve({
+            events: makeEvents(['OrderPlaced']),
+            currentStreamVersion: 1n,
+            streamExists: true,
+          });
+        }),
+    ],
+    [
+      'append',
+      EmmettMetrics.stream.appendingDuration,
+      (collector: EventStoreCollector, wait: () => void): Promise<unknown> =>
+        collector.instrumentAppend(
+          'orders-123',
+          makeEvents(['OrderPlaced']),
+          () => {
+            wait();
+            return Promise.resolve({
+              nextExpectedStreamVersion: 1n,
+              createdNewStream: true,
+            });
+          },
+        ),
+    ],
+    [
+      'aggregate',
+      EmmettMetrics.stream.aggregatingDuration,
+      (collector: EventStoreCollector, wait: () => void): Promise<unknown> =>
+        collector.instrumentAggregate('orders-123', () => {
+          wait();
+          return Promise.resolve({
+            currentStreamVersion: 1n,
+            state: {},
+            streamExists: true,
+          });
+        }),
+    ],
+  ] as const)(
+    'records the %s duration in seconds',
+    async (_operation, metricName, instrument) => {
+      // Given
+      let now = 0;
+
+      await given((config) => eventStoreCollector(config), {
+        clock: { now: () => now },
+      })
+        // When
+        .when((collector) =>
+          instrument(collector, () => {
+            now += 250;
+          }),
+        )
+        .then(({ metrics }) => {
+          // Then
+          metrics.haveHistogramNamed(metricName).hasValue(0.25).hasUnit('s');
+        });
+    },
+  );
 
   it('instrumentRead creates eventStore.readStream span with operation and messaging attributes', async () => {
     await given((config) => eventStoreCollector(config))
@@ -195,7 +269,7 @@ describe('eventStoreCollector', () => {
         metrics
           .haveHistogramNamed(EmmettMetrics.stream.aggregatingDuration)
           .hasValueAtLeast(0)
-          .hasUnit('ms');
+          .hasUnit('s');
       });
   });
 
@@ -318,7 +392,7 @@ describe('eventStoreCollector', () => {
     );
     expect(h).toBeDefined();
     expect(h!.value).toBeGreaterThanOrEqual(0);
-    expect(h!.unit).toBe('ms');
+    expect(h!.unit).toBe('s');
     expect(
       (h!.attributes as Record<string, unknown>)[A.stream.read.status],
     ).toBe('success');
@@ -418,7 +492,7 @@ describe('eventStoreCollector', () => {
       meter.histograms.find(
         (h) => h.name === EmmettMetrics.stream.appendingDuration,
       )?.unit,
-    ).toBe('ms');
+    ).toBe('s');
     const sizeH = meter.histograms.find(
       (h) => h.name === EmmettMetrics.stream.appendingSize,
     );

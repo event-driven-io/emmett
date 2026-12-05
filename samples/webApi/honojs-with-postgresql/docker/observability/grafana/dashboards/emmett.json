@@ -54,7 +54,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "sum(emmett_command_handling_duration_milliseconds_count{service_name=\"$service\"}) or vector(0)",
+          "expr": "sum(emmett_command_handling_duration_seconds_count{service_name=\"$service\"}) or vector(0)",
           "legendFormat": "",
           "refId": "A"
         }
@@ -96,7 +96,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "sum(rate(emmett_command_handling_duration_milliseconds_count{service_name=\"$service\",emmett_command_status=\"success\"}[$__rate_interval])) / sum(rate(emmett_command_handling_duration_milliseconds_count{service_name=\"$service\"}[$__rate_interval])) * 100",
+          "expr": "sum(rate(emmett_command_handling_duration_seconds_count{service_name=\"$service\",emmett_command_status=\"success\"}[$__rate_interval])) / sum(rate(emmett_command_handling_duration_seconds_count{service_name=\"$service\"}[$__rate_interval])) * 100",
           "legendFormat": "",
           "refId": "A"
         }
@@ -119,14 +119,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "ms",
+          "unit": "s",
           "noValue": "N/A",
           "thresholds": {
             "mode": "absolute",
             "steps": [
               { "color": "green", "value": null },
-              { "color": "yellow", "value": 200 },
-              { "color": "red", "value": 500 }
+              { "color": "yellow", "value": 0.2 },
+              { "color": "red", "value": 0.5 }
             ]
           },
           "mappings": []
@@ -136,7 +136,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "histogram_quantile(0.95, sum(rate(emmett_command_handling_duration_milliseconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le))",
+          "expr": "histogram_quantile(0.95, sum(rate(emmett_command_handling_duration_seconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le))",
           "legendFormat": "",
           "refId": "A"
         }
@@ -215,13 +215,13 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "sum(rate(emmett_command_handling_duration_milliseconds_count{service_name=\"$service\",emmett_command_status=\"success\"}[$__rate_interval]))",
+          "expr": "sum(rate(emmett_command_handling_duration_seconds_count{service_name=\"$service\",emmett_command_status=\"success\"}[$__rate_interval]))",
           "legendFormat": "Successes",
           "refId": "A"
         },
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "sum(rate(emmett_command_handling_duration_milliseconds_count{service_name=\"$service\",emmett_command_status=\"failure\"}[$__rate_interval]))",
+          "expr": "sum(rate(emmett_command_handling_duration_seconds_count{service_name=\"$service\",emmett_command_status=\"failure\"}[$__rate_interval]))",
           "legendFormat": "Failures",
           "refId": "B"
         }
@@ -244,7 +244,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "ms",
+          "unit": "s",
           "custom": { "lineWidth": 2, "fillOpacity": 5, "showPoints": "never", "spanNulls": true },
           "mappings": [],
           "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] }
@@ -254,19 +254,19 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "histogram_quantile(0.50, sum(rate(emmett_command_handling_duration_milliseconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le))",
+          "expr": "histogram_quantile(0.50, sum(rate(emmett_command_handling_duration_seconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le))",
           "legendFormat": "p50",
           "refId": "A"
         },
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "histogram_quantile(0.95, sum(rate(emmett_command_handling_duration_milliseconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le))",
+          "expr": "histogram_quantile(0.95, sum(rate(emmett_command_handling_duration_seconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le))",
           "legendFormat": "p95",
           "refId": "B"
         },
         {
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "histogram_quantile(0.99, sum(rate(emmett_command_handling_duration_milliseconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le))",
+          "expr": "histogram_quantile(0.99, sum(rate(emmett_command_handling_duration_seconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le))",
           "legendFormat": "p99",
           "refId": "C"
         }
@@ -474,9 +474,9 @@
             "legend": { "calcs": ["lastNotNull", "mean"], "displayMode": "table", "placement": "bottom", "showLegend": true }
           },
           "targets": [
-            { "expr": "sum(rate(emmett_stream_reading_duration_milliseconds_count{service_name=\"$service\"}[$__rate_interval])) by (emmett_stream_read_status)", "legendFormat": "read · {{emmett_stream_read_status}}", "refId": "A" },
-            { "expr": "sum(rate(emmett_stream_appending_duration_milliseconds_count{service_name=\"$service\"}[$__rate_interval])) by (emmett_stream_append_status)", "legendFormat": "append · {{emmett_stream_append_status}}", "refId": "B" },
-            { "expr": "sum(rate(emmett_stream_aggregating_duration_milliseconds_count{service_name=\"$service\"}[$__rate_interval])) by (emmett_stream_aggregate_status)", "legendFormat": "aggregate · {{emmett_stream_aggregate_status}}", "refId": "C" }
+            { "expr": "sum(rate(emmett_stream_reading_duration_seconds_count{service_name=\"$service\"}[$__rate_interval])) by (emmett_stream_read_status)", "legendFormat": "read · {{emmett_stream_read_status}}", "refId": "A" },
+            { "expr": "sum(rate(emmett_stream_appending_duration_seconds_count{service_name=\"$service\"}[$__rate_interval])) by (emmett_stream_append_status)", "legendFormat": "append · {{emmett_stream_append_status}}", "refId": "B" },
+            { "expr": "sum(rate(emmett_stream_aggregating_duration_seconds_count{service_name=\"$service\"}[$__rate_interval])) by (emmett_stream_aggregate_status)", "legendFormat": "aggregate · {{emmett_stream_aggregate_status}}", "refId": "C" }
           ]
         },
         {
@@ -485,18 +485,18 @@
           "title": "Event Store Average Latency",
           "gridPos": { "h": 8, "w": 12, "x": 12, "y": 32 },
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "fieldConfig": { "defaults": { "unit": "ms" }, "overrides": [] },
+          "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
           "options": {
             "tooltip": { "mode": "multi", "sort": "desc" },
             "legend": { "calcs": ["lastNotNull", "mean"], "displayMode": "table", "placement": "bottom", "showLegend": true }
           },
           "targets": [
-            { "expr": "sum(rate(emmett_stream_reading_duration_milliseconds_sum{service_name=\"$service\"}[$__rate_interval])) / sum(rate(emmett_stream_reading_duration_milliseconds_count{service_name=\"$service\"}[$__rate_interval]))", "legendFormat": "read avg", "refId": "A" },
-            { "expr": "sum(rate(emmett_stream_appending_duration_milliseconds_sum{service_name=\"$service\"}[$__rate_interval])) / sum(rate(emmett_stream_appending_duration_milliseconds_count{service_name=\"$service\"}[$__rate_interval]))", "legendFormat": "append avg", "refId": "B" },
-            { "expr": "sum(rate(emmett_stream_aggregating_duration_milliseconds_sum{service_name=\"$service\"}[$__rate_interval])) / sum(rate(emmett_stream_aggregating_duration_milliseconds_count{service_name=\"$service\"}[$__rate_interval]))", "legendFormat": "aggregate avg", "refId": "C" },
-            { "expr": "histogram_quantile(0.95, sum(rate(emmett_stream_reading_duration_milliseconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le))", "legendFormat": "read p95", "refId": "D" },
-            { "expr": "histogram_quantile(0.95, sum(rate(emmett_stream_appending_duration_milliseconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le))", "legendFormat": "append p95", "refId": "E" },
-            { "expr": "histogram_quantile(0.95, sum(rate(emmett_stream_aggregating_duration_milliseconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le))", "legendFormat": "aggregate p95", "refId": "F" }
+            { "expr": "sum(rate(emmett_stream_reading_duration_seconds_sum{service_name=\"$service\"}[$__rate_interval])) / sum(rate(emmett_stream_reading_duration_seconds_count{service_name=\"$service\"}[$__rate_interval]))", "legendFormat": "read avg", "refId": "A" },
+            { "expr": "sum(rate(emmett_stream_appending_duration_seconds_sum{service_name=\"$service\"}[$__rate_interval])) / sum(rate(emmett_stream_appending_duration_seconds_count{service_name=\"$service\"}[$__rate_interval]))", "legendFormat": "append avg", "refId": "B" },
+            { "expr": "sum(rate(emmett_stream_aggregating_duration_seconds_sum{service_name=\"$service\"}[$__rate_interval])) / sum(rate(emmett_stream_aggregating_duration_seconds_count{service_name=\"$service\"}[$__rate_interval]))", "legendFormat": "aggregate avg", "refId": "C" },
+            { "expr": "histogram_quantile(0.95, sum(rate(emmett_stream_reading_duration_seconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le))", "legendFormat": "read p95", "refId": "D" },
+            { "expr": "histogram_quantile(0.95, sum(rate(emmett_stream_appending_duration_seconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le))", "legendFormat": "append p95", "refId": "E" },
+            { "expr": "histogram_quantile(0.95, sum(rate(emmett_stream_aggregating_duration_seconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le))", "legendFormat": "aggregate p95", "refId": "F" }
           ]
         },
         {
@@ -552,7 +552,7 @@
             "legend": { "calcs": ["lastNotNull", "mean"], "displayMode": "table", "placement": "bottom", "showLegend": true }
           },
           "targets": [
-            { "expr": "sum(rate(emmett_processor_processing_duration_milliseconds_count{service_name=\"$service\"}[$__rate_interval])) by (emmett_processor_type, emmett_processor_status)", "legendFormat": "{{emmett_processor_type}} · {{emmett_processor_status}}", "refId": "A" }
+            { "expr": "sum(rate(emmett_processor_processing_duration_seconds_count{service_name=\"$service\"}[$__rate_interval])) by (emmett_processor_type, emmett_processor_status)", "legendFormat": "{{emmett_processor_type}} · {{emmett_processor_status}}", "refId": "A" }
           ]
         },
         {
@@ -561,14 +561,14 @@
           "title": "Processor Latency",
           "gridPos": { "h": 8, "w": 12, "x": 12, "y": 33 },
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "fieldConfig": { "defaults": { "unit": "ms" }, "overrides": [] },
+          "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
           "options": {
             "tooltip": { "mode": "multi", "sort": "desc" },
             "legend": { "calcs": ["lastNotNull", "mean"], "displayMode": "table", "placement": "bottom", "showLegend": true }
           },
           "targets": [
-            { "expr": "sum(rate(emmett_processor_processing_duration_milliseconds_sum{service_name=\"$service\"}[$__rate_interval])) by (emmett_processor_type) / sum(rate(emmett_processor_processing_duration_milliseconds_count{service_name=\"$service\"}[$__rate_interval])) by (emmett_processor_type)", "legendFormat": "{{emmett_processor_type}} avg", "refId": "A" },
-            { "expr": "histogram_quantile(0.95, sum(rate(emmett_processor_processing_duration_milliseconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le, emmett_processor_type))", "legendFormat": "{{emmett_processor_type}} p95", "refId": "B" }
+            { "expr": "sum(rate(emmett_processor_processing_duration_seconds_sum{service_name=\"$service\"}[$__rate_interval])) by (emmett_processor_type) / sum(rate(emmett_processor_processing_duration_seconds_count{service_name=\"$service\"}[$__rate_interval])) by (emmett_processor_type)", "legendFormat": "{{emmett_processor_type}} avg", "refId": "A" },
+            { "expr": "histogram_quantile(0.95, sum(rate(emmett_processor_processing_duration_seconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le, emmett_processor_type))", "legendFormat": "{{emmett_processor_type}} p95", "refId": "B" }
           ]
         },
         {
@@ -607,8 +607,8 @@
             "legend": { "calcs": ["lastNotNull", "mean"], "displayMode": "table", "placement": "bottom", "showLegend": true }
           },
           "targets": [
-            { "expr": "sum(rate(emmett_consumer_poll_duration_milliseconds_count{service_name=\"$service\"}[$__rate_interval]))", "legendFormat": "polls", "refId": "A" },
-            { "expr": "sum(rate(emmett_consumer_delivery_duration_milliseconds_count{service_name=\"$service\"}[$__rate_interval])) by (emmett_consumer_delivery_processor_id)", "legendFormat": "deliveries · {{emmett_consumer_delivery_processor_id}}", "refId": "B" }
+            { "expr": "sum(rate(emmett_consumer_poll_duration_seconds_count{service_name=\"$service\"}[$__rate_interval]))", "legendFormat": "polls", "refId": "A" },
+            { "expr": "sum(rate(emmett_consumer_delivery_duration_seconds_count{service_name=\"$service\"}[$__rate_interval])) by (emmett_consumer_delivery_processor_id)", "legendFormat": "deliveries · {{emmett_consumer_delivery_processor_id}}", "refId": "B" }
           ]
         },
         {
@@ -617,16 +617,16 @@
           "title": "Consumer Latency",
           "gridPos": { "h": 8, "w": 12, "x": 12, "y": 34 },
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "fieldConfig": { "defaults": { "unit": "ms" }, "overrides": [] },
+          "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
           "options": {
             "tooltip": { "mode": "multi", "sort": "desc" },
             "legend": { "calcs": ["lastNotNull", "mean"], "displayMode": "table", "placement": "bottom", "showLegend": true }
           },
           "targets": [
-            { "expr": "sum(rate(emmett_consumer_poll_duration_milliseconds_sum{service_name=\"$service\"}[$__rate_interval])) / sum(rate(emmett_consumer_poll_duration_milliseconds_count{service_name=\"$service\"}[$__rate_interval]))", "legendFormat": "poll avg", "refId": "A" },
-            { "expr": "histogram_quantile(0.95, sum(rate(emmett_consumer_poll_duration_milliseconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le))", "legendFormat": "poll p95", "refId": "B" },
-            { "expr": "sum(rate(emmett_consumer_delivery_duration_milliseconds_sum{service_name=\"$service\"}[$__rate_interval])) / sum(rate(emmett_consumer_delivery_duration_milliseconds_count{service_name=\"$service\"}[$__rate_interval]))", "legendFormat": "delivery avg", "refId": "C" },
-            { "expr": "histogram_quantile(0.95, sum(rate(emmett_consumer_delivery_duration_milliseconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le))", "legendFormat": "delivery p95", "refId": "D" }
+            { "expr": "sum(rate(emmett_consumer_poll_duration_seconds_sum{service_name=\"$service\"}[$__rate_interval])) / sum(rate(emmett_consumer_poll_duration_seconds_count{service_name=\"$service\"}[$__rate_interval]))", "legendFormat": "poll avg", "refId": "A" },
+            { "expr": "histogram_quantile(0.95, sum(rate(emmett_consumer_poll_duration_seconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le))", "legendFormat": "poll p95", "refId": "B" },
+            { "expr": "sum(rate(emmett_consumer_delivery_duration_seconds_sum{service_name=\"$service\"}[$__rate_interval])) / sum(rate(emmett_consumer_delivery_duration_seconds_count{service_name=\"$service\"}[$__rate_interval]))", "legendFormat": "delivery avg", "refId": "C" },
+            { "expr": "histogram_quantile(0.95, sum(rate(emmett_consumer_delivery_duration_seconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le))", "legendFormat": "delivery p95", "refId": "D" }
           ]
         }
       ]
@@ -650,7 +650,7 @@
             "legend": { "calcs": ["lastNotNull", "mean"], "displayMode": "table", "placement": "bottom", "showLegend": true }
           },
           "targets": [
-            { "expr": "sum(rate(emmett_workflow_processing_duration_milliseconds_count{service_name=\"$service\"}[$__rate_interval])) by (emmett_workflow_type, status)", "legendFormat": "{{emmett_workflow_type}} · {{status}}", "refId": "A" }
+            { "expr": "sum(rate(emmett_workflow_processing_duration_seconds_count{service_name=\"$service\"}[$__rate_interval])) by (emmett_workflow_type, status)", "legendFormat": "{{emmett_workflow_type}} · {{status}}", "refId": "A" }
           ]
         },
         {
@@ -660,14 +660,14 @@
           "description": "Workflow input and output types are span attributes today; the metric series exposes workflow type and status.",
           "gridPos": { "h": 8, "w": 12, "x": 12, "y": 35 },
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "fieldConfig": { "defaults": { "unit": "ms" }, "overrides": [] },
+          "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
           "options": {
             "tooltip": { "mode": "multi", "sort": "desc" },
             "legend": { "calcs": ["lastNotNull", "mean"], "displayMode": "table", "placement": "bottom", "showLegend": true }
           },
           "targets": [
-            { "expr": "sum(rate(emmett_workflow_processing_duration_milliseconds_sum{service_name=\"$service\"}[$__rate_interval])) by (emmett_workflow_type) / sum(rate(emmett_workflow_processing_duration_milliseconds_count{service_name=\"$service\"}[$__rate_interval])) by (emmett_workflow_type)", "legendFormat": "{{emmett_workflow_type}} avg", "refId": "A" },
-            { "expr": "histogram_quantile(0.95, sum(rate(emmett_workflow_processing_duration_milliseconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le, emmett_workflow_type))", "legendFormat": "{{emmett_workflow_type}} p95", "refId": "B" }
+            { "expr": "sum(rate(emmett_workflow_processing_duration_seconds_sum{service_name=\"$service\"}[$__rate_interval])) by (emmett_workflow_type) / sum(rate(emmett_workflow_processing_duration_seconds_count{service_name=\"$service\"}[$__rate_interval])) by (emmett_workflow_type)", "legendFormat": "{{emmett_workflow_type}} avg", "refId": "A" },
+            { "expr": "histogram_quantile(0.95, sum(rate(emmett_workflow_processing_duration_seconds_bucket{service_name=\"$service\"}[$__rate_interval])) by (le, emmett_workflow_type))", "legendFormat": "{{emmett_workflow_type}} p95", "refId": "B" }
           ]
         }
       ]
@@ -681,7 +681,7 @@
       {
         "current": {},
         "datasource": { "type": "prometheus", "uid": "prometheus" },
-        "definition": "label_values(emmett_command_handling_duration_milliseconds_count, service_name)",
+        "definition": "label_values(emmett_command_handling_duration_seconds_count, service_name)",
         "hide": 0,
         "includeAll": false,
         "label": "Service",
@@ -689,7 +689,7 @@
         "name": "service",
         "options": [],
         "query": {
-          "query": "label_values(emmett_command_handling_duration_milliseconds_count, service_name)",
+          "query": "label_values(emmett_command_handling_duration_seconds_count, service_name)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 2,

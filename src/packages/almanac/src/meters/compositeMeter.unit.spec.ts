@@ -7,13 +7,13 @@ describe('compositeMeter', () => {
     const m1 = collectingMeter();
     const m2 = collectingMeter();
 
-    compositeMeter(m1, m2).counter('x').add(1);
+    compositeMeter(m1, m2).counter('x', { unit: '{item}' }).add(1);
 
     expect(m1.counters).toEqual([
-      { name: 'x', value: 1, attributes: undefined },
+      { name: 'x', value: 1, unit: '{item}', attributes: undefined },
     ]);
     expect(m2.counters).toEqual([
-      { name: 'x', value: 1, attributes: undefined },
+      { name: 'x', value: 1, unit: '{item}', attributes: undefined },
     ]);
   });
 
@@ -34,5 +34,55 @@ describe('compositeMeter', () => {
     assertThatMetrics(m2)
       .haveGaugeNamed('emmett.processor.lag')
       .hasUnit('{event}');
+  });
+
+  it('times a duration on all inner meters, each with its own clock', () => {
+    // Given
+    let first = 0;
+    let second = 500;
+    const m1 = collectingMeter({ clock: { now: () => first } });
+    const m2 = collectingMeter({ clock: { now: () => second } });
+    const timer = compositeMeter(m1, m2)
+      .duration('emmett.stream.appending.duration')
+      .startTimer();
+
+    // When
+    first += 1500;
+    second += 250;
+    timer.stop({ status: 'success' });
+
+    // Then
+    expect(m1.histograms).toEqual([
+      {
+        name: 'emmett.stream.appending.duration',
+        value: 1.5,
+        unit: 's',
+        attributes: { status: 'success' },
+      },
+    ]);
+    expect(m2.histograms).toEqual([
+      {
+        name: 'emmett.stream.appending.duration',
+        value: 0.25,
+        unit: 's',
+        attributes: { status: 'success' },
+      },
+    ]);
+  });
+
+  it('records a duration measured elsewhere on all inner meters', () => {
+    const m1 = collectingMeter();
+    const m2 = collectingMeter();
+
+    compositeMeter(m1, m2).duration('emmett.consumer.poll.duration').record(2);
+
+    assertThatMetrics(m1)
+      .haveHistogramNamed('emmett.consumer.poll.duration')
+      .hasValue(2)
+      .hasUnit('s');
+    assertThatMetrics(m2)
+      .haveHistogramNamed('emmett.consumer.poll.duration')
+      .hasValue(2)
+      .hasUnit('s');
   });
 });

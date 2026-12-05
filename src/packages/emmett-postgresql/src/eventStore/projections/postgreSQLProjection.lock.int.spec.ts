@@ -4,6 +4,7 @@ import {
   ObservabilityScope,
   collectingMeter,
   assertThatMetrics,
+  spanDefinition,
 } from '@event-driven-io/almanac';
 import { dumbo, SQL } from '@event-driven-io/dumbo';
 import { pgDumboDriver, type PgPool } from '@event-driven-io/dumbo/pg';
@@ -1049,7 +1050,9 @@ describe('Inline projection lock handling during appends', () => {
           name,
           canHandle: ['ItemAdded'],
           handle: (_events, { observabilityScope }) =>
-            observabilityScope.scope('app.update', () => Promise.resolve()),
+            observabilityScope.scope(spanDefinition('app.update'), () =>
+              Promise.resolve(),
+            ),
         };
         await given((config) =>
           migratedStore({
@@ -1133,7 +1136,7 @@ describe('Inline projection lock handling during appends', () => {
               return ObservabilityScope({
                 tracer: config.tracer,
                 meter: parentMeter,
-              }).startScope('request', append);
+              }).startScope(spanDefinition('request'), append);
             return append(noopScope);
           })
           .then(({ metrics }) => {

@@ -1,5 +1,5 @@
 export type TelemetryNameKind =
-  'span' | 'attribute' | 'counter' | 'histogram' | 'gauge';
+  'span' | 'attribute' | 'counter' | 'histogram' | 'gauge' | 'event';
 
 export type TelemetryNaming = {
   prefix: string;

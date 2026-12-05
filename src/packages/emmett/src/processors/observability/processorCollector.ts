@@ -1,4 +1,5 @@
 import {
+  type SpanDefinitionWithoutTarget,
   defaultObservabilityContextGenerator,
   MessagingAttributes,
   noopLogger,
@@ -93,9 +94,8 @@ export const processorCollector = (
   });
   const A = EmmettAttributes;
   const M = MessagingAttributes;
-  const processingDuration = observability.meter.histogram(
+  const processingDuration = observability.meter.duration(
     EmmettMetrics.processor.processingDuration,
-    { unit: 'ms' },
   );
   const lagEvents = observability.meter.gauge(EmmettMetrics.processor.lag, {
     unit: '{event}',
@@ -130,7 +130,7 @@ export const processorCollector = (
             : [...acc, link];
         }, []);
 
-      const start = Date.now();
+      const timer = processingDuration.startTimer();
       return startScope(
         EmmettSpans.processor.handle,
         async (scope) => {
@@ -155,7 +155,7 @@ export const processorCollector = (
             status = 'failure';
             throw err;
           } finally {
-            processingDuration.record(Date.now() - start, {
+            timer.stop({
               [A.processor.id]: context.processorId,
               [A.processor.type]: context.type,
               [A.processor.status]: status,
@@ -212,7 +212,7 @@ export const processorCollector = (
     },
 
     lifecycleScope: <T>(
-      name: string,
+      span: SpanDefinitionWithoutTarget,
       context: ProcessorLifecycleContext,
       fn: (scope: ObservabilityScope) => Promise<T>,
       callerScope?: ObservabilityScope,
@@ -224,8 +224,8 @@ export const processorCollector = (
       };
 
       return callerScope && callerScope !== noopScope
-        ? callerScope.scope(name, fn, { attributes })
-        : startScope(name, fn, { attributes });
+        ? callerScope.scope(span, fn, { attributes })
+        : startScope(span, fn, { attributes });
     },
 
     recordLag: (processorId: string, lag: number): void => {

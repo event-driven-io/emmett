@@ -1,3 +1,4 @@
+import { startStopwatch, type Clock } from '@event-driven-io/almanac';
 import { isTransientError } from '../errors';
 import { MessageSourceControlMessage } from '../eventStore/events';
 import {
@@ -110,7 +111,7 @@ export type ConsumerReadEnded = {
   from: CurrentMessageProcessorPosition;
   end: ConsumerReadEnd;
   messages: number;
-  durationMs: number;
+  durationInSeconds: number;
   error?: unknown;
 };
 
@@ -122,16 +123,17 @@ export async function* readWithRetry<
   options: ConsumerRetryOptions & {
     from: CurrentMessageProcessorPosition;
     batchSize?: number;
+    clock?: Clock;
     onReadEnded?: (read: ConsumerReadEnded) => void;
   },
 ): AsyncGenerator<MessageSourceMessage<MessageType, MessageMetadataType>> {
-  const { batchSize, signal, onReadEnded } = options;
+  const { batchSize, signal, onReadEnded, clock } = options;
   const retry = consumerRetry(options);
   let from = options.from;
 
   while (!signal.aborted) {
     const readFrom = from;
-    const startedAt = Date.now();
+    const stopwatch = startStopwatch(clock);
     let messages = 0;
     let end: ConsumerReadEnd = 'stopped';
     let failure: unknown;
@@ -158,7 +160,7 @@ export async function* readWithRetry<
         from: readFrom,
         end,
         messages,
-        durationMs: Date.now() - startedAt,
+        durationInSeconds: stopwatch.elapsedSeconds(),
         error: failure,
       });
     }

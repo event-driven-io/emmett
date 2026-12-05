@@ -158,7 +158,9 @@ void describe('InMemoryEventStore onAfterCommit', () => {
         .then(({ result: { result, errorLogs }, spans }) => {
           assertEqual(2n, result.nextExpectedStreamVersion);
           spans
-            .hasSingleSpanNamed(EmmettSpans.eventStore.hooks.onAfterCommit)
+            .hasSingleSpanNamed(
+              EmmettSpans.eventStore.hooks.onAfterCommit.operation,
+            )
             .hasParentSpanNamed('emmett.stream.append')
             .hasAttributes({
               [EmmettAttributes.stream.name]: streamName,
@@ -206,7 +208,9 @@ void describe('InMemoryEventStore onAfterCommit', () => {
         )
         .then(({ spans }) =>
           spans
-            .hasSingleSpanNamed(EmmettSpans.eventStore.hooks.onAfterCommit)
+            .hasSingleSpanNamed(
+              EmmettSpans.eventStore.hooks.onAfterCommit.operation,
+            )
             .hasParentSpanNamed('emmett.stream.append')
             .hasNoError()
             .noLogs(),

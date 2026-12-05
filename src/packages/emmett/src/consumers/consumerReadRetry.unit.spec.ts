@@ -206,8 +206,8 @@ void describe('readWithRetry', () => {
         from: 'BEGINNING',
         signal: new AbortController().signal,
         retryOptions: fastRetries,
-        onReadEnded: ({ durationMs, ...read }) => {
-          assertEqual(typeof durationMs, 'number');
+        onReadEnded: ({ durationInSeconds, ...read }) => {
+          assertEqual(typeof durationInSeconds, 'number');
           ended.push(read);
         },
       }),
@@ -222,6 +222,32 @@ void describe('readWithRetry', () => {
         error: undefined,
       },
     ]);
+  });
+
+  void it('tells how long a read took in seconds', async () => {
+    let now = 0;
+    const durations: number[] = [];
+    const source: MessageSource = {
+      read: async function* () {
+        await Promise.resolve();
+        now += 1500;
+        yield messageAt('1');
+      },
+      readLastMessageCheckpoint: () => Promise.resolve(null),
+      close: () => Promise.resolve(),
+    };
+
+    const reading = readWithRetry(source, {
+      from: 'BEGINNING',
+      signal: new AbortController().signal,
+      retryOptions: fastRetries,
+      clock: { now: () => now },
+      onReadEnded: ({ durationInSeconds }) => durations.push(durationInSeconds),
+    });
+    await reading.next();
+    await reading.return(undefined);
+
+    assertDeepEqual(durations, [1.5]);
   });
 
   void it('tells that a read was stopped when aborted', async () => {

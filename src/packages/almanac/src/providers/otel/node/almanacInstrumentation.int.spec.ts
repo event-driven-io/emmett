@@ -1,3 +1,4 @@
+import { spanDefinition } from '../../../scopes/spanDefinition';
 import { resetOtelGlobals } from '../otelTesting';
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import {
@@ -50,7 +51,7 @@ describe('AlmanacInstrumentation with NodeSDK', () => {
     const observability = mergeWithDefaultObservability(undefined, undefined);
     const scope = ObservabilityScope(observability as ScopeObservability);
 
-    await scope.startScope('command.handle', (s) => {
+    await scope.startScope(spanDefinition('command.handle'), (s) => {
       s.setAttributes({ 'almanac.scope.type': 'command' });
       return Promise.resolve();
     });

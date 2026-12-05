@@ -43,8 +43,8 @@ describe('OtelLogFormatter', () => {
       body: 'order placed',
       attributes: {
         orderId: 'o1',
-        correlation_id: 'corr-1',
-        causation_id: 'cause-1',
+        'messaging.message.correlation_id': 'corr-1',
+        'messaging.message.causation_id': 'cause-1',
       },
     });
   });

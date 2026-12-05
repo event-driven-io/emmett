@@ -136,7 +136,7 @@ To search logs for a specific trace:
 
 Open Grafana → Dashboards → **Emmett** folder → **Emmett** dashboard. It has three active sections and three collapsed sections for when you enable more Emmett features:
 
-**Overview** — command throughput (req/s), success rate (%), p95 latency (ms), events emitted/s
+**Overview** — command throughput (req/s), success rate (%), p95 latency (s), events emitted/s
 
 **Command Handling** — command rate split by success/failure, latency p50/p95/p99 over time, events emitted per type
 
@@ -148,11 +148,11 @@ Open Grafana → Dashboards → **Emmett** folder → **Emmett** dashboard. It h
 
 | Metric                                              | Type           | Labels                                         | Description                                         |
 | --------------------------------------------------- | -------------- | ---------------------------------------------- | --------------------------------------------------- |
-| `emmett_command_handling_duration_milliseconds`     | histogram (ms) | `emmett_command_status`, `emmett_command_type` | Command handler execution time                      |
+| `emmett_command_handling_duration_seconds`          | histogram (s)  | `emmett_command_status`, `emmett_command_type` | Command handler execution time                      |
 | `emmett_events_appended_total`                      | counter        | `emmett_event_type`                            | Events written per type                             |
-| `emmett_stream_reading_duration_milliseconds`       | histogram (ms) | `emmett_stream_name`                           | Stream read time (requires `eventStoreCollector`)   |
-| `emmett_stream_appending_duration_milliseconds`     | histogram (ms) | `emmett_stream_name`                           | Stream append time (requires `eventStoreCollector`) |
-| `emmett_processor_processing_duration_milliseconds` | histogram (ms) | `emmett_processor_id`                          | Processor batch time (requires consumer framework)  |
+| `emmett_stream_reading_duration_seconds`            | histogram (s)  | `emmett_stream_name`                           | Stream read time (requires `eventStoreCollector`)   |
+| `emmett_stream_appending_duration_seconds`          | histogram (s)  | `emmett_stream_name`                           | Stream append time (requires `eventStoreCollector`) |
+| `emmett_processor_processing_duration_seconds`      | histogram (s)  | `emmett_processor_id`                          | Processor batch time (requires consumer framework)  |
 | `emmett_processor_lag`                              | gauge          | `emmett_processor_id`                          | Events behind tail (requires consumer framework)    |
 
 ### What's instrumented in this sample

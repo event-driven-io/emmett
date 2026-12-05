@@ -10,6 +10,7 @@ import {
   ObservabilityScope,
   ObservabilitySpec,
   testObservabilityContextGenerator,
+  spanDefinition,
 } from '@event-driven-io/almanac';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -56,10 +57,12 @@ describe('workflowCollector', () => {
             collector.startScope(
               defaultContext,
               async (child) => {
-                child.meter.counter('workflow.work').add(1);
+                child.meter.counter('workflow.work', { unit: '{item}' }).add(1);
                 child.log(LogEvent.info('handling'));
-                await child.scope('workflow.work', (nested) => {
-                  nested.meter.counter('workflow.work').add(1);
+                await child.scope(spanDefinition('workflow.work'), (nested) => {
+                  nested.meter
+                    .counter('workflow.work', { unit: '{item}' })
+                    .add(1);
                   return Promise.resolve();
                 });
               },
@@ -69,9 +72,9 @@ describe('workflowCollector', () => {
           return ObservabilityScope({
             ...config,
             meter: parentMeter,
-          }).startScope('request', async (scope) => {
+          }).startScope(spanDefinition('request'), async (scope) => {
             await handle(scope);
-            scope.meter.counter('parent.work').add(1);
+            scope.meter.counter('parent.work', { unit: '{item}' }).add(1);
           });
         })
         .then(({ metrics, spans }) => {
@@ -162,8 +165,12 @@ describe('workflowCollector', () => {
     await given((config) => workflowCollector(config))
       .when((collector) =>
         collector.startScope(defaultContext, async (scope) => {
-          await scope.scope('workflow.evolve', () => Promise.resolve());
-          await scope.scope('workflow.decide', () => Promise.resolve());
+          await scope.scope(spanDefinition('workflow.evolve'), () =>
+            Promise.resolve(),
+          );
+          await scope.scope(spanDefinition('workflow.decide'), () =>
+            Promise.resolve(),
+          );
         }),
       )
       .then(({ spans }) =>
@@ -204,10 +211,11 @@ describe('workflowCollector', () => {
     ['success', () => Promise.resolve()],
     ['failure', () => Promise.reject(new Error('workflow failed'))],
   ] as const)(
-    'records the processing duration in milliseconds with the workflow type and %s status',
+    'records the processing duration in seconds with the workflow type and %s status',
     async (status, handle) => {
       // Given
-      const meter = collectingMeter();
+      let now = 0;
+      const meter = collectingMeter({ clock: { now: () => now } });
       const collector = workflowCollector({
         tracer: collectingTracer(),
         meter,
@@ -219,14 +227,19 @@ describe('workflowCollector', () => {
       });
 
       // When
-      await collector.startScope(defaultContext, handle).catch(() => {});
+      await collector
+        .startScope(defaultContext, () => {
+          now += 1500;
+          return handle();
+        })
+        .catch(() => {});
 
       // Then
       assertThatMetrics(meter)
         .haveHistogramNamed(EmmettMetrics.workflow.processingDuration)
         .recordedTimes(1)
-        .hasValueAtLeast(0)
-        .hasUnit('ms')
+        .hasValue(1.5)
+        .hasUnit('s')
         .hasAttributes({
           [A.workflow.type]: 'OrderWorkflow',
           [A.workflow.status]: status,

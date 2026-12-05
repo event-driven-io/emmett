@@ -1,5 +1,6 @@
 import {
   currentDefaultObservability,
+  EmmettLogEvents,
   LogEvent,
   noopLogger,
   type Observability,
@@ -104,6 +105,14 @@ export const startAPI = (
       port,
     },
     (info) =>
-      log(LogEvent.info({ 'server.port': info.port }, 'Server listening')),
+      log(
+        LogEvent.info(
+          {
+            eventName: EmmettLogEvents.server.listening,
+            'server.port': info.port,
+          },
+          'Server listening',
+        ),
+      ),
   );
 };

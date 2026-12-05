@@ -1,3 +1,4 @@
+import { spanDefinition } from '../../scopes/spanDefinition';
 import { resetOtelGlobals } from './otelTesting';
 import { context, trace } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
@@ -58,7 +59,7 @@ describe('AlmanacInstrumentation integration', () => {
     const observability = mergeWithDefaultObservability(undefined, undefined);
     const scope = ObservabilityScope(observability as ScopeObservability);
 
-    await scope.startScope('command.handle', (s) => {
+    await scope.startScope(spanDefinition('command.handle'), (s) => {
       s.setAttributes({ 'almanac.scope.type': 'command' });
       return Promise.resolve();
     });
@@ -84,7 +85,9 @@ describe('AlmanacInstrumentation integration', () => {
     const observability = mergeWithDefaultObservability(undefined, undefined);
     const scope = ObservabilityScope(observability as ScopeObservability);
 
-    await scope.startScope('command.handle', () => Promise.resolve());
+    await scope.startScope(spanDefinition('command.handle'), () =>
+      Promise.resolve(),
+    );
 
     otelAssertions
       .spans(injectedExporter.getFinishedSpans())
@@ -116,7 +119,9 @@ describe('AlmanacInstrumentation integration', () => {
     const scope = ObservabilityScope(
       currentDefaultObservability() as ScopeObservability,
     );
-    await scope.startScope('command.handle', () => Promise.resolve());
+    await scope.startScope(spanDefinition('command.handle'), () =>
+      Promise.resolve(),
+    );
 
     otelAssertions
       .spans(priorExporter.getFinishedSpans())

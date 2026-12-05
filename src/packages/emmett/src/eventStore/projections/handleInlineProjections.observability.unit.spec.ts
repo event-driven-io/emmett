@@ -2,6 +2,7 @@ import { EmmettTelemetryNaming } from '../../observability/attributes';
 import {
   ObservabilityScope,
   ObservabilitySpec,
+  spanDefinition,
 } from '@event-driven-io/almanac';
 import { describe, expect, it } from 'vitest';
 import { MessagingAttributes } from '@event-driven-io/almanac';
@@ -47,7 +48,7 @@ describe('inline projection observability', () => {
     await given((config) => ObservabilityScope(config))
       .when((observability, { tracer }) =>
         observability
-          .startScope('append', (scope) =>
+          .startScope(spanDefinition('append'), (scope) =>
             // When
             handleInlineProjections({
               projections: [],
@@ -74,7 +75,7 @@ describe('inline projection observability', () => {
     ];
     await given((config) => ObservabilityScope(config))
       .when((observability) =>
-        observability.startScope('batch', (scope) =>
+        observability.startScope(spanDefinition('batch'), (scope) =>
           // When
           handleInlineProjections({
             projections,
@@ -83,7 +84,7 @@ describe('inline projection observability', () => {
             streamName: 'cart-1',
             partition: 'tenant',
             handle: async (projection, _matching, child) => {
-              await child.scope(`app.${projection.name}`, () =>
+              await child.scope(spanDefinition(`app.${projection.name}`), () =>
                 Promise.resolve(),
               );
             },
@@ -126,7 +127,7 @@ describe('inline projection observability', () => {
       // Given
       await given((config) => ObservabilityScope(config))
         .when((observability) =>
-          observability.startScope('batch', (scope) =>
+          observability.startScope(spanDefinition('batch'), (scope) =>
             // When
             handleInlineProjections({
               projections: [{ name: 'items', canHandle: ['ItemAdded'] }],
@@ -149,7 +150,7 @@ describe('inline projection observability', () => {
     const failure = new Error('projection failed');
     await given((config) => ObservabilityScope(config))
       .when((observability) =>
-        observability.startScope('batch', (scope) =>
+        observability.startScope(spanDefinition('batch'), (scope) =>
           // When
           handleInlineProjections({
             projections: ['first', 'failing', 'later'].map((name) => ({
@@ -186,7 +187,7 @@ describe('inline projection observability', () => {
     ];
     await given((config) => ObservabilityScope(config))
       .when((observability) =>
-        observability.startScope('batch', (scope) =>
+        observability.startScope(spanDefinition('batch'), (scope) =>
           // When
           handleInlineProjections({
             projections,
@@ -199,7 +200,7 @@ describe('inline projection observability', () => {
                   { 'storage.outcome': 'skip' },
                   { target: 'currentSpan' },
                 );
-                child.meter.counter('storage.skips').add(1);
+                child.meter.counter('storage.skips', { unit: '{item}' }).add(1);
                 return;
               }
             },

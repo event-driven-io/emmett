@@ -21,6 +21,7 @@ import {
 import {
   handleInlineProjections,
   EmmettAttributes,
+  EmmettLogEvents,
   EmmettMetrics,
   LogEvent,
   noopScope,
@@ -193,7 +194,10 @@ export const handleProjections = async <EventType extends Event = Event>(
 
           observabilityScope.log(
             LogEvent.warn(
-              eventAttributes,
+              {
+                eventName: EmmettLogEvents.projection.skipped,
+                ...eventAttributes,
+              },
               lock.reason === 'projection_inactive'
                 ? 'Inline projection skipped because it is not active'
                 : 'Inline projection skipped because its lock was not acquired',

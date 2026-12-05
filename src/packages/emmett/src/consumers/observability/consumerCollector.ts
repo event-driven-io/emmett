@@ -1,4 +1,5 @@
 import {
+  type SpanDefinitionWithoutTarget,
   defaultObservabilityContextGenerator,
   MessagingAttributes,
   noopLogger,
@@ -72,54 +73,57 @@ export const consumerCollector = (
   });
   const A = EmmettAttributes;
   const M = MessagingAttributes;
-  const pollDuration = observability.meter.histogram(
+  const pollDuration = observability.meter.duration(
     EmmettMetrics.consumer.pollDuration,
-    { unit: 'ms' },
   );
-  const deliveryDuration = observability.meter.histogram(
+  const deliveryDuration = observability.meter.duration(
     EmmettMetrics.consumer.deliveryDuration,
-    { unit: 'ms' },
   );
 
   return {
-    tracePoll: <T>(
+    tracePoll: async <T>(
       context: {
         processorCount: number;
         batchSize: number;
         empty: boolean;
-        waitMs?: number;
+        waitInSeconds?: number;
       },
       fn: (scope: ObservabilityScope) => Promise<T>,
     ): Promise<T> => {
-      const skip =
-        observability.pollTracing === 'off' ||
-        (observability.pollTracing === 'active' && context.batchSize === 0);
+      const timer = pollDuration.startTimer();
+      try {
+        const skip =
+          observability.pollTracing === 'off' ||
+          (observability.pollTracing === 'active' && context.batchSize === 0);
 
-      if (skip) return fn(noopScope);
+        if (skip) return await fn(noopScope);
 
-      return startScope(EmmettSpans.consumer.poll, async (scope) => {
-        scope.setAttributes({
-          [A.scope.type]: ScopeTypes.consumer,
-          [A.consumer.batchSize]: context.batchSize,
-          [A.consumer.processorCount]: context.processorCount,
-          [M.system]: MessagingSystemName,
-          [M.operation.type]: 'receive',
-          ...(context.empty ? { 'emmett.consumer.poll.empty': true } : {}),
-          ...(context.waitMs != null
-            ? { 'emmett.consumer.poll.wait_ms': context.waitMs }
-            : {}),
+        return await startScope(EmmettSpans.consumer.poll, async (scope) => {
+          scope.setAttributes({
+            [A.scope.type]: ScopeTypes.consumer,
+            [A.consumer.batchSize]: context.batchSize,
+            [A.consumer.processorCount]: context.processorCount,
+            [M.system]: MessagingSystemName,
+            [M.operation.type]: 'receive',
+            ...(context.empty ? { [A.consumer.poll.empty]: true } : {}),
+            ...(context.waitInSeconds != null
+              ? { [A.consumer.poll.waitDuration]: context.waitInSeconds }
+              : {}),
+          });
+          return fn(scope);
         });
-        return fn(scope);
-      });
+      } finally {
+        timer.stop();
+      }
     },
 
     lifecycleScope: <T>(
-      name: string,
+      span: SpanDefinitionWithoutTarget,
       context: { consumerId: string; processorCount: number },
       fn: (scope: ObservabilityScope) => Promise<T>,
       options?: { links?: SpanLink[] },
     ): Promise<T> =>
-      startScope(name, fn, {
+      startScope(span, fn, {
         attributes: {
           [A.consumer.id]: context.consumerId,
           [A.consumer.processorCount]: context.processorCount,
@@ -127,19 +131,12 @@ export const consumerCollector = (
         ...(options?.links ? { links: options.links } : {}),
       }),
 
-    recordPollMetrics: (
-      durationMs: number,
-      attrs?: Record<string, unknown>,
-    ): void => {
-      pollDuration.record(durationMs, attrs);
-    },
-
     traceDelivery: <T>(
       scope: ObservabilityScope,
       processorId: string,
       fn: () => Promise<T>,
     ): Promise<T> => {
-      const start = Date.now();
+      const timer = deliveryDuration.startTimer();
       return scope.scope(
         EmmettSpans.consumer.deliver,
         async () => {
@@ -147,7 +144,7 @@ export const consumerCollector = (
             const result = await fn();
             return result;
           } finally {
-            deliveryDuration.record(Date.now() - start, {
+            timer.stop({
               [A.consumer.delivery.processorId]: processorId,
             });
           }

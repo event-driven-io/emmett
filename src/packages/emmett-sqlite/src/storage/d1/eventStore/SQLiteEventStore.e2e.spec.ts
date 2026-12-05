@@ -1,6 +1,6 @@
 import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
 import { EmmettAttributes } from '@event-driven-io/emmett';
-import { ObservabilitySpec } from '@event-driven-io/almanac';
+import { ObservabilitySpec, spanDefinition } from '@event-driven-io/almanac';
 import type { D1Database } from '@cloudflare/workers-types';
 import type { ExpectedVersionConflictError } from '@event-driven-io/emmett';
 import {
@@ -68,7 +68,7 @@ void describe('SQLiteEventStore', () => {
               { observabilityScope }: ProjectionHandlerContext,
             ) => {
               handled.push(events.map((event) => event.type));
-              await observabilityScope.scope('app.update', () =>
+              await observabilityScope.scope(spanDefinition('app.update'), () =>
                 Promise.resolve(),
               );
             },

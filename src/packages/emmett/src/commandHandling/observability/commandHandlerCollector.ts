@@ -20,6 +20,7 @@ import {
 } from '../../errors';
 import {
   EmmettAttributes,
+  EmmettLogEvents,
   EmmettMetrics,
   EmmettSpans,
   MessagingSystemName,
@@ -92,9 +93,8 @@ export const commandHandlerCollector = (
   });
   const A = EmmettAttributes;
   const M = MessagingAttributes;
-  const commandHandlingDuration = observability.meter.histogram(
+  const commandHandlingDuration = observability.meter.duration(
     EmmettMetrics.command.handlingDuration,
-    { unit: 'ms' },
   );
 
   return {
@@ -103,7 +103,7 @@ export const commandHandlerCollector = (
       fn: (scope: ObservabilityScope) => Promise<T>,
       options?: OperationObservabilityOptions,
     ): Promise<T> => {
-      const start = Date.now();
+      const timer = commandHandlingDuration.startTimer();
       return startScope(
         EmmettSpans.command.handle,
         async (scope) => {
@@ -133,7 +133,7 @@ export const commandHandlerCollector = (
             if (!options?.scope)
               scope.log(
                 LogEvent(
-                  'emmett.command.handle.exception',
+                  EmmettLogEvents.command.handle.exception,
                   {
                     body: 'Command handling failed',
                     error: err instanceof Error ? err : new Error(String(err)),
@@ -149,7 +149,7 @@ export const commandHandlerCollector = (
               );
             throw err;
           } finally {
-            commandHandlingDuration.record(Date.now() - start, {
+            timer.stop({
               [A.command.status]: status,
               ...(typeof context.commandType === 'string'
                 ? { [A.command.type]: context.commandType }

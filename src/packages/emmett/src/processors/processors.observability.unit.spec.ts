@@ -6,6 +6,7 @@ import {
   ObservabilityScope,
   ObservabilitySpec,
   testObservabilityContextGenerator,
+  spanDefinition,
 } from '@event-driven-io/almanac';
 import { describe, it } from 'vitest';
 import { EmmettError, TransientError } from '../errors';
@@ -369,7 +370,7 @@ describe('processor start observability', () => {
       .when((reactor) => reactor.start({}))
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed(S.start)
+          .hasSingleSpanNamed(S.start.operation)
           .hasNoParent()
           .hasAttributes({ ...processorIds, [A.scope.main]: true }),
       );
@@ -393,7 +394,7 @@ describe('processor start observability', () => {
       .when((reactor) => reactor.start({}))
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed(S.start)
+          .hasSingleSpanNamed(S.start.operation)
           .hasAttributes(started)
           .logged('info', 'Processor started', started)
           .loggedCount(2),
@@ -419,7 +420,7 @@ describe('processor start observability', () => {
       .when((reactor) => reactor.start({}))
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed(S.start)
+          .hasSingleSpanNamed(S.start.operation)
           .hasAttributes(started)
           .logged('info', 'Processor started', started)
           .loggedCount(2),
@@ -446,7 +447,7 @@ describe('processor start observability', () => {
       .when((reactor) => reactor.start({}))
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed(S.start)
+          .hasSingleSpanNamed(S.start.operation)
           .hasAttributes(started)
           .logged('info', 'Processor started', started)
           .loggedCount(2),
@@ -476,7 +477,7 @@ describe('processor start observability', () => {
       .when((reactor) => reactor.start({}))
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed(S.start)
+          .hasSingleSpanNamed(S.start.operation)
           .hasAttributes(started)
           .logged('info', 'Processor started', started)
           .loggedCount(2),
@@ -502,7 +503,7 @@ describe('processor start observability', () => {
       .when((reactor) => reactor.start({}))
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed(S.start)
+          .hasSingleSpanNamed(S.start.operation)
           .logged('debug', 'Starting processor', processorIds)
           .logged('debug', 'Acquiring processor lock', processorIds)
           .logged('debug', 'Running processor onStart hook', processorIds)
@@ -521,13 +522,14 @@ describe('processor start observability', () => {
       }),
     )
       .when((reactor, config) =>
-        ObservabilityScope(config).startScope('caller', (scope) =>
-          reactor.start({ observabilityScope: scope }),
+        ObservabilityScope(config).startScope(
+          spanDefinition('caller'),
+          (scope) => reactor.start({ observabilityScope: scope }),
         ),
       )
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed(S.start)
+          .hasSingleSpanNamed(S.start.operation)
           .hasParentSpanNamed('caller')
           .logged('info', 'Processor started'),
       );
@@ -548,7 +550,9 @@ describe('processor start observability', () => {
 
         return {
           position,
-          startSpans: config.tracer.spans.filter((s) => s.name === S.start),
+          startSpans: config.tracer.spans.filter(
+            (s) => s.name === S.start.operation,
+          ),
         };
       })
       .then(({ result: { position, startSpans } }) => {
@@ -588,8 +592,8 @@ describe('processor start steps observability', () => {
       .when((reactor) => reactor.start({}))
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed(S.lock.acquire)
-          .hasParentSpanNamed(S.start)
+          .hasSingleSpanNamed(S.lock.acquire.operation)
+          .hasParentSpanNamed(S.start.operation)
           .logged('debug', 'lock attempt')
           .loggedCount(1),
       );
@@ -612,8 +616,8 @@ describe('processor start steps observability', () => {
       .when((reactor) => reactor.start({}))
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed(S.hooks.onStart)
-          .hasParentSpanNamed(S.start)
+          .hasSingleSpanNamed(S.hooks.onStart.operation)
+          .hasParentSpanNamed(S.start.operation)
           .logged('info', 'hook ran')
           .loggedCount(1),
       );
@@ -636,8 +640,8 @@ describe('processor start steps observability', () => {
       .when((reactor) => reactor.start({}))
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed(S.checkpoint.read)
-          .hasParentSpanNamed(S.start)
+          .hasSingleSpanNamed(S.checkpoint.read.operation)
+          .hasParentSpanNamed(S.start.operation)
           .hasAttributes({ [A.processor.checkpoint]: checkpoint })
           .noLogs(),
       );
@@ -658,8 +662,8 @@ describe('processor start steps observability', () => {
       .when((reactor) => reactor.start({}))
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed(S.checkpoint.read)
-          .hasParentSpanNamed(S.start)
+          .hasSingleSpanNamed(S.checkpoint.read.operation)
+          .hasParentSpanNamed(S.start.operation)
           .hasAttributes({ [A.processor.checkpoint]: undefined }),
       );
   });
@@ -676,7 +680,7 @@ describe('processor start steps observability', () => {
         await reactor.start({});
         return config.tracer.spans.map((s) => s.name);
       })
-      .then(({ result }) => assertDeepEqual(result, [S.start]));
+      .then(({ result }) => assertDeepEqual(result, [S.start.operation]));
   });
 
   it('a failing onStart hook fails its span and the start span and logs nothing', async () => {
@@ -694,12 +698,12 @@ describe('processor start steps observability', () => {
       .thenThrows(({ spans, error }) => {
         assertDeepEqual(error, failure);
         spans
-          .hasSingleSpanNamed(S.hooks.onStart)
-          .hasParentSpanNamed(S.start)
+          .hasSingleSpanNamed(S.hooks.onStart.operation)
+          .hasParentSpanNamed(S.start.operation)
           .hasError(failure)
           .noLogs();
         spans
-          .hasSingleSpanNamed(S.start)
+          .hasSingleSpanNamed(S.start.operation)
           .hasError(failure)
           .logged('debug', 'Starting processor')
           .logged('debug', 'Running processor onStart hook')
@@ -731,7 +735,7 @@ describe('processor close observability', () => {
       })
       .then(({ spans }) =>
         spans
-          .haveSpansNamed(S.close)
+          .haveSpansNamed(S.close.operation)
           .hasCount(2)
           .haveAttributes({ ...processorIds, [A.scope.main]: true }),
       );
@@ -749,7 +753,7 @@ describe('processor close observability', () => {
       .when(async (reactor, config) => {
         await reactor.start({});
         await reactor.close({});
-        return config.tracer.spans.filter((s) => s.name === S.close);
+        return config.tracer.spans.filter((s) => s.name === S.close.operation);
       })
       .then(({ result: closeSpans }) => {
         assertDeepEqual(closeSpans.length, 1);
@@ -791,15 +795,17 @@ describe('processor close observability', () => {
         return {
           steps: [...steps],
           spans: config.tracer.spans.filter(
-            (s) => s.name === S.close || s.name === S.lock.release,
+            (s) =>
+              s.name === S.close.operation ||
+              s.name === S.lock.release.operation,
           ),
         };
       })
       .then(({ result }) => {
         assertDeepEqual(result.steps, ['release', 'onClose']);
         assertThatSpans(result.spans)
-          .hasSingleSpanNamed(S.lock.release)
-          .hasParentSpanNamed(S.close)
+          .hasSingleSpanNamed(S.lock.release.operation)
+          .hasParentSpanNamed(S.close.operation)
           .logged('debug', 'lock released')
           .loggedCount(1);
       });
@@ -819,7 +825,9 @@ describe('processor close observability', () => {
         await reactor.close({});
         return config.tracer.spans.map((s) => s.name);
       })
-      .then(({ result }) => assertDeepEqual(result, [S.start, S.close]));
+      .then(({ result }) =>
+        assertDeepEqual(result, [S.start.operation, S.close.operation]),
+      );
   });
 
   it("the close span is a child of the caller's scope when one is given", async () => {
@@ -832,16 +840,17 @@ describe('processor close observability', () => {
     )
       .when(async (reactor, config) => {
         await reactor.start({});
-        await ObservabilityScope(config).startScope('caller', (scope) =>
-          reactor.close({ observabilityScope: scope }),
+        await ObservabilityScope(config).startScope(
+          spanDefinition('caller'),
+          (scope) => reactor.close({ observabilityScope: scope }),
         );
         return config.tracer.spans.filter(
-          (s) => s.name === S.close || s.name === 'caller',
+          (s) => s.name === S.close.operation || s.name === 'caller',
         );
       })
       .then(({ result }) =>
         assertThatSpans(result)
-          .hasSingleSpanNamed(S.close)
+          .hasSingleSpanNamed(S.close.operation)
           .hasParentSpanNamed('caller')
           .logged('info', 'Processor stopped'),
       );
@@ -1185,10 +1194,12 @@ describe('processor failure observability', () => {
         await reactor.handle([failingMessage], {});
       })
       .then(({ spans }) => {
-        spans.haveSpansNamed(EmmettSpans.processor.checkpoint.read).hasCount(2);
+        spans
+          .haveSpansNamed(EmmettSpans.processor.checkpoint.read.operation)
+          .hasCount(2);
         spans
           .hasSingleSpanNamed('emmett.processor.handle orders')
-          .hasChildNamed(EmmettSpans.processor.checkpoint.read);
+          .hasChildNamed(EmmettSpans.processor.checkpoint.read.operation);
       });
   });
 

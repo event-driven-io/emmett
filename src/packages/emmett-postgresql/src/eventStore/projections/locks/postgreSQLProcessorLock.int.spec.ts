@@ -4,6 +4,7 @@ import { pgDumboDriver, type PgPool } from '@event-driven-io/dumbo/pg';
 import {
   ObservabilityScope,
   ObservabilitySpec,
+  spanDefinition,
 } from '@event-driven-io/almanac';
 import {
   assertDeepEqual,
@@ -1215,18 +1216,21 @@ void describe('tryAcquireProcessorLock', () => {
 
       await given(() => ({}))
         .when((_, config) =>
-          ObservabilityScope(config).startScope('caller', async (scope) => {
-            const lock = lockFor(processorId);
-            await lock.tryAcquire({
-              execute: pool.execute,
-              observabilityScope: scope,
-            });
-            await lock.tryAcquire({
-              execute: pool.execute,
-              observabilityScope: scope,
-            });
-            await lock.release({ execute: pool.execute });
-          }),
+          ObservabilityScope(config).startScope(
+            spanDefinition('caller'),
+            async (scope) => {
+              const lock = lockFor(processorId);
+              await lock.tryAcquire({
+                execute: pool.execute,
+                observabilityScope: scope,
+              });
+              await lock.tryAcquire({
+                execute: pool.execute,
+                observabilityScope: scope,
+              });
+              await lock.release({ execute: pool.execute });
+            },
+          ),
         )
         .then(({ spans }) =>
           spans
@@ -1253,11 +1257,13 @@ void describe('tryAcquireProcessorLock', () => {
         .when((_, config) =>
           pool.withTransaction(async (tx) => {
             await holder.tryAcquire({ execute: tx.execute });
-            await ObservabilityScope(config).startScope('caller', (scope) =>
-              lockFor(processorId).tryAcquire({
-                execute: pool.execute,
-                observabilityScope: scope,
-              }),
+            await ObservabilityScope(config).startScope(
+              spanDefinition('caller'),
+              (scope) =>
+                lockFor(processorId).tryAcquire({
+                  execute: pool.execute,
+                  observabilityScope: scope,
+                }),
             );
             await holder.release({ execute: tx.execute });
           }),
@@ -1279,18 +1285,21 @@ void describe('tryAcquireProcessorLock', () => {
 
       await given(() => ({}))
         .when((_, config) =>
-          ObservabilityScope(config).startScope('caller', async (scope) => {
-            const lock = lockFor(processorId);
-            await lock.tryAcquire({ execute: pool.execute });
-            await lock.release({
-              execute: pool.execute,
-              observabilityScope: scope,
-            });
-            await lock.release({
-              execute: pool.execute,
-              observabilityScope: scope,
-            });
-          }),
+          ObservabilityScope(config).startScope(
+            spanDefinition('caller'),
+            async (scope) => {
+              const lock = lockFor(processorId);
+              await lock.tryAcquire({ execute: pool.execute });
+              await lock.release({
+                execute: pool.execute,
+                observabilityScope: scope,
+              });
+              await lock.release({
+                execute: pool.execute,
+                observabilityScope: scope,
+              });
+            },
+          ),
         )
         .then(({ spans }) =>
           spans
@@ -1314,17 +1323,20 @@ void describe('tryAcquireProcessorLock', () => {
 
       await given(() => ({}))
         .when((_, config) =>
-          ObservabilityScope(config).startScope('caller', async (scope) => {
-            const lock = lockFor(processorId);
-            await lock.tryAcquire({ execute: pool.execute });
-            await pool.execute.command(
-              SQL`UPDATE emt_processors SET processor_instance_id = 'instance_2' WHERE processor_id = ${processorId}`,
-            );
-            await lock.release({
-              execute: pool.execute,
-              observabilityScope: scope,
-            });
-          }),
+          ObservabilityScope(config).startScope(
+            spanDefinition('caller'),
+            async (scope) => {
+              const lock = lockFor(processorId);
+              await lock.tryAcquire({ execute: pool.execute });
+              await pool.execute.command(
+                SQL`UPDATE emt_processors SET processor_instance_id = 'instance_2' WHERE processor_id = ${processorId}`,
+              );
+              await lock.release({
+                execute: pool.execute,
+                observabilityScope: scope,
+              });
+            },
+          ),
         )
         .then(({ spans }) =>
           spans

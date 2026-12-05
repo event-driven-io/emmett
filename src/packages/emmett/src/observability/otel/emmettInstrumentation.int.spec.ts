@@ -1,3 +1,4 @@
+import { spanDefinition } from '@event-driven-io/almanac';
 import { resetOtelGlobals } from '@event-driven-io/almanac/otel';
 import { otelAssertions } from '@event-driven-io/almanac/otel';
 import {
@@ -62,7 +63,7 @@ describe('EmmettInstrumentation integration', () => {
     const observability = mergeWithDefaultObservability(undefined, undefined);
     const scope = ObservabilityScope(observability as ScopeObservability);
 
-    await scope.startScope('emmett.command.handle', (s) => {
+    await scope.startScope(spanDefinition('emmett.command.handle'), (s) => {
       s.setAttributes({ 'emmett.scope.type': 'command' });
       return Promise.resolve();
     });
@@ -86,7 +87,9 @@ describe('EmmettInstrumentation integration', () => {
     const observability = mergeWithDefaultObservability(undefined, undefined);
     const scope = ObservabilityScope(observability as ScopeObservability);
 
-    await scope.startScope('emmett.command.handle', () => Promise.resolve());
+    await scope.startScope(spanDefinition('emmett.command.handle'), () =>
+      Promise.resolve(),
+    );
 
     otelAssertions
       .spans(injectedExporter.getFinishedSpans())
@@ -119,7 +122,9 @@ describe('EmmettInstrumentation integration', () => {
     const scope = ObservabilityScope(
       currentDefaultObservability() as ScopeObservability,
     );
-    await scope.startScope('emmett.command.handle', () => Promise.resolve());
+    await scope.startScope(spanDefinition('emmett.command.handle'), () =>
+      Promise.resolve(),
+    );
 
     otelAssertions
       .spans(priorExporter.getFinishedSpans())
