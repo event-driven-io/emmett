@@ -121,7 +121,7 @@ export type PostgreSQLProjectionHandlerOptions<
   events: ReadEvent<EventType, PostgresReadEventMetadata>[];
   projections: PostgreSQLProjectionDefinition<EventType>[];
   partition?: string;
-  onInlineLockNotAcquired?: 'fail' | 'skip';
+  onInlineProjectionRefused?: 'fail' | 'skip';
 } & PostgreSQLProjectionHandlerContext;
 
 export const handleProjections = async <EventType extends Event = Event>(
@@ -132,7 +132,7 @@ export const handleProjections = async <EventType extends Event = Event>(
     events,
     session,
     partition = defaultTag,
-    onInlineLockNotAcquired = 'skip',
+    onInlineProjectionRefused = 'skip',
   } = options;
   const { transaction } = session;
 
@@ -162,7 +162,8 @@ export const handleProjections = async <EventType extends Event = Event>(
             [EmmettAttributes.projection.partition]: identity.partition,
             [EmmettAttributes.projection.handlingType]: 'inline',
             [EmmettAttributes.projection.lock.failureReason]: lock.reason,
-            [EmmettAttributes.projection.lock.action]: onInlineLockNotAcquired,
+            [EmmettAttributes.projection.lock.action]:
+              onInlineProjectionRefused,
           };
           const eventAttributes = {
             ...metricAttributes,
@@ -184,7 +185,7 @@ export const handleProjections = async <EventType extends Event = Event>(
             .counter(EmmettMetrics.projection.refusedCount)
             .add(1, metricAttributes);
 
-          if (onInlineLockNotAcquired === 'fail') {
+          if (onInlineProjectionRefused === 'fail') {
             throw lock.reason === 'projection_inactive'
               ? InlineProjectionNotActiveError(identity)
               : InlineProjectionLockNotAcquiredError(identity);

@@ -119,7 +119,7 @@ describe('PostgreSQL projection configuration', () => {
 
     expectTypeOf<
       keyof Exclude<PostgreSQLProjectionsOptions, unknown[]>
-    >().toEqualTypeOf<'register' | 'onInlineLockNotAcquired'>();
+    >().toEqualTypeOf<'register' | 'onInlineProjectionRefused'>();
     expectTypeOf<
       Extract<
         keyof PostgreSQLProjectionHandlerOptions,
@@ -138,15 +138,15 @@ describe('PostgreSQL projection configuration', () => {
     expectTypeOf({ register }).toExtend<PostgreSQLProjectionsOptions>();
     expectTypeOf({
       register,
-      onInlineLockNotAcquired: 'fail' as const,
+      onInlineProjectionRefused: 'fail' as const,
     }).toExtend<PostgreSQLProjectionsOptions>();
     expectTypeOf({
       register,
-      onInlineLockNotAcquired: 'skip' as const,
+      onInlineProjectionRefused: 'skip' as const,
     }).toExtend<PostgreSQLProjectionsOptions>();
     expectTypeOf<{
       register: typeof register;
-      onInlineLockNotAcquired: 'retry';
+      onInlineProjectionRefused: 'retry';
     }>().not.toExtend<PostgreSQLProjectionsOptions>();
   });
 });
