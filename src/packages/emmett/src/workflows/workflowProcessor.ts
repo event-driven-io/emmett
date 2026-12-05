@@ -19,6 +19,7 @@ import type {
   RecordedMessage,
 } from '../typing';
 import { withOperationScope } from '../observability';
+import { NoRetries } from '../utils';
 import { WorkflowHandler, workflowStreamName } from './handleWorkflow';
 import type { Workflow, WorkflowCommand, WorkflowEvent } from './workflow';
 
@@ -220,7 +221,7 @@ export const workflowProcessor = <
   if (options.outputHandler)
     canHandle = [...canHandle, ...options.outputHandler.canHandle];
 
-  const handle = WorkflowHandler({ ...rest, workflow });
+  const handle = WorkflowHandler({ ...rest, workflow, retry: NoRetries });
 
   return reactor<Input | Output, MetaDataType, HandlerContext>({
     ...rest,

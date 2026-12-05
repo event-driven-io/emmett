@@ -1,6 +1,6 @@
 import { v7 as uuid } from 'uuid';
 import { beforeEach, describe, it, onTestFinished } from 'vitest';
-import { EmmettError, TransientError } from '../errors';
+import { EmmettError, isTransientError, TransientError } from '../errors';
 import { CommandHandler } from '../commandHandling';
 import {
   ExpectedVersionConflictError,
@@ -18,12 +18,13 @@ import {
   assertTrue,
 } from '../testing';
 import { heapUsedAfterCollecting } from '../testing/garbageCollection.testHelpers';
-import type {
-  Event,
-  MessageHandlerRetryOptions,
-  ReadEventMetadata,
-  RecordedMessage,
+import {
+  DefaultMessageHandlerRetryOptions,
+  type Event,
+  type ReadEventMetadata,
+  type RecordedMessage,
 } from '../typing';
+import { NoRetries, type AsyncRetryOptions } from '../utils';
 import { isString } from '../validation';
 import {
   bigIntProcessorCheckpoint,
@@ -764,6 +765,7 @@ void describe('Processors', () => {
     });
 
     void it('handles a message again after it failed with a transient error by default', async () => {
+      // Given
       let attempts = 0;
       const processor = reactor<TestEvent>({
         processorId: uuid(),
@@ -777,14 +779,17 @@ void describe('Processors', () => {
       await processor.start({});
       onTestFinished(() => processor.close());
 
+      // When
       const result = await processor.handle([recordedAt(1n)], {});
 
+      // Then
       assertEqual(attempts, 2);
       assertEqual(result, undefined);
       assertTrue(processor.isActive);
     });
 
     void it('stops after three retries of a transient error by default', async () => {
+      // Given
       let attempts = 0;
       const failure = new TransientError('Lost');
       const processor = reactor<TestEvent>({
@@ -799,48 +804,173 @@ void describe('Processors', () => {
       await processor.start({});
       onTestFinished(() => processor.close());
 
+      // When
       await processor.handle([recordedAt(1n)], {});
 
+      // Then
       assertEqual(attempts, 4);
       assertFalse(processor.isActive);
     });
 
-    void it('handles a message again after its command handler conflicted on the version it read, by default', async () => {
+    void it('retries a TransientError that its handler throws by default', async () => {
+      // Given
+      let attempts = 0;
+      const sendToGateway = (_message: TestEvent) =>
+        Promise.resolve({ status: ++attempts === 1 ? 503 : 200 });
+
+      // #region reactor-transient-error
+      const processor = reactor<TestEvent>({
+        processorId: uuid(),
+        checkpoints: 'DISABLED',
+        eachMessage: async (message) => {
+          const response = await sendToGateway(message);
+          if (response.status === 503)
+            throw new TransientError('The payment gateway is unavailable');
+        },
+      });
+      // #endregion reactor-transient-error
+
+      await processor.start({});
+      onTestFinished(() => processor.close());
+
+      // When
+      const result = await processor.handle([recordedAt(1n)], {});
+
+      // Then
+      assertEqual(result, undefined);
+      assertEqual(attempts, 2);
+      assertTrue(processor.isActive);
+    });
+
+    void it('retries a third-party error added to the default shouldRetryError', async () => {
+      // Given
+      let attempts = 0;
+      const sendToGateway = (_message: TestEvent) =>
+        ++attempts === 1
+          ? Promise.reject(
+              new DOMException('The operation timed out.', 'TimeoutError'),
+            )
+          : Promise.resolve();
+
+      // #region reactor-third-party-error
+      const processor = reactor<TestEvent>({
+        processorId: uuid(),
+        checkpoints: 'DISABLED',
+        retry: {
+          ...DefaultMessageHandlerRetryOptions,
+          shouldRetryError: (error) =>
+            isTransientError(error) ||
+            (error instanceof DOMException && error.name === 'TimeoutError'),
+        },
+        eachMessage: (message) => sendToGateway(message),
+      });
+      // #endregion reactor-third-party-error
+
+      await processor.start({});
+      onTestFinished(() => processor.close());
+
+      // When
+      const result = await processor.handle([recordedAt(1n)], {});
+
+      // Then
+      assertEqual(result, undefined);
+      assertEqual(attempts, 2);
+      assertTrue(processor.isActive);
+    });
+
+    void it('handles a message again when its command handler without retries conflicted on the version it read', async () => {
+      // Given
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
       const eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [conflicts],
       });
       conflicts.times(1);
+      const streamName = `counter-${uuid()}`;
+      let attempts = 0;
+
+      // #region reactor-command-handler
       const handleCommand = CommandHandler<number, TestEvent>({
         evolve: (state, event) => state + event.data.counter,
         initialState: () => 0,
+        retry: NoRetries,
       });
-      const streamName = `counter-${uuid()}`;
+
       const processor = reactor<TestEvent>({
         processorId: uuid(),
         checkpoints: 'DISABLED',
         eachMessage: async (received) => {
+          attempts++;
           await handleCommand(eventStore, streamName, () => ({
             type: 'test',
             data: received.data,
           }));
         },
       });
+      // #endregion reactor-command-handler
 
       await processor.start({});
       onTestFinished(() => processor.close());
 
+      // When
       const result = await processor.handle([recordedAt(1n)], {});
 
+      // Then
       const { state } = await eventStore.aggregateStream(streamName, {
         evolve: (state: number, event: TestEvent) => state + event.data.counter,
         initialState: () => 0,
       });
       assertEqual(result, undefined);
+      assertEqual(attempts, 2);
+      assertEqual(state, 1);
+    });
+
+    void it('handles a message once when its command handler retries the conflict on the version it read', async () => {
+      // Given
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+        behaviours: [conflicts],
+      });
+      conflicts.times(1);
+      const streamName = `counter-${uuid()}`;
+      let attempts = 0;
+      let decisions = 0;
+
+      const handleCommand = CommandHandler<number, TestEvent>({
+        evolve: (state, event) => state + event.data.counter,
+        initialState: () => 0,
+      });
+
+      const processor = reactor<TestEvent>({
+        processorId: uuid(),
+        checkpoints: 'DISABLED',
+        eachMessage: async (received) => {
+          attempts++;
+          await handleCommand(eventStore, streamName, () => {
+            decisions++;
+            return { type: 'test', data: received.data };
+          });
+        },
+      });
+
+      await processor.start({});
+      onTestFinished(() => processor.close());
+
+      // When
+      const result = await processor.handle([recordedAt(1n)], {});
+
+      // Then
+      const { state } = await eventStore.aggregateStream(streamName, {
+        evolve: (state: number, event: TestEvent) => state + event.data.counter,
+        initialState: () => 0,
+      });
+      assertEqual(result, undefined);
+      assertEqual(attempts, 1);
+      assertEqual(decisions, 2);
       assertEqual(state, 1);
     });
 
     void it('does not retry a version conflict on an explicit expected version by default', async () => {
+      // Given
       let attempts = 0;
       const processor = reactor<TestEvent>({
         processorId: uuid(),
@@ -854,12 +984,15 @@ void describe('Processors', () => {
       await processor.start({});
       onTestFinished(() => processor.close());
 
+      // When
       await processor.handle([recordedAt(1n)], {});
 
+      // Then
       assertEqual(attempts, 1);
     });
 
     void it('does not retry an error that cannot clear by default', async () => {
+      // Given
       let attempts = 0;
       const processor = reactor<TestEvent>({
         processorId: uuid(),
@@ -873,12 +1006,15 @@ void describe('Processors', () => {
       await processor.start({});
       onTestFinished(() => processor.close());
 
+      // When
       await processor.handle([recordedAt(1n)], {});
 
+      // Then
       assertEqual(attempts, 1);
     });
 
     void it('reads its checkpoint again only before a retry', async () => {
+      // Given
       let reads = 0;
       const checkpoints: Checkpointer<
         TestEvent,
@@ -905,12 +1041,15 @@ void describe('Processors', () => {
       await processor.start({});
       onTestFinished(() => processor.close());
 
+      // When
       await processor.handle([recordedAt(1n)], {});
 
+      // Then
       assertEqual(reads, 1);
     });
 
     void it('handles only messages after the resolved checkpoint', async () => {
+      // Given
       const processorId = uuid();
       const handledMessages: RecordedMessage[] = [];
 
@@ -944,8 +1083,10 @@ void describe('Processors', () => {
       await processor.start({});
       onTestFinished(() => processor.close());
 
+      // When
       await processor.handle(recordedEvents, {});
 
+      // Then
       assertEqual(handledMessages.length, 2);
       assertDeepEqual(handledMessages[0], recordedEvents[2]);
       assertDeepEqual(handledMessages[1], recordedEvents[3]);
@@ -971,6 +1112,7 @@ void describe('Processors', () => {
     });
 
     void it('handles a message delivered twice in one batch once when it has checkpoints', async () => {
+      // Given
       const handledCounters: number[] = [];
       const processor = reactor<TestEvent>({
         processorId: uuid(),
@@ -985,12 +1127,15 @@ void describe('Processors', () => {
       await processor.start({});
       onTestFinished(() => processor.close());
 
+      // When
       await processor.handle([first, first, recordedAt(2n)], {});
 
+      // Then
       assertDeepEqual(handledCounters, [1, 2]);
     });
 
     void it('handles every delivery of a message delivered twice in one batch when it has no checkpoints', async () => {
+      // Given
       const handledCounters: number[] = [];
       const processor = reactor<TestEvent>({
         processorId: uuid(),
@@ -1004,8 +1149,10 @@ void describe('Processors', () => {
       await processor.start({});
       onTestFinished(() => processor.close());
 
+      // When
       await processor.handle([first, first, recordedAt(2n)], {});
 
+      // Then
       assertDeepEqual(handledCounters, [1, 1, 2]);
     });
   });
@@ -1360,24 +1507,30 @@ void describe('Processors', () => {
       }));
 
     void it('skips a message with nothing to do and keeps processing', async () => {
+      // Given
       const processor = paymentReactor(uuid());
       await processor.start();
       onTestFinished(() => processor.close());
 
+      // When
       await processor.handle(orders([0, 100]), {});
 
+      // Then
       // the free order is skipped, so the reactor stays active and charges the next
       assertEqual(processor.isActive, true);
       assertDeepEqual(charged, [100]);
     });
 
     void it('stops the reactor when the critical path fails', async () => {
+      // Given
       const processor = paymentReactor(uuid());
       await processor.start();
       onTestFinished(() => processor.close());
 
+      // When
       const result = await processor.handle(orders([999, 100]), {});
 
+      // Then
       // the stop halts the reactor, so the order after the failure never charges
       assertMatches(result, { type: 'STOP' });
       assertEqual(processor.isActive, false);
@@ -1812,6 +1965,7 @@ void describe('Processors', () => {
     const failure = new EmmettError('boom');
 
     void it('is a stop that carries an error', () => {
+      // When / Then
       assertEqual(
         MessageProcessor.result.isError(
           MessageProcessor.result.stop({ error: failure }),
@@ -1821,6 +1975,7 @@ void describe('Processors', () => {
     });
 
     void it('is not a stop without an error', () => {
+      // When / Then
       assertEqual(
         MessageProcessor.result.isError(
           MessageProcessor.result.stop({ reason: 'Stop condition reached' }),
@@ -1830,6 +1985,7 @@ void describe('Processors', () => {
     });
 
     void it('is not an acknowledgement, a skip or no result', () => {
+      // When / Then
       assertEqual(MessageProcessor.result.isError({ type: 'ACK' }), false);
       assertEqual(
         MessageProcessor.result.isError(MessageProcessor.result.skip()),
@@ -1841,6 +1997,7 @@ void describe('Processors', () => {
 
   void describe('a processor started again after its handler failed', () => {
     void it('handles the whole batch again when the processing scope rolled it back', async () => {
+      // Given
       const handled: number[] = [];
       const { checkpointer, processingScope } = database({
         rollsBackErrors: true,
@@ -1853,15 +2010,18 @@ void describe('Processors', () => {
       });
       onTestFinished(() => processor.close());
 
+      // When
       await processor.start({});
       await processor.handle([message(1), message(2)], {});
       await processor.start({});
       await processor.handle([message(1), message(2)], {});
 
+      // Then
       assertDeepEqual(handled, [1, 2, 1, 2]);
     });
 
     void it('continues after the last succeeded message when the processing scope kept its writes', async () => {
+      // Given
       const handled: number[] = [];
       const { checkpointer, processingScope } = database({
         rollsBackErrors: false,
@@ -1874,11 +2034,13 @@ void describe('Processors', () => {
       });
       onTestFinished(() => processor.close());
 
+      // When
       await processor.start({});
       await processor.handle([message(1), message(2)], {});
       await processor.start({});
       await processor.handle([message(1), message(2)], {});
 
+      // Then
       assertDeepEqual(handled, [1, 2, 2]);
     });
   });
@@ -1889,7 +2051,7 @@ void describe('Processors', () => {
       rollsBackErrors: boolean,
       handled: number[],
       failures: number,
-      options: { retry?: MessageHandlerRetryOptions } = { retry },
+      options: { retry?: AsyncRetryOptions } = { retry },
     ) => {
       const { checkpointer, processingScope } = database({ rollsBackErrors });
 
@@ -1903,38 +2065,47 @@ void describe('Processors', () => {
     };
 
     void it('handles the whole batch again when the processing scope rolled the failed attempt back', async () => {
+      // Given
       const handled: number[] = [];
       const processor = retrying(true, handled, 1);
       onTestFinished(() => processor.close());
       await processor.start({});
 
+      // When
       const result = await processor.handle([message(1), message(2)], {});
 
+      // Then
       assertEqual(result, undefined);
       assertDeepEqual(handled, [1, 2, 1, 2]);
       assertEqual(processor.isActive, true);
     });
 
     void it('continues from the failing message when the processing scope kept the writes of the failed attempt', async () => {
+      // Given
       const handled: number[] = [];
       const processor = retrying(false, handled, 1);
       onTestFinished(() => processor.close());
       await processor.start({});
 
+      // When
       const result = await processor.handle([message(1), message(2)], {});
 
+      // Then
       assertEqual(result, undefined);
       assertDeepEqual(handled, [1, 2, 2]);
     });
 
     void it('stops with the error after the last attempt', async () => {
+      // Given
       const handled: number[] = [];
       const processor = retrying(true, handled, Infinity);
       onTestFinished(() => processor.close());
       await processor.start({});
 
+      // When
       const result = await processor.handle([message(1), message(2)], {});
 
+      // Then
       assertMatches(result, {
         type: 'STOP',
         reason: 'Error during message processing',
@@ -1945,18 +2116,22 @@ void describe('Processors', () => {
     });
 
     void it('stops at the first error without a retry policy', async () => {
+      // Given
       const handled: number[] = [];
       const processor = retrying(true, handled, 1, {});
       onTestFinished(() => processor.close());
       await processor.start({});
 
+      // When
       const result = await processor.handle([message(1), message(2)], {});
 
+      // Then
       assertEqual(MessageProcessor.result.isError(result), true);
       assertDeepEqual(handled, [1, 2]);
     });
 
     void it('retries only the errors that shouldRetryError accepts', async () => {
+      // Given
       const handled: number[] = [];
       const seenErrors: unknown[] = [];
       const processor = retrying(true, handled, Infinity, {
@@ -1971,15 +2146,18 @@ void describe('Processors', () => {
       onTestFinished(() => processor.close());
       await processor.start({});
 
+      // When
       const result = await processor.handle([message(1), message(2)], {});
 
+      // Then
       assertEqual(MessageProcessor.result.isError(result), true);
       assertDeepEqual(handled, [1, 2]);
       assertEqual(seenErrors.length, 1);
       assertMatches(seenErrors[0], { message: 'boom' });
     });
 
-    void it('retries a version conflict when retry is onVersionConflict', async () => {
+    void it('retries a version conflict on the version a handler read by default', async () => {
+      // Given
       const handled: number[] = [];
       const { checkpointer, processingScope } = database({
         rollsBackErrors: true,
@@ -1989,56 +2167,49 @@ void describe('Processors', () => {
         processorId: uuid(),
         processingScope,
         checkpoints: checkpointer,
-        retry: { onVersionConflict: 1 },
         eachMessage: (received) => {
           handled.push(received.data.counter);
           if (received.data.counter !== 2 || conflicted)
             return Promise.resolve();
 
           conflicted = true;
-          return Promise.reject(new ExpectedVersionConflictError(1n, 0n));
+          return Promise.reject(
+            new ExpectedVersionConflictError(1n, 0n, undefined, true),
+          );
         },
       });
       onTestFinished(() => processor.close());
       await processor.start({});
 
+      // When
       const result = await processor.handle([message(1), message(2)], {});
 
+      // Then
       assertEqual(result, undefined);
       assertDeepEqual(handled, [1, 2, 1, 2]);
     });
 
-    void it('does not retry other errors when retry is onVersionConflict', async () => {
-      const handled: number[] = [];
-      const processor = retrying(true, handled, 1, {
-        retry: { onVersionConflict: 1 },
-      });
-      onTestFinished(() => processor.close());
-      await processor.start({});
-
-      const result = await processor.handle([message(1), message(2)], {});
-
-      assertEqual(MessageProcessor.result.isError(result), true);
-      assertDeepEqual(handled, [1, 2]);
-    });
-
     void it('makes no more attempts once the processor is closed', async () => {
+      // Given
       const handled: number[] = [];
       const processor = retrying(true, handled, Infinity, {
         retry: { retries: 5, minTimeout: 100, factor: 1 },
       });
       await processor.start({});
 
+      // When
       const handling = processor.handle([message(1), message(2)], {});
       while (!handled.includes(2))
         await new Promise((resolve) => setTimeout(resolve, 1));
       await processor.close();
       const result = await handling;
 
+      // Then
       assertEqual(MessageProcessor.result.isError(result), true);
       assertDeepEqual(handled, [1, 2]);
     });
     void it('retries a failed batch of a projector', async () => {
+      // Given
       const handled: number[] = [];
       const { checkpointer, processingScope } = database({
         rollsBackErrors: true,
@@ -2059,8 +2230,10 @@ void describe('Processors', () => {
       onTestFinished(() => processor.close());
       await processor.start({});
 
+      // When
       const result = await processor.handle([message(1), message(2)], {});
 
+      // Then
       assertEqual(result, undefined);
       assertDeepEqual(handled, [1, 2, 1, 2]);
     });

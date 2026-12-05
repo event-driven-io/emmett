@@ -5,7 +5,7 @@ import {
 } from '@event-driven-io/almanac';
 import { v7 as uuid } from 'uuid';
 import { EmmettError } from '../errors';
-import type { MessageHandlerRetryOptions } from '../typing';
+import type { AsyncRetryOptions } from '../utils/retry';
 import { MessageSourceControlMessage } from '../eventStore/events';
 import {
   type AnyMessageProcessorFactory,
@@ -78,7 +78,7 @@ export type MessageConsumerOptions<
   processors?: Array<MessageProcessor<ConsumerMessageType, any, any>>;
   until?: MessageConsumerUntilCondition;
   defaultTimeout?: number;
-  processorDefaults?: { retry?: MessageHandlerRetryOptions };
+  processorDefaults?: { retry?: AsyncRetryOptions };
   behaviours?: EventStoreBehaviour[];
   resilience?: MessageConsumerResilienceOptions;
 };

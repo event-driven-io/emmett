@@ -107,17 +107,36 @@ export const canCreateEventStoreSession = <Store extends EventStore>(
   eventStore: Store | EventStoreSessionFactory<Store>,
 ): eventStore is EventStoreSessionFactory<Store> => 'withSession' in eventStore;
 
-export const nulloSessionFactory = <EventStoreType extends EventStore>(
+export const noOpSessionFactory = <EventStoreType extends EventStore>(
   eventStore: EventStoreType,
 ): EventStoreSessionFactory<EventStoreType> => ({
   withSession: (callback) => {
-    const nulloSession: EventStoreSession<EventStoreType> = {
+    const noOpSession: EventStoreSession<EventStoreType> = {
       eventStore,
       close: () => Promise.resolve(),
     };
 
-    return callback(nulloSession);
+    return callback(noOpSession);
   },
+});
+
+export const eventStoreSessionFactory = <Store extends EventStore>(
+  eventStore: Store,
+): EventStoreSessionFactory<Store, unknown> =>
+  canCreateEventStoreSession<Store>(eventStore)
+    ? eventStore
+    : noOpSessionFactory(eventStore);
+
+export const mapSessionEventStore = <Store extends EventStore>(
+  sessionFactory: EventStoreSessionFactory<Store, unknown>,
+  map: (eventStore: Store) => Store,
+): EventStoreSessionFactory<Store, unknown> => ({
+  withSession: (callback, options) =>
+    sessionFactory.withSession(
+      (session) =>
+        callback({ ...session, eventStore: map(session.eventStore) }),
+      options,
+    ),
 });
 
 ////////////////////////////////////////////////////////////////////

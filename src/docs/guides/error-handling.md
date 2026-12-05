@@ -74,19 +74,23 @@ Over HTTP this surfaces as `412 Precondition Failed` through an ETag round-trip:
 
 ## Retry a Transient Failure {#retry}
 
-Not every error the handler raises has to reach the caller. Some are transient: run the same command again and it goes through. The version conflict from the last section is the clearest case. The append lost an optimistic-concurrency race, so the events it collided with are already in the stream, and re-running the handler rebuilds the state from them before appending on top. Set `retry` and Emmett does that for you, re-running the whole handler when the append throws `ExpectedVersionConflictError`:
+Not every error the handler raises has to reach the caller. Some are transient: run the same command again and it goes through. The version conflict from the last section is the clearest case. The append lost an optimistic-concurrency race, so the events it collided with are already in the stream, and re-running the handler rebuilds the state from them before appending on top. Emmett does that by default: when the append throws `ExpectedVersionConflictError` on the version that the handler read itself, it runs the whole handler again, up to three more times, each after a longer pause. Once the attempts run out, it throws the last error, so a write that stays stuck surfaces instead of looping.
 
-<<< @./../packages/emmett/src/commandHandling/handleCommand.unit.spec.ts#retry-on-conflict{5}
+`retry` changes the policy, on the handler config or on a single call, so it covers every command or just the one in hand. Spread `DefaultMessageHandlerRetryOptions` and set only the fields that you need. Here a call allows more attempts with shorter waits:
 
-`retry` sits on the handler config, or on a single call as here, so recovery covers every command or just the one in hand. `{ onVersionConflict: true }` is the shorthand for the built-in policy: a bounded run of attempts, each after a longer pause, retrying only the version conflict and giving up once the attempts run out, so a write that stays stuck still surfaces rather than looping. Pass a count in place of `true`, as in `{ onVersionConflict: 5 }`, to keep that policy but change how many attempts it makes. For the exact backoff figures and every form `retry` accepts, see [Retry](/api-reference/commandhandler#retry) in the reference.
+<<< @./../packages/emmett/src/commandHandling/handleCommand.unit.spec.ts#retry-on-conflict{8-9}
+
+A conflict on an `expectedStreamVersion` that you passed, for example from an `If-Match` header, is never retried: the expected version stays the same, so every attempt would fail. Set `retry: NoRetries` to turn retries off. For the exact backoff figures, see [Retry](/api-reference/commandhandler#retry) in the reference.
 
 Each attempt re-runs the decision from the top, so the same command reaches your logic again. That is safe when the decision only reads state and returns events, and unsafe when it performs I/O, which then fires on every attempt. Keep the decision pure, as [Keep the Decision Pure](/guides/command-handling#keep-pure) shows, and the [idempotence](/guides/command-handling#idempotence) that makes a resent command safe covers a retried one too.
 
-A version conflict is not the only transient failure. A read model briefly unreachable, a session dropped mid-append: these clear on a retry too, while a broken invariant or invalid input would fail the same way every time and should surface at once. Pass a full policy with a `shouldRetryError` predicate to decide which errors earn another attempt:
+A version conflict is not the only transient failure. A read model briefly unreachable, a session dropped mid-append: these clear on a retry too, while a broken invariant or invalid input would fail the same way every time and should surface at once. `shouldRetryError` decides which errors earn another attempt: return `true` and the attempt repeats under the given `retries` and backoff, return `false` and the error unwinds straight away. The default, `isTransientError`, matches errors with status 503, such as Emmett's `TransientError` and the transient database errors that the event stores report, and a conflict on the version that the command handler or workflow read itself. A `ValidationError` and an `IllegalStateError` fall through.
 
-<<< @./../packages/emmett/src/commandHandling/handleCommand.unit.spec.ts#custom-retry{8}
+To have an error of your own retried, throw a `TransientError`, or an `EmmettError` with status 503. To retry an error that a library throws, add it to the predicate, as [a processor](#processor-retry) does with a timeout. To leave out an error that the default retries, narrow the predicate. Here the caller already retries a store outage, so the handler retries only conflicts:
 
-The predicate runs on each thrown error: return `true` and the attempt repeats under the given `retries` and backoff, return `false` and the error unwinds straight away. `isTransientError` matches the errors that can clear: those with status 503, such as Emmett's `TransientError` and the transient database errors that the event stores report, and a version conflict on the version that the command handler or workflow read itself. A conflict on an `expectedStreamVersion` you passed fails the same way every time, so it falls through, as do a `ValidationError` and an `IllegalStateError`. The wider it reaches, the more paths re-run the decision, so the same purity caution holds.
+<<< @./../packages/emmett/src/commandHandling/handleCommand.unit.spec.ts#custom-retry{6-7}
+
+The wider the predicate reaches, the more paths re-run the decision, so the same purity caution holds.
 
 ## Never Throw in Asynchronous Event Handlers {#no-throw-async}
 
@@ -125,11 +129,23 @@ consumer.reactor({
 });
 ```
 
-`processorDefaults.retry` applies to every reactor, projector and workflow processor that you register through the consumer, and a processor's own `retry` replaces it, as the `audit` reactor shows. Processors built before the consumer and passed in `processors` keep the options they were built with. As for [command handlers](#retry), `retry` also takes `{ onVersionConflict: true }`, which retries only version conflicts with the built-in policy, or `{ onVersionConflict: 5 }` to change how many attempts it makes.
+`processorDefaults.retry` applies to every reactor, projector and workflow processor that you register through the consumer, and a processor's own `retry` replaces it, as the `audit` reactor shows. Processors built before the consumer and passed in `processors` keep the options they were built with. Without `retry`, a processor uses the same default as [command handlers](#retry), so it handles the batch again after a version conflict that a command handler or workflow got on the version it read itself. A reactor that appends to the store directly gets no such conflicts, as Emmett can't tell how it chose the expected version. To retry its conflicts, pass a policy with `shouldRetryError: isExpectedVersionConflictError`.
 
 When a handler throws or returns `STOP` with an error, the processor waits, then handles the whole batch again. On PostgreSQL and SQLite, the failed attempt was rolled back, so each attempt starts from the checkpoint before the batch. The wait happens outside the transaction, so on SQLite the database is free for other writers during the back-off. Stores that can't roll back (in-memory, MongoDB, EventStoreDB, D1) keep the writes of the messages that succeeded, and the next attempt continues from the failing message. A failed attempt that will be retried logs a warning, `emmett.processor.message.retry` or `emmett.processor.batch.retry`, with the attempt number in `emmett.processor.retry.attempt`. After the last attempt, the processor logs the usual `exception` error and stops, as it does without a policy. All attempts of a batch stay in one `processor.handle` span. Closing the processor ends the retries.
 
 Handlers already need to tolerate redelivery, as processing is at-least-once. A retry makes that more frequent, so make the handler idempotent, and use `shouldRetryError` to retry only the errors that can clear, as for [command handlers](#retry).
+
+A reactor that calls another service knows which of its failures can clear. Throw a `TransientError` for them, such as a 503 from a payment gateway, and the default policy retries it:
+
+<<< @./../packages/emmett/src/processors/processors.unit.spec.ts#reactor-transient-error{6-7}
+
+An error that a library throws isn't transient for Emmett, even when it can clear. For example, `fetch` with `AbortSignal.timeout` throws a `DOMException` named `TimeoutError`. Spread the default and add the error to its predicate:
+
+<<< @./../packages/emmett/src/processors/processors.unit.spec.ts#reactor-third-party-error{6-8}
+
+A reactor that calls a command handler would retry twice, one retry inside the other. The command handler retries its own conflicts, and when it gives up, the processor handles the batch again, so a conflict that keeps coming back runs the decision up to 16 times. Set `retry: NoRetries` on the command handler and let the processor alone retry the batch. The workflow processor does the same for its workflow handler:
+
+<<< @./../packages/emmett/src/processors/processors.unit.spec.ts#reactor-command-handler{4}
 
 ### Retry a Failed Read of the Store {#consumer-resilience}
 

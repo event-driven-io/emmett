@@ -189,17 +189,21 @@ A stale version throws `ExpectedVersionConflictError`. See [Optimistic Concurren
 
 ## Retry on Conflict {#retry}
 
-Set `retry` so Emmett re-runs the handler when a version conflict occurs. `{ onVersionConflict: true }` applies the default policy:
+A command handler retries by default. When the append conflicts on the version that the handler read, another writer appended first. The handler then reads the stream again, runs the decision on the fresh state and appends. It does the same when the store fails with a transient error, such as a dropped connection. It tries up to three more times, then throws the last error.
+
+To change part of the policy, spread `DefaultMessageHandlerRetryOptions` and set only the fields that you need. For example, a cart that many people edit at once can conflict more often, so allow more attempts with shorter waits:
 
 <<< @./../packages/emmett/src/commandHandling/handleCommand.unit.spec.ts#retry-on-conflict
 
-For a different backoff, or to retry on errors other than version conflicts, pass your own `shouldRetryError`:
+`shouldRetryError` decides which errors get another attempt. The default is `isTransientError`, which matches errors with status 503 and conflicts on the version that the handler read. To have your own error retried, throw a `TransientError`, or an `EmmettError` with status 503. To leave out an error that the default retries, narrow the predicate. For example, when the caller already retries a store outage, retry only the conflicts:
 
 <<< @./../packages/emmett/src/commandHandling/handleCommand.unit.spec.ts#custom-retry
 
+Set `retry: NoRetries` to turn retries off.
+
 ### Make decision middleware retry-safe {#middleware-retry}
 
-`beforeAll` runs once before retry processing. Decision middleware and the decision run again for every attempt:
+`beforeAll` runs once before the first attempt. Decision middleware and the decision run again on every [retry](#retry):
 
 <<< @./../packages/emmett/src/commandHandling/handleCommand.middleware.unit.spec.ts#command-middleware-retry
 

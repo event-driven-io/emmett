@@ -13,6 +13,8 @@ import {
   assertMatches,
   assertOk,
   assertThatArray,
+  EventStoreBehaviours,
+  WrapEventStore,
 } from '../testing';
 import type {
   AnyRecordedMessageMetadata,
@@ -203,7 +205,7 @@ void describe('Workflow Processor', () => {
       assertEqual(events[1]!.type, 'GroupCheckoutInitiated');
     });
 
-    void it('retries only version conflicts when retry is onVersionConflict', async () => {
+    void it('does not retry an error that is not transient by default', async () => {
       // Given
       const eventStore = getInMemoryEventStore();
       let attempts = 0;
@@ -217,10 +219,53 @@ void describe('Workflow Processor', () => {
             throw new EmmettError('decision failed');
           },
         },
-        retry: { onVersionConflict: true },
       });
 
       await processor.start({ session: { messageStore: eventStore } });
+
+      // When
+      const result = await processor.handle(
+        [
+          recorded<InitiateGroupCheckout>({
+            type: 'InitiateGroupCheckout',
+            data: {
+              groupCheckoutId: randomUUID(),
+              clerkId: 'clerk-1',
+              guestStayAccountIds: [randomUUID()],
+              now: new Date(),
+            },
+          }),
+        ],
+        { session: { messageStore: eventStore } },
+      );
+
+      // Then
+      assertMatches(result, { type: 'STOP' });
+      assertEqual(attempts, 1);
+    });
+
+    void it('leaves retrying a conflict to the processor, running the workflow once per attempt', async () => {
+      // Given
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+        behaviours: [conflicts],
+      });
+      let attempts = 0;
+
+      const processor = workflowProcessor({
+        ...workflowOptions,
+        workflow: {
+          ...workflowOptions.workflow,
+          decide: (input, state) => {
+            attempts++;
+            return workflowOptions.workflow.decide(input, state);
+          },
+        },
+        retry: { retries: 0 },
+      });
+
+      await processor.start({ session: { messageStore: eventStore } });
+      conflicts.times(1);
 
       // When
       const result = await processor.handle(
@@ -307,6 +352,7 @@ void describe('Workflow Processor', () => {
         separateInputInboxFromProcessing: true,
       });
 
+      // When
       // First: store the unprefixed input
       const externalMessage = recorded<InitiateGroupCheckout>({
         type: 'InitiateGroupCheckout',
@@ -327,7 +373,7 @@ void describe('Workflow Processor', () => {
         session: { messageStore: eventStore },
       });
 
-      // Then: process the prefixed input: simulates what the consumer delivers
+      // Next, process the prefixed input: simulates what the consumer delivers
       // back from the workflow stream. It carries input: true in metadata,
       // which is what the processor uses to dispatch it to the handler.
       const prefixedMessage = {
@@ -648,6 +694,8 @@ void describe('Workflow Processor', () => {
       );
 
       await processor.start({ session: { messageStore: eventStore } });
+
+      // When
       // TODO: Fix this when combined message metadata doesn't return `now` and other metadata
 
       await processor.handle([outputMessage], {
@@ -712,12 +760,15 @@ void describe('Workflow Processor', () => {
       } as unknown as RecordedMessage<GroupCheckoutInput>;
 
       await processor.start({ session: { messageStore: eventStore } });
+
+      // When
       // TODO: Fix this when combined message metadata doesn't return `now` and other metadata
       // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-explicit-any
       await processor.handle([inputMessage as any], {
         session: { messageStore: eventStore },
       });
 
+      // Then
       // Router must not have been called: metadata.input===true routes to handler
       assertFalse(routerCalled);
     });
@@ -767,6 +818,8 @@ void describe('Workflow Processor', () => {
       );
 
       await processor.start({ session: { messageStore: eventStore } });
+
+      // When
       // TODO: Fix this when combined message metadata doesn't return `now` and other metadata
 
       await processor.handle([outputMessage], {
@@ -780,6 +833,7 @@ void describe('Workflow Processor', () => {
     });
 
     void it('router appends returned input with output message context', async () => {
+      // Given
       const contextGenerator = testObservabilityContextGenerator({
         traceIds: ['processor-trace', 'message-trace', 'append-trace'],
         spanIds: ['processor-span', 'message-span', 'append-span'],
@@ -826,10 +880,13 @@ void describe('Workflow Processor', () => {
       } as unknown as RecordedMessage<GroupCheckoutInput>;
 
       await processor.start({ session: { messageStore: eventStore } });
+
+      // When
       await processor.handle([outputMessage], {
         session: { messageStore: eventStore },
       });
 
+      // Then
       const { events } = await eventStore.readStream(streamName);
 
       // trace/span come from the append span, not the output message scope
@@ -866,12 +923,15 @@ void describe('Workflow Processor', () => {
       );
 
       await processor.start({ session: { messageStore: eventStore } });
+
+      // When
       // TODO: Fix this when combined message metadata doesn't return `now` and other metadata
       // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-explicit-any
       await processor.handle([outputMessage as any], {
         session: { messageStore: eventStore },
       });
 
+      // Then
       // Stream must not have been created
       assertFalse(await eventStore.streamExists(streamName));
     });
@@ -903,12 +963,15 @@ void describe('Workflow Processor', () => {
       );
 
       await processor.start({ session: { messageStore: eventStore } });
+
+      // When
       // TODO: Fix this when combined message metadata doesn't return `now` and other metadata
       // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-explicit-any
       const result = await processor.handle([outputMessage as any], {
         session: { messageStore: eventStore },
       });
 
+      // Then
       assertMatches(result, { type: 'STOP' });
     });
 
@@ -1122,12 +1185,15 @@ void describe('Workflow Processor', () => {
       );
 
       await processor.start({ session: { messageStore: eventStore } });
+
+      // When
       // TODO: Fix this when combined message metadata doesn't return `now` and other metadata
       // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-explicit-any
       await processor.handle([outputMessage as any], {
         session: { messageStore: eventStore },
       });
 
+      // Then
       // Response must land on the workflow stream, not the wrong stream
       const { events } = await eventStore.readStream(correctStream);
       assertThatArray(events).isNotEmpty();

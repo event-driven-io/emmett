@@ -1,5 +1,9 @@
 import type { MessageSource } from '../consumers/messageSources/messageSource';
-import type { EventStore } from './eventStore';
+import {
+  eventStoreSessionFactory,
+  mapSessionEventStore,
+  type EventStore,
+} from './eventStore';
 import type { Checkpointer } from '../processors/checkpoints';
 import type {
   AnyMessage,
@@ -28,11 +32,19 @@ export type EventStoreBehaviour = {
 export const withStoreBehaviours = <Store extends EventStore>(
   eventStore: Store,
   behaviours: EventStoreBehaviour[] = [],
-): Store =>
-  behaviours.reduce(
+): Store => {
+  const decorated = behaviours.reduce(
     (store, { decorate }) => (decorate ? decorate(store) : store),
     eventStore,
   );
+
+  return {
+    ...decorated,
+    ...mapSessionEventStore(eventStoreSessionFactory(eventStore), (store) =>
+      withStoreBehaviours(store, behaviours),
+    ),
+  };
+};
 
 export const withSourceBehaviours = <
   MessageType extends Message,

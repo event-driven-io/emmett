@@ -4,7 +4,8 @@ import type {
 } from '../consumers';
 import { TransientError } from '../errors';
 import {
-  canCreateEventStoreSession,
+  eventStoreSessionFactory,
+  mapSessionEventStore,
   ExpectedVersionConflictError,
   NO_CONCURRENCY_CHECK,
   type AggregateStreamOptions,
@@ -13,8 +14,6 @@ import {
   type AppendToStreamResult,
   type EventStore,
   type EventStoreReadEventMetadata,
-  type EventStoreSession,
-  type EventStoreSessionFactory,
   type ReadStreamOptions,
   type ReadStreamResult,
 } from '../eventStore';
@@ -362,34 +361,12 @@ const wrapEventStore = <Store extends EventStore>(
       }),
   });
 
-  if (canCreateEventStoreSession(eventStore))
-    Object.assign(
-      wrapped,
-      sessionsRecordingAppendedEvents(eventStore, appendedEvents, behaviours),
-    );
+  Object.assign(
+    wrapped,
+    mapSessionEventStore(eventStoreSessionFactory(eventStore), (store) =>
+      wrapEventStore(store, appendedEvents, behaviours),
+    ),
+  );
 
   return wrapped;
 };
-
-const sessionsRecordingAppendedEvents = <Store extends EventStore>(
-  sessionFactory: EventStoreSessionFactory<Store, unknown>,
-  appendedEvents: Map<string, TestEventStream>,
-  behaviours: EventStoreBehaviour[],
-): EventStoreSessionFactory<Store, unknown> => ({
-  withSession: <T = unknown>(
-    callback: (session: EventStoreSession<Store>) => Promise<T>,
-    options?: unknown,
-  ): Promise<T> =>
-    sessionFactory.withSession(
-      (session) =>
-        callback({
-          ...session,
-          eventStore: wrapEventStore(
-            session.eventStore,
-            appendedEvents,
-            behaviours,
-          ),
-        }),
-      options,
-    ),
-});

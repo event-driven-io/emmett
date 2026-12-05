@@ -592,13 +592,7 @@ describe('handler observability', () => {
       )
         .when((handler) =>
           handler(eventStore, streamId, () => [event], {
-            retry: {
-              onVersionConflict: {
-                retries: 1,
-                minTimeout: 0,
-                factor: 1,
-              },
-            },
+            retry: { retries: 1, minTimeout: 0, factor: 1 },
           }),
         )
         .then(({ spans }) => {
