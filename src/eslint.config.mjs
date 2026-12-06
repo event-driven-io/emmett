@@ -141,7 +141,7 @@ export default [
         'error',
         {
           selector:
-            "CallExpression[callee.name='dumbo'] > ObjectExpression" +
+            "CallExpression[callee.name='dumbo'][arguments.length=1] > ObjectExpression" +
             ":not(:has(> Property[key.name='driver']))" +
             ':not(:has(> SpreadElement))',
           message:

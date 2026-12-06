@@ -32,7 +32,7 @@ const dumboDriverFiles = [
 ];
 
 const expectedSelector =
-  "CallExpression[callee.name='dumbo'] > ObjectExpression" +
+  "CallExpression[callee.name='dumbo'][arguments.length=1] > ObjectExpression" +
   ":not(:has(> Property[key.name='driver']))" +
   ':not(:has(> SpreadElement))';
 
@@ -120,6 +120,20 @@ void describe('Emmett ESLint dumbo driver restrictions', () => {
 
     const messages = lintWithRestrictedSyntax(
       `export const pool = dumbo({ driver: pgDumboDriver, connectionString: 'x' });\n`,
+      options,
+    );
+
+    assertFalse(
+      messages.some(isDumboDriverViolation),
+      `Expected no dumbo driver violation. Got: ${JSON.stringify(messages)}`,
+    );
+  });
+
+  void it('accepts a separate driver with literal connection options', async () => {
+    const options = await noRestrictedSyntaxOptionsFor(dumboDriverFiles);
+
+    const messages = lintWithRestrictedSyntax(
+      `export const pool = dumbo(pgDumboDriver, { connectionString: 'x' });\n`,
       options,
     );
 
