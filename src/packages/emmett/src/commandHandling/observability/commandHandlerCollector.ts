@@ -179,8 +179,8 @@ export const commandHandlerCollector = (
       status: string,
     ): void => {
       scope.setAttributes({
-        [A.command.eventCount]: events.length,
-        [A.command.eventTypes]: [...new Set(events.map((e) => e.type))],
+        [A.command.event.count]: events.length,
+        [A.command.event.types]: [...new Set(events.map((e) => e.type))],
         [M.batch.messageCount]: events.length,
         [A.command.status]: status,
       });
@@ -192,8 +192,8 @@ export const commandHandlerCollector = (
       after: bigint,
     ): void => {
       scope.setAttributes({
-        [A.stream.versionBefore]: Number(before),
-        [A.stream.versionAfter]: Number(after),
+        [A.stream.version.before]: Number(before),
+        [A.stream.version.after]: Number(after),
       });
     },
   };

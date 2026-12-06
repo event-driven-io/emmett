@@ -234,7 +234,7 @@ describe('consumerCollector', () => {
       .then(({ spans }) =>
         spans
           .hasSingleSpanNamed('emmett.consumer.poll')
-          .hasAttribute(A.consumer.poll.waitDuration, 0.5),
+          .hasAttribute(A.consumer.poll.wait.duration, 0.5),
       );
   });
 

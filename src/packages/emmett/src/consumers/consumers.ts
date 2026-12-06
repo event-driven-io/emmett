@@ -3,6 +3,7 @@ import {
   startStopwatch,
   type ObservabilityScope,
   type SpanLink,
+  type TelemetryAttributes,
   type TelemetryName,
 } from '@event-driven-io/almanac';
 import { v7 as uuid } from 'uuid';
@@ -327,7 +328,7 @@ export const consumer = <
             closedDuringInit.add(processor.id);
             await processor.close(context).catch((closeError: unknown) => {
               context.observabilityScope?.log(
-                LogEvent(
+                LogEvent.warn(
                   `${EmmettSpans.processor.close.operation}.exception`,
                   {
                     body: 'Processor cleanup after failed init failed',
@@ -336,7 +337,6 @@ export const consumer = <
                       [EmmettAttributes.processor.id]: processor.id,
                     },
                   },
-                  { level: 'warn' },
                 ),
               );
             });
@@ -348,28 +348,14 @@ export const consumer = <
       },
     );
 
-  const logRead = (
-    body: string,
-    attributes: Record<string, unknown>,
-    error?: unknown,
-  ) =>
+  const recordRead = (attributes: TelemetryAttributes) =>
     void collector.lifecycleScope(
       EmmettSpans.consumer.read,
       lifecycleContext(),
       (readScope) => {
-        readScope.log(
-          LogEvent(
-            `${EmmettSpans.consumer.read.operation}.ended`,
-            {
-              body,
-              ...(error !== undefined ? { error: error as Error } : {}),
-              attributes: {
-                [EmmettAttributes.consumer.id]: consumerId,
-                ...attributes,
-              },
-            },
-            { level: 'debug' },
-          ),
+        readScope.setAttributes(
+          { [EmmettAttributes.consumer.id]: consumerId, ...attributes },
+          { target: 'currentSpan' },
         );
         return Promise.resolve();
       },
@@ -384,18 +370,14 @@ export const consumer = <
     error: unknown,
     attempt: number,
   ) =>
-    LogEvent(
-      event,
-      {
-        body,
-        error: error as Error,
-        attributes: {
-          [EmmettAttributes.consumer.id]: consumerId,
-          [EmmettAttributes.consumer.retryAttempt]: attempt,
-        },
+    LogEvent.warn(event, {
+      body,
+      error: error as Error,
+      attributes: {
+        [EmmettAttributes.consumer.id]: consumerId,
+        [EmmettAttributes.consumer.retry.attempt]: attempt,
       },
-      { level: 'warn' },
-    );
+    });
 
   const stop = async () => {
     if (!isRunning) return;
@@ -531,10 +513,9 @@ export const consumer = <
                 { target: 'currentSpan' },
               );
               startScope.log(
-                LogEvent(
+                LogEvent.info(
                   `${EmmettSpans.consumer.start.operation}.completed`,
                   { body: 'Consumer started', attributes: consumerIds },
-                  { level: 'info' },
                 ),
               );
               return positions;
@@ -590,23 +571,13 @@ export const consumer = <
               batchSize,
               signal: controller.signal,
               retryOptions: options.resilience?.retryOptions,
-              onReadEnded: ({
-                from,
-                end,
-                messages,
-                durationInSeconds,
-                error,
-              }) =>
-                logRead(
-                  'Consumer stopped reading source',
-                  {
-                    [EmmettAttributes.consumer.readFrom]: positionOf(from),
-                    [EmmettAttributes.consumer.readEnd]: end,
-                    [EmmettAttributes.consumer.readMessages]: messages,
-                    [EmmettAttributes.consumer.readDuration]: durationInSeconds,
-                  },
-                  end === 'failed' ? error : undefined,
-                ),
+              onReadEnded: ({ from, end, messages, durationInSeconds }) =>
+                recordRead({
+                  [EmmettAttributes.consumer.read.from]: positionOf(from),
+                  [EmmettAttributes.consumer.read.end]: end,
+                  [EmmettAttributes.consumer.read.messages]: messages,
+                  [EmmettAttributes.consumer.read.duration]: durationInSeconds,
+                }),
               onRetry: (error, attempt) =>
                 void collector.lifecycleScope(
                   EmmettSpans.consumer.readRetry,

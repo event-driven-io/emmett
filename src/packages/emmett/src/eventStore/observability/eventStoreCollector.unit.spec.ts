@@ -207,8 +207,8 @@ describe('eventStoreCollector', () => {
           [A.stream.operation]: 'read',
           [A.stream.name]: 'orders-123',
           [A.stream.read.status]: 'success',
-          [A.stream.read.eventCount]: 1,
-          [A.stream.read.eventTypes]: ['OrderPlaced'],
+          [A.stream.read.event.count]: 1,
+          [A.stream.read.event.types]: ['OrderPlaced'],
           [M.operation.type]: 'receive',
           [M.destination.name]: 'orders-123',
           [M.system]: MessagingSystemName,
@@ -234,7 +234,7 @@ describe('eventStoreCollector', () => {
           [A.stream.name]: 'orders-123',
           [A.stream.append.batchSize]: 1,
           [A.stream.append.status]: 'success',
-          [A.stream.versionAfter]: 1,
+          [A.stream.version.after]: 1,
           [M.operation.type]: 'send',
           [M.batch.messageCount]: 1,
           [M.destination.name]: 'orders-123',
@@ -257,7 +257,7 @@ describe('eventStoreCollector', () => {
       .then(({ spans }) =>
         spans
           .hasSingleSpanNamed('emmett.stream.append')
-          .hasAttribute(A.stream.versionAfter, 6),
+          .hasAttribute(A.stream.version.after, 6),
       );
   });
 
@@ -278,7 +278,7 @@ describe('eventStoreCollector', () => {
           [A.stream.operation]: 'aggregate',
           [A.stream.name]: 'orders-123',
           [A.stream.aggregate.status]: 'success',
-          [A.stream.versionAfter]: 3,
+          [A.stream.version.after]: 3,
           [M.operation.type]: 'process',
           [M.destination.name]: 'orders-123',
           [M.system]: MessagingSystemName,
@@ -319,7 +319,7 @@ describe('eventStoreCollector', () => {
             [A.stream.name]: 'orders-123',
             [A.stream.append.batchSize]: 1,
             [A.stream.append.status]: 'success',
-            [A.stream.versionAfter]: 1,
+            [A.stream.version.after]: 1,
             [M.operation.type]: 'send',
             [M.batch.messageCount]: 1,
             [M.destination.name]: 'orders-123',
@@ -371,7 +371,7 @@ describe('eventStoreCollector', () => {
             [M.destination.name]: 'orders-123',
             [M.system]: MessagingSystemName,
             [A.stream.aggregate.status]: 'success',
-            [A.stream.versionAfter]: 1,
+            [A.stream.version.after]: 1,
           });
 
         aggregateSpan.hasChildNamed('emmett.stream.read').hasAttributes({
@@ -379,8 +379,8 @@ describe('eventStoreCollector', () => {
           [A.stream.operation]: 'read',
           [A.stream.name]: 'orders-123',
           [A.stream.read.status]: 'success',
-          [A.stream.read.eventCount]: 1,
-          [A.stream.read.eventTypes]: ['OrderPlaced'],
+          [A.stream.read.event.count]: 1,
+          [A.stream.read.event.types]: ['OrderPlaced'],
           [M.operation.type]: 'receive',
           [M.destination.name]: 'orders-123',
           [M.system]: MessagingSystemName,
@@ -544,8 +544,8 @@ describe('eventStoreObservability', () => {
           [A.stream.operation]: 'read',
           [A.stream.name]: 'orders-1',
           [A.stream.read.status]: 'success',
-          [A.stream.read.eventCount]: 0,
-          [A.stream.read.eventTypes]: [],
+          [A.stream.read.event.count]: 0,
+          [A.stream.read.event.types]: [],
           [M.operation.type]: 'receive',
           [M.destination.name]: 'orders-1',
           [M.system]: MessagingSystemName,

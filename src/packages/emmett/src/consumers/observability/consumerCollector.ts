@@ -107,7 +107,7 @@ export const consumerCollector = (
             [M.operation.type]: 'receive',
             ...(context.empty ? { [A.consumer.poll.empty]: true } : {}),
             ...(context.waitInSeconds != null
-              ? { [A.consumer.poll.waitDuration]: context.waitInSeconds }
+              ? { [A.consumer.poll.wait.duration]: context.waitInSeconds }
               : {}),
           });
           return fn(scope);

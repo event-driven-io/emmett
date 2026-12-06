@@ -65,8 +65,8 @@ describe('otelTracer integration', () => {
         );
         s.setAttributes({
           'emmett.command.status': 'success',
-          'emmett.command.event_count': 1,
-          'emmett.command.event_types': ['OrderPlaced'],
+          'emmett.command.event.count': 1,
+          'emmett.command.event.types': ['OrderPlaced'],
           'emmett.stream.version.before': 0,
           'emmett.stream.version.after': 1,
           error: false,
@@ -89,12 +89,12 @@ describe('otelTracer integration', () => {
         'messaging.destination.name': 'orders-stream',
         'emmett.stream.name': 'orders-stream',
         'emmett.command.status': 'success',
-        'emmett.command.event_count': 1,
+        'emmett.command.event.count': 1,
         'emmett.stream.version.before': 0,
         'emmett.stream.version.after': 1,
         error: false,
       });
-    expect(spans[0]!.attributes['emmett.command.event_types']).toEqual([
+    expect(spans[0]!.attributes['emmett.command.event.types']).toEqual([
       'OrderPlaced',
     ]);
     expect(spans[0]!.spanContext().traceId).toMatch(/^[0-9a-f]{32}$/);
@@ -175,7 +175,7 @@ describe('otelTracer integration', () => {
       await s.scope(spanDefinition('event_store.read_stream'), (child) => {
         child.setAttributes({
           'emmett.stream.operation': 'read',
-          'emmett.stream.read.event_count': 2,
+          'emmett.stream.read.event.count': 2,
         });
         return Promise.resolve();
       });
@@ -221,7 +221,7 @@ describe('otelTracer integration', () => {
           'emmett.scope.type': 'processor',
           'emmett.processor.id': 'orders-processor',
           'emmett.processor.type': 'projector',
-          'emmett.processor.batch_size': 1,
+          'emmett.processor.batch.size': 1,
           'messaging.system': 'emmett',
         });
 
@@ -276,8 +276,8 @@ describe('otelTracer integration', () => {
       });
       span.setAttributes({
         'emmett.stream.read.status': 'success',
-        'emmett.stream.read.event_count': 3,
-        'emmett.stream.read.event_types': [
+        'emmett.stream.read.event.count': 3,
+        'emmett.stream.read.event.types': [
           'OrderPlaced',
           'ItemAdded',
           'OrderConfirmed',
@@ -295,9 +295,9 @@ describe('otelTracer integration', () => {
       'messaging.destination.name': 'orders-stream',
       'messaging.system': 'emmett',
       'emmett.stream.read.status': 'success',
-      'emmett.stream.read.event_count': 3,
+      'emmett.stream.read.event.count': 3,
     });
-    expect(spans[0]!.attributes['emmett.stream.read.event_types']).toEqual([
+    expect(spans[0]!.attributes['emmett.stream.read.event.types']).toEqual([
       'OrderPlaced',
       'ItemAdded',
       'OrderConfirmed',
@@ -353,8 +353,11 @@ describe('otelTracer integration', () => {
       });
       s.setAttributes({
         'emmett.workflow.state_rebuild.event_count': 5,
-        'emmett.workflow.outputs': ['ShipmentRequested', 'InventoryReserved'],
-        'emmett.workflow.outputs.count': 2,
+        'emmett.workflow.output.types': [
+          'ShipmentRequested',
+          'InventoryReserved',
+        ],
+        'emmett.workflow.output.count': 2,
       });
       return Promise.resolve();
     });
@@ -368,9 +371,9 @@ describe('otelTracer integration', () => {
       'emmett.workflow.input.type': 'OrderPlaced',
       'messaging.system': 'emmett',
       'emmett.workflow.state_rebuild.event_count': 5,
-      'emmett.workflow.outputs.count': 2,
+      'emmett.workflow.output.count': 2,
     });
-    expect(spans[0]!.attributes['emmett.workflow.outputs']).toEqual([
+    expect(spans[0]!.attributes['emmett.workflow.output.types']).toEqual([
       'ShipmentRequested',
       'InventoryReserved',
     ]);
@@ -455,7 +458,7 @@ describe('otelTracer integration', () => {
           'emmett.scope.type': 'processor',
           'emmett.processor.id': 'inventory-processor',
           'emmett.processor.type': 'projector',
-          'emmett.processor.batch_size': 2,
+          'emmett.processor.batch.size': 2,
           'messaging.system': 'emmett',
         });
         return Promise.resolve();
@@ -515,7 +518,7 @@ describe('otelTracer integration', () => {
           'emmett.scope.type': 'processor',
           'emmett.processor.id': 'orders-processor',
           'emmett.processor.type': 'projector',
-          'emmett.processor.batch_size': 1,
+          'emmett.processor.batch.size': 1,
           'emmett.processor.event_types': ['OrderPlaced'],
           'messaging.system': 'emmett',
           'messaging.batch.message_count': 1,
@@ -539,7 +542,7 @@ describe('otelTracer integration', () => {
                 child.setAttributes({
                   'emmett.stream.operation': 'read',
                   'emmett.stream.name': 'orders-read-model',
-                  'emmett.stream.read.event_count': 3,
+                  'emmett.stream.read.event.count': 3,
                 });
                 return Promise.resolve();
               },
@@ -570,7 +573,7 @@ describe('otelTracer integration', () => {
         'emmett.scope.type': 'projector',
         'emmett.processor.id': 'orders-processor',
         'emmett.processor.type': 'projector',
-        'emmett.processor.batch_size': 1,
+        'emmett.processor.batch.size': 1,
         'messaging.system': 'emmett',
         'messaging.batch.message_count': 1,
         'emmett.processor.checkpoint.before': 10,
@@ -593,7 +596,7 @@ describe('otelTracer integration', () => {
     otelAssertions.span(read).hasParent(msg.spanContext()).hasAttributes({
       'emmett.stream.operation': 'read',
       'emmett.stream.name': 'orders-read-model',
-      'emmett.stream.read.event_count': 3,
+      'emmett.stream.read.event.count': 3,
     });
   });
 

@@ -184,7 +184,7 @@ describe('consoleSpanLogger', () => {
       assert.strictEqual(output, '[info] hello simple');
     });
 
-    it('writes [level] message for object with msg', () => {
+    it('writes the attributes after the message', () => {
       const logger = consoleSpanLogger({
         format: 'simple',
         logLevel: 'warn',
@@ -197,7 +197,7 @@ describe('consoleSpanLogger', () => {
       );
 
       const [output] = consoleSpy.mock.calls[0] as [string];
-      assert.strictEqual(output, '[warn] something');
+      assert.strictEqual(output, '[warn] something foo=bar');
     });
 
     it('falls back to the eventName when no message is given', () => {
@@ -208,7 +208,47 @@ describe('consoleSpanLogger', () => {
       logger(LogEvent.debug('cache.miss', { attributes: { foo: 'bar' } }));
 
       const [output] = consoleSpy.mock.calls[0] as [string];
-      assert.strictEqual(output, '[debug] cache.miss');
+      assert.strictEqual(output, '[debug] cache.miss foo=bar');
+    });
+
+    it('writes the type and message of the error after the attributes', () => {
+      const logger = consoleSpanLogger({
+        format: 'simple',
+        logLevel: 'error',
+      });
+      logger(
+        LogEvent.error('test.operation.exception', {
+          body: 'Operation failed',
+          attributes: { 'test.id': 'op-1' },
+          error: new TypeError('value is not valid'),
+        }),
+      );
+
+      const [output] = consoleSpy.mock.calls[0] as [string];
+      assert.strictEqual(
+        output,
+        '[error] Operation failed test.id=op-1 exception.type=TypeError exception.message="value is not valid"',
+      );
+    });
+
+    it('writes the correlation id like any other attribute', () => {
+      const logger = consoleSpanLogger({
+        format: 'simple',
+        logLevel: 'info',
+      });
+      logger(
+        LogEvent.info(
+          'test.operation.completed',
+          { body: 'Operation completed' },
+          { correlationId: 'corr-1' },
+        ),
+      );
+
+      const [output] = consoleSpy.mock.calls[0] as [string];
+      assert.strictEqual(
+        output,
+        '[info] Operation completed messaging.message.correlation_id=corr-1',
+      );
     });
 
     it('writes [level] and the event name for an event without a message', () => {
@@ -216,7 +256,7 @@ describe('consoleSpanLogger', () => {
         format: 'simple',
         logLevel: 'debug',
       });
-      logger(LogEvent.debug('test.event', { attributes: { foo: 'bar' } }));
+      logger(LogEvent.debug('test.event'));
 
       const [output] = consoleSpy.mock.calls[0] as [string];
       assert.strictEqual(output, '[debug] test.event');

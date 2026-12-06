@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
+  telemetryNamespaceViolations,
   telemetryNameViolations,
   type TelemetryName,
   type TelemetryNaming,
@@ -87,6 +88,50 @@ describe('telemetryNameViolations', () => {
       ).toEqual([]);
     },
   );
+});
+
+describe('telemetryNamespaceViolations', () => {
+  it('accepts names that share a namespace without being one', () => {
+    expect(
+      telemetryNamespaceViolations([
+        'emmett.processor.checkpoint.before',
+        'emmett.processor.checkpoint.after',
+        'emmett.processor.id',
+        'emmett.processor.lag',
+        'emmett.processor.lag',
+      ]),
+    ).toEqual([]);
+  });
+
+  it('rejects a name that is also the namespace of another name', () => {
+    expect(
+      telemetryNamespaceViolations([
+        'emmett.workflow.outputs',
+        'emmett.workflow.outputs.count',
+        'emmett.processor.lag',
+        'emmett.processor.lag.max',
+      ]),
+    ).toEqual([
+      'name "emmett.workflow.outputs" must not also be the namespace of "emmett.workflow.outputs.count"',
+      'name "emmett.processor.lag" must not also be the namespace of "emmett.processor.lag.max"',
+    ]);
+  });
+
+  it('rejects properties of one object that sit outside its namespace', () => {
+    expect(
+      telemetryNamespaceViolations([
+        'emmett.command.event_count',
+        'emmett.command.event_types',
+        'emmett.processor.batch_size',
+        'emmett.processor.batch.checkpoint.first',
+        'emmett.processor.instance_id',
+      ]),
+    ).toEqual([
+      'name "emmett.command.event_count" must be "emmett.command.event.count", in the namespace of its object',
+      'name "emmett.command.event_types" must be "emmett.command.event.types", in the namespace of its object',
+      'name "emmett.processor.batch_size" must be "emmett.processor.batch.size", in the namespace of its object',
+    ]);
+  });
 });
 
 describe('TelemetryName', () => {

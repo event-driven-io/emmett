@@ -18,6 +18,14 @@ A name puts the object before the property or operation: `emmett.processor.lock.
 
 Why: OpenTelemetry names go from the general to the specific, such as `http.request.method` or `messaging.destination.name`. A new name then fits into an existing namespace, and does not start a new one. For example, a future `emmett.processor.lock.wait.duration` sits next to the lock spans without renaming them.
 
+When an object has more than one property, its properties go into its namespace: `emmett.command.event.count` and `emmett.command.event.types`, not `emmett.command.event_count` and `emmett.command.event_types`. The same holds when the namespace already exists: `emmett.processor.batch.size` sits next to `emmett.processor.batch.checkpoint.first`.
+
+Why: the [OpenTelemetry naming conventions](https://opentelemetry.io/docs/specs/semconv/general/naming/) use `{object}.{property}` and say to avoid an underscore "if this object could have other properties". A query for `emmett.command.event.*` then finds every property of the events, as a query for `emmett.projection.*` finds every projection attribute.
+
+A name is never also a namespace. A checkpoint that has `before` and `after` properties is `emmett.processor.checkpoint.before`, `emmett.processor.checkpoint.after` and `emmett.processor.checkpoint.last`, never `emmett.processor.checkpoint` on its own. This holds for attribute and metric names together.
+
+Why: OpenTelemetry stated it as a rule: "Names SHOULD NOT coincide with namespaces", because "every existing name prohibits existence of an equally named namespace in the future". It renamed its own names to follow it, for example `db.system` to `db.system.name` and `deployment.environment` to `deployment.environment.name`. Its metric conventions add that "metric names and attributes exist within a single universe and a single hierarchy". Some backends store dotted names as nested objects. Elasticsearch, for example, cannot map `emmett.processor.checkpoint` as a value and as an object that holds `before` at the same time.
+
 ### Spans
 
 A span name is `{operation} {target}`. The operation is a fixed name, such as `emmett.projection.handle`. The optional target, after a single space, says what the operation works on, such as the projection name:
@@ -83,6 +91,14 @@ An application that does not use OpenTelemetry can still see each span and its a
 ```text
 [span] test.lock.acquire (0.002s) test.processor.id=carts test.reason="held by other" test.event_types=["CartOpened"] test.count=2 test.lock.result=acquired
 ```
+
+Logs in simple mode have the same shape: the level, the body, the attributes, and for an error its type and message, with the names that the OpenTelemetry log format uses:
+
+```text
+[error] Operation failed test.id=op-1 exception.type=TypeError exception.message="value is not valid"
+```
+
+Why: the readable output of other structured loggers keeps the attributes and the error. Go's `slog.TextHandler` writes `key=value` pairs after the message, Python structlog's `ConsoleRenderer` writes `key=value` pairs and the exception, and pino-pretty shows the logged object and the error unless told to hide them. Without the attributes, a line such as "Processor started" does not say which processor started.
 
 An application that configures only a logger, and no tracer, gets the logs described above: lifecycle moments, warnings and errors. It does not get span attributes such as the lock result.
 
@@ -175,7 +191,9 @@ const naming: TelemetryNaming = {
 
 `standardNamespaces` lists the OpenTelemetry namespaces that attributes may use without the prefix. `OpenTelemetryNamespaces` holds the ones Almanac itself sets: `messaging`, `error` and `exception`. `externalNames` lists names that application code defines and that the convention does not cover, such as the `request` span of a web framework.
 
-`ObservabilitySpec.for({ naming })` runs the check on every span, metric, attribute and log name that a test records, and fails the test with the list of broken names. `assertTelemetryNames(spans, meter, naming)` runs the same check on spans and metrics collected in other ways.
+`telemetryNamespaceViolations(names)` checks a set of attribute and metric names together. It reports a name that is also the namespace of another name, and properties of one object that sit outside its namespace.
+
+`ObservabilitySpec.for({ naming })` runs both checks on every span, metric, attribute and log name that a test records, and fails the test with the list of broken names. `assertTelemetryNames(spans, meter, naming)` runs the same check on spans and metrics collected in other ways.
 
 Tests assert telemetry by names and attributes. When several spans or recordings share a name, the attributes pick the one to check:
 
@@ -202,7 +220,7 @@ Emmett keeps every span, metric and attribute name in one place, [attributes.ts]
 
 Log names are not constants. Code builds a log name from the span definition, for example `` `${EmmettSpans.processor.close.operation}.exception` ``, or writes the full name where no span covers the log. Each name then appears in full, either in the span definition or at the call site, so searching the code for a name seen in a backend finds it.
 
-`EmmettTelemetryNaming` is the convention for Emmett: the `emmett` prefix and the OpenTelemetry namespaces. A unit test in [attributes.unit.spec.ts](../emmett/src/observability/attributes.unit.spec.ts) checks every constant against it.
+`EmmettTelemetryNaming` is the convention for Emmett: the `emmett` prefix and the OpenTelemetry namespaces. Unit tests in [attributes.unit.spec.ts](../emmett/src/observability/attributes.unit.spec.ts) check every constant against it, and check all attribute and metric constants together with `telemetryNamespaceViolations`. The keys of `EmmettAttributes` follow the names, so `EmmettAttributes.processor.checkpoint.before` is `emmett.processor.checkpoint.before`.
 
 Observability tests across Emmett and its event stores use `ObservabilitySpec.for({ naming })` with `EmmettTelemetryNaming`. When a test opens its own spans or writes its own logs to stand in for application code, it lists their names in `externalNames`:
 
@@ -235,7 +253,10 @@ To add a log:
 - [OpenTelemetry semantic conventions package](https://app.unpkg.com/@opentelemetry/semantic-conventions@1.40.0/files/build/esm/experimental_events.d.ts): the registered event names, such as `http.client.request.exception` and `session.start`.
 - [Micrometer observation components](https://docs.micrometer.io/micrometer/reference/observation/components.html): `ObservationTextPublisher` writes observations as log lines when you register it.
 - [Rust tracing-subscriber `Compact` format](https://hax.cryspen.com/frontend/docs/tracing_subscriber/fmt/format/struct.Compact.html): span lines with all their fields.
+- [Go `slog.TextHandler`](https://pkg.go.dev/log/slog#TextHandler), [structlog `ConsoleRenderer`](https://www.structlog.org/en/stable/console-output.html) and [pino-pretty](https://github.com/pinojs/pino-pretty): readable log lines that keep the attributes and the error.
 - [OpenTelemetry naming conventions](https://github.com/open-telemetry/semantic-conventions/blob/main/docs/general/naming.md): namespaces, snake_case, plural counters instead of `.count`, and no `_total`.
+- [OpenTelemetry attribute naming, specification 1.20](https://github.com/open-telemetry/opentelemetry-specification/blob/v1.20.0/specification/common/attribute-naming.md): names must not coincide with namespaces.
+- [OpenTelemetry metric conventions, specification 1.20](https://github.com/open-telemetry/opentelemetry-specification/blob/v1.20.0/specification/metrics/semantic_conventions/README.md): metric names and attributes share one hierarchy.
 - [OpenTelemetry metric conventions](https://opentelemetry.io/docs/specs/semconv/general/metrics/): units, pluralisation, and when to use `.count`.
 - [OpenTelemetry tracing API, span names](https://opentelemetry.io/docs/specs/otel/trace/api/#span): a span name identifies a class of spans, not one span.
 - [OpenTelemetry messaging spans](https://opentelemetry.io/docs/specs/semconv/messaging/messaging-spans/#span-name): the `{operation} {target}` span name with a low-cardinality target.

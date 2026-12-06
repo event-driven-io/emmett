@@ -137,12 +137,12 @@ export const processorCollector = (
             [A.scope.type]: ScopeTypes.processor,
             [A.processor.id]: context.processorId,
             [A.processor.type]: context.type,
-            [A.processor.batchSize]: messages.length,
+            [A.processor.batch.size]: messages.length,
             [A.processor.eventTypes]: [...new Set(messages.map((m) => m.type))],
             [M.system]: MessagingSystemName,
             [M.batch.messageCount]: messages.length,
             ...(context.checkpoint
-              ? { [A.processor.checkpointBefore]: context.checkpoint }
+              ? { [A.processor.checkpoint.before]: context.checkpoint }
               : {}),
           });
 

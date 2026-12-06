@@ -88,14 +88,13 @@ export async function tryPublishMessagesAfterCommit<
           return true;
         } catch (error) {
           scope.log(
-            LogEvent(
+            LogEvent.error(
               `${EmmettSpans.eventStore.hooks.onAfterCommit.operation}.exception`,
               {
                 body: 'onAfterCommit hook failed',
                 error: error as Error,
                 attributes,
               },
-              { level: 'error' },
             ),
           );
           throw error;

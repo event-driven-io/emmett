@@ -232,21 +232,17 @@ export const taskProcessor = (processorOptions: TaskProcessorOptions) => {
         activeTasks++;
         void executeItem(item).catch((err: unknown) => {
           logger(
-            LogEvent(
-              'emmett.task_processor.task.exception',
-              {
-                body: 'TaskProcessor caught unhandled task rejection',
-                error: err as Error,
-                attributes:
-                  item.options?.taskGroupId !== undefined
-                    ? {
-                        [EmmettAttributes.taskProcessor.taskGroupId]:
-                          item.options.taskGroupId,
-                      }
-                    : {},
-              },
-              { level: 'error' },
-            ),
+            LogEvent.error('emmett.task_processor.task.exception', {
+              body: 'TaskProcessor caught unhandled task rejection',
+              error: err as Error,
+              attributes:
+                item.options?.taskGroupId !== undefined
+                  ? {
+                      [EmmettAttributes.taskProcessor.taskGroupId]:
+                        item.options.taskGroupId,
+                    }
+                  : {},
+            }),
           );
         });
       }

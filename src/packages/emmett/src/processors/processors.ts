@@ -565,8 +565,6 @@ export const getProcessorInstanceId = (processorId: string): string =>
 export const getProjectorId = (options: { projectionName: string }): string =>
   `emt:processor:projector:${options.projectionName}`;
 
-const { info } = LogEvent;
-
 const acquireProcessorLock = async <HandlerContext extends DefaultRecord>(
   options: {
     processorId: string;
@@ -655,7 +653,7 @@ export const reactor = <
 
   const checkpointBefore = () =>
     lastCheckpoint !== null
-      ? { [EmmettAttributes.processor.checkpointBefore]: lastCheckpoint }
+      ? { [EmmettAttributes.processor.checkpoint.before]: lastCheckpoint }
       : {};
 
   type RetryDecision =
@@ -710,7 +708,7 @@ export const reactor = <
         attributes: retrying
           ? {
               ...attributes,
-              [EmmettAttributes.processor.retryAttempt]: retryAttempt,
+              [EmmettAttributes.processor.retry.attempt]: retryAttempt,
             }
           : attributes,
       },
@@ -732,7 +730,7 @@ export const reactor = <
       err,
       {
         ...processorIds,
-        [EmmettAttributes.processor.batchSize]: messages.length,
+        [EmmettAttributes.processor.batch.size]: messages.length,
         ...(first !== null
           ? { [EmmettAttributes.processor.batch.checkpoint.first]: first }
           : {}),
@@ -799,7 +797,7 @@ export const reactor = <
                 if (currentAttempt)
                   messageScope.setAttributes(
                     {
-                      [EmmettAttributes.processor.retryAttempt]:
+                      [EmmettAttributes.processor.retry.attempt]:
                         currentAttempt.number,
                     },
                     { target: 'currentSpan' },
@@ -983,7 +981,7 @@ export const reactor = <
         }
 
         closeScope.log(
-          info(`${EmmettSpans.processor.close.operation}.completed`, {
+          LogEvent.info(`${EmmettSpans.processor.close.operation}.completed`, {
             body: 'Processor stopped',
             attributes: { ...processorIds },
           }),
@@ -1178,8 +1176,8 @@ export const reactor = <
         else
           scope.setAttributes(
             {
-              [EmmettAttributes.processor.retryAttempt]: currentAttempt.number,
-              [EmmettAttributes.processor.retryDecision]: decision,
+              [EmmettAttributes.processor.retry.attempt]: currentAttempt.number,
+              [EmmettAttributes.processor.retry.decision]: decision,
             },
             { target: 'currentSpan' },
           );
@@ -1281,9 +1279,9 @@ export const reactor = <
           ) => {
             const attributes = {
               ...processorIds,
-              [EmmettAttributes.processor.startFrom]: startFrom,
+              [EmmettAttributes.processor.start.from]: startFrom,
               ...(checkpoint !== null
-                ? { [EmmettAttributes.processor.checkpoint]: checkpoint }
+                ? { [EmmettAttributes.processor.checkpoint.last]: checkpoint }
                 : {}),
             };
             startScope.setAttributes(
@@ -1291,10 +1289,13 @@ export const reactor = <
               { target: 'currentSpan' },
             );
             startScope.log(
-              info(`${EmmettSpans.processor.start.operation}.completed`, {
-                body: 'Processor started',
-                attributes: { ...attributes },
-              }),
+              LogEvent.info(
+                `${EmmettSpans.processor.start.operation}.completed`,
+                {
+                  body: 'Processor started',
+                  attributes: { ...attributes },
+                },
+              ),
             );
           };
 
@@ -1350,7 +1351,8 @@ export const reactor = <
                   if (lastCheckpoint !== null)
                     readScope.setAttributes(
                       {
-                        [EmmettAttributes.processor.checkpoint]: lastCheckpoint,
+                        [EmmettAttributes.processor.checkpoint.last]:
+                          lastCheckpoint,
                       },
                       { target: 'currentSpan' },
                     );
