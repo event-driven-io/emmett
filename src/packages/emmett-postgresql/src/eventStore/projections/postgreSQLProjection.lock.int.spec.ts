@@ -739,8 +739,8 @@ describe('Inline projection lock handling during appends', () => {
             [A.projection.messageIds]: result.map(
               ({ metadata }) => metadata.messageId,
             ),
-            [A.projection.streamNames]: [stream, stream],
-            [A.projection.streamPositions]: ['1', '3'],
+            [A.projection.stream.names]: [stream, stream],
+            [A.projection.stream.positions]: ['1', '3'],
           };
           spans
             .hasSingleSpanNamed('emmett.stream.append')
@@ -775,8 +775,8 @@ describe('Inline projection lock handling during appends', () => {
             .hasAttribute(A.stream.name, undefined)
             .hasAttribute(A.projection.eventCount, undefined)
             .hasAttribute(A.projection.messageIds, undefined)
-            .hasAttribute(A.projection.streamNames, undefined)
-            .hasAttribute(A.projection.streamPositions, undefined);
+            .hasAttribute(A.projection.stream.names, undefined)
+            .hasAttribute(A.projection.stream.positions, undefined);
         });
     });
 
@@ -819,8 +819,8 @@ describe('Inline projection lock handling during appends', () => {
             .hasError(error)
             .hasAttributes({
               [A.projection.messageIds]: [messageId],
-              [A.projection.streamNames]: [stream],
-              [A.projection.streamPositions]: ['1'],
+              [A.projection.stream.names]: [stream],
+              [A.projection.stream.positions]: ['1'],
             })
             .noLogs();
           metrics
@@ -841,8 +841,8 @@ describe('Inline projection lock handling during appends', () => {
         const messageId = randomUUID();
         const messageAttributes = {
           [A.projection.messageIds]: [messageId],
-          [A.projection.streamNames]: [stream],
-          [A.projection.streamPositions]: ['1'],
+          [A.projection.stream.names]: [stream],
+          [A.projection.stream.positions]: ['1'],
         };
         const when = given(async (config) => {
           const store = await migratedStore({
@@ -891,8 +891,8 @@ describe('Inline projection lock handling during appends', () => {
                 [A.projection.lock.failureReason]: 'projection_inactive',
               })
               .hasAttribute(A.projection.messageIds, undefined)
-              .hasAttribute(A.projection.streamNames, undefined)
-              .hasAttribute(A.projection.streamPositions, undefined);
+              .hasAttribute(A.projection.stream.names, undefined)
+              .hasAttribute(A.projection.stream.positions, undefined);
           });
         } else {
           await when.thenThrows(({ error, spans, metrics }) => {
@@ -917,8 +917,8 @@ describe('Inline projection lock handling during appends', () => {
                 [A.projection.lock.failureReason]: 'projection_inactive',
               })
               .hasAttribute(A.projection.messageIds, undefined)
-              .hasAttribute(A.projection.streamNames, undefined)
-              .hasAttribute(A.projection.streamPositions, undefined);
+              .hasAttribute(A.projection.stream.names, undefined)
+              .hasAttribute(A.projection.stream.positions, undefined);
           });
         }
       });
@@ -1016,8 +1016,8 @@ describe('Inline projection lock handling during appends', () => {
               [A.projection.messageIds]: [
                 result.events[index]!.metadata.messageId,
               ],
-              [A.projection.streamNames]: [stream],
-              [A.projection.streamPositions]: [(index + 1).toString()],
+              [A.projection.stream.names]: [stream],
+              [A.projection.stream.positions]: [(index + 1).toString()],
               [A.projection.eventCount]: 1,
             };
             spans

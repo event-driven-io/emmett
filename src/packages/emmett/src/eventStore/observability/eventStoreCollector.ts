@@ -121,8 +121,8 @@ export const eventStoreCollector = (
           result.events;
         scope.setAttributes({
           [A.stream.read.status]: status,
-          [A.stream.read.eventCount]: events.length,
-          [A.stream.read.eventTypes]: [...new Set(events.map((e) => e.type))],
+          [A.stream.read.event.count]: events.length,
+          [A.stream.read.event.types]: [...new Set(events.map((e) => e.type))],
         });
         streamReadingSize.record(events.length, {
           [A.stream.read.status]: status,
@@ -184,7 +184,9 @@ export const eventStoreCollector = (
             const result = await fn(scope);
             scope.setAttributes({
               [A.stream.append.status]: status,
-              [A.stream.versionAfter]: Number(result.nextExpectedStreamVersion),
+              [A.stream.version.after]: Number(
+                result.nextExpectedStreamVersion,
+              ),
             });
             streamAppendingSize.record(events.length, {
               [A.stream.append.status]: status,
@@ -229,7 +231,7 @@ export const eventStoreCollector = (
             const result = await fn(scope);
             scope.setAttributes({
               [A.stream.aggregate.status]: status,
-              [A.stream.versionAfter]: Number(result.currentStreamVersion),
+              [A.stream.version.after]: Number(result.currentStreamVersion),
             });
             return result;
           } catch (err) {

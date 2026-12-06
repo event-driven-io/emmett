@@ -66,7 +66,7 @@ describe('processorCollector', () => {
       );
   });
 
-  it('sets emmett.processor.id, emmett.processor.type, emmett.processor.batch_size', async () => {
+  it('sets emmett.processor.id, emmett.processor.type, emmett.processor.batch.size', async () => {
     const messages = [makeMessage('OrderPlaced'), makeMessage('ItemAdded')];
     await given((config) => processorCollector(config))
       .when((collector) =>
@@ -82,7 +82,7 @@ describe('processorCollector', () => {
           .hasAttributes({
             [A.processor.id]: 'my-processor',
             [A.processor.type]: 'projector',
-            [A.processor.batchSize]: 2,
+            [A.processor.batch.size]: 2,
           }),
       );
   });
@@ -276,7 +276,7 @@ describe('processorCollector', () => {
           [A.scope.main]: true,
           [A.processor.id]: 'p1',
           [A.processor.type]: 'reactor',
-          [A.processor.batchSize]: 1,
+          [A.processor.batch.size]: 1,
           [A.processor.eventTypes]: ['OrderPlaced'],
           [M.system]: MessagingSystemName,
           [M.batchMessageCount]: 1,

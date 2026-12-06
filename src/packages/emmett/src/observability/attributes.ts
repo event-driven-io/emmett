@@ -18,18 +18,24 @@ export const EmmettAttributes = {
   command: {
     type: 'emmett.command.type',
     status: 'emmett.command.status',
-    eventCount: 'emmett.command.event_count',
-    eventTypes: 'emmett.command.event_types',
+    event: {
+      count: 'emmett.command.event.count',
+      types: 'emmett.command.event.types',
+    },
   },
   stream: {
     name: 'emmett.stream.name',
-    versionBefore: 'emmett.stream.version.before',
-    versionAfter: 'emmett.stream.version.after',
+    version: {
+      before: 'emmett.stream.version.before',
+      after: 'emmett.stream.version.after',
+    },
     position: 'emmett.stream.position',
     operation: 'emmett.stream.operation',
     read: {
-      eventCount: 'emmett.stream.read.event_count',
-      eventTypes: 'emmett.stream.read.event_types',
+      event: {
+        count: 'emmett.stream.read.event.count',
+        types: 'emmett.stream.read.event.types',
+      },
       status: 'emmett.stream.read.status',
     },
     append: {
@@ -50,8 +56,10 @@ export const EmmettAttributes = {
     handlingType: 'emmett.projection.handling_type',
     eventCount: 'emmett.projection.event_count',
     messageIds: 'emmett.projection.message_ids',
-    streamNames: 'emmett.projection.stream_names',
-    streamPositions: 'emmett.projection.stream_positions',
+    stream: {
+      names: 'emmett.projection.stream.names',
+      positions: 'emmett.projection.stream.positions',
+    },
     lock: {
       failureReason: 'emmett.projection.lock.failure_reason',
       action: 'emmett.projection.lock.action',
@@ -62,22 +70,26 @@ export const EmmettAttributes = {
     instanceId: 'emmett.processor.instance_id',
     type: 'emmett.processor.type',
     status: 'emmett.processor.status',
-    batchSize: 'emmett.processor.batch_size',
     eventTypes: 'emmett.processor.event_types',
-    checkpointBefore: 'emmett.processor.checkpoint.before',
-    checkpointAfter: 'emmett.processor.checkpoint.after',
-    retryAttempt: 'emmett.processor.retry.attempt',
-    retryDecision: 'emmett.processor.retry.decision',
+    retry: {
+      attempt: 'emmett.processor.retry.attempt',
+      decision: 'emmett.processor.retry.decision',
+    },
     batch: {
+      size: 'emmett.processor.batch.size',
       checkpoint: {
         first: 'emmett.processor.batch.checkpoint.first',
         last: 'emmett.processor.batch.checkpoint.last',
       },
     },
     lag: 'emmett.processor.lag',
-    startFrom: 'emmett.processor.start_from',
-    checkpoint: 'emmett.processor.checkpoint',
+    checkpoint: {
+      last: 'emmett.processor.checkpoint.last',
+      before: 'emmett.processor.checkpoint.before',
+      after: 'emmett.processor.checkpoint.after',
+    },
     start: {
+      from: 'emmett.processor.start.from',
       result: 'emmett.processor.start.result',
     },
     lock: {
@@ -94,24 +106,36 @@ export const EmmettAttributes = {
     id: 'emmett.workflow.id',
     type: 'emmett.workflow.type',
     status: 'emmett.workflow.status',
-    inputType: 'emmett.workflow.input.type',
-    outputs: 'emmett.workflow.outputs',
-    outputsCount: 'emmett.workflow.outputs.count',
+    input: {
+      type: 'emmett.workflow.input.type',
+    },
+    output: {
+      types: 'emmett.workflow.output.types',
+      count: 'emmett.workflow.output.count',
+    },
     streamPosition: 'emmett.workflow.stream_position',
-    stateRebuildEventCount: 'emmett.workflow.state_rebuild.event_count',
+    stateRebuild: {
+      eventCount: 'emmett.workflow.state_rebuild.event_count',
+    },
   },
   consumer: {
     id: 'emmett.consumer.id',
     batchSize: 'emmett.consumer.batch_size',
     processorCount: 'emmett.consumer.processor_count',
-    retryAttempt: 'emmett.consumer.retry.attempt',
-    readFrom: 'emmett.consumer.read.from',
-    readEnd: 'emmett.consumer.read.end',
-    readMessages: 'emmett.consumer.read.messages',
-    readDuration: 'emmett.consumer.read.duration',
+    retry: {
+      attempt: 'emmett.consumer.retry.attempt',
+    },
+    read: {
+      from: 'emmett.consumer.read.from',
+      end: 'emmett.consumer.read.end',
+      messages: 'emmett.consumer.read.messages',
+      duration: 'emmett.consumer.read.duration',
+    },
     poll: {
       empty: 'emmett.consumer.poll.empty',
-      waitDuration: 'emmett.consumer.poll.wait.duration',
+      wait: {
+        duration: 'emmett.consumer.poll.wait.duration',
+      },
     },
     delivery: {
       processorId: 'emmett.consumer.delivery.processor_id',

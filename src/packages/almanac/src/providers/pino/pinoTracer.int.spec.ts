@@ -23,8 +23,8 @@ describe('pinoTracer', () => {
       });
       s.setAttributes({
         'emmett.command.status': 'success',
-        'emmett.command.event_count': 1,
-        'emmett.command.event_types': ['OrderPlaced'],
+        'emmett.command.event.count': 1,
+        'emmett.command.event.types': ['OrderPlaced'],
         'emmett.stream.version.before': 0,
         'emmett.stream.version.after': 1,
         error: false,
@@ -43,8 +43,8 @@ describe('pinoTracer', () => {
         'messaging.destination.name': 'orders-stream',
         'emmett.stream.name': 'orders-stream',
         'emmett.command.status': 'success',
-        'emmett.command.event_count': 1,
-        'emmett.command.event_types': ['OrderPlaced'],
+        'emmett.command.event.count': 1,
+        'emmett.command.event.types': ['OrderPlaced'],
         'emmett.stream.version.before': 0,
         'emmett.stream.version.after': 1,
         error: false,
@@ -171,7 +171,7 @@ describe('pinoTracer', () => {
         'emmett.scope.type': 'processor',
         'emmett.processor.id': 'orders-processor',
         'emmett.processor.type': 'projector',
-        'emmett.processor.batch_size': 2,
+        'emmett.processor.batch.size': 2,
         'emmett.processor.event_types': ['OrderPlaced', 'OrderCancelled'],
         'messaging.system': 'emmett',
         'messaging.batch.message_count': 2,
@@ -188,7 +188,7 @@ describe('pinoTracer', () => {
         'emmett.scope.type': 'processor',
         'emmett.processor.id': 'orders-processor',
         'emmett.processor.type': 'projector',
-        'emmett.processor.batch_size': 2,
+        'emmett.processor.batch.size': 2,
         'emmett.processor.event_types': ['OrderPlaced', 'OrderCancelled'],
         'messaging.system': 'emmett',
         'messaging.batch.message_count': 2,
@@ -214,8 +214,8 @@ describe('pinoTracer', () => {
       });
       span.setAttributes({
         'emmett.stream.read.status': 'success',
-        'emmett.stream.read.event_count': 3,
-        'emmett.stream.read.event_types': [
+        'emmett.stream.read.event.count': 3,
+        'emmett.stream.read.event.types': [
           'OrderPlaced',
           'ItemAdded',
           'OrderConfirmed',
@@ -234,8 +234,8 @@ describe('pinoTracer', () => {
         'messaging.destination.name': 'orders-stream',
         'messaging.system': 'emmett',
         'emmett.stream.read.status': 'success',
-        'emmett.stream.read.event_count': 3,
-        'emmett.stream.read.event_types': [
+        'emmett.stream.read.event.count': 3,
+        'emmett.stream.read.event.types': [
           'OrderPlaced',
           'ItemAdded',
           'OrderConfirmed',
@@ -302,7 +302,7 @@ describe('pinoTracer', () => {
       await s.scope(spanDefinition('event_store.read_stream'), (child) => {
         child.setAttributes({
           'emmett.stream.operation': 'read',
-          'emmett.stream.read.event_count': 2,
+          'emmett.stream.read.event.count': 2,
         });
         return Promise.resolve();
       });
@@ -315,7 +315,7 @@ describe('pinoTracer', () => {
           msg: 'event_store.read_stream',
           level: 30,
           'emmett.stream.operation': 'read',
-          'emmett.stream.read.event_count': 2,
+          'emmett.stream.read.event.count': 2,
           'otel.status_code': 'OK',
           'almanac.span.duration': expect.any(Number) as unknown,
         });
@@ -329,7 +329,7 @@ describe('pinoTracer', () => {
           'messaging.system': 'emmett',
           'emmett.stream.name': 'orders-stream',
           'emmett.stream.operation': 'read',
-          'emmett.stream.read.event_count': 2,
+          'emmett.stream.read.event.count': 2,
           'emmett.command.status': 'success',
           error: false,
           'otel.status_code': 'OK',

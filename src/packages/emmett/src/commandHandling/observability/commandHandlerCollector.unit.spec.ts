@@ -210,8 +210,8 @@ describe('commandHandlerCollector', () => {
       )
       .then(({ spans }) =>
         spans.hasSingleSpanNamed('emmett.command.handle').hasAttributes({
-          [A.command.eventCount]: 3,
-          [A.command.eventTypes]: ['OrderPlaced', 'ItemAdded'],
+          [A.command.event.count]: 3,
+          [A.command.event.types]: ['OrderPlaced', 'ItemAdded'],
           [M.batch.messageCount]: 3,
           [A.command.status]: 'success',
         }),
@@ -228,8 +228,8 @@ describe('commandHandlerCollector', () => {
       )
       .then(({ spans }) =>
         spans.hasSingleSpanNamed('emmett.command.handle').hasAttributes({
-          [A.stream.versionBefore]: 3,
-          [A.stream.versionAfter]: 5,
+          [A.stream.version.before]: 3,
+          [A.stream.version.after]: 5,
         }),
       );
   });

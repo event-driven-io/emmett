@@ -106,8 +106,8 @@ Key attributes on the `emmett.command.handle` span:
 | `emmett.scope.type`                | `command`                            |
 | `emmett.stream.name`               | `shopping_cart-dummy`                |
 | `emmett.command.status`            | `success` / `failure`                |
-| `emmett.command.event_count`       | `1`                                  |
-| `emmett.command.event_types`       | `["ProductItemAddedToShoppingCart"]` |
+| `emmett.command.event.count`       | `1`                                  |
+| `emmett.command.event.types`       | `["ProductItemAddedToShoppingCart"]` |
 | `emmett.stream.version.before`     | `0`                                  |
 | `emmett.stream.version.after`      | `1`                                  |
 | `messaging.system`                 | `emmett`                             |

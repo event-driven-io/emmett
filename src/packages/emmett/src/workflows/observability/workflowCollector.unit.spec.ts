@@ -148,12 +148,12 @@ describe('workflowCollector', () => {
           .hasAttributes({
             [A.workflow.id]: 'wf-42',
             [A.workflow.type]: 'ShippingWorkflow',
-            [A.workflow.inputType]: 'ShipOrder',
+            [A.workflow.input.type]: 'ShipOrder',
           }),
       );
   });
 
-  it('sets emmett.workflow.outputs and emmett.workflow.outputs.count via recordOutputs', async () => {
+  it('sets emmett.workflow.output.types and emmett.workflow.output.count via recordOutputs', async () => {
     const outputs = [{ type: 'OrderShipped' }, { type: 'NotificationSent' }];
     await given((config) => workflowCollector(config))
       .when((collector) =>
@@ -166,8 +166,8 @@ describe('workflowCollector', () => {
         spans
           .hasSingleSpanNamed('emmett.workflow.handle PlaceOrder')
           .hasAttributes({
-            [A.workflow.outputs]: ['OrderShipped', 'NotificationSent'],
-            [A.workflow.outputsCount]: 2,
+            [A.workflow.output.types]: ['OrderShipped', 'NotificationSent'],
+            [A.workflow.output.count]: 2,
           }),
       );
   });
@@ -214,7 +214,7 @@ describe('workflowCollector', () => {
       .then(({ spans }) =>
         spans
           .hasSingleSpanNamed('emmett.workflow.handle PlaceOrder')
-          .hasAttribute(A.workflow.stateRebuildEventCount, 7),
+          .hasAttribute(A.workflow.stateRebuild.eventCount, 7),
       );
   });
 

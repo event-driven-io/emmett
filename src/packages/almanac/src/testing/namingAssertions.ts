@@ -1,4 +1,8 @@
-import { telemetryNameViolations, type TelemetryNaming } from '../naming';
+import {
+  telemetryNamespaceViolations,
+  telemetryNameViolations,
+  type TelemetryNaming,
+} from '../naming';
 import type { CollectedSpan } from './collectedSpan';
 import type { CollectingMeter } from './collectingMeter';
 
@@ -24,6 +28,16 @@ export const assertTelemetryNames = (
     ...metrics.flatMap((metric) => [
       ...telemetryNameViolations(metric.kind, metric.name, naming),
       ...attributeViolations(metric.attributes, naming),
+    ]),
+    ...telemetryNamespaceViolations([
+      ...spans.flatMap((span) => [
+        ...Object.keys(span.attributes),
+        ...span.logs.flatMap((log) => Object.keys(log.data.attributes ?? {})),
+      ]),
+      ...metrics.flatMap((metric) => [
+        metric.name,
+        ...Object.keys(metric.attributes ?? {}),
+      ]),
     ]),
   ]);
 

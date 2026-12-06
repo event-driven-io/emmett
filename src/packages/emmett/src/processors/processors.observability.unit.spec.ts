@@ -126,7 +126,7 @@ describe('processors observability wiring', () => {
           [A.scope.main]: true,
           [A.processor.id]: 'test',
           [A.processor.type]: 'reactor',
-          [A.processor.batchSize]: 1,
+          [A.processor.batch.size]: 1,
           [A.processor.eventTypes]: ['OrderPlaced'],
           [A.processor.status]: 'ack',
           [M.system]: MessagingSystemName,
@@ -380,11 +380,11 @@ describe('processor start observability', () => {
       );
   });
 
-  it('starting a processor logs one Processor started at info with start_from BEGINNING', async () => {
+  it('starting a processor logs one Processor started at info with start.from BEGINNING', async () => {
     const started = {
       ...processorIds,
-      [A.processor.startFrom]: 'BEGINNING',
-      [A.processor.checkpoint]: undefined,
+      [A.processor.start.from]: 'BEGINNING',
+      [A.processor.checkpoint.last]: undefined,
     };
 
     await given((config) =>
@@ -407,11 +407,11 @@ describe('processor start observability', () => {
       );
   });
 
-  it('starting a processor from END logs Processor started with start_from END', async () => {
+  it('starting a processor from END logs Processor started with start.from END', async () => {
     const started = {
       ...processorIds,
-      [A.processor.startFrom]: 'END',
-      [A.processor.checkpoint]: undefined,
+      [A.processor.start.from]: 'END',
+      [A.processor.checkpoint.last]: undefined,
     };
 
     await given((config) =>
@@ -435,12 +435,12 @@ describe('processor start observability', () => {
       );
   });
 
-  it('starting a processor from an explicit checkpoint logs Processor started with start_from explicit and the checkpoint', async () => {
+  it('starting a processor from an explicit checkpoint logs Processor started with start.from explicit and the checkpoint', async () => {
     const checkpoint = ProcessorCheckpoint('42');
     const started = {
       ...processorIds,
-      [A.processor.startFrom]: 'explicit',
-      [A.processor.checkpoint]: checkpoint,
+      [A.processor.start.from]: 'explicit',
+      [A.processor.checkpoint.last]: checkpoint,
     };
 
     await given((config) =>
@@ -464,12 +464,12 @@ describe('processor start observability', () => {
       );
   });
 
-  it('starting a processor from a stored checkpoint logs Processor started with start_from checkpoint and the checkpoint', async () => {
+  it('starting a processor from a stored checkpoint logs Processor started with start.from checkpoint and the checkpoint', async () => {
     const checkpoint = ProcessorCheckpoint('42');
     const started = {
       ...processorIds,
-      [A.processor.startFrom]: 'checkpoint',
-      [A.processor.checkpoint]: checkpoint,
+      [A.processor.start.from]: 'checkpoint',
+      [A.processor.checkpoint.last]: checkpoint,
     };
 
     await given((config) =>
@@ -665,7 +665,7 @@ describe('processor start steps observability', () => {
         spans
           .hasSingleSpanNamed(S.checkpoint.read.operation)
           .hasParentSpanNamed(S.start.operation)
-          .hasAttributes({ [A.processor.checkpoint]: checkpoint })
+          .hasAttributes({ [A.processor.checkpoint.last]: checkpoint })
           .noLogs(),
       );
   });
@@ -687,7 +687,7 @@ describe('processor start steps observability', () => {
         spans
           .hasSingleSpanNamed(S.checkpoint.read.operation)
           .hasParentSpanNamed(S.start.operation)
-          .hasAttributes({ [A.processor.checkpoint]: undefined }),
+          .hasAttributes({ [A.processor.checkpoint.last]: undefined }),
       );
   });
 
@@ -912,7 +912,7 @@ describe('processor failure observability', () => {
               'messaging.message.id': 'message-1',
               [A.stream.name]: 'order-1',
               [A.stream.position]: 3,
-              [A.processor.checkpointBefore]: checkpointBefore,
+              [A.processor.checkpoint.before]: checkpointBefore,
             },
           })
           .loggedCount(1);
@@ -1052,7 +1052,7 @@ describe('processor failure observability', () => {
             [A.scope.main]: true,
             [A.processor.id]: 'orders',
             [A.processor.type]: 'reactor',
-            [A.processor.batchSize]: 1,
+            [A.processor.batch.size]: 1,
             [A.processor.eventTypes]: ['OrderPlaced'],
             [A.processor.status]: 'ack',
             [M.system]: MessagingSystemName,
@@ -1070,19 +1070,19 @@ describe('processor failure observability', () => {
           });
         spans
           .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced', {
-            attributes: { [A.processor.retryAttempt]: 1 },
+            attributes: { [A.processor.retry.attempt]: 1 },
           })
           .hasCreationLinks([attempt.batchContext])
           .hasError(failure)
           .logged('warn', 'emmett.processor.message.handle.retry', {
             body: 'Processor retrying: message handling failed',
-            attributes: { [A.processor.retryAttempt]: 1 },
+            attributes: { [A.processor.retry.attempt]: 1 },
             error: failure,
           })
           .loggedCount(1);
         spans
           .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced', {
-            attributes: { [A.processor.retryAttempt]: 2 },
+            attributes: { [A.processor.retry.attempt]: 2 },
           })
           .hasCreationLinks([attempt.batchContext])
           .hasNoError()
@@ -1125,16 +1125,16 @@ describe('processor failure observability', () => {
           .noLogs();
         spans
           .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced', {
-            attributes: { [A.processor.retryAttempt]: 1 },
+            attributes: { [A.processor.retry.attempt]: 1 },
           })
           .logged('warn', 'emmett.processor.message.handle.retry', {
-            attributes: { [A.processor.retryAttempt]: 1 },
+            attributes: { [A.processor.retry.attempt]: 1 },
             error: failure,
           })
           .loggedCount(1);
         spans
           .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced', {
-            attributes: { [A.processor.retryAttempt]: 2 },
+            attributes: { [A.processor.retry.attempt]: 2 },
           })
           .noLogs();
       });
@@ -1188,8 +1188,8 @@ describe('processor failure observability', () => {
         spans
           .hasSingleSpanNamed('emmett.processor.handle orders')
           .hasAttributes({
-            [A.processor.retryAttempt]: 1,
-            [A.processor.retryDecision]: 'not_retryable',
+            [A.processor.retry.attempt]: 1,
+            [A.processor.retry.decision]: 'not_retryable',
           });
       });
   });
@@ -1212,8 +1212,8 @@ describe('processor failure observability', () => {
         spans
           .hasSingleSpanNamed('emmett.processor.handle orders')
           .hasAttributes({
-            [A.processor.retryAttempt]: 2,
-            [A.processor.retryDecision]: 'attempts_exhausted',
+            [A.processor.retry.attempt]: 2,
+            [A.processor.retry.decision]: 'attempts_exhausted',
           });
       });
   });
@@ -1248,19 +1248,19 @@ describe('processor failure observability', () => {
           .logged('warn', 'emmett.processor.handle.retry', {
             attributes: {
               ...processorIds,
-              [A.processor.batchSize]: 1,
-              [A.processor.retryAttempt]: 1,
+              [A.processor.batch.size]: 1,
+              [A.processor.retry.attempt]: 1,
             },
           })
           .logged('error', 'emmett.processor.handle.exception', {
             attributes: {
               ...processorIds,
-              [A.processor.batchSize]: 1,
+              [A.processor.batch.size]: 1,
             },
           })
           .hasAttributes({
-            [A.processor.retryAttempt]: 2,
-            [A.processor.retryDecision]: 'attempts_exhausted',
+            [A.processor.retry.attempt]: 2,
+            [A.processor.retry.decision]: 'attempts_exhausted',
           })
           .loggedCount(2)
           .hasAttributes({
@@ -1268,7 +1268,7 @@ describe('processor failure observability', () => {
             [A.scope.main]: true,
             [A.processor.id]: 'orders',
             [A.processor.type]: 'reactor',
-            [A.processor.batchSize]: 1,
+            [A.processor.batch.size]: 1,
             [A.processor.eventTypes]: ['OrderPlaced'],
             [M.system]: MessagingSystemName,
             [M.batchMessageCount]: 1,
@@ -1312,7 +1312,7 @@ describe('processor failure observability', () => {
           .logged('error', 'emmett.processor.handle.exception', {
             attributes: {
               ...processorIds,
-              [A.processor.batchSize]: 1,
+              [A.processor.batch.size]: 1,
             },
           })
           .loggedCount(1);
@@ -1359,13 +1359,13 @@ describe('processor failure observability', () => {
           .logged('error', 'emmett.processor.handle.exception', {
             attributes: {
               ...processorIds,
-              [A.processor.batchSize]: 2,
+              [A.processor.batch.size]: 2,
               [A.processor.batch.checkpoint.first]: '3',
               [A.processor.batch.checkpoint.last]: '4',
-              [A.processor.checkpointBefore]: checkpointBefore,
+              [A.processor.checkpoint.before]: checkpointBefore,
             },
           })
-          .hasAttribute(A.processor.retryDecision, 'not_retryable')
+          .hasAttribute(A.processor.retry.decision, 'not_retryable')
           .loggedCount(1);
       });
   });

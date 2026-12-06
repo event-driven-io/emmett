@@ -1386,7 +1386,7 @@ void describe('consumer observability', () => {
           .logged('warn', 'emmett.consumer.read.retry', {
             attributes: {
               [A.consumer.id]: 'orders-consumer',
-              [A.consumer.retryAttempt]: 1,
+              [A.consumer.retry.attempt]: 1,
             },
           })
           .loggedCount(1);
@@ -1420,7 +1420,7 @@ void describe('consumer observability', () => {
           .logged('warn', 'emmett.consumer.start.retry', {
             attributes: {
               [A.consumer.id]: 'orders-consumer',
-              [A.consumer.retryAttempt]: 1,
+              [A.consumer.retry.attempt]: 1,
             },
           })
           .logged('info', 'emmett.consumer.start.completed')
@@ -1454,7 +1454,7 @@ void describe('consumer observability', () => {
       });
   });
 
-  void it('each read of the source logs where it started, how it ended and what it delivered', async () => {
+  void it('each read of the source records where it started, how it ended and what it delivered on its span', async () => {
     const failure = new TransientError('Lost');
     const { source } = sourceFailingReads([
       { messages: [messageAt('1')], error: failure },
@@ -1474,9 +1474,8 @@ void describe('consumer observability', () => {
       .when(async (consumer, config) => {
         await consumer.start();
         return config.tracer.spans
-          .flatMap((span) => span.logs)
-          .map((log) => typeof log.data.attributes?.[A.consumer.readDuration])
-          .filter((type) => type !== 'undefined');
+          .filter((span) => span.name === S.consumer.read.operation)
+          .map((span) => typeof span.attributes[A.consumer.read.duration]);
       })
       .then(({ result: durationTypes, spans }) => {
         spans
@@ -1484,23 +1483,23 @@ void describe('consumer observability', () => {
           .hasCount(2)
           .haveAttributes({ [A.consumer.id]: 'orders-consumer' });
         spans
-          .logged('debug', 'emmett.consumer.read.ended', {
-            body: 'Consumer stopped reading source',
+          .hasSingleSpanNamed(S.consumer.read.operation, {
             attributes: {
-              [A.consumer.readFrom]: 'BEGINNING',
-              [A.consumer.readEnd]: 'failed',
-              [A.consumer.readMessages]: 1,
+              [A.consumer.read.from]: 'BEGINNING',
+              [A.consumer.read.end]: 'failed',
+              [A.consumer.read.messages]: 1,
             },
-            error: failure,
           })
-          .logged('debug', 'emmett.consumer.read.ended', {
-            body: 'Consumer stopped reading source',
+          .noLogs();
+        spans
+          .hasSingleSpanNamed(S.consumer.read.operation, {
             attributes: {
-              [A.consumer.readFrom]: '1',
-              [A.consumer.readEnd]: 'stopped',
-              [A.consumer.readMessages]: 0,
+              [A.consumer.read.from]: '1',
+              [A.consumer.read.end]: 'stopped',
+              [A.consumer.read.messages]: 0,
             },
-          });
+          })
+          .noLogs();
         assertDeepEqual(durationTypes, ['number', 'number']);
       });
   });

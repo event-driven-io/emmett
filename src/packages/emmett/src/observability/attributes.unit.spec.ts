@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
   DurationInSeconds,
   MessagingAttributes,
+  telemetryNamespaceViolations,
   telemetryNameViolations,
   type CounterDefinition,
   type DurationDefinition,
@@ -58,15 +59,15 @@ describe('EmmettAttributes for processor and consumer lifecycle logs', () => {
       consumerId: EmmettAttributes.consumer.id,
       instanceId: EmmettAttributes.processor.instanceId,
       lockKey: EmmettAttributes.processor.lock.key,
-      startFrom: EmmettAttributes.processor.startFrom,
-      checkpoint: EmmettAttributes.processor.checkpoint,
+      startFrom: EmmettAttributes.processor.start.from,
+      checkpoint: EmmettAttributes.processor.checkpoint.last,
       streamPosition: EmmettAttributes.stream.position,
     }).toEqual({
       consumerId: 'emmett.consumer.id',
       instanceId: 'emmett.processor.instance_id',
       lockKey: 'emmett.processor.lock.key',
-      startFrom: 'emmett.processor.start_from',
-      checkpoint: 'emmett.processor.checkpoint',
+      startFrom: 'emmett.processor.start.from',
+      checkpoint: 'emmett.processor.checkpoint.last',
       streamPosition: 'emmett.stream.position',
     });
   });
@@ -74,13 +75,17 @@ describe('EmmettAttributes for processor and consumer lifecycle logs', () => {
   it('names stream operation attributes in the same namespace as stream spans and metrics', () => {
     expect(EmmettAttributes.stream).toEqual({
       name: 'emmett.stream.name',
-      versionBefore: 'emmett.stream.version.before',
-      versionAfter: 'emmett.stream.version.after',
+      version: {
+        before: 'emmett.stream.version.before',
+        after: 'emmett.stream.version.after',
+      },
       position: 'emmett.stream.position',
       operation: 'emmett.stream.operation',
       read: {
-        eventCount: 'emmett.stream.read.event_count',
-        eventTypes: 'emmett.stream.read.event_types',
+        event: {
+          count: 'emmett.stream.read.event.count',
+          types: 'emmett.stream.read.event.types',
+        },
         status: 'emmett.stream.read.status',
       },
       append: {
@@ -93,8 +98,9 @@ describe('EmmettAttributes for processor and consumer lifecycle logs', () => {
     });
   });
 
-  it('names the first and last checkpoint of a processed batch', () => {
+  it('names the size and the first and last checkpoint of a processed batch', () => {
     expect(EmmettAttributes.processor.batch).toEqual({
+      size: 'emmett.processor.batch.size',
       checkpoint: {
         first: 'emmett.processor.batch.checkpoint.first',
         last: 'emmett.processor.batch.checkpoint.last',
@@ -321,6 +327,16 @@ describe('EmmettTelemetryNaming', () => {
           EmmettTelemetryNaming,
         ),
       ),
+    ).toEqual([]);
+  });
+
+  it('keeps every attribute and metric name in the namespace of its object', () => {
+    expect(
+      telemetryNamespaceViolations([
+        ...collectLeafValues(EmmettAttributes),
+        ...collectLeafValues(MessagingAttributes),
+        ...collectMetricDefinitions(EmmettMetrics).map(({ name }) => name),
+      ]),
     ).toEqual([]);
   });
 });

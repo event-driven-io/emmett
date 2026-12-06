@@ -66,13 +66,13 @@ describe('workflowCollector with OTel', () => {
         [EmmettAttributes.scope.type]: 'workflow',
         [EmmettAttributes.workflow.id]: 'checkout-1',
         [EmmettAttributes.workflow.type]: 'GroupCheckoutWorkflow',
-        [EmmettAttributes.workflow.inputType]: 'GuestCheckedOut',
-        [EmmettAttributes.workflow.stateRebuildEventCount]: 2,
-        [EmmettAttributes.workflow.outputsCount]: 1,
+        [EmmettAttributes.workflow.input.type]: 'GuestCheckedOut',
+        [EmmettAttributes.workflow.stateRebuild.eventCount]: 2,
+        [EmmettAttributes.workflow.output.count]: 1,
         [M.system]: MessagingSystemName,
       });
     expect(
-      spans[0]!.attributes[EmmettAttributes.workflow.outputs],
+      spans[0]!.attributes[EmmettAttributes.workflow.output.types],
     ).toStrictEqual(['GroupCheckoutCompleted']);
   });
 
@@ -110,7 +110,7 @@ describe('workflowCollector with OTel', () => {
         [EmmettAttributes.stream.name]: 'orders-1',
         [EmmettAttributes.stream.append.batchSize]: 1,
         [EmmettAttributes.stream.append.status]: 'success',
-        [EmmettAttributes.stream.versionAfter]: 1,
+        [EmmettAttributes.stream.version.after]: 1,
         [M.operation.type]: 'send',
         [M.batch.messageCount]: 1,
         [M.destination.name]: 'orders-1',
@@ -125,8 +125,8 @@ describe('workflowCollector with OTel', () => {
         [EmmettAttributes.stream.operation]: 'read',
         [EmmettAttributes.stream.name]: 'orders-1',
         [EmmettAttributes.stream.read.status]: 'success',
-        [EmmettAttributes.stream.read.eventCount]: 1,
-        [EmmettAttributes.stream.read.eventTypes]: ['OrderPlaced'],
+        [EmmettAttributes.stream.read.event.count]: 1,
+        [EmmettAttributes.stream.read.event.types]: ['OrderPlaced'],
         [M.operation.type]: 'receive',
         [M.destination.name]: 'orders-1',
         [M.system]: MessagingSystemName,
@@ -147,7 +147,7 @@ describe('workflowCollector with OTel', () => {
         [EmmettAttributes.stream.operation]: 'aggregate',
         [EmmettAttributes.stream.name]: 'orders-1',
         [EmmettAttributes.stream.aggregate.status]: 'success',
-        [EmmettAttributes.stream.versionAfter]: 1,
+        [EmmettAttributes.stream.version.after]: 1,
         [M.operation.type]: 'process',
         [M.destination.name]: 'orders-1',
         [M.system]: MessagingSystemName,

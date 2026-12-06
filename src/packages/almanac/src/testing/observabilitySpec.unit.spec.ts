@@ -69,6 +69,32 @@ describe('ObservabilitySpec', () => {
       });
   });
 
+  it('rejects an attribute name that is also the namespace of another recorded name', async () => {
+    // Given
+    const given = ObservabilitySpec.for({ naming: { prefix: 'emmett' } });
+
+    // When / Then
+    await expect(
+      given(({ tracer }) => ({ tracer }))
+        .when(async ({ tracer }) => {
+          await tracer.startSpan('emmett.processor.start', (span) => {
+            span.setAttributes({ 'emmett.processor.checkpoint': '1' });
+            return Promise.resolve();
+          });
+          await tracer.startSpan('emmett.processor.handle', (span) => {
+            span.setAttributes({ 'emmett.processor.checkpoint.before': '1' });
+            return Promise.resolve();
+          });
+        })
+        .then(() => {}),
+    ).rejects.toThrow(
+      [
+        'Telemetry names break the naming convention:',
+        'name "emmett.processor.checkpoint" must not also be the namespace of "emmett.processor.checkpoint.before"',
+      ].join('\n'),
+    );
+  });
+
   it('rejects a log event name that breaks the configured naming convention', async () => {
     // Given
     const given = ObservabilitySpec.for({ naming: { prefix: 'emmett' } });

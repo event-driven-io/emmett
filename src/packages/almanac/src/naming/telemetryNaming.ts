@@ -68,6 +68,43 @@ export const telemetryNameViolations = (
     .map((violation) => `${kind} "${name}" ${violation}`);
 };
 
+export const telemetryNamespaceViolations = (
+  names: readonly string[],
+): string[] => {
+  const unique = [...new Set(names)];
+
+  const nameUsedAsNamespace = (name: string): string[] => {
+    const nested = unique.find((other) => other.startsWith(`${name}.`));
+    return nested !== undefined
+      ? [`name "${name}" must not also be the namespace of "${nested}"`]
+      : [];
+  };
+
+  const propertyOutsideItsObject = (name: string): string[] => {
+    const lastDot = name.lastIndexOf('.');
+    const [object, ...property] = name.slice(lastDot + 1).split('_');
+    if (property.length === 0) return [];
+
+    const objectName = `${name.slice(0, lastDot)}.${object}`;
+    const objectHasOtherProperties = unique.some(
+      (other) =>
+        other !== name &&
+        (other.startsWith(`${objectName}.`) ||
+          other.startsWith(`${objectName}_`)),
+    );
+    return objectHasOtherProperties
+      ? [
+          `name "${name}" must be "${objectName}.${property.join('_')}", in the namespace of its object`,
+        ]
+      : [];
+  };
+
+  return unique.flatMap((name) => [
+    ...nameUsedAsNamespace(name),
+    ...propertyOutsideItsObject(name),
+  ]);
+};
+
 const splitSpanName = (name: string): [string, string | undefined] => {
   const space = name.indexOf(' ');
   return space === -1

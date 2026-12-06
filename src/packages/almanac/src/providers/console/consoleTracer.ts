@@ -6,6 +6,7 @@ import type {
   ObservabilityContextGenerator,
   Tracer,
 } from '../../tracers';
+import { formatSimpleAttributes } from '../../loggers/formatters/simpleFormatter';
 import { logger } from '../../loggers/logger';
 import { startStopwatch, type Clock } from '../../meters/clock';
 import {
@@ -24,11 +25,6 @@ export type ConsoleTracerOptions = {
   contextGenerator?: ObservabilityContextGenerator;
   clock?: Clock;
 };
-
-const formatSimpleValue = (value: unknown): string =>
-  typeof value === 'string' && /^[^\s"=]+$/.test(value)
-    ? value
-    : JSONSerializer.serialize(value, { format: 'compact', safe: true });
 
 export const consoleTracer = (options?: ConsoleTracerOptions): Tracer => {
   const mode = options?.mode ?? 'compact';
@@ -83,9 +79,7 @@ export const consoleTracer = (options?: ConsoleTracerOptions): Tracer => {
             [
               `[span] ${name} (${durationInSeconds}s)`,
               ...(ok ? [] : ['[failed]']),
-              ...Object.entries(attributes).map(
-                ([key, value]) => `${key}=${formatSimpleValue(value)}`,
-              ),
+              ...formatSimpleAttributes(attributes),
             ].join(' '),
           );
         } else {

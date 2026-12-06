@@ -6,7 +6,7 @@ export const createConsoleSpanLogSink = (
   format?: ConsoleFormat,
 ): ((event: LogEvent) => void) => {
   const serializerOptions = {
-    format: format === 'simple' || undefined ? 'compact' : format,
+    format: format === 'pretty' ? ('pretty' as const) : ('compact' as const),
     safe: true,
   };
 

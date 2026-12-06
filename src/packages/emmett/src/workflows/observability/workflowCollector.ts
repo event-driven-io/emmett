@@ -101,7 +101,7 @@ export const workflowCollector = (
             [A.scope.type]: ScopeTypes.workflow,
             [A.workflow.id]: context.workflowId,
             [A.workflow.type]: context.workflowType,
-            [A.workflow.inputType]: context.inputType,
+            [A.workflow.input.type]: context.inputType,
             [M.system]: MessagingSystemName,
             ...(correlationId
               ? { [M.message.correlationId]: correlationId }
@@ -138,8 +138,8 @@ export const workflowCollector = (
       outputs: { type: string }[],
     ): void => {
       scope.setAttributes({
-        [A.workflow.outputs]: outputs.map((o) => o.type),
-        [A.workflow.outputsCount]: outputs.length,
+        [A.workflow.output.types]: outputs.map((o) => o.type),
+        [A.workflow.output.count]: outputs.length,
       });
     },
 
@@ -148,7 +148,7 @@ export const workflowCollector = (
       eventCount: number,
     ): void => {
       scope.setAttributes({
-        [A.workflow.stateRebuildEventCount]: eventCount,
+        [A.workflow.stateRebuild.eventCount]: eventCount,
       });
     },
   };

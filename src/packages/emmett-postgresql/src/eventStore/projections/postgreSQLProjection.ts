@@ -172,10 +172,10 @@ export const handleProjections = async <EventType extends Event = Event>(
             [EmmettAttributes.projection.messageIds]: filteredEvents.map(
               ({ metadata }) => metadata.messageId,
             ),
-            [EmmettAttributes.projection.streamNames]: filteredEvents.map(
+            [EmmettAttributes.projection.stream.names]: filteredEvents.map(
               ({ metadata }) => metadata.streamName,
             ),
-            [EmmettAttributes.projection.streamPositions]: filteredEvents.map(
+            [EmmettAttributes.projection.stream.positions]: filteredEvents.map(
               ({ metadata }) => metadata.streamPosition.toString(),
             ),
           };
