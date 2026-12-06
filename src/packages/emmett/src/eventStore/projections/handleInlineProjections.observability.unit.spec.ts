@@ -1,3 +1,4 @@
+import { counterDefinition } from '../../observability';
 import { EmmettTelemetryNaming } from '../../observability/attributes';
 import {
   ObservabilityScope,
@@ -16,10 +17,9 @@ const naming = {
   ...EmmettTelemetryNaming,
   externalNames: [
     'almanac.scope.main',
-    'app.carts',
-    'app.items',
-    'append',
-    'batch',
+    'app.handle',
+    'test.append',
+    'test.batch',
     'storage.outcome',
     'storage.skips',
   ],
@@ -48,7 +48,7 @@ describe('inline projection observability', () => {
     await given((config) => ObservabilityScope(config))
       .when((observability, { tracer }) =>
         observability
-          .startScope(spanDefinition('append'), (scope) =>
+          .startScope(spanDefinition('test.append'), (scope) =>
             // When
             handleInlineProjections({
               projections: [],
@@ -62,7 +62,7 @@ describe('inline projection observability', () => {
       )
       .then(({ result }) => {
         // Then
-        expect(result).toEqual(['append']);
+        expect(result).toEqual(['test.append']);
       });
   });
 
@@ -75,7 +75,7 @@ describe('inline projection observability', () => {
     ];
     await given((config) => ObservabilityScope(config))
       .when((observability) =>
-        observability.startScope(spanDefinition('batch'), (scope) =>
+        observability.startScope(spanDefinition('test.batch'), (scope) =>
           // When
           handleInlineProjections({
             projections,
@@ -84,8 +84,10 @@ describe('inline projection observability', () => {
             streamName: 'cart-1',
             partition: 'tenant',
             handle: async (projection, _matching, child) => {
-              await child.scope(spanDefinition(`app.${projection.name}`), () =>
-                Promise.resolve(),
+              await child.scope(
+                spanDefinition('app.handle', { requiresTarget: true }),
+                () => Promise.resolve(),
+                { target: projection.name },
               );
             },
           }),
@@ -98,7 +100,7 @@ describe('inline projection observability', () => {
           ['carts', 1, 1],
         ] as const) {
           spans
-            .hasSingleSpanNamed('batch')
+            .hasSingleSpanNamed('test.batch')
             .hasChildNamed(`emmett.projection.handle ${name}`)
             .hasNoError()
             .hasAttributes({
@@ -112,12 +114,12 @@ describe('inline projection observability', () => {
               [MessagingAttributes.destination.name]: 'cart-1',
               [MessagingAttributes.system]: MessagingSystemName,
             })
-            .hasChildNamed(`app.${name}`)
+            .hasChildNamed(`app.handle ${name}`)
             .hasNoError();
         }
         spans.haveSpansNamed('emmett.projection.handle unmatched').hasCount(0);
         spans
-          .hasSingleSpanNamed('batch')
+          .hasSingleSpanNamed('test.batch')
           .hasAttribute(A.projection.name, undefined);
       });
   });
@@ -127,7 +129,7 @@ describe('inline projection observability', () => {
       // Given
       await given((config) => ObservabilityScope(config))
         .when((observability) =>
-          observability.startScope(spanDefinition('batch'), (scope) =>
+          observability.startScope(spanDefinition('test.batch'), (scope) =>
             // When
             handleInlineProjections({
               projections: [{ name: 'items', canHandle: ['ItemAdded'] }],
@@ -150,7 +152,7 @@ describe('inline projection observability', () => {
     const failure = new Error('projection failed');
     await given((config) => ObservabilityScope(config))
       .when((observability) =>
-        observability.startScope(spanDefinition('batch'), (scope) =>
+        observability.startScope(spanDefinition('test.batch'), (scope) =>
           // When
           handleInlineProjections({
             projections: ['first', 'failing', 'later'].map((name) => ({
@@ -171,7 +173,7 @@ describe('inline projection observability', () => {
         expect(error).toBe(failure);
         spans.hasSingleSpanNamed('emmett.projection.handle first').hasNoError();
         spans
-          .hasSingleSpanNamed('batch')
+          .hasSingleSpanNamed('test.batch')
           .hasError(failure)
           .hasChildNamed('emmett.projection.handle failing')
           .hasError(failure);
@@ -187,7 +189,7 @@ describe('inline projection observability', () => {
     ];
     await given((config) => ObservabilityScope(config))
       .when((observability) =>
-        observability.startScope(spanDefinition('batch'), (scope) =>
+        observability.startScope(spanDefinition('test.batch'), (scope) =>
           // When
           handleInlineProjections({
             projections,
@@ -200,7 +202,11 @@ describe('inline projection observability', () => {
                   { 'storage.outcome': 'skip' },
                   { target: 'currentSpan' },
                 );
-                child.meter.counter('storage.skips', { unit: '{item}' }).add(1);
+                child.meter
+                  .counter(
+                    counterDefinition('storage.skips', { unit: '{item}' }),
+                  )
+                  .add(1);
                 return;
               }
             },
@@ -218,7 +224,7 @@ describe('inline projection observability', () => {
           .hasNoError()
           .hasAttribute('storage.outcome', undefined);
         spans
-          .hasSingleSpanNamed('batch')
+          .hasSingleSpanNamed('test.batch')
           .hasAttribute('storage.outcome', undefined);
         metrics.haveCounterNamed('storage.skips').recordedTimes(1).hasValue(1);
       });

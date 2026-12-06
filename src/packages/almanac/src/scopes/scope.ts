@@ -1,3 +1,4 @@
+import type { TelemetryAttributes } from '../attributes';
 import { scopeAttributes, type AttributeTarget } from '../attributes';
 import { alwaysSample, type Sampler } from '../configuration';
 import type { LogEvent } from '../loggers';
@@ -54,7 +55,7 @@ export type ObservabilityContext = {
 
 export type ScopeOptions = {
   meter?: Meter;
-  attributes?: Record<string, unknown>;
+  attributes?: TelemetryAttributes;
   links?: SpanLink[];
   parent?: SpanContext;
   propagation?: TracePropagation;
@@ -68,7 +69,7 @@ export type SpanTargetOptions = {
 export type ObservabilityScope = {
   readonly meter: Meter;
   setAttributes(
-    attrs: Record<string, unknown>,
+    attrs: TelemetryAttributes,
     options?: SetAttributesOptions,
   ): void;
   scope<T>(
@@ -263,7 +264,7 @@ export const noopScope: ObservabilityScope = makeNoTraceScope({
 
 export const ObservabilityScope = (
   observability: ScopeObservability,
-  factoryOptions?: { defaultAttributes?: Record<string, unknown> },
+  factoryOptions?: { defaultAttributes?: TelemetryAttributes },
 ) => {
   const attrs = scopeAttributes(observability.attributePrefix ?? 'almanac');
   const sampler = observability.sampler ?? alwaysSample;

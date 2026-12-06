@@ -2,7 +2,7 @@ import { MessagingAttributes } from '../../attributes/attributes';
 import type { Logger as PinoLogger } from 'pino';
 import { shouldLog } from '../../loggers/logger';
 import { startStopwatch, type Clock } from '../../meters/clock';
-import type { ActiveSpan, Tracer } from '../../tracers';
+import type { ActiveSpan, StartSpanOptions, Tracer } from '../../tracers';
 
 export const pinoTracer = (
   pino: PinoLogger,
@@ -11,9 +11,10 @@ export const pinoTracer = (
   startSpan: async <T>(
     name: string,
     fn: (span: ActiveSpan) => Promise<T>,
+    spanOptions?: StartSpanOptions,
   ): Promise<T> => {
     const stopwatch = startStopwatch(options.clock);
-    const attrs: Record<string, unknown> = {};
+    const attrs: Record<string, unknown> = { ...spanOptions?.attributes };
 
     const span: ActiveSpan = {
       setAttributes: (a) => Object.assign(attrs, a),

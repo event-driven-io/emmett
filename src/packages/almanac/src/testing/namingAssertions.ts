@@ -17,6 +17,9 @@ export const assertTelemetryNames = (
     ...spans.flatMap((span) => [
       ...telemetryNameViolations('span', span.name, naming),
       ...attributeViolations(span.attributes, naming),
+      ...span.logs.flatMap((log) =>
+        telemetryNameViolations('event', log.name, naming),
+      ),
     ]),
     ...metrics.flatMap((metric) => [
       ...telemetryNameViolations(metric.kind, metric.name, naming),

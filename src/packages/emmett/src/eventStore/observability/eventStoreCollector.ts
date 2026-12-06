@@ -9,6 +9,7 @@ import {
   type Logger,
   type Meter,
   type ObservabilityContextGenerator,
+  type TelemetryAttributes,
   type Tracer,
 } from '@event-driven-io/almanac';
 import type {
@@ -24,6 +25,7 @@ import {
   type EmmettObservabilityConfig,
   type OperationObservabilityOptions,
   withOperationAttributes,
+  type OperationStatus,
 } from '../../observability';
 import { mergeWithDefaultObservability } from '../../observability/defaultObservability';
 import type { AnyReadEventMetadata, Event, ReadEvent } from '../../typing';
@@ -76,27 +78,23 @@ export const eventStoreCollector = (
   );
   const streamReadingSize = observability.meter.histogram(
     EmmettMetrics.stream.readingSize,
-    { unit: '{event}' },
   );
   const eventReadingCount = observability.meter.counter(
     EmmettMetrics.event.read,
-    { unit: '{event}' },
   );
   const streamAppendingDuration = observability.meter.duration(
     EmmettMetrics.stream.appendingDuration,
   );
   const streamAppendingSize = observability.meter.histogram(
     EmmettMetrics.stream.appendingSize,
-    { unit: '{event}' },
   );
   const eventAppendingCount = observability.meter.counter(
     EmmettMetrics.event.appended,
-    { unit: '{event}' },
   );
   const streamAggregatingDuration = observability.meter.duration(
     EmmettMetrics.stream.aggregatingDuration,
   );
-  const readAttributes = (streamName: string): Record<string, unknown> => ({
+  const readAttributes = (streamName: string): TelemetryAttributes => ({
     [A.stream.operation]: 'read',
     [A.stream.name]: streamName,
     [M.operation.type]: 'receive',
@@ -116,7 +114,7 @@ export const eventStoreCollector = (
     return async (
       scope: ObservabilityScope,
     ): Promise<ReadStreamResult<EventType, ReadEventMetadataType>> => {
-      let status = 'success';
+      let status: OperationStatus = 'success';
       try {
         const result = await fn(scope);
         const events: ReadEvent<EventType, ReadEventMetadataType>[] =
@@ -181,7 +179,7 @@ export const eventStoreCollector = (
             [M.message.correlationId]: correlationId,
             ...(causationId ? { [M.message.causationId]: causationId } : {}),
           });
-          let status = 'success';
+          let status: OperationStatus = 'success';
           try {
             const result = await fn(scope);
             scope.setAttributes({
@@ -226,7 +224,7 @@ export const eventStoreCollector = (
       return startScope(
         EmmettSpans.stream.aggregate,
         async (scope) => {
-          let status = 'success';
+          let status: OperationStatus = 'success';
           try {
             const result = await fn(scope);
             scope.setAttributes({

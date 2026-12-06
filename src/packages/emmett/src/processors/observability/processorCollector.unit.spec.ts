@@ -1,5 +1,6 @@
 import { EmmettTelemetryNaming } from '../../observability/attributes';
 import {
+  assertThatMetrics,
   collectingMeter,
   collectingTracer,
   defaultObservabilityContextGenerator,
@@ -40,7 +41,12 @@ const makeMessage = (type: string, meta: Record<string, unknown> = {}) => ({
   metadata: meta as unknown as AnyRecordedMessageMetadata,
 });
 
-const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
+const given = ObservabilitySpec.for({
+  naming: {
+    ...EmmettTelemetryNaming,
+    externalNames: ['test.using_global_observability'],
+  },
+});
 
 describe('processorCollector', () => {
   it('creates processor.handle span with emmett.scope.type=processor and emmett.scope.main=true', async () => {
@@ -181,9 +187,14 @@ describe('processorCollector', () => {
           async (scope) => {
             for (const msg of messages) {
               await scope.scope(
-                spanDefinition(`emmett.processor.message.handle ${msg.type}`),
+                spanDefinition('emmett.processor.message.handle', {
+                  requiresTarget: true,
+                }),
                 () => Promise.resolve(),
-                { attributes: { [M.operationType]: 'process' } },
+                {
+                  target: msg.type,
+                  attributes: { [M.operationType]: 'process' },
+                },
               );
             }
           },
@@ -207,9 +218,12 @@ describe('processorCollector', () => {
             for (const msg of messages) {
               const meta = msg.metadata as unknown as Record<string, unknown>;
               await scope.scope(
-                spanDefinition(`emmett.processor.message.handle ${msg.type}`),
+                spanDefinition('emmett.processor.message.handle', {
+                  requiresTarget: true,
+                }),
                 () => Promise.resolve(),
                 {
+                  target: msg.type,
                   attributes: {
                     [M.operationType]: 'process',
                     [M.messageId]: meta.messageId as string,
@@ -344,18 +358,12 @@ describe('processorCollector', () => {
         return Promise.resolve();
       },
     );
-    const h = meter.histograms.find(
-      (h) => h.name === EmmettMetrics.processor.processingDuration,
-    );
-    expect(h).toBeDefined();
-    expect(h!.value).toBe(1.5);
-    expect(h!.unit).toBe('s');
-    expect((h!.attributes as Record<string, unknown>)[A.processor.id]).toBe(
-      'p1',
-    );
-    expect((h!.attributes as Record<string, unknown>)[A.processor.type]).toBe(
-      'reactor',
-    );
+    assertThatMetrics(meter)
+      .haveHistogramNamed(EmmettMetrics.processor.processingDuration.name)
+      .recordedTimes(1)
+      .hasValue(1.5)
+      .hasUnit('s')
+      .hasAttributes({ [A.processor.id]: 'p1', [A.processor.type]: 'reactor' });
   });
 
   it('records the emmett.processor.lag gauge in events via recordLag', () => {
@@ -371,13 +379,12 @@ describe('processorCollector', () => {
     };
     const collector = processorCollector(obs);
     collector.recordLag('p1', 42);
-    const g = meter.gauges.find((g) => g.name === EmmettMetrics.processor.lag);
-    expect(g).toBeDefined();
-    expect(g!.value).toBe(42);
-    expect(g!.unit).toBe('{event}');
-    expect((g!.attributes as Record<string, unknown>)[A.processor.id]).toBe(
-      'p1',
-    );
+    assertThatMetrics(meter)
+      .haveGaugeNamed(EmmettMetrics.processor.lag.name)
+      .recordedTimes(1)
+      .hasValue(42)
+      .hasUnit('{event}')
+      .hasAttribute(A.processor.id, 'p1');
   });
 
   it('works with noop observability', async () => {
@@ -402,7 +409,11 @@ describe('processorObservability', () => {
           { processorId: 'p1', type: 'reactor', checkpoint: null },
           [],
           (scope) => {
-            scope.log(LogEvent.info('using global observability'));
+            scope.log(
+              LogEvent.info('test.using_global_observability', {
+                body: 'using global observability',
+              }),
+            );
             return Promise.resolve();
           },
         ),
@@ -410,9 +421,9 @@ describe('processorObservability', () => {
       .then(({ spans, metrics }) => {
         spans
           .hasSingleSpanNamed('emmett.processor.handle p1')
-          .logged('info', 'using global observability');
+          .logged('info', 'test.using_global_observability');
         metrics
-          .haveHistogramNamed(EmmettMetrics.processor.processingDuration)
+          .haveHistogramNamed(EmmettMetrics.processor.processingDuration.name)
           .hasValueAtLeast(0);
       });
   });

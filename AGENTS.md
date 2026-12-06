@@ -112,4 +112,4 @@ Report which verification commands were run, whether they passed, and why any re
 
 - Use the module pattern with functions, closures, and object literals instead of classes.
 - Never use `Reflect.setPrototypeOf` or `Object.setPrototypeOf`.
-- Name spans, metrics and attributes as described in [Telemetry naming](src/packages/almanac/TELEMETRY_NAMING.md), and add them to the constants in `src/packages/emmett/src/observability/attributes.ts`.
+- Name spans, metrics, attributes and logs as described in [Telemetry naming](src/packages/almanac/TELEMETRY_NAMING.md). Add spans, metrics and attributes to the constants in `src/packages/emmett/src/observability/attributes.ts`. Name a log after the span definition of the operation it is about.

@@ -3,6 +3,7 @@ import {
   startStopwatch,
   type ObservabilityScope,
   type SpanLink,
+  type TelemetryName,
 } from '@event-driven-io/almanac';
 import { v7 as uuid } from 'uuid';
 import { EmmettError } from '../errors';
@@ -21,7 +22,6 @@ import {
 } from '../processors';
 import {
   EmmettAttributes,
-  EmmettLogEvents,
   EmmettSpans,
   mergeObservability,
 } from '../observability';
@@ -328,7 +328,7 @@ export const consumer = <
             await processor.close(context).catch((closeError: unknown) => {
               context.observabilityScope?.log(
                 LogEvent(
-                  'Processor cleanup after failed init failed',
+                  `${EmmettSpans.processor.close.operation}.exception`,
                   {
                     body: 'Processor cleanup after failed init failed',
                     error: closeError as Error,
@@ -359,7 +359,7 @@ export const consumer = <
       (readScope) => {
         readScope.log(
           LogEvent(
-            EmmettLogEvents.consumer.read.ended,
+            `${EmmettSpans.consumer.read.operation}.ended`,
             {
               body,
               ...(error !== undefined ? { error: error as Error } : {}),
@@ -379,7 +379,7 @@ export const consumer = <
     typeof from === 'string' ? from : from.lastCheckpoint;
 
   const retryLog = (
-    event: string,
+    event: TelemetryName,
     body: string,
     error: unknown,
     attempt: number,
@@ -451,15 +451,12 @@ export const consumer = <
           EmmettSpans.consumer.start,
           lifecycleContext(),
           (startScope) => {
-            startScope.log(
-              LogEvent(
-                EmmettLogEvents.consumer.start.alreadyRunning,
-                {
-                  body: 'Consumer already running',
-                  attributes: { [EmmettAttributes.consumer.id]: consumerId },
-                },
-                { level: 'debug' },
-              ),
+            startScope.setAttributes(
+              {
+                [EmmettAttributes.consumer.id]: consumerId,
+                [EmmettAttributes.consumer.start.result]: 'already_running',
+              },
+              { target: 'currentSpan' },
             );
             return Promise.resolve();
           },
@@ -496,7 +493,7 @@ export const consumer = <
                 spanId: startScope.context.spanId,
               };
 
-              return withRetry(
+              const positions = await withRetry(
                 async () => {
                   if (!isInitialized) await init(startScope);
 
@@ -514,7 +511,7 @@ export const consumer = <
                   onRetry: (error, attempt) =>
                     startScope.log(
                       retryLog(
-                        EmmettLogEvents.consumer.start.retry,
+                        `${EmmettSpans.consumer.start.operation}.retry`,
                         'Consumer retrying: start failed',
                         error,
                         attempt,
@@ -522,6 +519,25 @@ export const consumer = <
                     ),
                 },
               );
+
+              const consumerIds = {
+                [EmmettAttributes.consumer.id]: consumerId,
+              };
+              startScope.setAttributes(
+                {
+                  ...consumerIds,
+                  [EmmettAttributes.consumer.start.result]: 'started',
+                },
+                { target: 'currentSpan' },
+              );
+              startScope.log(
+                LogEvent(
+                  `${EmmettSpans.consumer.start.operation}.completed`,
+                  { body: 'Consumer started', attributes: consumerIds },
+                  { level: 'info' },
+                ),
+              );
+              return positions;
             },
           );
 
@@ -598,7 +614,7 @@ export const consumer = <
                   (retryScope) => {
                     retryScope.log(
                       retryLog(
-                        EmmettLogEvents.consumer.read.retry,
+                        `${EmmettSpans.consumer.read.operation}.retry`,
                         'Consumer retrying: read failed',
                         error,
                         attempt,
@@ -658,26 +674,25 @@ export const consumer = <
             async (stopScope) => {
               await stopProcessors(stopScope);
 
-              if (failure !== undefined)
-                stopScope.log(
-                  LogEvent(
-                    EmmettLogEvents.consumer.exception,
-                    {
-                      body: 'Consumer stopped',
-                      error: failure as Error,
-                      attributes: {
-                        [EmmettAttributes.consumer.id]: consumerId,
-                        ...(failedProcessorId !== undefined
-                          ? {
-                              [EmmettAttributes.processor.id]:
-                                failedProcessorId,
-                            }
-                          : {}),
-                      },
+              stopScope.log(
+                LogEvent(
+                  `${EmmettSpans.consumer.stop.operation}.completed`,
+                  {
+                    body: 'Consumer stopped',
+                    ...(failure !== undefined
+                      ? { error: failure as Error }
+                      : {}),
+                    attributes: {
+                      [EmmettAttributes.consumer.id]: consumerId,
+                      ...(failure !== undefined &&
+                      failedProcessorId !== undefined
+                        ? { [EmmettAttributes.processor.id]: failedProcessorId }
+                        : {}),
                     },
-                    { level: 'error' },
-                  ),
-                );
+                  },
+                  { level: failure !== undefined ? 'error' : 'info' },
+                ),
+              );
             },
             startLink ? { links: [startLink] } : undefined,
           );
@@ -694,16 +709,7 @@ export const consumer = <
         async (closeScope) => {
           await stop();
 
-          const consumerIds = { [EmmettAttributes.consumer.id]: consumerId };
-
           if (source.close) {
-            closeScope.log(
-              LogEvent(
-                EmmettLogEvents.consumer.source.close,
-                { body: 'Closing consumer source', attributes: consumerIds },
-                { level: 'debug' },
-              ),
-            );
             await closeScope.scope(EmmettSpans.consumer.source.close, () =>
               Promise.resolve(source.close?.()),
             );
@@ -711,16 +717,6 @@ export const consumer = <
 
           const onClose = hooks?.onClose;
           if (onClose) {
-            closeScope.log(
-              LogEvent(
-                EmmettLogEvents.consumer.hooks.onClose,
-                {
-                  body: 'Running consumer onClose hook',
-                  attributes: consumerIds,
-                },
-                { level: 'debug' },
-              ),
-            );
             await closeScope.scope(EmmettSpans.consumer.hooks.onClose, () =>
               Promise.resolve(onClose()),
             );

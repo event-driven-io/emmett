@@ -1,6 +1,6 @@
 # Telemetry naming
 
-Almanac and Emmett name spans, metrics and attributes the same way, so that a dashboard or a trace query written for one part of the system works for the rest. This page states the rules, shows how Almanac checks them, and explains how Emmett applies them.
+Almanac and Emmett name spans, metrics, attributes and logs the same way, so that a dashboard or a trace query written for one part of the system works for the rest. This page states the rules, shows how Almanac checks them, and explains how Emmett applies them.
 
 The rules follow the [OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/general/naming/). Backends such as Grafana, Tempo, Jaeger and Prometheus, and the OpenTelemetry Collector, expect names in that shape. When our names match, users can put Emmett telemetry next to their HTTP, database and messaging telemetry without renaming or translating it.
 
@@ -55,6 +55,37 @@ Attributes follow the same rules as metric names. Values that name an operation 
 
 Why: attributes become labels in metric backends and filters in trace backends. One spelling for keys and values means one filter finds them all. The standard attributes do the same, for example `messaging.operation.type` is `process` or `receive`.
 
+### Logs
+
+A log is an OpenTelemetry event: a record with a name that says what happened. Every log has a name, and the name follows the same rules as other names: a prefix, lowercase and dots.
+
+A log about an operation that has a span is named after the span's operation, followed by what happened: `emmett.processor.message.handle.exception`, `emmett.consumer.start.retry`, `emmett.processor.start.completed`. This holds even when another span writes the log. For example, a consumer that fails to close a processor writes `emmett.processor.close.exception`.
+
+A log that no span covers uses its full name, object before what happened: `emmett.server.listening`, `emmett.migration.completed`.
+
+The last part of the name is a noun or a fixed state, such as `exception`, `retry`, `completed`, `skipped` or `ended`. A name stays the same for every occurrence that has the same structure. Differences go into the attributes or the level. For example, `emmett.consumer.stop.completed` is written at `info` level after a clean stop, and at `error` level with the error after a failure.
+
+Why: the [OpenTelemetry event conventions](https://opentelemetry.io/docs/specs/semconv/general/events/) ask for "a fully qualified, domain-specific name when the event is tied to a specific operation", for example `http.client.request.exception`, which sits next to the metric `http.client.request.duration`. A log named after its span shows which operation it belongs to, even when a backend shows logs without traces. A name must identify one structure, so `feature_flag.evaluation` keeps the result in an attribute instead of having one name per result.
+
+Not everything is a log. The OpenTelemetry conventions use spans for operations that take time, and span attributes for data that "describes the operation as a whole". Emmett applies this as follows:
+
+- The start or end of an operation that has a span is not logged, because the span already records both.
+- The outcome of a whole operation is a span attribute. For example, `emmett.processor.lock.acquire.result` is `acquired`, `not_acquired` or `reused` on the `emmett.processor.lock.acquire` span.
+- Lifecycle moments are logged at `info` level, so an application that only collects logs can see when a processor or consumer started or stopped: `emmett.processor.start.completed`, `emmett.processor.close.completed`, `emmett.consumer.start.completed` and `emmett.consumer.stop.completed`.
+- Warnings and errors are logged, because they describe something that needs attention: `emmett.projection.handle.skipped`, `emmett.processor.handle.retry`, `emmett.command.handle.exception`.
+
+### Seeing spans without OpenTelemetry
+
+An application that does not use OpenTelemetry can still see each span and its attributes. `consoleTracer()` and `pinoTracer(pino)` write one line for each span when it ends, with its duration and all its attributes. This is the same approach as Micrometer's `ObservationTextPublisher` and Rust tracing's `FmtSpan::CLOSE`: writing spans as log lines is a tracer that you choose, not something the logger does on its own.
+
+`consoleTracer({ mode: 'simple' })` writes one short line for each span: its name, its duration in seconds, `[failed]` if it failed, and its attributes as `key=value`. Text with spaces and other values are written as JSON:
+
+```text
+[span] test.lock.acquire (0.002s) test.processor.id=carts test.reason="held by other" test.event_types=["CartOpened"] test.count=2 test.lock.result=acquired
+```
+
+An application that configures only a logger, and no tracer, gets the logs described above: lifecycle moments, warnings and errors. It does not get span attributes such as the lock result.
+
 ## How Almanac helps
 
 Almanac expresses these rules in its API and checks them in tests.
@@ -75,15 +106,28 @@ await scope.scope(Spans.projectionHandle, handle, { target: 'cart_summary' });
 
 A span that requires a target does not compile without the `target` option, and a span without a target does not accept one. The target may be `undefined` when the value is not known, for example a command handler that handles several command types; the span then has only the operation name. Almanac builds the `{operation} {target}` span name, so code never builds a span name from strings. The sampler sees only the operation, not the target.
 
-`meter.counter(name, { unit })`, `meter.histogram(name, { unit })` and `meter.gauge(name, { unit })` require a unit and pass it to OpenTelemetry. A call without a unit does not compile. `assertThatMetrics(meter).haveGaugeNamed(name).hasUnit(unit)` checks it in tests.
+Span, metric and log names have the type `TelemetryName`: a lowercase string with at least one dot. `'Processor started'` or `'requests'` does not compile as a name.
 
-For durations, use `meter.duration(name)`. It records seconds with the unit `s`, and its timer measures the elapsed time:
+A meter accepts only metric definitions. `counterDefinition(name, { unit })`, `histogramDefinition(name, { unit })` and `gaugeDefinition(name, { unit })` require a unit, and the meter passes it to OpenTelemetry. A definition without a unit does not compile, and neither does a unit such as `'ms'`. A definition also states its instrument, so a counter definition cannot create a gauge:
 
 ```ts
-const handlingDuration = meter.duration('emmett.command.handling.duration');
+const Metrics = {
+  eventsAppended: counterDefinition('emmett.events.appended', {
+    unit: '{event}',
+  }),
+  handlingDuration: durationDefinition('emmett.command.handling.duration'),
+};
 
-const timer = handlingDuration.startTimer();
-let status = 'failure';
+meter.counter(Metrics.eventsAppended).add(1);
+```
+
+`assertThatMetrics(meter).haveCounterNamed(name).hasUnit(unit)` checks the unit in tests.
+
+For durations, use `durationDefinition(name)` and `meter.duration(definition)`. It records seconds with the unit `s`, and its timer measures the elapsed time:
+
+```ts
+const timer = meter.duration(Metrics.handlingDuration).startTimer();
+let status: OperationStatus = 'failure';
 try {
   await handle();
   status = 'success';
@@ -103,7 +147,21 @@ const given = ObservabilitySpec.for({ naming, clock: { now: () => now } });
 
 `otelMeter(name, { clock })` and `collectingMeter({ clock })` take the clock in the same way.
 
-`meter.duration` uses `DurationInSeconds`, which sets the unit `s` and suggests bucket boundaries to OpenTelemetry through `advice.explicitBucketBoundaries`. A view registered in the application's `MeterProvider` still overrides them. Pass `DurationInSeconds` to `meter.histogram` only when you need a plain histogram.
+`durationDefinition` uses `DurationInSeconds`, which sets the unit `s` and suggests bucket boundaries to OpenTelemetry through `advice.explicitBucketBoundaries`. A view registered in the application's `MeterProvider` still overrides them. Pass `DurationInSeconds` to `histogramDefinition` only when you need a plain histogram.
+
+A log takes its name first, then its data, in the same shape as the event it creates:
+
+```ts
+scope.log(
+  LogEvent.warn('emmett.processor.message.handle.retry', {
+    body: 'Processor retrying: message handling failed',
+    attributes: { 'emmett.processor.retry.attempt': 1 },
+    error,
+  }),
+);
+```
+
+A log without a name does not compile.
 
 `telemetryNameViolations(kind, name, naming)` returns the rules that a span, counter, histogram, gauge or attribute name breaks. `naming` is a `TelemetryNaming`:
 
@@ -117,20 +175,41 @@ const naming: TelemetryNaming = {
 
 `standardNamespaces` lists the OpenTelemetry namespaces that attributes may use without the prefix. `OpenTelemetryNamespaces` holds the ones Almanac itself sets: `messaging`, `error` and `exception`. `externalNames` lists names that application code defines and that the convention does not cover, such as the `request` span of a web framework.
 
-`ObservabilitySpec.for({ naming })` runs the check on every span, metric and attribute that a test records, and fails the test with the list of broken names. `assertTelemetryNames(spans, meter, naming)` runs the same check on spans and metrics collected in other ways.
+`ObservabilitySpec.for({ naming })` runs the check on every span, metric, attribute and log name that a test records, and fails the test with the list of broken names. `assertTelemetryNames(spans, meter, naming)` runs the same check on spans and metrics collected in other ways.
+
+Tests assert telemetry by names and attributes. When several spans or recordings share a name, the attributes pick the one to check:
+
+```ts
+spans
+  .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced', {
+    attributes: { 'emmett.processor.retry.attempt': 1 },
+  })
+  .hasError(failure)
+  .logged('warn', 'emmett.processor.message.handle.retry', { error: failure });
+
+metrics
+  .haveHistogramNamed('emmett.consumer.delivery.duration', {
+    attributes: { 'emmett.consumer.delivery.processor_id': 'p2' },
+  })
+  .recordedValues([0.4]);
+```
+
+`spans.logged(level, name, match)` and `spans.loggedCount(n, level)` check logs across all spans, for example that a failure was logged once and not again by each parent span.
 
 ## How Emmett applies them
 
-Emmett keeps every name in one place, [attributes.ts](../emmett/src/observability/attributes.ts): `EmmettAttributes`, `EmmettMetrics` and `EmmettSpans`. `EmmettSpans` holds span definitions, so each span states whether it requires a target. Code uses these constants and never writes a span, metric or attribute name as a literal string.
+Emmett keeps every span, metric and attribute name in one place, [attributes.ts](../emmett/src/observability/attributes.ts): `EmmettAttributes`, `EmmettMetrics` and `EmmettSpans`. `EmmettSpans` holds span definitions, so each span states whether it requires a target. `EmmettMetrics` holds metric definitions, with their units. Code uses these constants and never writes a span, metric or attribute name as a literal string.
+
+Log names are not constants. Code builds a log name from the span definition, for example `` `${EmmettSpans.processor.close.operation}.exception` ``, or writes the full name where no span covers the log. Each name then appears in full, either in the span definition or at the call site, so searching the code for a name seen in a backend finds it.
 
 `EmmettTelemetryNaming` is the convention for Emmett: the `emmett` prefix and the OpenTelemetry namespaces. A unit test in [attributes.unit.spec.ts](../emmett/src/observability/attributes.unit.spec.ts) checks every constant against it.
 
-Observability tests across Emmett and its event stores use `ObservabilitySpec.for({ naming })` with `EmmettTelemetryNaming`. When a test opens its own spans to stand in for application code, it defines them with `spanDefinition` and lists them in `externalNames`:
+Observability tests across Emmett and its event stores use `ObservabilitySpec.for({ naming })` with `EmmettTelemetryNaming`. When a test opens its own spans or writes its own logs to stand in for application code, it lists their names in `externalNames`:
 
 ```ts
 const naming = {
   ...EmmettTelemetryNaming,
-  externalNames: ['request', 'app.update'],
+  externalNames: ['request', 'app.update', 'test.lock_attempt'],
 };
 
 const given = ObservabilitySpec.for({ naming });
@@ -140,12 +219,22 @@ To add a span, metric or attribute:
 
 1. Add the name to `EmmettSpans`, `EmmettMetrics` or `EmmettAttributes`, and to the expectations in `attributes.unit.spec.ts`.
 2. For a span with a target, define it with `requiresTarget: true` and pass the target through the `target` option.
-3. For a metric, pass its unit when creating the instrument. For a duration, use `meter.duration(name)` and its timer.
+3. For a metric, define it with its unit in `EmmettMetrics`. For a duration, use `durationDefinition(name)` and the timer of `meter.duration(definition)`.
 4. Assert the name, the attributes and, for a metric, the unit in a test that uses `ObservabilitySpec.for({ naming })`.
 5. Update the Grafana dashboards in the samples and the docs if they show the name.
 
+To add a log:
+
+1. Decide whether it is a log at all: the outcome of a whole operation is a span attribute, and the start or end of an operation is already its span.
+2. Name it after the span of the operation it is about, built from the span definition, or write the full name if no span covers it.
+3. Assert it in a test with `logged(level, name, { attributes, error })`.
+
 ## References
 
+- [OpenTelemetry event conventions](https://opentelemetry.io/docs/specs/semconv/general/events/): when to use an event, a span or a span attribute, and how to name events.
+- [OpenTelemetry semantic conventions package](https://app.unpkg.com/@opentelemetry/semantic-conventions@1.40.0/files/build/esm/experimental_events.d.ts): the registered event names, such as `http.client.request.exception` and `session.start`.
+- [Micrometer observation components](https://docs.micrometer.io/micrometer/reference/observation/components.html): `ObservationTextPublisher` writes observations as log lines when you register it.
+- [Rust tracing-subscriber `Compact` format](https://hax.cryspen.com/frontend/docs/tracing_subscriber/fmt/format/struct.Compact.html): span lines with all their fields.
 - [OpenTelemetry naming conventions](https://github.com/open-telemetry/semantic-conventions/blob/main/docs/general/naming.md): namespaces, snake_case, plural counters instead of `.count`, and no `_total`.
 - [OpenTelemetry metric conventions](https://opentelemetry.io/docs/specs/semconv/general/metrics/): units, pluralisation, and when to use `.count`.
 - [OpenTelemetry tracing API, span names](https://opentelemetry.io/docs/specs/otel/trace/api/#span): a span name identifies a class of spans, not one span.

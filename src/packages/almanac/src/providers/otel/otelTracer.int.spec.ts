@@ -59,9 +59,8 @@ describe('otelTracer integration', () => {
           'emmett.stream.name': 'orders-stream',
         });
         s.log(
-          LogEvent.info({
-            eventName: 'command.validated',
-            'emmett.command.type': 'PlaceOrder',
+          LogEvent.info('command.validated', {
+            attributes: { 'emmett.command.type': 'PlaceOrder' },
           }),
         );
         s.setAttributes({
@@ -126,7 +125,12 @@ describe('otelTracer integration', () => {
           'exception.message': error.message,
           'exception.type': 'error',
         });
-        s.log(LogEvent.error(error, 'Command failed'));
+        s.log(
+          LogEvent.error('test.command_failed', {
+            body: 'Command failed',
+            error,
+          }),
+        );
         return Promise.reject(error);
       }),
     ).rejects.toThrow('stream version conflict');
@@ -168,7 +172,7 @@ describe('otelTracer integration', () => {
         'messaging.system': 'emmett',
       });
 
-      await s.scope(spanDefinition('eventStore.readStream'), (child) => {
+      await s.scope(spanDefinition('event_store.read_stream'), (child) => {
         child.setAttributes({
           'emmett.stream.operation': 'read',
           'emmett.stream.read.event_count': 2,
@@ -176,7 +180,7 @@ describe('otelTracer integration', () => {
         return Promise.resolve();
       });
 
-      await s.scope(spanDefinition('eventStore.appendToStream'), (child) => {
+      await s.scope(spanDefinition('event_store.append_to_stream'), (child) => {
         child.setAttributes({
           'emmett.stream.operation': 'append',
           'emmett.stream.append.batch_size': 1,
@@ -191,8 +195,10 @@ describe('otelTracer integration', () => {
     expect(spans).toHaveLength(3);
 
     const root = spans.find((s) => s.name === 'command.handle')!;
-    const read = spans.find((s) => s.name === 'eventStore.readStream')!;
-    const append = spans.find((s) => s.name === 'eventStore.appendToStream')!;
+    const read = spans.find((s) => s.name === 'event_store.read_stream')!;
+    const append = spans.find(
+      (s) => s.name === 'event_store.append_to_stream',
+    )!;
 
     otelAssertions.span(root).isMainScope('emmett');
     otelAssertions.span(read).hasParent(root.spanContext());
@@ -220,7 +226,7 @@ describe('otelTracer integration', () => {
         });
 
         await batch.scope(
-          spanDefinition('processor.message.OrderPlaced'),
+          spanDefinition('processor.message.order_placed'),
           async (msg) => {
             msg.setAttributes({
               'emmett.scope.type': 'projector',
@@ -231,7 +237,7 @@ describe('otelTracer integration', () => {
             });
 
             await msg.scope(
-              spanDefinition('eventStore.readStream'),
+              spanDefinition('event_store.read_stream'),
               (child) => {
                 child.setAttributes({
                   'emmett.stream.operation': 'read',
@@ -249,8 +255,8 @@ describe('otelTracer integration', () => {
     expect(spans).toHaveLength(3);
 
     const root = spans.find((s) => s.name === 'processor.handle')!;
-    const msg = spans.find((s) => s.name === 'processor.message.OrderPlaced')!;
-    const read = spans.find((s) => s.name === 'eventStore.readStream')!;
+    const msg = spans.find((s) => s.name === 'processor.message.order_placed')!;
+    const read = spans.find((s) => s.name === 'event_store.read_stream')!;
 
     otelAssertions.span(root).isMainScope('emmett');
     otelAssertions.span(msg).hasParent(root.spanContext());
@@ -260,7 +266,7 @@ describe('otelTracer integration', () => {
   it('exports eventStore.readStream span with all attributes', async () => {
     const tracer = otelTracer('almanac-integration');
 
-    await tracer.startSpan('eventStore.readStream', (span) => {
+    await tracer.startSpan('event_store.read_stream', (span) => {
       span.setAttributes({
         'emmett.stream.operation': 'read',
         'emmett.stream.name': 'orders-stream',
@@ -301,7 +307,7 @@ describe('otelTracer integration', () => {
   it('exports eventStore.appendToStream span with all attributes', async () => {
     const tracer = otelTracer('almanac-integration');
 
-    await tracer.startSpan('eventStore.appendToStream', (span) => {
+    await tracer.startSpan('event_store.append_to_stream', (span) => {
       span.setAttributes({
         'emmett.stream.operation': 'append',
         'emmett.stream.name': 'orders-stream',
@@ -378,7 +384,7 @@ describe('otelTracer integration', () => {
     const producerSpanId = 'b'.repeat(16);
 
     await scope.startScope(
-      spanDefinition('processor.message.OrderPlaced'),
+      spanDefinition('processor.message.order_placed'),
       (s) => {
         s.setAttributes({
           'emmett.scope.type': 'projector',
@@ -517,7 +523,7 @@ describe('otelTracer integration', () => {
         });
 
         await batch.scope(
-          spanDefinition('processor.message.OrderPlaced'),
+          spanDefinition('processor.message.order_placed'),
           async (msg) => {
             msg.setAttributes({
               'emmett.scope.type': 'projector',
@@ -528,7 +534,7 @@ describe('otelTracer integration', () => {
             });
 
             await msg.scope(
-              spanDefinition('eventStore.readStream'),
+              spanDefinition('event_store.read_stream'),
               (child) => {
                 child.setAttributes({
                   'emmett.stream.operation': 'read',
@@ -553,8 +559,8 @@ describe('otelTracer integration', () => {
     expect(spans).toHaveLength(3);
 
     const root = spans.find((s) => s.name === 'processor.handle')!;
-    const msg = spans.find((s) => s.name === 'processor.message.OrderPlaced')!;
-    const read = spans.find((s) => s.name === 'eventStore.readStream')!;
+    const msg = spans.find((s) => s.name === 'processor.message.order_placed')!;
+    const read = spans.find((s) => s.name === 'event_store.read_stream')!;
 
     otelAssertions
       .span(root)
@@ -603,9 +609,14 @@ describe('otelTracer integration', () => {
     });
 
     await tracer.startSpan('my-span', (span) => {
-      span.log(LogEvent.info({ userId: 'u1' }, 'user.registered'));
-      span.log(LogEvent.warn('degraded'));
-      span.log(LogEvent.error(new Error('boom')));
+      span.log(
+        LogEvent.info('user.registered', {
+          body: 'user.registered',
+          attributes: { userId: 'u1' },
+        }),
+      );
+      span.log(LogEvent.warn('test.degraded', { body: 'degraded' }));
+      span.log(LogEvent.error('test.failed', { error: new Error('boom') }));
       return Promise.resolve();
     });
 
@@ -630,7 +641,12 @@ describe('otelTracer integration', () => {
     const tracer = otelTracer('almanac-integration', { logger: otelLogger() });
 
     await tracer.startSpan('my-span', (span) => {
-      span.log(LogEvent.info({ userId: 'u1' }, 'user.registered'));
+      span.log(
+        LogEvent.info('user.registered', {
+          body: 'user.registered',
+          attributes: { userId: 'u1' },
+        }),
+      );
       return Promise.resolve();
     });
 
@@ -649,7 +665,12 @@ describe('otelTracer integration', () => {
     const tracer = otelTracer('almanac-integration');
 
     await tracer.startSpan('my-span', (span) => {
-      span.log(LogEvent.info({ userId: 'u1' }, 'user.registered'));
+      span.log(
+        LogEvent.info('user.registered', {
+          body: 'user.registered',
+          attributes: { userId: 'u1' },
+        }),
+      );
       return Promise.resolve();
     });
 

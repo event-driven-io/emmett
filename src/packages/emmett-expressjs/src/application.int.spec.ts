@@ -4,7 +4,6 @@ import {
   assertFalse,
   assertOk,
   assertTrue,
-  EmmettLogEvents,
   logger,
   setupEmmettObservability,
   type LogEvent,
@@ -515,7 +514,7 @@ void describe('observability', () => {
         })),
         [
           {
-            name: EmmettLogEvents.server.listening,
+            name: 'emmett.server.listening',
             data: {
               body: 'Server listening',
               attributes: { 'server.port': port },
@@ -542,7 +541,7 @@ void describe('observability', () => {
 
       assertDeepEqual(
         records.map(({ name }) => name),
-        [EmmettLogEvents.server.listening],
+        ['emmett.server.listening'],
       );
     } finally {
       server.close();

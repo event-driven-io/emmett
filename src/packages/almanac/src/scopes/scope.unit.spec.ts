@@ -1,3 +1,5 @@
+import { assertThatSpans } from '../testing/spanAssertions';
+import { counterDefinition } from '../meters/metricDefinition';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { alwaysSample, neverSample } from '../configuration/options';
 import { LogEvent, noopLogger, type AnyLogEvent } from '../loggers/logger';
@@ -43,16 +45,27 @@ describe('ObservabilityScope', () => {
 
       await given((config) => ObservabilityScope({ ...config, sampler }))
         .when((observability) =>
-          observability.startScope(spanDefinition('root'), async (scope) => {
-            scope.meter.counter('work.count', { unit: '{item}' }).add(1);
-            await scope.scope(spanDefinition('child'), async (child) => {
-              child.meter.counter('work.count', { unit: '{item}' }).add(2);
-              await child.scope(spanDefinition('nested'), (nested) => {
-                nested.meter.counter('work.count', { unit: '{item}' }).add(3);
-                return Promise.resolve();
+          observability.startScope(
+            spanDefinition('test.root'),
+            async (scope) => {
+              scope.meter
+                .counter(counterDefinition('work.count', { unit: '{item}' }))
+                .add(1);
+              await scope.scope(spanDefinition('test.child'), async (child) => {
+                child.meter
+                  .counter(counterDefinition('work.count', { unit: '{item}' }))
+                  .add(2);
+                await child.scope(spanDefinition('test.nested'), (nested) => {
+                  nested.meter
+                    .counter(
+                      counterDefinition('work.count', { unit: '{item}' }),
+                    )
+                    .add(3);
+                  return Promise.resolve();
+                });
               });
-            });
-          }),
+            },
+          ),
         )
         .then(({ metrics }) => {
           metrics
@@ -72,26 +85,39 @@ describe('ObservabilityScope', () => {
       ObservabilityScope({ ...config, meter: parentMeter }),
     )
       .when((observability, config) =>
-        observability.startScope(spanDefinition('parent'), async (parent) => {
-          parent.meter.counter('parent.work', { unit: '{item}' }).add(1);
-          await parent.scope(
-            spanDefinition('selected'),
-            async (child) => {
-              child.meter.counter('selected.work', { unit: '{item}' }).add(1);
-              await child.scope(spanDefinition('nested'), (nested) => {
-                nested.meter
-                  .counter('selected.work', { unit: '{item}' })
+        observability.startScope(
+          spanDefinition('test.parent'),
+          async (parent) => {
+            parent.meter
+              .counter(counterDefinition('parent.work', { unit: '{item}' }))
+              .add(1);
+            await parent.scope(
+              spanDefinition('test.selected'),
+              async (child) => {
+                child.meter
+                  .counter(
+                    counterDefinition('selected.work', { unit: '{item}' }),
+                  )
                   .add(1);
-                return Promise.resolve();
-              });
-            },
-            { meter: config.meter },
-          );
-          await parent.scope(spanDefinition('sibling'), (sibling) => {
-            sibling.meter.counter('parent.work', { unit: '{item}' }).add(1);
-            return Promise.resolve();
-          });
-        }),
+                await child.scope(spanDefinition('test.nested'), (nested) => {
+                  nested.meter
+                    .counter(
+                      counterDefinition('selected.work', { unit: '{item}' }),
+                    )
+                    .add(1);
+                  return Promise.resolve();
+                });
+              },
+              { meter: config.meter },
+            );
+            await parent.scope(spanDefinition('test.sibling'), (sibling) => {
+              sibling.meter
+                .counter(counterDefinition('parent.work', { unit: '{item}' }))
+                .add(1);
+              return Promise.resolve();
+            });
+          },
+        ),
       )
       .then(({ metrics }) => {
         metrics.haveCounterNamed('selected.work').recordedTimes(2).hasValue(2);
@@ -124,20 +150,28 @@ describe('ObservabilityScope', () => {
     }))
       .when(({ parent, operation }) =>
         parent.startScope(
-          spanDefinition('request'),
+          spanDefinition('test.request'),
           (scope) =>
             operation.startScope(
-              spanDefinition('operation'),
+              spanDefinition('test.operation'),
               async (child) => {
                 child.meter
-                  .counter('operation.work', { unit: '{item}' })
+                  .counter(
+                    counterDefinition('operation.work', { unit: '{item}' }),
+                  )
                   .add(1);
-                child.log(LogEvent.warn('operation started'));
+                child.log(
+                  LogEvent.warn('test.operation_started', {
+                    body: 'operation started',
+                  }),
+                );
                 const nestedContext = await child.scope(
-                  spanDefinition('nested'),
+                  spanDefinition('test.nested'),
                   (nested) => {
                     nested.meter
-                      .counter('operation.work', { unit: '{item}' })
+                      .counter(
+                        counterDefinition('operation.work', { unit: '{item}' }),
+                      )
                       .add(1);
                     return Promise.resolve(nested.context);
                   },
@@ -167,14 +201,14 @@ describe('ObservabilityScope', () => {
         metrics.haveCounterNamed('operation.work').recordedTimes(2).hasValue(2);
         assertThatMetrics(parentMeter).haveNoCounterNamed('operation.work');
         spans
-          .hasSingleSpanNamed('request')
-          .hasChildNamed('operation')
+          .hasSingleSpanNamed('test.request')
+          .hasChildNamed('test.operation')
           .hasAttributes({ component: 'store', phase: 'append' })
           .hasCreationLinks([
             { traceId: 'linked-trace', spanId: 'linked-span' },
           ])
-          .logged('warn', 'operation started')
-          .hasChildNamed('nested')
+          .logged('warn', 'test.operation_started')
+          .hasChildNamed('test.nested')
           .hasNoError();
         expect(result.child.correlationId).toBe('request-correlation');
         expect(result.child.causationId).toBe('operation-cause');
@@ -189,11 +223,15 @@ describe('ObservabilityScope', () => {
 
     await given((config) => ObservabilityScope(config))
       .when((parent) =>
-        parent.startScope(spanDefinition('request'), (scope) =>
+        parent.startScope(spanDefinition('test.request'), (scope) =>
           ObservabilityScope({ tracer: noopTracer() }).startScope(
-            spanDefinition('operation'),
+            spanDefinition('test.operation'),
             (child) => {
-              child.meter.counter('inherited.work', { unit: '{item}' }).add(1);
+              child.meter
+                .counter(
+                  counterDefinition('inherited.work', { unit: '{item}' }),
+                )
+                .add(1);
               return Promise.resolve();
             },
             { scope },
@@ -203,8 +241,8 @@ describe('ObservabilityScope', () => {
       .then(({ metrics, spans }) => {
         metrics.haveCounterNamed('inherited.work').recordedTimes(1).hasValue(1);
         spans
-          .hasSingleSpanNamed('request')
-          .hasChildNamed('operation')
+          .hasSingleSpanNamed('test.request')
+          .hasChildNamed('test.operation')
           .hasNoError();
       });
   });
@@ -228,10 +266,14 @@ describe('ObservabilityScope', () => {
     >().not.toExtend<ObservabilityScope>();
 
     // When / Then
-    await observability.startScope(spanDefinition('root'), (scope) => {
+    await observability.startScope(spanDefinition('test.root'), (scope) => {
       expect(scope.meter).toBeDefined();
-      scope.meter.counter('work.count', { unit: '{item}' }).add(1);
-      noopScope.meter.counter('work.count', { unit: '{item}' }).add(1);
+      scope.meter
+        .counter(counterDefinition('work.count', { unit: '{item}' }))
+        .add(1);
+      noopScope.meter
+        .counter(counterDefinition('work.count', { unit: '{item}' }))
+        .add(1);
       return Promise.resolve();
     });
   });
@@ -239,7 +281,7 @@ describe('ObservabilityScope', () => {
   it('startScope executes the function and returns its result', async () => {
     const o11y = defaultObservability();
     const result = await ObservabilityScope(o11y).startScope(
-      spanDefinition('test'),
+      spanDefinition('test.span'),
       () => Promise.resolve(42),
     );
     expect(result).toBe(42);
@@ -250,14 +292,16 @@ describe('ObservabilityScope', () => {
     const o11y = defaultObservability({ tracer });
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       (scope) => {
         scope.setAttributes({ x: 1 });
         return Promise.resolve();
       },
     );
 
-    expect(tracer.spans[0]!.attributes).toHaveProperty('x', 1);
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.root')
+      .hasAttribute('x', 1);
   });
 
   it('child scope with target=mainSpan sets attributes on root span only', async () => {
@@ -268,17 +312,21 @@ describe('ObservabilityScope', () => {
     });
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       async (scope) => {
-        await scope.scope(spanDefinition('child'), (child) => {
+        await scope.scope(spanDefinition('test.child'), (child) => {
           child.setAttributes({ x: 1 });
           return Promise.resolve();
         });
       },
     );
 
-    expect(tracer.spans[0]!.attributes).toHaveProperty('x', 1);
-    expect(tracer.spans[1]!.attributes).not.toHaveProperty('x');
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.root')
+      .hasAttribute('x', 1);
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.child')
+      .hasAttribute('x', undefined);
   });
 
   it('child scope with target=currentSpan sets attributes on child span only', async () => {
@@ -289,17 +337,21 @@ describe('ObservabilityScope', () => {
     });
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       async (scope) => {
-        await scope.scope(spanDefinition('child'), (child) => {
+        await scope.scope(spanDefinition('test.child'), (child) => {
           child.setAttributes({ x: 1 });
           return Promise.resolve();
         });
       },
     );
 
-    expect(tracer.spans[0]!.attributes).not.toHaveProperty('x');
-    expect(tracer.spans[1]!.attributes).toHaveProperty('x', 1);
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.root')
+      .hasAttribute('x', undefined);
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.child')
+      .hasAttribute('x', 1);
   });
 
   it('child scope with target=both sets attributes on both spans', async () => {
@@ -307,17 +359,21 @@ describe('ObservabilityScope', () => {
     const o11y = defaultObservability({ tracer, attributeTarget: 'both' });
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       async (scope) => {
-        await scope.scope(spanDefinition('child'), (child) => {
+        await scope.scope(spanDefinition('test.child'), (child) => {
           child.setAttributes({ x: 1 });
           return Promise.resolve();
         });
       },
     );
 
-    expect(tracer.spans[0]!.attributes).toHaveProperty('x', 1);
-    expect(tracer.spans[1]!.attributes).toHaveProperty('x', 1);
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.root')
+      .hasAttribute('x', 1);
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.child')
+      .hasAttribute('x', 1);
   });
 
   it('log writes to the configured logger with span context', async () => {
@@ -329,9 +385,14 @@ describe('ObservabilityScope', () => {
     });
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       (scope) => {
-        scope.log(LogEvent.info({ key: 'val' }, 'test'));
+        scope.log(
+          LogEvent.info('test.logged', {
+            body: 'test',
+            attributes: { key: 'val' },
+          }),
+        );
         return Promise.resolve();
       },
     );
@@ -346,7 +407,7 @@ describe('ObservabilityScope', () => {
         data: { attributes: { key: 'val' }, body: 'test' },
       },
     ]);
-    expect(tracer.spans[0]!.logs).toEqual([]);
+    assertThatSpans(tracer.spans).hasSingleSpanNamed('test.root').noLogs();
   });
 
   it('log uses the active span logger when no logger is configured', async () => {
@@ -354,9 +415,9 @@ describe('ObservabilityScope', () => {
     const o11y = defaultObservability({ tracer });
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       (scope) => {
-        scope.log(LogEvent.info('test'));
+        scope.log(LogEvent.info('test.logged', { body: 'test' }));
         return Promise.resolve();
       },
     );
@@ -374,14 +435,14 @@ describe('ObservabilityScope', () => {
     const o11y = defaultObservability({ tracer, logger: noopLogger });
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       (scope) => {
-        scope.log(LogEvent.info('test'));
+        scope.log(LogEvent.info('test.logged', { body: 'test' }));
         return Promise.resolve();
       },
     );
 
-    expect(tracer.spans[0]!.logs).toEqual([]);
+    assertThatSpans(tracer.spans).hasSingleSpanNamed('test.root').noLogs();
   });
 
   it('log preserves explicit event context over span context', async () => {
@@ -393,13 +454,17 @@ describe('ObservabilityScope', () => {
     });
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       (scope) => {
         scope.log(
-          LogEvent.info('test', {
-            traceId: 'explicit-trace',
-            spanId: 'explicit-span',
-          }),
+          LogEvent.info(
+            'test.logged',
+            { body: 'test' },
+            {
+              traceId: 'explicit-trace',
+              spanId: 'explicit-span',
+            },
+          ),
         );
         return Promise.resolve();
       },
@@ -417,9 +482,9 @@ describe('ObservabilityScope', () => {
     });
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       (scope) => {
-        scope.log(LogEvent.info('test'));
+        scope.log(LogEvent.info('test.logged', { body: 'test' }));
         return Promise.resolve();
       },
     );
@@ -439,14 +504,14 @@ describe('ObservabilityScope', () => {
     });
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       (scope) => {
-        scope.log(LogEvent.info('test'));
+        scope.log(LogEvent.info('test.logged', { body: 'test' }));
         return Promise.resolve();
       },
     );
 
-    expect(tracer.spans).toHaveLength(0);
+    assertThatSpans(tracer.spans).haveNoSpans();
     expect(logs).toHaveLength(1);
     expect(logs[0]!.metadata.traceId).toBeUndefined();
     expect(logs[0]!.metadata.spanId).toBeUndefined();
@@ -462,9 +527,9 @@ describe('ObservabilityScope', () => {
     const error = new Error('boom');
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       (scope) => {
-        scope.log(LogEvent.error(error, 'boom'));
+        scope.log(LogEvent.error('test.boom', { body: 'boom', error }));
         return Promise.resolve();
       },
     );
@@ -479,7 +544,7 @@ describe('ObservabilityScope', () => {
     const o11y = defaultObservability({ tracer });
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       (scope) => {
         const ctx = scope.context;
         expect(ctx.traceId).toBe(tracer.spans[0]!.ownContext.traceId);
@@ -494,21 +559,19 @@ describe('ObservabilityScope', () => {
     const o11y = defaultObservability({ tracer });
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       async (scope) => {
-        await scope.scope(spanDefinition('a'), async (a) => {
-          await a.scope(spanDefinition('b'), () => Promise.resolve());
+        await scope.scope(spanDefinition('test.a'), async (a) => {
+          await a.scope(spanDefinition('test.b'), () => Promise.resolve());
         });
       },
     );
 
-    expect(tracer.spans.map((s) => s.name)).toEqual(['root', 'a', 'b']);
-    expect(tracer.spans[1]!.startOptions.parent).toEqual(
-      tracer.spans[0]!.ownContext,
-    );
-    expect(tracer.spans[2]!.startOptions.parent).toEqual(
-      tracer.spans[1]!.ownContext,
-    );
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.root')
+      .hasNoParent()
+      .hasChildNamed('test.a')
+      .hasChildNamed('test.b');
   });
 
   it('names a span after its operation and target, so spans of one operation share a name prefix', async () => {
@@ -527,10 +590,9 @@ describe('ObservabilityScope', () => {
     );
 
     // Then
-    expect(tracer.spans.map((s) => s.name)).toEqual([
-      'emmett.processor.handle carts-projector',
-      'emmett.projection.handle cart_summary',
-    ]);
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('emmett.processor.handle carts-projector')
+      .hasChildNamed('emmett.projection.handle cart_summary');
   });
 
   it('names a span without a target after its operation only', async () => {
@@ -544,7 +606,7 @@ describe('ObservabilityScope', () => {
     });
 
     // Then
-    expect(tracer.spans.map((s) => s.name)).toEqual(['emmett.command.handle']);
+    assertThatSpans(tracer.spans).hasSingleSpanNamed('emmett.command.handle');
   });
 
   it('accepts only span definitions, and requires a target where the definition asks for one', async () => {
@@ -570,7 +632,7 @@ describe('ObservabilityScope', () => {
     await observability.startScope(projectionHandle, () => Promise.resolve());
 
     // @ts-expect-error a span name must come from a span definition
-    await observability.startScope('request', () => Promise.resolve());
+    await observability.startScope('test.request', () => Promise.resolve());
   });
 
   it('keeps the operation of a span definition as its literal type', () => {
@@ -583,6 +645,19 @@ describe('ObservabilityScope', () => {
     expectTypeOf(
       projectionHandle.operation,
     ).toEqualTypeOf<'emmett.projection.handle'>();
+  });
+
+  it('accepts only span attribute values that OpenTelemetry can export', () => {
+    noopScope.setAttributes({ 'test.name': 'cart', 'test.missing': undefined });
+    // @ts-expect-error OpenTelemetry drops object attribute values
+    noopScope.setAttributes({ 'test.cart': { id: 'cart-1' } });
+  });
+
+  it('accepts only telemetry names as span operations', () => {
+    // @ts-expect-error an operation must be lowercase and have a dot
+    spanDefinition('Handle command');
+    // @ts-expect-error an operation must have a dot
+    spanDefinition('handle', { requiresTarget: true });
   });
 
   it('asks the sampler about the operation, not its target', async () => {
@@ -612,14 +687,13 @@ describe('ObservabilityScope', () => {
     const tracer = collectingTracer();
     const o11y = defaultObservability({ tracer });
 
-    await ObservabilityScope(o11y).startScope(spanDefinition('root'), () =>
+    await ObservabilityScope(o11y).startScope(spanDefinition('test.root'), () =>
       Promise.resolve(),
     );
 
-    expect(tracer.spans[0]!.attributes).toHaveProperty(
-      'almanac.scope.main',
-      true,
-    );
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.root')
+      .hasAttribute('almanac.scope.main', true);
   });
 
   it('child scopes do NOT carry {prefix}.scope.main', async () => {
@@ -627,29 +701,30 @@ describe('ObservabilityScope', () => {
     const o11y = defaultObservability({ tracer });
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       async (scope) => {
-        await scope.scope(spanDefinition('child'), () => Promise.resolve());
+        await scope.scope(spanDefinition('test.child'), () =>
+          Promise.resolve(),
+        );
       },
     );
 
-    expect(tracer.spans[1]!.attributes).not.toHaveProperty(
-      'almanac.scope.main',
-    );
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.child')
+      .hasAttribute('almanac.scope.main', undefined);
   });
 
   it('uses custom attributePrefix when provided', async () => {
     const tracer = collectingTracer();
     const o11y = defaultObservability({ tracer, attributePrefix: 'myapp' });
 
-    await ObservabilityScope(o11y).startScope(spanDefinition('root'), () =>
+    await ObservabilityScope(o11y).startScope(spanDefinition('test.root'), () =>
       Promise.resolve(),
     );
 
-    expect(tracer.spans[0]!.attributes).toHaveProperty(
-      'myapp.scope.main',
-      true,
-    );
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.root')
+      .hasAttribute('myapp.scope.main', true);
   });
 
   it('creation-time attributes land on the local span', async () => {
@@ -660,15 +735,21 @@ describe('ObservabilityScope', () => {
     });
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       async (scope) => {
-        await scope.scope(spanDefinition('child'), () => Promise.resolve(), {
-          attributes: { op: 'receive' },
-        });
+        await scope.scope(
+          spanDefinition('test.child'),
+          () => Promise.resolve(),
+          {
+            attributes: { op: 'receive' },
+          },
+        );
       },
     );
 
-    expect(tracer.spans[1]!.attributes).toHaveProperty('op', 'receive');
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.child')
+      .hasAttribute('op', 'receive');
   });
 
   it('per-call target override', async () => {
@@ -679,17 +760,21 @@ describe('ObservabilityScope', () => {
     });
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       async (scope) => {
-        await scope.scope(spanDefinition('child'), (child) => {
+        await scope.scope(spanDefinition('test.child'), (child) => {
           child.setAttributes({ x: 1 }, { target: 'mainSpan' });
           return Promise.resolve();
         });
       },
     );
 
-    expect(tracer.spans[0]!.attributes).toHaveProperty('x', 1);
-    expect(tracer.spans[1]!.attributes).not.toHaveProperty('x');
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.root')
+      .hasAttribute('x', 1);
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.child')
+      .hasAttribute('x', undefined);
   });
 
   it('startScope creation-time attributes land on root span', async () => {
@@ -697,14 +782,16 @@ describe('ObservabilityScope', () => {
     const o11y = defaultObservability({ tracer });
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       () => Promise.resolve(),
       {
         attributes: { op: 'handle' },
       },
     );
 
-    expect(tracer.spans[0]!.attributes).toHaveProperty('op', 'handle');
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.root')
+      .hasAttribute('op', 'handle');
   });
 
   it('defaultAttributes from factory land on every root span', async () => {
@@ -715,17 +802,19 @@ describe('ObservabilityScope', () => {
       defaultAttributes: { 'stream.name': 'checkout' },
     });
 
-    await factory.startScope(spanDefinition('op1'), () => Promise.resolve());
-    await factory.startScope(spanDefinition('op2'), () => Promise.resolve());
+    await factory.startScope(spanDefinition('test.op1'), () =>
+      Promise.resolve(),
+    );
+    await factory.startScope(spanDefinition('test.op2'), () =>
+      Promise.resolve(),
+    );
 
-    expect(tracer.spans[0]!.attributes).toHaveProperty(
-      'stream.name',
-      'checkout',
-    );
-    expect(tracer.spans[1]!.attributes).toHaveProperty(
-      'stream.name',
-      'checkout',
-    );
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.op1')
+      .hasAttribute('stream.name', 'checkout');
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.op2')
+      .hasAttribute('stream.name', 'checkout');
   });
 
   it('per-operation attributes override defaultAttributes', async () => {
@@ -734,11 +823,13 @@ describe('ObservabilityScope', () => {
 
     await ObservabilityScope(o11y, {
       defaultAttributes: { key: 'default' },
-    }).startScope(spanDefinition('root'), () => Promise.resolve(), {
+    }).startScope(spanDefinition('test.root'), () => Promise.resolve(), {
       attributes: { key: 'override' },
     });
 
-    expect(tracer.spans[0]!.attributes).toHaveProperty('key', 'override');
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.root')
+      .hasAttribute('key', 'override');
   });
 
   it('sampler rejection bypasses tracer but still runs fn', async () => {
@@ -746,12 +837,12 @@ describe('ObservabilityScope', () => {
     const o11y = defaultObservability({ tracer, sampler: neverSample });
 
     const result = await ObservabilityScope(o11y).startScope(
-      spanDefinition('test'),
+      spanDefinition('test.span'),
       () => Promise.resolve(42),
     );
 
     expect(result).toBe(42);
-    expect(tracer.spans).toHaveLength(0);
+    assertThatSpans(tracer.spans).haveNoSpans();
   });
 
   it('scope logs carry trace, span, correlation and causation ids', async () => {
@@ -761,10 +852,10 @@ describe('ObservabilityScope', () => {
       tracer,
       logger: (log) => logs.push(log),
     });
-    const event = LogEvent.info('test');
+    const event = LogEvent.info('test.logged', { body: 'test' });
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       (scope) => {
         scope.log(event);
         return Promise.resolve();
@@ -774,7 +865,7 @@ describe('ObservabilityScope', () => {
 
     expect(logs).toEqual([
       {
-        name: 'test',
+        name: 'test.logged',
         data: { body: 'test' },
         metadata: {
           level: 'info',
@@ -793,15 +884,19 @@ describe('ObservabilityScope', () => {
     const o11y = defaultObservability({
       logger: (log) => logs.push(log),
     });
-    const event = LogEvent.info('test', {
-      traceId: 'explicit-trace',
-      spanId: 'explicit-span',
-      correlationId: 'explicit-corr',
-      causationId: 'explicit-cause',
-    });
+    const event = LogEvent.info(
+      'test.logged',
+      { body: 'test' },
+      {
+        traceId: 'explicit-trace',
+        spanId: 'explicit-span',
+        correlationId: 'explicit-corr',
+        causationId: 'explicit-cause',
+      },
+    );
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       (scope) => {
         scope.log(event);
         return Promise.resolve();
@@ -818,10 +913,10 @@ describe('ObservabilityScope', () => {
       tracer: noopTracer(),
       logger: (log) => logs.push(log),
     });
-    const event = LogEvent.info('test');
+    const event = LogEvent.info('test.logged', { body: 'test' });
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       (scope) => {
         scope.log(event);
         return Promise.resolve();
@@ -831,7 +926,7 @@ describe('ObservabilityScope', () => {
 
     expect(logs).toEqual([
       {
-        name: 'test',
+        name: 'test.logged',
         data: { body: 'test' },
         metadata: {
           level: 'info',
@@ -850,12 +945,12 @@ describe('ObservabilityScope', () => {
       tracer,
       logger: (log) => logs.push(log),
     });
-    const event = LogEvent.info('test');
+    const event = LogEvent.info('test.logged', { body: 'test' });
 
     await ObservabilityScope(o11y).startScope(
-      spanDefinition('root'),
+      spanDefinition('test.root'),
       (scope) =>
-        scope.scope(spanDefinition('child'), (child) => {
+        scope.scope(spanDefinition('test.child'), (child) => {
           child.log(event);
           return Promise.resolve();
         }),
@@ -864,7 +959,7 @@ describe('ObservabilityScope', () => {
 
     expect(logs).toEqual([
       {
-        name: 'test',
+        name: 'test.logged',
         data: { body: 'test' },
         metadata: {
           level: 'info',
@@ -890,7 +985,7 @@ describe('ObservabilityScope', () => {
       });
 
       await ObservabilityScope(o11y).startScope(
-        spanDefinition('root'),
+        spanDefinition('test.root'),
         (scope) => {
           expect(scope.context).toEqual({
             traceId: 'trace-1',
@@ -913,7 +1008,7 @@ describe('ObservabilityScope', () => {
       });
 
       await ObservabilityScope(o11y).startScope(
-        spanDefinition('root'),
+        spanDefinition('test.root'),
         (scope) => {
           expect(scope.context).toEqual({
             traceId: 'trace-1',
@@ -932,10 +1027,10 @@ describe('ObservabilityScope', () => {
       const o11y = defaultObservability({ tracer });
 
       await ObservabilityScope(o11y).startScope(
-        spanDefinition('root'),
+        spanDefinition('test.root'),
         async (scope) => {
           const parent = scope.context;
-          await scope.scope(spanDefinition('child'), (child) => {
+          await scope.scope(spanDefinition('test.child'), (child) => {
             const childContext = child.context;
             expect(childContext.correlationId).toBe(parent.correlationId);
             expect(childContext.causationId).toBe(parent.causationId);
@@ -951,10 +1046,10 @@ describe('ObservabilityScope', () => {
       const o11y = defaultObservability();
 
       await ObservabilityScope(o11y).startScope(
-        spanDefinition('root'),
+        spanDefinition('test.root'),
         async (scope) => {
           await scope.scope(
-            spanDefinition('child'),
+            spanDefinition('test.child'),
             (child) => {
               const childContext = child.context;
               expect(childContext.correlationId).toBe('corr-1');
@@ -988,7 +1083,7 @@ describe('ObservabilityScope', () => {
       });
 
       await ObservabilityScope(o11y).startScope(
-        spanDefinition('root'),
+        spanDefinition('test.root'),
         (scope) => {
           expect(scope.context).toEqual({
             traceId: 'trace-1',

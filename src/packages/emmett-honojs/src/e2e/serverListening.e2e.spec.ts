@@ -1,6 +1,5 @@
 import {
   assertDeepEqual,
-  EmmettLogEvents,
   getInMemoryEventStore,
   logger,
   type LogEvent,
@@ -38,7 +37,7 @@ void describe('Server listening E2E', () => {
         })),
         [
           {
-            name: EmmettLogEvents.server.listening,
+            name: 'emmett.server.listening',
             data: {
               body: 'Server listening',
               attributes: { 'server.port': port },

@@ -1,10 +1,9 @@
-import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
+import { EmmettSpans, EmmettTelemetryNaming } from '@event-driven-io/emmett';
 import { dumbo, SQL, type SQLExecutor } from '@event-driven-io/dumbo';
 import { pgDumboDriver, type PgPool } from '@event-driven-io/dumbo/pg';
 import {
   ObservabilityScope,
   ObservabilitySpec,
-  spanDefinition,
 } from '@event-driven-io/almanac';
 import {
   assertDeepEqual,
@@ -31,7 +30,7 @@ import {
 
 const naming = {
   ...EmmettTelemetryNaming,
-  externalNames: ['almanac.scope.main', 'caller'],
+  externalNames: ['almanac.scope.main'],
 };
 
 void describe('tryAcquireProcessorLock', () => {
@@ -1211,45 +1210,41 @@ void describe('tryAcquireProcessorLock', () => {
       [A.processor.lock.key]: `lock_${processorId}`,
     });
 
-    void it('acquiring the lock logs the outcome at debug with the lock key', async () => {
+    const S = EmmettSpans.processor.lock;
+
+    void it('acquiring the lock records the outcome on the acquire span with the lock key', async () => {
       const processorId = 'processor_observability_acquire';
 
       await given(() => ({}))
-        .when((_, config) =>
-          ObservabilityScope(config).startScope(
-            spanDefinition('caller'),
-            async (scope) => {
-              const lock = lockFor(processorId);
-              await lock.tryAcquire({
+        .when(async (_, config) => {
+          const observability = ObservabilityScope(config);
+          const lock = lockFor(processorId);
+          for (let i = 0; i < 2; i++)
+            await observability.startScope(S.acquire, (scope) =>
+              lock.tryAcquire({
                 execute: pool.execute,
                 observabilityScope: scope,
-              });
-              await lock.tryAcquire({
-                execute: pool.execute,
-                observabilityScope: scope,
-              });
-              await lock.release({ execute: pool.execute });
-            },
-          ),
-        )
-        .then(({ spans }) =>
+              }),
+            );
+          await lock.release({ execute: pool.execute });
+        })
+        .then(({ spans }) => {
           spans
-            .hasSingleSpanNamed('caller')
-            .logged(
-              'debug',
-              'Processor lock acquired',
-              lockAttributes(processorId),
-            )
-            .logged(
-              'debug',
-              'Processor lock already held, reusing it',
-              lockAttributes(processorId),
-            )
-            .loggedCount(2),
-        );
+            .hasSingleSpanNamed(S.acquire.operation, {
+              attributes: { [A.processor.lock.acquire.result]: 'acquired' },
+            })
+            .hasAttributes(lockAttributes(processorId))
+            .noLogs();
+          spans
+            .hasSingleSpanNamed(S.acquire.operation, {
+              attributes: { [A.processor.lock.acquire.result]: 'reused' },
+            })
+            .hasAttributes(lockAttributes(processorId))
+            .noLogs();
+        });
     });
 
-    void it('a lock held by another processor logs not acquired at debug', async () => {
+    void it('a lock held by another processor is recorded as not acquired on the acquire span', async () => {
       const processorId = 'processor_observability_not_acquired';
       const holder = lockFor(processorId);
 
@@ -1257,96 +1252,83 @@ void describe('tryAcquireProcessorLock', () => {
         .when((_, config) =>
           pool.withTransaction(async (tx) => {
             await holder.tryAcquire({ execute: tx.execute });
-            await ObservabilityScope(config).startScope(
-              spanDefinition('caller'),
-              (scope) =>
-                lockFor(processorId).tryAcquire({
-                  execute: pool.execute,
-                  observabilityScope: scope,
-                }),
+            await ObservabilityScope(config).startScope(S.acquire, (scope) =>
+              lockFor(processorId).tryAcquire({
+                execute: pool.execute,
+                observabilityScope: scope,
+              }),
             );
             await holder.release({ execute: tx.execute });
           }),
         )
         .then(({ spans }) =>
           spans
-            .hasSingleSpanNamed('caller')
-            .logged(
-              'debug',
-              'Processor lock not acquired',
-              lockAttributes(processorId),
-            )
-            .loggedCount(1),
+            .hasSingleSpanNamed(S.acquire.operation)
+            .hasAttributes({
+              ...lockAttributes(processorId),
+              [A.processor.lock.acquire.result]: 'not_acquired',
+            })
+            .noLogs(),
         );
     });
 
-    void it('releasing the lock logs at debug', async () => {
+    void it('releasing the lock records the outcome on the release span', async () => {
       const processorId = 'processor_observability_release';
 
       await given(() => ({}))
-        .when((_, config) =>
-          ObservabilityScope(config).startScope(
-            spanDefinition('caller'),
-            async (scope) => {
-              const lock = lockFor(processorId);
-              await lock.tryAcquire({ execute: pool.execute });
-              await lock.release({
+        .when(async (_, config) => {
+          const observability = ObservabilityScope(config);
+          const lock = lockFor(processorId);
+          await lock.tryAcquire({ execute: pool.execute });
+          for (let i = 0; i < 2; i++)
+            await observability.startScope(S.release, (scope) =>
+              lock.release({
                 execute: pool.execute,
                 observabilityScope: scope,
-              });
-              await lock.release({
-                execute: pool.execute,
-                observabilityScope: scope,
-              });
-            },
-          ),
-        )
-        .then(({ spans }) =>
+              }),
+            );
+        })
+        .then(({ spans }) => {
           spans
-            .hasSingleSpanNamed('caller')
-            .logged(
-              'debug',
-              'Processor lock released',
-              lockAttributes(processorId),
-            )
-            .logged(
-              'debug',
-              'Processor lock not held, skipping release',
-              lockAttributes(processorId),
-            )
-            .loggedCount(2),
-        );
+            .hasSingleSpanNamed(S.release.operation, {
+              attributes: { [A.processor.lock.release.result]: 'released' },
+            })
+            .hasAttributes(lockAttributes(processorId))
+            .noLogs();
+          spans
+            .hasSingleSpanNamed(S.release.operation, {
+              attributes: { [A.processor.lock.release.result]: 'not_held' },
+            })
+            .hasAttributes(lockAttributes(processorId))
+            .noLogs();
+        });
     });
 
-    void it('releasing a lock whose processor another instance took over logs that at debug', async () => {
+    void it('releasing a lock whose processor another instance took over records that on the release span', async () => {
       const processorId = 'processor_observability_taken_over';
 
       await given(() => ({}))
-        .when((_, config) =>
-          ObservabilityScope(config).startScope(
-            spanDefinition('caller'),
-            async (scope) => {
-              const lock = lockFor(processorId);
-              await lock.tryAcquire({ execute: pool.execute });
-              await pool.execute.command(
-                SQL`UPDATE emt_processors SET processor_instance_id = 'instance_2' WHERE processor_id = ${processorId}`,
-              );
-              await lock.release({
-                execute: pool.execute,
-                observabilityScope: scope,
-              });
-            },
-          ),
-        )
+        .when(async (_, config) => {
+          const lock = lockFor(processorId);
+          await lock.tryAcquire({ execute: pool.execute });
+          await pool.execute.command(
+            SQL`UPDATE emt_processors SET processor_instance_id = 'instance_2' WHERE processor_id = ${processorId}`,
+          );
+          await ObservabilityScope(config).startScope(S.release, (scope) =>
+            lock.release({
+              execute: pool.execute,
+              observabilityScope: scope,
+            }),
+          );
+        })
         .then(({ spans }) =>
           spans
-            .hasSingleSpanNamed('caller')
-            .logged(
-              'debug',
-              'Processor lock release skipped: another instance owns the processor',
-              lockAttributes(processorId),
-            )
-            .loggedCount(1),
+            .hasSingleSpanNamed(S.release.operation)
+            .hasAttributes({
+              ...lockAttributes(processorId),
+              [A.processor.lock.release.result]: 'taken_over',
+            })
+            .noLogs(),
         );
     });
 

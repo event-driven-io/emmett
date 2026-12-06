@@ -21,6 +21,7 @@ import {
   type EmmettObservabilityConfig,
   type OperationObservabilityOptions,
   withOperationAttributes,
+  type OperationStatus,
 } from '../../observability';
 import { mergeWithDefaultObservability } from '../../observability/defaultObservability';
 
@@ -108,7 +109,7 @@ export const workflowCollector = (
             ...(causationId ? { [M.message.causationId]: causationId } : {}),
           });
 
-          let status = 'success';
+          let status: OperationStatus = 'success';
           try {
             const result = await fn(scope);
             return result;

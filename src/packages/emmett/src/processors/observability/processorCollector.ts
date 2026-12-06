@@ -22,6 +22,7 @@ import {
   EmmettSpans,
   MessagingSystemName,
   ScopeTypes,
+  type OperationStatus,
 } from '../../observability/attributes';
 import { mergeWithDefaultObservability } from '../../observability/defaultObservability';
 import type { EmmettObservabilityConfig } from '../../observability/options';
@@ -97,9 +98,7 @@ export const processorCollector = (
   const processingDuration = observability.meter.duration(
     EmmettMetrics.processor.processingDuration,
   );
-  const lagEvents = observability.meter.gauge(EmmettMetrics.processor.lag, {
-    unit: '{event}',
-  });
+  const lagEvents = observability.meter.gauge(EmmettMetrics.processor.lag);
 
   return {
     startScope: <
@@ -147,7 +146,7 @@ export const processorCollector = (
               : {}),
           });
 
-          let status = 'success';
+          let status: OperationStatus = 'success';
           try {
             const result = await fn(scope);
             return result;
@@ -194,7 +193,9 @@ export const processorCollector = (
             [A.processor.id]: context.processorId,
             [A.processor.type]: context.type,
             [M.operation.type]: 'process',
-            ...(meta?.messageId ? { [M.message.id]: meta.messageId } : {}),
+            ...(meta?.messageId
+              ? { [M.message.id]: meta.messageId as string }
+              : {}),
           });
           return fn(scope);
         },

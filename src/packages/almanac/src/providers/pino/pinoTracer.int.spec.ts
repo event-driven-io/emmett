@@ -67,10 +67,10 @@ describe('pinoTracer', () => {
         'emmett.stream.name': 'orders-stream',
       });
       s.log(
-        LogEvent.info(
-          { 'emmett.command.type': 'PlaceOrder' },
-          'command.validated',
-        ),
+        LogEvent.info('command.validated', {
+          body: 'command.validated',
+          attributes: { 'emmett.command.type': 'PlaceOrder' },
+        }),
       );
       s.setAttributes({ 'emmett.command.status': 'success', error: false });
       return Promise.resolve();
@@ -122,7 +122,7 @@ describe('pinoTracer', () => {
           'exception.message': error.message,
           'exception.type': 'error',
         });
-        s.log(LogEvent.error(error));
+        s.log(LogEvent.error('test.failed', { error }));
         throw error;
       }),
     ).rejects.toThrow('stream version conflict');
@@ -204,7 +204,7 @@ describe('pinoTracer', () => {
     const logger = pino(stream);
     const tracer = pinoTracer(logger);
 
-    await tracer.startSpan('eventStore.readStream', (span) => {
+    await tracer.startSpan('event_store.read_stream', (span) => {
       span.setAttributes({
         'emmett.stream.operation': 'read',
         'emmett.stream.name': 'orders-stream',
@@ -226,7 +226,7 @@ describe('pinoTracer', () => {
 
     await pinoTest.once(stream, (received: Record<string, unknown>) => {
       expect(received).toMatchObject({
-        msg: 'eventStore.readStream',
+        msg: 'event_store.read_stream',
         level: 30,
         'emmett.stream.operation': 'read',
         'emmett.stream.name': 'orders-stream',
@@ -299,7 +299,7 @@ describe('pinoTracer', () => {
         'messaging.system': 'emmett',
         'emmett.stream.name': 'orders-stream',
       });
-      await s.scope(spanDefinition('eventStore.readStream'), (child) => {
+      await s.scope(spanDefinition('event_store.read_stream'), (child) => {
         child.setAttributes({
           'emmett.stream.operation': 'read',
           'emmett.stream.read.event_count': 2,
@@ -312,7 +312,7 @@ describe('pinoTracer', () => {
     await pinoTest.consecutive(stream, [
       (received: Record<string, unknown>) => {
         expect(received).toMatchObject({
-          msg: 'eventStore.readStream',
+          msg: 'event_store.read_stream',
           level: 30,
           'emmett.stream.operation': 'read',
           'emmett.stream.read.event_count': 2,
@@ -372,7 +372,9 @@ describe('pinoTracer', () => {
     const tracer = pinoTracer(logger);
 
     await tracer.startSpan('command.handle', (span) => {
-      span.log(LogEvent.error(new Error('unexpected state')));
+      span.log(
+        LogEvent.error('test.failed', { error: new Error('unexpected state') }),
+      );
       return Promise.resolve();
     });
 
@@ -405,16 +407,16 @@ describe('pinoTracer', () => {
 
     await tracer.startSpan('command.handle', (span) => {
       span.log(
-        LogEvent.debug(
-          { 'emmett.stream.name': 'orders-stream' },
-          'loading.state',
-        ),
+        LogEvent.debug('loading.state', {
+          body: 'loading.state',
+          attributes: { 'emmett.stream.name': 'orders-stream' },
+        }),
       );
       span.log(
-        LogEvent.warn(
-          { 'emmett.command.type': 'PlaceOrder' },
-          'command.validated',
-        ),
+        LogEvent.warn('command.validated', {
+          body: 'command.validated',
+          attributes: { 'emmett.command.type': 'PlaceOrder' },
+        }),
       );
       return Promise.resolve();
     });
@@ -453,7 +455,9 @@ describe('pinoTracer', () => {
     const tracer = pinoTracer(logger);
 
     await tracer.startSpan('my-span', (span) => {
-      span.log(LogEvent.info({ eventName: 'user.registered', userId: 'u1' }));
+      span.log(
+        LogEvent.info('user.registered', { attributes: { userId: 'u1' } }),
+      );
       return Promise.resolve();
     });
 
@@ -484,10 +488,14 @@ describe('pinoTracer', () => {
       spanDefinition('command.handle'),
       (s) => {
         s.log(
-          LogEvent.info('command.validated', {
-            traceId: 'trace-1',
-            spanId: 'span-1',
-          }),
+          LogEvent.info(
+            'command.validated',
+            { body: 'command.validated' },
+            {
+              traceId: 'trace-1',
+              spanId: 'span-1',
+            },
+          ),
         );
         return Promise.resolve();
       },
@@ -513,7 +521,9 @@ describe('pinoTracer', () => {
     await scope.startScope(
       spanDefinition('command.handle'),
       (s) => {
-        s.log(LogEvent.info('command.validated'));
+        s.log(
+          LogEvent.info('command.validated', { body: 'command.validated' }),
+        );
         return Promise.resolve();
       },
       { context: { correlationId: 'corr-1', causationId: 'cause-1' } },
@@ -542,5 +552,28 @@ describe('pinoTracer', () => {
         propagation: 'propagate',
       }),
     ).resolves.toBe('result');
+  });
+
+  it('logs the attributes given when the span starts', async () => {
+    const stream = pinoTest.sink();
+    const logger = pino(stream);
+    const tracer = pinoTracer(logger);
+
+    await tracer.startSpan(
+      'test.operation',
+      (span) => {
+        span.setAttributes({ 'test.result': 'done' });
+        return Promise.resolve();
+      },
+      { attributes: { 'test.id': 'op-1' } },
+    );
+
+    await pinoTest.once(stream, (received: Record<string, unknown>) => {
+      expect(received).toMatchObject({
+        msg: 'test.operation',
+        'test.id': 'op-1',
+        'test.result': 'done',
+      });
+    });
   });
 });

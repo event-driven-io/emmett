@@ -4,6 +4,7 @@ import {
   afterEach,
   beforeEach,
   describe,
+  expect,
   it,
   vi,
 } from 'vitest';
@@ -119,7 +120,9 @@ describe('consoleTracer', () => {
     it('logs span events before the span summary', async () => {
       const tracer = consoleTracer({ logLevel: 'info' });
       await tracer.startSpan('my-span', (span) => {
-        span.log(LogEvent.info('hello from span'));
+        span.log(
+          LogEvent.info('test.hello_from_span', { body: 'hello from span' }),
+        );
         return Promise.resolve();
       });
 
@@ -142,7 +145,9 @@ describe('consoleTracer', () => {
         }),
       });
       await tracer.startSpan('my-span', (span) => {
-        span.log(LogEvent.info('hello from span'));
+        span.log(
+          LogEvent.info('test.hello_from_span', { body: 'hello from span' }),
+        );
         return Promise.resolve();
       });
 
@@ -163,7 +168,7 @@ describe('consoleTracer', () => {
   it('drops debug span logs when no logLevel is set', async () => {
     const tracer = consoleTracer();
     await tracer.startSpan('my-span', (span) => {
-      span.log(LogEvent.debug('cache miss'));
+      span.log(LogEvent.debug('test.cache_miss', { body: 'cache miss' }));
       return Promise.resolve();
     });
 
@@ -176,7 +181,11 @@ describe('consoleTracer', () => {
     it('suppresses logs, only logs span summary', async () => {
       const tracer = consoleTracer({ suppressLogs: true });
       await tracer.startSpan('my-span', (span) => {
-        span.log(LogEvent.info('this should not appear'));
+        span.log(
+          LogEvent.info('test.this_should_not_appear', {
+            body: 'this should not appear',
+          }),
+        );
         return Promise.resolve();
       });
 
@@ -245,6 +254,56 @@ describe('consoleTracer', () => {
 
       const [output] = consoleSpy.mock.calls[0] as [string];
       assert.strictEqual(output, '[span] my-span (0.012s)');
+    });
+
+    it('prints the span attributes after the duration', async () => {
+      let now = 0;
+      const tracer = consoleTracer({
+        mode: 'simple',
+        clock: { now: () => now },
+      });
+      await tracer.startSpan(
+        'test.lock.acquire',
+        (span) => {
+          span.setAttributes({ 'test.lock.result': 'acquired' });
+          now += 2;
+          return Promise.resolve();
+        },
+        {
+          attributes: {
+            'test.processor.id': 'carts',
+            'test.reason': 'held by other',
+            'test.event_types': ['CartOpened'],
+            'test.count': 2,
+          },
+        },
+      );
+
+      const [output] = consoleSpy.mock.calls[0] as [string];
+      assert.strictEqual(
+        output,
+        '[span] test.lock.acquire (0.002s) test.processor.id=carts test.reason="held by other" test.event_types=["CartOpened"] test.count=2 test.lock.result=acquired',
+      );
+    });
+
+    it('marks a failed span before its attributes', async () => {
+      const tracer = consoleTracer({
+        mode: 'simple',
+        clock: { now: () => 0 },
+      });
+      await expect(
+        tracer.startSpan(
+          'test.operation',
+          () => Promise.reject(new Error('boom')),
+          { attributes: { 'test.id': 'op-1' } },
+        ),
+      ).rejects.toThrow('boom');
+
+      const [output] = consoleSpy.mock.calls[0] as [string];
+      assert.strictEqual(
+        output,
+        '[span] test.operation (0s) [failed] test.id=op-1',
+      );
     });
   });
 });

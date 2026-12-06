@@ -1,3 +1,4 @@
+import type { TelemetryAttributes } from '../attributes';
 import type { Logger } from '../loggers/logger';
 import { noopLogger } from '../loggers/logger';
 import type { TracePropagation } from './tracer';
@@ -8,11 +9,11 @@ export type SpanContext = {
 };
 
 export type SpanLink = SpanContext & {
-  attributes?: Record<string, unknown>;
+  attributes?: TelemetryAttributes;
 };
 
 export type ActiveSpan = {
-  setAttributes(attrs: Record<string, unknown>): void;
+  setAttributes(attrs: TelemetryAttributes): void;
   spanContext(): SpanContext;
   addLink(link: SpanLink): void;
   log: Logger;
@@ -20,7 +21,7 @@ export type ActiveSpan = {
 
 export type StartSpanOptions = {
   parent?: SpanContext;
-  attributes?: Record<string, unknown>;
+  attributes?: TelemetryAttributes;
   links?: SpanLink[];
   propagation?: TracePropagation;
   sampleRate?: number;

@@ -1,3 +1,4 @@
+import { counterDefinition } from '../../observability';
 import { EmmettTelemetryNaming } from '../../observability/attributes';
 import {
   assertThatMetrics,
@@ -25,7 +26,9 @@ const naming = {
   ...EmmettTelemetryNaming,
   externalNames: [
     'almanac.scope.main',
-    'request',
+    'test.handling',
+    'test.request',
+    'test.using_global_observability',
     'workflow.decide',
     'workflow.evolve',
     'workflow.work',
@@ -57,11 +60,17 @@ describe('workflowCollector', () => {
             collector.startScope(
               defaultContext,
               async (child) => {
-                child.meter.counter('workflow.work', { unit: '{item}' }).add(1);
-                child.log(LogEvent.info('handling'));
+                child.meter
+                  .counter(
+                    counterDefinition('workflow.work', { unit: '{item}' }),
+                  )
+                  .add(1);
+                child.log(LogEvent.info('test.handling', { body: 'handling' }));
                 await child.scope(spanDefinition('workflow.work'), (nested) => {
                   nested.meter
-                    .counter('workflow.work', { unit: '{item}' })
+                    .counter(
+                      counterDefinition('workflow.work', { unit: '{item}' }),
+                    )
                     .add(1);
                   return Promise.resolve();
                 });
@@ -72,9 +81,11 @@ describe('workflowCollector', () => {
           return ObservabilityScope({
             ...config,
             meter: parentMeter,
-          }).startScope(spanDefinition('request'), async (scope) => {
+          }).startScope(spanDefinition('test.request'), async (scope) => {
             await handle(scope);
-            scope.meter.counter('parent.work', { unit: '{item}' }).add(1);
+            scope.meter
+              .counter(counterDefinition('parent.work', { unit: '{item}' }))
+              .add(1);
           });
         })
         .then(({ metrics, spans }) => {
@@ -84,7 +95,7 @@ describe('workflowCollector', () => {
             .recordedTimes(2)
             .hasValue(2);
           metrics
-            .haveHistogramNamed(EmmettMetrics.workflow.processingDuration)
+            .haveHistogramNamed(EmmettMetrics.workflow.processingDuration.name)
             .recordedTimes(1);
           assertThatMetrics(parentMeter).haveNoCounterNamed('workflow.work');
           if (parentKind === 'noop') {
@@ -94,9 +105,9 @@ describe('workflowCollector', () => {
               .haveCounterNamed('parent.work')
               .hasValue(1);
             spans
-              .hasSingleSpanNamed('request')
+              .hasSingleSpanNamed('test.request')
               .hasChildNamed('emmett.workflow.handle PlaceOrder')
-              .logged('info', 'handling')
+              .logged('info', 'test.handling')
               .hasChildNamed('workflow.work')
               .hasNoError();
           }
@@ -236,7 +247,7 @@ describe('workflowCollector', () => {
 
       // Then
       assertThatMetrics(meter)
-        .haveHistogramNamed(EmmettMetrics.workflow.processingDuration)
+        .haveHistogramNamed(EmmettMetrics.workflow.processingDuration.name)
         .recordedTimes(1)
         .hasValue(1.5)
         .hasUnit('s')
@@ -256,16 +267,20 @@ describe('workflowObservability', () => {
     })
       .when((collector) =>
         collector.startScope(defaultContext, (scope) => {
-          scope.log(LogEvent.info('using global observability'));
+          scope.log(
+            LogEvent.info('test.using_global_observability', {
+              body: 'using global observability',
+            }),
+          );
           return Promise.resolve();
         }),
       )
       .then(({ spans, metrics }) => {
         spans
           .hasSingleSpanNamed('emmett.workflow.handle PlaceOrder')
-          .logged('info', 'using global observability');
+          .logged('info', 'test.using_global_observability');
         metrics
-          .haveHistogramNamed(EmmettMetrics.workflow.processingDuration)
+          .haveHistogramNamed(EmmettMetrics.workflow.processingDuration.name)
           .hasValueAtLeast(0);
       });
   });

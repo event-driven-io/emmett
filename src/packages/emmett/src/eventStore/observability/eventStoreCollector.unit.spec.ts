@@ -1,3 +1,4 @@
+import { counterDefinition } from '../../observability';
 import { EmmettTelemetryNaming } from '../../observability/attributes';
 import {
   collectingMeter,
@@ -27,7 +28,12 @@ import {
 
 const naming = {
   ...EmmettTelemetryNaming,
-  externalNames: ['almanac.scope.main', 'nested', 'operation.work', 'request'],
+  externalNames: [
+    'almanac.scope.main',
+    'test.nested',
+    'operation.work',
+    'test.request',
+  ],
 };
 
 const A = EmmettAttributes;
@@ -57,32 +63,43 @@ describe('eventStoreCollector', () => {
           ObservabilityScope({
             tracer: config.tracer,
             meter: useSameMeter ? config.meter : parentMeter,
-          }).startScope(spanDefinition('request'), (parent) =>
+          }).startScope(spanDefinition('test.request'), (parent) =>
             collector.instrumentAppend(
               'orders-1',
               makeEvents(['OrderPlaced']),
               async (scope) => {
                 scope.meter
-                  .counter('operation.work', { unit: '{item}' })
+                  .counter(
+                    counterDefinition('operation.work', { unit: '{item}' }),
+                  )
                   .add(1);
-                await scope.scope(spanDefinition('nested'), async (nested) => {
-                  nested.meter
-                    .counter('operation.work', { unit: '{item}' })
-                    .add(1);
-                  await handleInlineProjections({
-                    streamName: 'orders-1',
-                    events: makeEvents(['OrderPlaced']),
-                    projections: [
-                      { name: 'orders', canHandle: ['OrderPlaced'] },
-                    ],
-                    observabilityScope: nested,
-                    handle: (_projection, _events, scope) => {
-                      scope.meter
-                        .counter('operation.work', { unit: '{item}' })
-                        .add(1);
-                    },
-                  });
-                });
+                await scope.scope(
+                  spanDefinition('test.nested'),
+                  async (nested) => {
+                    nested.meter
+                      .counter(
+                        counterDefinition('operation.work', { unit: '{item}' }),
+                      )
+                      .add(1);
+                    await handleInlineProjections({
+                      streamName: 'orders-1',
+                      events: makeEvents(['OrderPlaced']),
+                      projections: [
+                        { name: 'orders', canHandle: ['OrderPlaced'] },
+                      ],
+                      observabilityScope: nested,
+                      handle: (_projection, _events, scope) => {
+                        scope.meter
+                          .counter(
+                            counterDefinition('operation.work', {
+                              unit: '{item}',
+                            }),
+                          )
+                          .add(1);
+                      },
+                    });
+                  },
+                );
                 return {
                   nextExpectedStreamVersion: 1n,
                   createdNewStream: true,
@@ -99,9 +116,9 @@ describe('eventStoreCollector', () => {
             .hasValue(3);
           assertThatMetrics(parentMeter).haveNoCounterNamed('operation.work');
           spans
-            .hasSingleSpanNamed('request')
+            .hasSingleSpanNamed('test.request')
             .hasChildNamed('emmett.stream.append')
-            .hasChildNamed('nested')
+            .hasChildNamed('test.nested')
             .hasChildNamed('emmett.projection.handle orders')
             .hasNoError();
         });
@@ -111,7 +128,7 @@ describe('eventStoreCollector', () => {
   it.each([
     [
       'read',
-      EmmettMetrics.stream.readingDuration,
+      EmmettMetrics.stream.readingDuration.name,
       (collector: EventStoreCollector, wait: () => void): Promise<unknown> =>
         collector.instrumentRead('orders-123', () => {
           wait();
@@ -124,7 +141,7 @@ describe('eventStoreCollector', () => {
     ],
     [
       'append',
-      EmmettMetrics.stream.appendingDuration,
+      EmmettMetrics.stream.appendingDuration.name,
       (collector: EventStoreCollector, wait: () => void): Promise<unknown> =>
         collector.instrumentAppend(
           'orders-123',
@@ -140,7 +157,7 @@ describe('eventStoreCollector', () => {
     ],
     [
       'aggregate',
-      EmmettMetrics.stream.aggregatingDuration,
+      EmmettMetrics.stream.aggregatingDuration.name,
       (collector: EventStoreCollector, wait: () => void): Promise<unknown> =>
         collector.instrumentAggregate('orders-123', () => {
           wait();
@@ -267,7 +284,7 @@ describe('eventStoreCollector', () => {
           [M.system]: MessagingSystemName,
         });
         metrics
-          .haveHistogramNamed(EmmettMetrics.stream.aggregatingDuration)
+          .haveHistogramNamed(EmmettMetrics.stream.aggregatingDuration.name)
           .hasValueAtLeast(0)
           .hasUnit('s');
       });
@@ -387,15 +404,12 @@ describe('eventStoreCollector', () => {
         streamExists: false,
       }),
     );
-    const h = meter.histograms.find(
-      (h) => h.name === EmmettMetrics.stream.readingDuration,
-    );
-    expect(h).toBeDefined();
-    expect(h!.value).toBeGreaterThanOrEqual(0);
-    expect(h!.unit).toBe('s');
-    expect(
-      (h!.attributes as Record<string, unknown>)[A.stream.read.status],
-    ).toBe('success');
+    assertThatMetrics(meter)
+      .haveHistogramNamed(EmmettMetrics.stream.readingDuration.name)
+      .recordedTimes(1)
+      .hasValueAtLeast(0)
+      .hasUnit('s')
+      .hasAttribute(A.stream.read.status, 'success');
   });
 
   it('instrumentRead records stream.reading.duration histogram on failure', async () => {
@@ -412,13 +426,10 @@ describe('eventStoreCollector', () => {
         Promise.reject(new Error('read failed')),
       ),
     ).rejects.toThrow('read failed');
-    const h = meter.histograms.find(
-      (h) => h.name === EmmettMetrics.stream.readingDuration,
-    );
-    expect(h).toBeDefined();
-    expect(
-      (h!.attributes as Record<string, unknown>)[A.stream.read.status],
-    ).toBe('failure');
+    assertThatMetrics(meter)
+      .haveHistogramNamed(EmmettMetrics.stream.readingDuration.name)
+      .recordedTimes(1)
+      .hasAttribute(A.stream.read.status, 'failure');
   });
 
   it('instrumentRead records event.reading.count counter per event type', async () => {
@@ -437,15 +448,11 @@ describe('eventStoreCollector', () => {
         streamExists: true,
       }),
     );
-    const counters = meter.counters.filter(
-      (c) => c.name === EmmettMetrics.event.read,
-    );
-    expect(counters.length).toBe(3);
-    expect(counters.map(({ unit }) => unit)).toEqual([
-      '{event}',
-      '{event}',
-      '{event}',
-    ]);
+    assertThatMetrics(meter)
+      .haveCounterNamed(EmmettMetrics.event.read.name)
+      .recordedTimes(3)
+      .hasValue(3)
+      .hasUnit('{event}');
   });
 
   it('instrumentRead records stream.reading.size histogram', async () => {
@@ -464,12 +471,11 @@ describe('eventStoreCollector', () => {
         streamExists: true,
       }),
     );
-    const h = meter.histograms.find(
-      (h) => h.name === EmmettMetrics.stream.readingSize,
-    );
-    expect(h).toBeDefined();
-    expect(h!.value).toBe(2);
-    expect(h!.unit).toBe('{event}');
+    assertThatMetrics(meter)
+      .haveHistogramNamed(EmmettMetrics.stream.readingSize.name)
+      .recordedTimes(1)
+      .hasValue(2)
+      .hasUnit('{event}');
   });
 
   it('instrumentAppend records appending.duration, appending.size, event.appending.count', async () => {
@@ -488,22 +494,21 @@ describe('eventStoreCollector', () => {
         createdNewStream: true,
       }),
     );
-    expect(
-      meter.histograms.find(
-        (h) => h.name === EmmettMetrics.stream.appendingDuration,
-      )?.unit,
-    ).toBe('s');
-    const sizeH = meter.histograms.find(
-      (h) => h.name === EmmettMetrics.stream.appendingSize,
-    );
-    expect(sizeH).toBeDefined();
-    expect(sizeH!.value).toBe(2);
-    expect(sizeH!.unit).toBe('{event}');
-    const counters = meter.counters.filter(
-      (c) => c.name === EmmettMetrics.event.appended,
-    );
-    expect(counters.length).toBe(2);
-    expect(counters.map(({ unit }) => unit)).toEqual(['{event}', '{event}']);
+    const metrics = assertThatMetrics(meter);
+    metrics
+      .haveHistogramNamed(EmmettMetrics.stream.appendingDuration.name)
+      .recordedTimes(1)
+      .hasUnit('s');
+    metrics
+      .haveHistogramNamed(EmmettMetrics.stream.appendingSize.name)
+      .recordedTimes(1)
+      .hasValue(2)
+      .hasUnit('{event}');
+    metrics
+      .haveCounterNamed(EmmettMetrics.event.appended.name)
+      .recordedTimes(2)
+      .hasValue(2)
+      .hasUnit('{event}');
   });
 
   it('works with noop observability', async () => {
@@ -546,7 +551,7 @@ describe('eventStoreObservability', () => {
           [M.system]: MessagingSystemName,
         });
         metrics
-          .haveHistogramNamed(EmmettMetrics.stream.readingDuration)
+          .haveHistogramNamed(EmmettMetrics.stream.readingDuration.name)
           .hasValueAtLeast(0);
       });
   });

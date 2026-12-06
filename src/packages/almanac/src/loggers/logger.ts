@@ -1,3 +1,5 @@
+import type { TelemetryName } from '../naming';
+
 export type LogLevel =
   'silent' | 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
 
@@ -56,17 +58,11 @@ export const shouldLog = (
 
 export type LogAttributes = Record<string, unknown>;
 
-type RequireAtLeastOne<T> = {
-  [K in keyof T]-?: Required<Pick<T, K>> &
-    Partial<Pick<T, Exclude<keyof T, K>>>;
-}[keyof T];
-
-export type LogEventData<Attributes extends LogAttributes = LogAttributes> =
-  RequireAtLeastOne<{
-    error?: Error;
-    body?: string;
-    attributes?: Attributes;
-  }>;
+export type LogEventData<Attributes extends LogAttributes = LogAttributes> = {
+  error?: Error;
+  body?: string;
+  attributes?: Attributes;
+};
 
 export type LogEventMetadata = {
   level: LogLevel;
@@ -89,7 +85,7 @@ export type LogEventMetadataInput = {
 type LogEventMetadataOverrides = Omit<LogEventMetadataInput, 'level'>;
 
 export type LogInput<
-  EventName extends string = string,
+  EventName extends TelemetryName = TelemetryName,
   Attributes extends LogAttributes = LogAttributes,
 > = {
   name: EventName;
@@ -101,7 +97,7 @@ export type LogInput<
 export type AnyLogInput = LogEvent<any, any>;
 
 export type LogEvent<
-  EventName extends string = string,
+  EventName extends TelemetryName = TelemetryName,
   Attributes extends LogAttributes = LogAttributes,
 > = Readonly<{
   name: EventName;
@@ -114,7 +110,7 @@ export type AnyLogEvent = LogEvent<any, any>;
 
 const logEvent = <
   Attributes extends LogAttributes = LogAttributes,
-  EventName extends string = string,
+  EventName extends TelemetryName = TelemetryName,
 >(
   eventName: EventName,
   data: LogEventData<Attributes>,
@@ -130,74 +126,19 @@ const logEvent = <
   };
 };
 
-const message = <
-  Attributes extends LogAttributes = LogAttributes,
-  EventName extends string = string,
->(
-  level: LogLevel,
-  body: EventName,
-  data?: Omit<LogEventData<Attributes>, 'body'>,
-  eventMetadata?: LogEventMetadataOverrides,
-): LogEvent<EventName, Attributes> => {
-  if (data === undefined)
-    return logEvent<Attributes, EventName>(
-      body,
-      { body },
-      { level, ...eventMetadata },
-    );
-
-  const eventData: LogEventData<Attributes> = {
-    body,
-  };
-  if (data.error !== undefined) eventData.error = data.error;
-  if (data.attributes !== undefined) eventData.attributes = data.attributes;
-  return logEvent<Attributes, EventName>(body, eventData, {
-    level,
-    ...eventMetadata,
-  });
-};
-
 const forLevel =
   (level: LogLevel) =>
-  (
-    msgOrObj: string | LogAttributes | Error,
-    msgOrMetadata?: string | LogEventMetadataOverrides,
+  <
+    EventName extends TelemetryName,
+    Attributes extends LogAttributes = LogAttributes,
+  >(
+    eventName: EventName,
+    data: LogEventData<Attributes> = {},
     eventMetadata?: LogEventMetadataOverrides,
-  ): LogEvent => {
-    if (typeof msgOrObj === 'string') {
-      const overrides =
-        typeof msgOrMetadata === 'string' ? eventMetadata : msgOrMetadata;
-      return logEvent(msgOrObj, { body: msgOrObj }, { level, ...overrides });
-    }
-
-    const msg = typeof msgOrMetadata === 'string' ? msgOrMetadata : undefined;
-    const overrides =
-      eventMetadata ??
-      (typeof msgOrMetadata === 'string' ? undefined : msgOrMetadata);
-
-    if (msgOrObj instanceof Error)
-      return logEvent(
-        msg ?? '',
-        {
-          error: msgOrObj,
-          body: msg,
-        },
-        { level, ...overrides },
-      );
-
-    const { eventName, ...attributes } = msgOrObj;
-    return logEvent(
-      typeof eventName === 'string' ? eventName : (msg ?? ''),
-      {
-        attributes,
-        body: msg,
-      },
-      { level, ...overrides },
-    );
-  };
+  ): LogEvent<EventName, Attributes> =>
+    logEvent(eventName, data, { level, ...eventMetadata });
 
 export const LogEvent = Object.assign(logEvent, {
-  message,
   fatal: forLevel('fatal'),
   error: forLevel('error'),
   warn: forLevel('warn'),

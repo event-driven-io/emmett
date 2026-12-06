@@ -1,4 +1,5 @@
 import {
+  assertThatSpans,
   collectingMeter,
   collectingTracer,
   LogEvent,
@@ -8,7 +9,7 @@ import type {
   ReadEventMetadataWithGlobalPosition,
 } from '@event-driven-io/emmett';
 import type { EventStoreDBClient } from '@eventstore/db-client';
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'vitest';
 import { eventStoreDBEventStoreConsumer } from './eventStoreDBEventStoreConsumer';
 
 const makeMessage = (
@@ -43,9 +44,9 @@ describe('EventStoreDB consumer observability', () => {
     await processor.handle([makeMessage('OrderPlaced')], {});
     await processor.close({});
 
-    expect(
-      tracer.spans.some((span) => span.name === 'emmett.processor.handle test'),
-    ).toBe(true);
+    assertThatSpans(tracer.spans).hasSingleSpanNamed(
+      'emmett.processor.handle test',
+    );
   });
 
   it('lets processor observability override consumer observability', async () => {
@@ -67,16 +68,12 @@ describe('EventStoreDB consumer observability', () => {
     await processor.handle([makeMessage('OrderPlaced')], {});
     await processor.close({});
 
-    expect(
-      processorTracer.spans.some(
-        (span) => span.name === 'emmett.processor.handle test',
-      ),
-    ).toBe(true);
-    expect(
-      consumerTracer.spans.some(
-        (span) => span.name === 'emmett.processor.handle test',
-      ),
-    ).toBe(false);
+    assertThatSpans(processorTracer.spans).hasSingleSpanNamed(
+      'emmett.processor.handle test',
+    );
+    assertThatSpans(consumerTracer.spans)
+      .haveSpansNamed('emmett.processor.handle test')
+      .hasCount(0);
   });
 
   it('keeps logging disabled by default', async () => {
@@ -87,7 +84,9 @@ describe('EventStoreDB consumer observability', () => {
       processorId: 'test',
       checkpoints: 'DISABLED',
       eachMessage: (_, context) => {
-        context.observabilityScope.log(LogEvent.info('not exported'));
+        context.observabilityScope.log(
+          LogEvent.info('test.not_exported', { body: 'not exported' }),
+        );
       },
     });
 
