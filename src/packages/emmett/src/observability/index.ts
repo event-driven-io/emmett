@@ -46,6 +46,7 @@ export {
   startStopwatch,
   systemClock,
   telemetryNameViolations,
+  telemetryNamespaceViolations,
   testObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
 export * from './attributes';
