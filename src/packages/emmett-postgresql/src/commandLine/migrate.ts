@@ -1,8 +1,4 @@
-import {
-  consoleLogger,
-  EmmettLogEvents,
-  LogEvent,
-} from '@event-driven-io/emmett';
+import { consoleLogger, LogEvent } from '@event-driven-io/emmett';
 import { Command } from 'commander';
 
 const log = consoleLogger();
@@ -49,19 +45,17 @@ migrateCommand
 
     if (!connectionString) {
       log(
-        LogEvent.error(
-          { eventName: EmmettLogEvents.migration.invalidOptions },
-          'Error: Connection string is required. Provide it either as a "--connectionString" parameter or through the DB_CONNECTION_STRING environment variable.',
-        ),
+        LogEvent.error('emmett.migration.invalid_options', {
+          body: 'Error: Connection string is required. Provide it either as a "--connectionString" parameter or through the DB_CONNECTION_STRING environment variable.',
+        }),
       );
       process.exit(1);
     }
 
     log(
-      LogEvent.info(
-        { eventName: EmmettLogEvents.migration.completed },
-        'Nothing has happened, but test was successful',
-      ),
+      LogEvent.info('emmett.migration.completed', {
+        body: 'Nothing has happened, but test was successful',
+      }),
     );
     // if (options.config) {
     //   const config = await loadConfigFile(options.config);
@@ -108,19 +102,17 @@ migrateCommand
 
     if (!collection) {
       log(
-        LogEvent.error(
-          { eventName: EmmettLogEvents.migration.invalidOptions },
-          'Error: You need to provide at least one collection name is required. Provide it either as a "col" parameter.',
-        ),
+        LogEvent.error('emmett.migration.invalid_options', {
+          body: 'Error: You need to provide at least one collection name is required. Provide it either as a "col" parameter.',
+        }),
       );
       process.exit(1);
     }
 
     log(
-      LogEvent.info(
-        { eventName: EmmettLogEvents.migration.completed },
-        'Nothing has happened, but test was successful!',
-      ),
+      LogEvent.info('emmett.migration.completed', {
+        body: 'Nothing has happened, but test was successful!',
+      }),
     );
     // const coreMigrations = migrationTableSchemaComponent.migrations({
     //   connector: 'PostgreSQL:pg',

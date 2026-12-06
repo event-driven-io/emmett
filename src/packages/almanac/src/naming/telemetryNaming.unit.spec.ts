@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
   telemetryNameViolations,
+  type TelemetryName,
   type TelemetryNaming,
 } from './telemetryNaming';
 
@@ -86,4 +87,17 @@ describe('telemetryNameViolations', () => {
       ).toEqual([]);
     },
   );
+});
+
+describe('TelemetryName', () => {
+  it('accepts lowercase names with at least one dot', () => {
+    expectTypeOf<'emmett.server.listening'>().toExtend<TelemetryName>();
+    expectTypeOf<'emmett.processor.lock.not_acquired'>().toExtend<TelemetryName>();
+  });
+
+  it('rejects names without a dot or with capitals', () => {
+    expectTypeOf<'Server listening'>().not.toExtend<TelemetryName>();
+    expectTypeOf<'requests'>().not.toExtend<TelemetryName>();
+    expectTypeOf<'emmett.consumer.Closed'>().not.toExtend<TelemetryName>();
+  });
 });

@@ -139,7 +139,9 @@ describe('otelTracer', () => {
   it('lifts the reserved eventName key into the logged event', async () => {
     const tracer = otelTracer('almanac', { logger: otelLogger() });
     await tracer.startSpan('test-span', (span) => {
-      span.log(LogEvent.info({ eventName: 'user.registered', userId: 'u1' }));
+      span.log(
+        LogEvent.info('user.registered', { attributes: { userId: 'u1' } }),
+      );
       return Promise.resolve();
     });
 
@@ -153,7 +155,7 @@ describe('otelTracer', () => {
   it('does not synthesize span context for standalone OTel logger logs', () => {
     const log = otelLogger();
 
-    log(LogEvent.info('standalone'));
+    log(LogEvent.info('test.standalone', { body: 'standalone' }));
 
     otelAssertions
       .logs(logExporter.getFinishedLogRecords())
@@ -165,10 +167,14 @@ describe('otelTracer', () => {
     const log = otelLogger();
 
     log(
-      LogEvent.info({ orderId: 'o1' }, 'order placed', {
-        correlationId: 'corr-1',
-        causationId: 'cause-1',
-      }),
+      LogEvent.info(
+        'test.order_placed',
+        { body: 'order placed', attributes: { orderId: 'o1' } },
+        {
+          correlationId: 'corr-1',
+          causationId: 'cause-1',
+        },
+      ),
     );
 
     expect(logExporter.getFinishedLogRecords()[0]!.attributes).toEqual({
@@ -182,7 +188,12 @@ describe('otelTracer', () => {
     class OrderNotFound extends Error {}
     const log = otelLogger();
 
-    log(LogEvent.error(new OrderNotFound('boom'), 'order failed'));
+    log(
+      LogEvent.error('test.order_failed', {
+        body: 'order failed',
+        error: new OrderNotFound('boom'),
+      }),
+    );
 
     expect(
       logExporter.getFinishedLogRecords()[0]!.attributes['exception.type'],
@@ -193,9 +204,14 @@ describe('otelTracer', () => {
     const log = otelLogger();
 
     log(
-      LogEvent.message('error', 'order failed', {
-        error: { name: 'OrderNotFound', message: 'boom' },
-      }),
+      LogEvent(
+        'order.failed',
+        {
+          body: 'order failed',
+          error: { name: 'OrderNotFound', message: 'boom' },
+        },
+        { level: 'error' },
+      ),
     );
 
     expect(
@@ -206,8 +222,8 @@ describe('otelTracer', () => {
   it('drops debug logs from the OTel logger when no minLevel is set', () => {
     const log = otelLogger();
 
-    log(LogEvent.debug('cache miss'));
-    log(LogEvent.info('standalone'));
+    log(LogEvent.debug('test.cache_miss', { body: 'cache miss' }));
+    log(LogEvent.info('test.standalone', { body: 'standalone' }));
 
     expect(
       logExporter.getFinishedLogRecords().map((record) => record.body),
@@ -220,7 +236,7 @@ describe('otelTracer', () => {
     const tracer = otelTracer('almanac', { logger: log });
 
     await tracer.startSpan('test-span', (span) => {
-      span.log(LogEvent.info('inside span'));
+      span.log(LogEvent.info('test.inside_span', { body: 'inside span' }));
       return Promise.resolve();
     });
 

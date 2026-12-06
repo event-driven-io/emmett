@@ -3,6 +3,7 @@ import {
   MessagingAttributes,
   noopScope,
   type ObservabilityScope,
+  type TelemetryName,
 } from '@event-driven-io/almanac';
 import { v7 as uuid } from 'uuid';
 import type { ProcessorObservabilityConfig } from '.';
@@ -15,7 +16,6 @@ import type {
 } from '../observability';
 import {
   EmmettAttributes,
-  EmmettLogEvents,
   EmmettSpans,
   MessagingSystemName,
   withOperationScope,
@@ -565,7 +565,7 @@ export const getProcessorInstanceId = (processorId: string): string =>
 export const getProjectorId = (options: { projectionName: string }): string =>
   `emt:processor:projector:${options.projectionName}`;
 
-const { debug, info } = LogEvent;
+const { info } = LogEvent;
 
 const acquireProcessorLock = async <HandlerContext extends DefaultRecord>(
   options: {
@@ -692,7 +692,7 @@ export const reactor = <
   };
 
   const failureLog = (
-    event: { exception: string; retry: string },
+    operation: TelemetryName,
     failure: string,
     err: unknown,
     attributes: Record<string, unknown>,
@@ -703,7 +703,7 @@ export const reactor = <
     const retrying = retryAttempt !== undefined;
 
     return LogEvent(
-      retrying ? event.retry : event.exception,
+      retrying ? `${operation}.retry` : `${operation}.exception`,
       {
         body: `Processor ${retrying ? 'retrying' : 'stopped'}: ${failure}`,
         error: err as Error,
@@ -727,7 +727,7 @@ export const reactor = <
       ? getCheckpoint(messages[messages.length - 1]!)
       : null;
     return failureLog(
-      EmmettLogEvents.processor.batch,
+      EmmettSpans.processor.handle.operation,
       'batch handling failed',
       err,
       {
@@ -750,7 +750,7 @@ export const reactor = <
   ): LogEvent => {
     const meta = message.metadata as Record<string, unknown>;
     return failureLog(
-      EmmettLogEvents.processor.message,
+      EmmettSpans.processor.message.handle.operation,
       'message handling failed',
       err,
       {
@@ -796,6 +796,14 @@ export const reactor = <
               message,
               context.observabilityScope,
               async (messageScope) => {
+                if (currentAttempt)
+                  messageScope.setAttributes(
+                    {
+                      [EmmettAttributes.processor.retryAttempt]:
+                        currentAttempt.number,
+                    },
+                    { target: 'currentSpan' },
+                  );
                 try {
                   return await options.eachMessage(
                     message,
@@ -974,7 +982,12 @@ export const reactor = <
           );
         }
 
-        closeScope.log(info(processorIds, 'Processor stopped'));
+        closeScope.log(
+          info(`${EmmettSpans.processor.close.operation}.completed`, {
+            body: 'Processor stopped',
+            attributes: { ...processorIds },
+          }),
+        );
       },
       closeOptions.observabilityScope,
     );
@@ -1097,10 +1110,15 @@ export const reactor = <
       scope.log(
         failedBatch
           ? batchHandlingFailed(failedBatch, err)
-          : failureLog(EmmettLogEvents.processor, 'processing failed', err, {
-              ...processorIds,
-              ...checkpointBefore(),
-            }),
+          : failureLog(
+              EmmettSpans.processor.handle.operation,
+              'processing failed',
+              err,
+              {
+                ...processorIds,
+                ...checkpointBefore(),
+              },
+            ),
       );
       throw err;
     }
@@ -1134,12 +1152,6 @@ export const reactor = <
     reason: 'Error during message processing',
   });
 
-  const notRetryingReasons: Record<Exclude<RetryDecision, 'retry'>, string> = {
-    closed: 'the processor is closed',
-    not_retryable: 'the error is not retryable',
-    attempts_exhausted: 'no attempts left',
-  };
-
   const attemptBatchWithRetries = async (
     messages: RecordedMessage<MessageType, MessageMetadataType>[],
     partialContext: PartialHandlerContext<HandlerContext>,
@@ -1164,20 +1176,12 @@ export const reactor = <
 
         if (decision === 'retry') await reloadCheckpoint(partialContext, scope);
         else
-          scope.log(
-            LogEvent(
-              EmmettLogEvents.processor.retrySkipped,
-              {
-                body: `Processor not retrying: ${notRetryingReasons[decision]}`,
-                attributes: {
-                  ...processorIds,
-                  [EmmettAttributes.processor.retryAttempt]:
-                    currentAttempt.number,
-                  [EmmettAttributes.processor.retryDecision]: decision,
-                },
-              },
-              { level: 'debug' },
-            ),
+          scope.setAttributes(
+            {
+              [EmmettAttributes.processor.retryAttempt]: currentAttempt.number,
+              [EmmettAttributes.processor.retryDecision]: decision,
+            },
+            { target: 'currentSpan' },
           );
         throw result.error;
       },
@@ -1253,14 +1257,15 @@ export const reactor = <
           const startOptions: WithObservabilityScope<
             PartialHandlerContext<HandlerContext>
           > = { ...partialOptions, observabilityScope: startScope };
-          const log = startScope.log;
+          const startResult = EmmettAttributes.processor.start.result;
 
           if (isActive) {
-            log(debug(processorIds, 'Processor already active'));
+            startScope.setAttributes(
+              { ...processorIds, [startResult]: 'already_active' },
+              { target: 'currentSpan' },
+            );
             return;
           }
-
-          log(debug(processorIds, 'Starting processor'));
 
           await init(startOptions);
 
@@ -1281,8 +1286,16 @@ export const reactor = <
                 ? { [EmmettAttributes.processor.checkpoint]: checkpoint }
                 : {}),
             };
-            startScope.setAttributes(attributes, { target: 'currentSpan' });
-            log(info(attributes, 'Processor started'));
+            startScope.setAttributes(
+              { ...attributes, [startResult]: 'started' },
+              { target: 'currentSpan' },
+            );
+            startScope.log(
+              info(`${EmmettSpans.processor.start.operation}.completed`, {
+                body: 'Processor started',
+                attributes: { ...attributes },
+              }),
+            );
           };
 
           if (lastCheckpoint !== null) {
@@ -1293,11 +1306,8 @@ export const reactor = <
           }
 
           return await processingScope(async (context) => {
-            const log = context.observabilityScope.log;
-
             const { lock } = lockOptions;
             if (lock) {
-              log(debug(processorIds, 'Acquiring processor lock'));
               isLockAcquired = await context.observabilityScope.scope(
                 EmmettSpans.processor.lock.acquire,
                 (lockScope) =>
@@ -1314,7 +1324,6 @@ export const reactor = <
 
             const { onStart } = hooks;
             if (onStart) {
-              log(debug(processorIds, 'Running processor onStart hook'));
               await context.observabilityScope.scope(
                 EmmettSpans.processor.hooks.onStart,
                 (hookScope) =>

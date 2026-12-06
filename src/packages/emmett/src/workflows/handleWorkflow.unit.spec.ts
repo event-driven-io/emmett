@@ -200,10 +200,8 @@ describe('WorkflowHandler', () => {
           observability,
         }),
     )
-      .when((handle, { tracer }) =>
-        handle(getInMemoryEventStore(), input).then(() => tracer.spans.length),
-      )
-      .then(({ result }) => expect(result).toBe(0));
+      .when((handle) => handle(getInMemoryEventStore(), input))
+      .then(({ spans }) => spans.haveNoSpans());
   });
 
   it('throws and appends nothing when decide returns a message of an input type', async () => {

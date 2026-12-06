@@ -5,7 +5,7 @@ import { logEventForSpan } from './spanLogEvent';
 describe('logEventForSpan', () => {
   it('returns the same event when context is already complete', () => {
     const event = LogEvent(
-      'hi',
+      'test.hi',
       { body: 'hi' },
       {
         level: 'info',
@@ -25,7 +25,7 @@ describe('logEventForSpan', () => {
   });
 
   it('copies only when it fills missing context', () => {
-    const event = LogEvent('hi', { body: 'hi' }, { level: 'info' });
+    const event = LogEvent('test.hi', { body: 'hi' }, { level: 'info' });
     const completed = logEventForSpan(event, {
       traceId: 'trace-1',
       spanId: 'span-1',
@@ -39,7 +39,7 @@ describe('logEventForSpan', () => {
 
   it('preserves event-provided ids and fills only missing ids', () => {
     const event = LogEvent(
-      'hi',
+      'test.hi',
       { body: 'hi' },
       {
         level: 'info',

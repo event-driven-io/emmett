@@ -21,8 +21,8 @@ import {
 import {
   handleInlineProjections,
   EmmettAttributes,
-  EmmettLogEvents,
   EmmettMetrics,
+  EmmettSpans,
   LogEvent,
   noopScope,
   projection,
@@ -183,7 +183,7 @@ export const handleProjections = async <EventType extends Event = Event>(
             target: 'currentSpan',
           });
           observabilityScope.meter
-            .counter(EmmettMetrics.projection.refusals, { unit: '{refusal}' })
+            .counter(EmmettMetrics.projection.refusals)
             .add(1, metricAttributes);
 
           if (onInlineProjectionRefused === 'fail') {
@@ -194,13 +194,14 @@ export const handleProjections = async <EventType extends Event = Event>(
 
           observabilityScope.log(
             LogEvent.warn(
+              `${EmmettSpans.projection.handle.operation}.skipped`,
               {
-                eventName: EmmettLogEvents.projection.skipped,
-                ...eventAttributes,
+                body:
+                  lock.reason === 'projection_inactive'
+                    ? 'Inline projection skipped because it is not active'
+                    : 'Inline projection skipped because its lock was not acquired',
+                attributes: { ...eventAttributes },
               },
-              lock.reason === 'projection_inactive'
-                ? 'Inline projection skipped because it is not active'
-                : 'Inline projection skipped because its lock was not acquired',
             ),
           );
           return;

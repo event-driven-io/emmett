@@ -665,7 +665,7 @@ describe('handler observability', () => {
         )
         .then(({ metrics }) => {
           metrics
-            .haveHistogramNamed(EmmettMetrics.command.handlingDuration)
+            .haveHistogramNamed(EmmettMetrics.command.handlingDuration.name)
             .hasValueAtLeast(0)
             .hasAttribute(EmmettAttributes.command.status, 'success');
         });
@@ -687,7 +687,7 @@ describe('handler observability', () => {
         )
         .then(({ metrics }) => {
           metrics
-            .haveHistogramNamed(EmmettMetrics.command.handlingDuration)
+            .haveHistogramNamed(EmmettMetrics.command.handlingDuration.name)
             .hasAttribute(EmmettAttributes.command.type, 'AddItem');
         });
     });
@@ -709,7 +709,7 @@ describe('handler observability', () => {
         )
         .then(({ metrics }) => {
           metrics
-            .haveCounterNamed(EmmettMetrics.event.appended)
+            .haveCounterNamed(EmmettMetrics.event.appended.name)
             .hasValue(2)
             .recordedTimes(2)
             .hasUnit('{event}')
@@ -738,7 +738,7 @@ describe('handler observability', () => {
         })
         .then(({ metrics }) => {
           metrics
-            .haveHistogramNamed(EmmettMetrics.command.handlingDuration)
+            .haveHistogramNamed(EmmettMetrics.command.handlingDuration.name)
             .hasAttribute(EmmettAttributes.command.status, 'failure');
         });
     });
@@ -768,7 +768,7 @@ describe('handler observability', () => {
               'exception.message': undefined,
               'exception.type': undefined,
             })
-            .logged('error', 'Command handling failed')
+            .logged('error', 'emmett.command.handle.exception')
             .loggedCount(1);
           expect((error as Error).message).toBe('business rule violated');
         });
@@ -807,7 +807,7 @@ describe('handler observability', () => {
               error: undefined,
               'exception.type': undefined,
             })
-            .logged('debug', 'Command handling failed')
+            .logged('debug', 'emmett.command.handle.exception')
             .loggedCount(1);
           expect(error).toBeInstanceOf(ExpectedVersionConflictError);
         });
@@ -828,7 +828,7 @@ describe('handler observability', () => {
         )
         .thenThrows(({ metrics }) => {
           metrics
-            .haveHistogramNamed(EmmettMetrics.command.handlingDuration)
+            .haveHistogramNamed(EmmettMetrics.command.handlingDuration.name)
             .hasAttribute(EmmettAttributes.command.status, 'failure');
         });
     });
@@ -859,7 +859,7 @@ describe('handler observability', () => {
         })
         .thenThrows(({ metrics }) => {
           metrics
-            .haveHistogramNamed(EmmettMetrics.command.handlingDuration)
+            .haveHistogramNamed(EmmettMetrics.command.handlingDuration.name)
             .hasAttribute(EmmettAttributes.command.status, 'failure');
         });
     });

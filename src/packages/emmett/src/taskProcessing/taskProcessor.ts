@@ -5,6 +5,7 @@ import {
   type Observability,
 } from '@event-driven-io/almanac';
 import { EmmettError } from '../errors';
+import { EmmettAttributes } from '../observability/attributes';
 import { Abort } from './abort';
 import type { AbortOptions } from './abort';
 import { Clock, type TimerHandle } from './clock';
@@ -232,13 +233,16 @@ export const taskProcessor = (processorOptions: TaskProcessorOptions) => {
         void executeItem(item).catch((err: unknown) => {
           logger(
             LogEvent(
-              'TaskProcessor caught unhandled task rejection',
+              'emmett.task_processor.task.exception',
               {
                 body: 'TaskProcessor caught unhandled task rejection',
                 error: err as Error,
                 attributes:
                   item.options?.taskGroupId !== undefined
-                    ? { taskGroupId: item.options.taskGroupId }
+                    ? {
+                        [EmmettAttributes.taskProcessor.taskGroupId]:
+                          item.options.taskGroupId,
+                      }
                     : {},
               },
               { level: 'error' },

@@ -1,36 +1,26 @@
+import type { TelemetryAttributes } from '../attributes';
 import { startStopwatch, type Clock } from './clock';
+import type {
+  CounterDefinition,
+  DurationDefinition,
+  GaugeDefinition,
+  HistogramDefinition,
+} from './metricDefinition';
 
 export type Counter = {
-  add(value: number, attributes?: Record<string, unknown>): void;
+  add(value: number, attributes?: TelemetryAttributes): void;
 };
 
 export type Histogram = {
-  record(value: number, attributes?: Record<string, unknown>): void;
+  record(value: number, attributes?: TelemetryAttributes): void;
 };
 
 export type Gauge = {
-  record(value: number, attributes?: Record<string, unknown>): void;
-};
-
-export type InstrumentOptions = {
-  unit: string;
-};
-
-export type HistogramOptions = InstrumentOptions & {
-  advice?: { explicitBucketBoundaries?: number[] };
-};
-
-export const DurationInSeconds: HistogramOptions = {
-  unit: 's',
-  advice: {
-    explicitBucketBoundaries: [
-      0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10,
-    ],
-  },
+  record(value: number, attributes?: TelemetryAttributes): void;
 };
 
 export type Timer = {
-  stop(attributes?: Record<string, unknown>): void;
+  stop(attributes?: TelemetryAttributes): void;
 };
 
 export type DurationHistogram = Histogram & {
@@ -52,10 +42,10 @@ export const durationHistogram = (
 });
 
 export type Meter = {
-  counter(name: string, options: InstrumentOptions): Counter;
-  histogram(name: string, options: HistogramOptions): Histogram;
-  duration(name: string): DurationHistogram;
-  gauge(name: string, options: InstrumentOptions): Gauge;
+  counter(definition: CounterDefinition): Counter;
+  histogram(definition: HistogramDefinition): Histogram;
+  duration(definition: DurationDefinition): DurationHistogram;
+  gauge(definition: GaugeDefinition): Gauge;
 };
 
 const noMetrics: Meter = {

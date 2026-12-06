@@ -1,3 +1,5 @@
+export type TelemetryName = Lowercase<`${string}.${string}`>;
+
 export type TelemetryNameKind =
   'span' | 'attribute' | 'counter' | 'histogram' | 'gauge' | 'event';
 

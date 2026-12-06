@@ -1,3 +1,4 @@
+import type { TelemetryName } from '../naming';
 import type {
   LogAttributes,
   LogEvent,
@@ -6,7 +7,7 @@ import type {
 import type { SpanContext } from './span';
 
 export const logEventForSpan = <
-  EventName extends string,
+  EventName extends TelemetryName,
   Attributes extends LogAttributes,
 >(
   event: LogEvent<EventName, Attributes>,

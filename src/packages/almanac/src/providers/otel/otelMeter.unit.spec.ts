@@ -1,3 +1,9 @@
+import {
+  counterDefinition,
+  durationDefinition,
+  gaugeDefinition,
+  histogramDefinition,
+} from '../../meters/metricDefinition';
 import { resetOtelGlobals } from './otelTesting';
 import {
   AggregationTemporality,
@@ -36,13 +42,15 @@ describe('otelMeter', () => {
 
   it('counter.add creates an OTel counter and calls add', async () => {
     const meter = otelMeter('test-counter');
-    meter.counter('requests', { unit: '{request}' }).add(5, { service: 'api' });
+    meter
+      .counter(counterDefinition('test.requests', { unit: '{request}' }))
+      .add(5, { service: 'api' });
 
     const collected = await collectMetrics();
     const metric = collected
       .flatMap((rm) => rm.scopeMetrics)
       .flatMap((sm) => sm.metrics)
-      .find((m) => m.descriptor.name === 'requests');
+      .find((m) => m.descriptor.name === 'test.requests');
 
     expect(metric).toBeDefined();
   });
@@ -50,7 +58,7 @@ describe('otelMeter', () => {
   it('histogram.record creates an OTel histogram and calls record', async () => {
     const meter = otelMeter('test-histogram');
     meter
-      .histogram('request.duration', DurationInSeconds)
+      .histogram(histogramDefinition('request.duration', DurationInSeconds))
       .record(150, { endpoint: '/health' });
 
     const collected = await collectMetrics();
@@ -65,7 +73,7 @@ describe('otelMeter', () => {
   it('gauge.record creates an OTel gauge and calls record', async () => {
     const meter = otelMeter('test-gauge');
     meter
-      .gauge('queue.depth', { unit: '{message}' })
+      .gauge(gaugeDefinition('queue.depth', { unit: '{message}' }))
       .record(42, { queue: 'events' });
 
     const collected = await collectMetrics();
@@ -81,17 +89,25 @@ describe('otelMeter', () => {
     [
       'counter',
       (meter: ReturnType<typeof otelMeter>) =>
-        meter.counter('events.appended', { unit: '{event}' }).add(1),
+        meter
+          .counter(counterDefinition('events.appended', { unit: '{event}' }))
+          .add(1),
     ],
     [
       'histogram',
       (meter: ReturnType<typeof otelMeter>) =>
-        meter.histogram('events.appended', { unit: '{event}' }).record(1),
+        meter
+          .histogram(
+            histogramDefinition('events.appended', { unit: '{event}' }),
+          )
+          .record(1),
     ],
     [
       'gauge',
       (meter: ReturnType<typeof otelMeter>) =>
-        meter.gauge('events.appended', { unit: '{event}' }).record(1),
+        meter
+          .gauge(gaugeDefinition('events.appended', { unit: '{event}' }))
+          .record(1),
     ],
   ])('passes the unit of a %s to OpenTelemetry', async (kind, record) => {
     // Given
@@ -114,7 +130,9 @@ describe('otelMeter', () => {
     const meter = otelMeter('test-duration-in-seconds');
 
     // When
-    meter.histogram('handling.duration', DurationInSeconds).record(0.03);
+    meter
+      .histogram(histogramDefinition('handling.duration', DurationInSeconds))
+      .record(0.03);
 
     // Then
     const metric = (await collectMetrics())
@@ -139,7 +157,9 @@ describe('otelMeter', () => {
     const meter = otelMeter('test-timed-duration', {
       clock: { now: () => now },
     });
-    const timer = meter.duration('handling.duration').startTimer();
+    const timer = meter
+      .duration(durationDefinition('handling.duration'))
+      .startTimer();
 
     // When
     now += 30;
@@ -162,16 +182,5 @@ describe('otelMeter', () => {
         ],
       },
     });
-  });
-
-  it('requires a unit for every instrument', () => {
-    const meter = otelMeter('test-required-unit');
-
-    // @ts-expect-error a counter needs a unit
-    meter.counter('requests');
-    // @ts-expect-error a histogram needs a unit
-    meter.histogram('request.duration');
-    // @ts-expect-error a gauge needs a unit
-    meter.gauge('queue.depth');
   });
 });

@@ -20,11 +20,11 @@ import {
 } from '../../errors';
 import {
   EmmettAttributes,
-  EmmettLogEvents,
   EmmettMetrics,
   EmmettSpans,
   MessagingSystemName,
   ScopeTypes,
+  type OperationStatus,
 } from '../../observability/attributes';
 import { mergeWithDefaultObservability } from '../../observability/defaultObservability';
 import type {
@@ -121,7 +121,7 @@ export const commandHandlerCollector = (
             ...(causationId ? { [M.message.causationId]: causationId } : {}),
           });
 
-          let status = 'success';
+          let status: OperationStatus = 'success';
           try {
             const result = await fn(scope);
             status = 'success';
@@ -133,7 +133,7 @@ export const commandHandlerCollector = (
             if (!options?.scope)
               scope.log(
                 LogEvent(
-                  EmmettLogEvents.command.handle.exception,
+                  `${EmmettSpans.command.handle.operation}.exception`,
                   {
                     body: 'Command handling failed',
                     error: err instanceof Error ? err : new Error(String(err)),

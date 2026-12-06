@@ -25,6 +25,11 @@ export type ConsoleTracerOptions = {
   clock?: Clock;
 };
 
+const formatSimpleValue = (value: unknown): string =>
+  typeof value === 'string' && /^[^\s"=]+$/.test(value)
+    ? value
+    : JSONSerializer.serialize(value, { format: 'compact', safe: true });
+
 export const consoleTracer = (options?: ConsoleTracerOptions): Tracer => {
   const mode = options?.mode ?? 'compact';
   const suppressLogs = options?.suppressLogs ?? false;
@@ -75,7 +80,13 @@ export const consoleTracer = (options?: ConsoleTracerOptions): Tracer => {
 
         if (mode === 'simple') {
           console.log(
-            `[span] ${name} (${durationInSeconds}s)${ok ? '' : ' [failed]'}`,
+            [
+              `[span] ${name} (${durationInSeconds}s)`,
+              ...(ok ? [] : ['[failed]']),
+              ...Object.entries(attributes).map(
+                ([key, value]) => `${key}=${formatSimpleValue(value)}`,
+              ),
+            ].join(' '),
           );
         } else {
           const summary = {

@@ -2,6 +2,7 @@ import type {
   Observability,
   ObservabilityScope,
   StartScopeOptions,
+  TelemetryAttributes,
 } from '@event-driven-io/almanac';
 
 export type WithObservabilityScope<Context> = Context & {
@@ -12,7 +13,7 @@ export type OperationObservabilityOptions = StartScopeOptions;
 
 export const withOperationAttributes = (
   options: OperationObservabilityOptions | undefined,
-  attributes: Record<string, unknown>,
+  attributes: TelemetryAttributes,
 ): OperationObservabilityOptions => {
   if (options?.scope) {
     return {

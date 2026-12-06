@@ -1255,14 +1255,18 @@ void describe('PostgreSQL event store started consumer', () => {
             spans
               .hasSingleSpanNamed(EmmettSpans.processor.start.operation)
               .hasParentSpanNamed(EmmettSpans.consumer.start.operation)
-              .logged('info', 'Processor started', {
-                [EmmettAttributes.processor.id]: processorId,
+              .logged('info', 'emmett.processor.start.completed', {
+                attributes: {
+                  [EmmettAttributes.processor.id]: processorId,
+                },
               });
             spans
               .hasSingleSpanNamed(EmmettSpans.processor.close.operation)
               .hasParentSpanNamed(EmmettSpans.consumer.stop.operation)
-              .logged('info', 'Processor stopped', {
-                [EmmettAttributes.processor.id]: processorId,
+              .logged('info', 'emmett.processor.close.completed', {
+                attributes: {
+                  [EmmettAttributes.processor.id]: processorId,
+                },
               });
           });
       },
@@ -1296,13 +1300,17 @@ void describe('PostgreSQL event store started consumer', () => {
             .then(({ spans }) => {
               spans
                 .hasSingleSpanNamed(EmmettSpans.processor.start.operation)
-                .logged('info', 'Processor started', {
-                  [EmmettAttributes.processor.id]: processorId,
+                .logged('info', 'emmett.processor.start.completed', {
+                  attributes: {
+                    [EmmettAttributes.processor.id]: processorId,
+                  },
                 });
               spans
                 .hasSingleSpanNamed(EmmettSpans.processor.close.operation)
-                .logged('info', 'Processor stopped', {
-                  [EmmettAttributes.processor.id]: processorId,
+                .logged('info', 'emmett.processor.close.completed', {
+                  attributes: {
+                    [EmmettAttributes.processor.id]: processorId,
+                  },
                 });
             });
         } finally {
@@ -1382,8 +1390,9 @@ void describe('PostgreSQL event store started consumer', () => {
           .then(({ spans }) =>
             spans
               .hasSingleSpanNamed(EmmettSpans.processor.lock.acquire.operation)
-              .logged('debug', 'Processor lock acquired', {
+              .hasAttributes({
                 [EmmettAttributes.processor.id]: processorId,
+                [EmmettAttributes.processor.lock.acquire.result]: 'acquired',
               }),
           );
       },

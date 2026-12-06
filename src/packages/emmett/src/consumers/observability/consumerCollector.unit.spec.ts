@@ -1,5 +1,6 @@
 import { EmmettTelemetryNaming } from '../../observability/attributes';
 import {
+  assertThatMetrics,
   collectingMeter,
   collectingTracer,
   defaultObservabilityContextGenerator,
@@ -8,10 +9,6 @@ import {
   noopLogger,
   ObservabilitySpec,
   testObservabilityContextGenerator,
-  type CollectedHistogram,
-  type CollectedSpan,
-  type CollectingTracer,
-  type Logger,
 } from '@event-driven-io/almanac';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -21,11 +18,7 @@ import {
   setDefaultObservability,
   setupEmmettObservability,
 } from '../../observability';
-import {
-  assertDeepEqual,
-  assertDefined,
-  assertEqual,
-} from '../../testing/assertions';
+import { assertEqual } from '../../testing/assertions';
 import { consumerCollector, consumerObservability } from './consumerCollector';
 
 const A = EmmettAttributes;
@@ -33,18 +26,12 @@ const A = EmmettAttributes;
 afterEach(() => setDefaultObservability(undefined));
 const M = MessagingAttributes;
 
-const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
-
-const spanLogger =
-  (tracer: CollectingTracer): Logger =>
-  (log) => {
-    const span = tracer.spans.find(
-      (s) =>
-        s.ownContext.traceId === log.metadata.traceId &&
-        s.ownContext.spanId === log.metadata.spanId,
-    );
-    span?.logs.push(log);
-  };
+const given = ObservabilitySpec.for({
+  naming: {
+    ...EmmettTelemetryNaming,
+    externalNames: ['test.using_global_observability'],
+  },
+});
 
 describe('consumerCollector', () => {
   it('tracePoll does not create a span when pollTracing=off', async () => {
@@ -95,7 +82,11 @@ describe('consumerCollector', () => {
         await collector.tracePoll(
           { batchSize: 3, processorCount: 1, empty: false },
           (scope) => {
-            scope.log(LogEvent.info('using global observability'));
+            scope.log(
+              LogEvent.info('test.using_global_observability', {
+                body: 'using global observability',
+              }),
+            );
             return Promise.resolve();
           },
         );
@@ -111,9 +102,9 @@ describe('consumerCollector', () => {
             [M.system]: MessagingSystemName,
             [M.operation.type]: 'receive',
           })
-          .logged('info', 'using global observability');
+          .logged('info', 'test.using_global_observability');
         metrics
-          .haveHistogramNamed(EmmettMetrics.consumer.pollDuration)
+          .haveHistogramNamed(EmmettMetrics.consumer.pollDuration.name)
           .recordedTimes(1)
           .hasUnit('s');
       });
@@ -274,35 +265,26 @@ describe('consumerCollector', () => {
   });
 
   it('a failed delivery fails the consumer.deliver span and logs nothing', async () => {
-    const tracer = collectingTracer();
-    const meter = collectingMeter();
-    const collector = consumerCollector({
-      tracer,
-      meter,
-      logger: spanLogger(tracer),
-      pollTracing: 'verbose',
-      contextGenerator: defaultObservabilityContextGenerator,
-      attributeTarget: 'both',
-    });
-
     const err = new Error('delivery failed');
-    await collector.tracePoll(
-      { batchSize: 1, processorCount: 1, empty: false },
-      async (scope) => {
-        try {
-          await collector.traceDelivery(scope, 'p1', () => Promise.reject(err));
-        } catch {
-          // expected
-        }
-      },
-    );
-
-    const deliverySpan: CollectedSpan | undefined = tracer.spans.find(
-      (s) => s.name === 'emmett.consumer.deliver p1',
-    );
-    assertDefined(deliverySpan);
-    assertEqual(deliverySpan.error, err);
-    assertEqual(deliverySpan.logs.length, 0);
+    await given((config) =>
+      consumerCollector({ ...config, pollTracing: 'verbose' as const }),
+    )
+      .when((collector) =>
+        collector.tracePoll(
+          { batchSize: 1, processorCount: 1, empty: false },
+          async (scope) => {
+            await collector
+              .traceDelivery(scope, 'p1', () => Promise.reject(err))
+              .catch(() => undefined);
+          },
+        ),
+      )
+      .then(({ spans }) =>
+        spans
+          .hasSingleSpanNamed('emmett.consumer.deliver p1')
+          .hasError(err)
+          .noLogs(),
+      );
   });
 
   it('tracePoll records the poll duration in seconds regardless of pollTracing', async () => {
@@ -325,12 +307,11 @@ describe('consumerCollector', () => {
       },
     );
 
-    const h: CollectedHistogram | undefined = meter.histograms.find(
-      (h) => h.name === EmmettMetrics.consumer.pollDuration,
-    );
-    assertDefined(h);
-    assertEqual(h.value, 0.123);
-    assertEqual(h.unit, 's');
+    assertThatMetrics(meter)
+      .haveHistogramNamed(EmmettMetrics.consumer.pollDuration.name)
+      .recordedTimes(1)
+      .hasValue(0.123)
+      .hasUnit('s');
   });
 
   it('records the delivery duration in seconds for each processor it delivers to', async () => {
@@ -362,23 +343,21 @@ describe('consumerCollector', () => {
     );
 
     // Then
-    assertDeepEqual(
-      meter.histograms
-        .filter((h) => h.name === EmmettMetrics.consumer.deliveryDuration)
-        .map(({ value, unit, attributes }) => ({ value, unit, attributes })),
-      [
-        {
-          value: 0.2,
-          unit: 's',
-          attributes: { [A.consumer.delivery.processorId]: 'p1' },
-        },
-        {
-          value: 0.4,
-          unit: 's',
-          attributes: { [A.consumer.delivery.processorId]: 'p2' },
-        },
-      ],
-    );
+    const metrics = assertThatMetrics(meter);
+    metrics
+      .haveHistogramNamed(EmmettMetrics.consumer.deliveryDuration.name)
+      .recordedTimes(2)
+      .hasUnit('s');
+    metrics
+      .haveHistogramNamed(EmmettMetrics.consumer.deliveryDuration.name, {
+        attributes: { [A.consumer.delivery.processorId]: 'p1' },
+      })
+      .recordedValues([0.2]);
+    metrics
+      .haveHistogramNamed(EmmettMetrics.consumer.deliveryDuration.name, {
+        attributes: { [A.consumer.delivery.processorId]: 'p2' },
+      })
+      .recordedValues([0.4]);
   });
 
   it('works with noop observability', async () => {

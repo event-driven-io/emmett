@@ -25,3 +25,16 @@ export const MessagingAttributes = {
 } as const;
 
 export type AttributeTarget = 'mainSpan' | 'currentSpan' | 'both';
+
+export type TelemetryAttributeValue =
+  | string
+  | number
+  | boolean
+  | readonly string[]
+  | readonly number[]
+  | readonly boolean[];
+
+export type TelemetryAttributes = Record<
+  string,
+  TelemetryAttributeValue | undefined
+>;

@@ -34,8 +34,8 @@ describe('consoleSpanLogger', () => {
 
   it('drops debug events when no logLevel is set', () => {
     const logger = consoleSpanLogger();
-    logger(LogEvent.debug('cache miss'));
-    logger(LogEvent.info('hello'));
+    logger(LogEvent.debug('test.cache_miss', { body: 'cache miss' }));
+    logger(LogEvent.info('test.hello', { body: 'hello' }));
 
     assert.strictEqual(consoleSpy.mock.calls.length, 1);
     const [output] = consoleSpy.mock.calls[0] as [string];
@@ -45,7 +45,7 @@ describe('consoleSpanLogger', () => {
   describe('compact mode (default)', () => {
     it('writes an OTel-shaped log for a string message', () => {
       const logger = consoleSpanLogger({ logLevel: 'info' });
-      logger(LogEvent.info('hello'));
+      logger(LogEvent.info('test.hello', { body: 'hello' }));
 
       const [output] = consoleSpy.mock.calls[0] as [string];
       const parsed = JSON.parse(output) as OtelLog;
@@ -57,7 +57,7 @@ describe('consoleSpanLogger', () => {
 
     it('output has no newlines', () => {
       const logger = consoleSpanLogger({ logLevel: 'info' });
-      logger(LogEvent.info('test'));
+      logger(LogEvent.info('test.test', { body: 'test' }));
 
       const [output] = consoleSpy.mock.calls[0] as [string];
       assert.ok(!output.includes('\n'));
@@ -65,7 +65,12 @@ describe('consoleSpanLogger', () => {
 
     it('keeps object fields under attributes with the message as body', () => {
       const logger = consoleSpanLogger({ logLevel: 'info' });
-      logger(LogEvent.info({ count: 5 }, 'event'));
+      logger(
+        LogEvent.info('test.event', {
+          body: 'event',
+          attributes: { count: 5 },
+        }),
+      );
 
       const [output] = consoleSpy.mock.calls[0] as [string];
       const parsed = JSON.parse(output) as OtelLog;
@@ -75,7 +80,9 @@ describe('consoleSpanLogger', () => {
 
     it('lifts the reserved eventName key into the EventName field', () => {
       const logger = consoleSpanLogger({ logLevel: 'info' });
-      logger(LogEvent.info({ eventName: 'user.registered', userId: 'u1' }));
+      logger(
+        LogEvent.info('user.registered', { attributes: { userId: 'u1' } }),
+      );
 
       const [output] = consoleSpy.mock.calls[0] as [string];
       const parsed = JSON.parse(output) as OtelLog;
@@ -86,7 +93,12 @@ describe('consoleSpanLogger', () => {
 
     it('maps an Error to exception.* attributes', () => {
       const logger = consoleSpanLogger();
-      logger(LogEvent.error(new Error('boom'), 'oh no'));
+      logger(
+        LogEvent.error('test.oh_no', {
+          body: 'oh no',
+          error: new Error('boom'),
+        }),
+      );
 
       const [output] = consoleSpy.mock.calls[0] as [string];
       const parsed = JSON.parse(output) as OtelLog;
@@ -99,7 +111,7 @@ describe('consoleSpanLogger', () => {
     it('carries traceId and spanId supplied on the event metadata', () => {
       const logger = consoleSpanLogger({ logLevel: 'info' });
       logger({
-        name: 'hello',
+        name: 'test.hello',
         data: { body: 'hello' },
         metadata: {
           level: 'info',
@@ -124,8 +136,8 @@ describe('consoleSpanLogger', () => {
         logLevel: 'info',
       });
 
-      loggerDefault(LogEvent.info('same'));
-      loggerExplicit(LogEvent.info('same'));
+      loggerDefault(LogEvent.info('test.same', { body: 'same' }));
+      loggerExplicit(LogEvent.info('test.same', { body: 'same' }));
 
       const [out1] = consoleSpy.mock.calls[0] as [string];
       const [out2] = consoleSpy.mock.calls[1] as [string];
@@ -151,7 +163,7 @@ describe('consoleSpanLogger', () => {
         format: 'pretty',
         logLevel: 'info',
       });
-      logger(LogEvent.info('hello'));
+      logger(LogEvent.info('test.hello', { body: 'hello' }));
 
       const [output] = consoleSpy.mock.calls[0] as [string];
       assert.ok(output.includes('\n'));
@@ -166,7 +178,7 @@ describe('consoleSpanLogger', () => {
         format: 'simple',
         logLevel: 'info',
       });
-      logger(LogEvent.info('hello simple'));
+      logger(LogEvent.info('test.hello_simple', { body: 'hello simple' }));
 
       const [output] = consoleSpy.mock.calls[0] as [string];
       assert.strictEqual(output, '[info] hello simple');
@@ -177,7 +189,12 @@ describe('consoleSpanLogger', () => {
         format: 'simple',
         logLevel: 'warn',
       });
-      logger(LogEvent.warn({ foo: 'bar' }, 'something'));
+      logger(
+        LogEvent.warn('test.something', {
+          body: 'something',
+          attributes: { foo: 'bar' },
+        }),
+      );
 
       const [output] = consoleSpy.mock.calls[0] as [string];
       assert.strictEqual(output, '[warn] something');
@@ -188,21 +205,21 @@ describe('consoleSpanLogger', () => {
         format: 'simple',
         logLevel: 'debug',
       });
-      logger(LogEvent.debug({ eventName: 'cache.miss', foo: 'bar' }));
+      logger(LogEvent.debug('cache.miss', { attributes: { foo: 'bar' } }));
 
       const [output] = consoleSpy.mock.calls[0] as [string];
       assert.strictEqual(output, '[debug] cache.miss');
     });
 
-    it('writes [level] for object without msg or eventName', () => {
+    it('writes [level] and the event name for an event without a message', () => {
       const logger = consoleSpanLogger({
         format: 'simple',
         logLevel: 'debug',
       });
-      logger(LogEvent.debug({ foo: 'bar' }));
+      logger(LogEvent.debug('test.event', { attributes: { foo: 'bar' } }));
 
       const [output] = consoleSpy.mock.calls[0] as [string];
-      assert.strictEqual(output, '[debug]');
+      assert.strictEqual(output, '[debug] test.event');
     });
   });
 
@@ -219,7 +236,7 @@ describe('consoleSpanLogger', () => {
     for (const level of levels) {
       it(`logs ${level} level`, () => {
         const logger = consoleSpanLogger({ logLevel: level });
-        logger(LogEvent[level](`${level} message`));
+        logger(LogEvent[level]('test.message', { body: `${level} message` }));
 
         const [output] = consoleSpy.mock.calls[0] as [string];
         const parsed = JSON.parse(output) as OtelLog;
@@ -229,7 +246,7 @@ describe('consoleSpanLogger', () => {
 
     it('silent produces no output', () => {
       const logger = consoleSpanLogger();
-      logger(LogEvent.silent('hidden'));
+      logger(LogEvent.silent('test.hidden', { body: 'hidden' }));
 
       assert.strictEqual(consoleSpy.mock.calls.length, 0);
     });

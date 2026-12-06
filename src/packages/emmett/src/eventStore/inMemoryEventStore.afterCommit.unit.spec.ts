@@ -3,7 +3,7 @@ import { ObservabilitySpec } from '@event-driven-io/almanac';
 import { v7 as uuid } from 'uuid';
 import { describe, it } from 'vitest';
 import { EmmettAttributes, EmmettSpans } from '../observability/attributes';
-import { assertDeepEqual, assertEqual } from '../testing';
+import { assertEqual } from '../testing';
 import type { Event } from '../typing';
 import {
   getInMemoryEventStore,
@@ -148,14 +148,9 @@ void describe('InMemoryEventStore onAfterCommit', () => {
           },
         }),
       )
-        .when(async (eventStore, config) => {
-          const result = await eventStore.appendToStream(streamName, events);
-          const errorLogs = config.tracer.spans.flatMap((s) =>
-            s.logs.filter((l) => l.metadata.level === 'error'),
-          );
-          return { result, errorLogs };
-        })
-        .then(({ result: { result, errorLogs }, spans }) => {
+        .when((eventStore) => eventStore.appendToStream(streamName, events))
+        .then(({ result, spans }) => {
+          spans.loggedCount(1, 'error');
           assertEqual(2n, result.nextExpectedStreamVersion);
           spans
             .hasSingleSpanNamed(
@@ -167,13 +162,18 @@ void describe('InMemoryEventStore onAfterCommit', () => {
               [EmmettAttributes.stream.append.batchSize]: 2,
             })
             .hasError(failure)
-            .logged('error', 'onAfterCommit hook failed', {
-              [EmmettAttributes.stream.name]: streamName,
-              [EmmettAttributes.stream.append.batchSize]: 2,
-            })
+            .logged(
+              'error',
+              'emmett.event_store.hooks.on_after_commit.exception',
+              {
+                attributes: {
+                  [EmmettAttributes.stream.name]: streamName,
+                  [EmmettAttributes.stream.append.batchSize]: 2,
+                },
+                error: failure,
+              },
+            )
             .loggedCount(1);
-          assertEqual(1, errorLogs.length);
-          assertDeepEqual(errorLogs[0]!.data.error, failure);
         });
     });
 

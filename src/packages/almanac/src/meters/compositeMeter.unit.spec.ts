@@ -1,3 +1,8 @@
+import {
+  counterDefinition,
+  durationDefinition,
+  gaugeDefinition,
+} from './metricDefinition';
 import { describe, expect, it } from 'vitest';
 import { assertThatMetrics, collectingMeter } from '../testing';
 import { compositeMeter } from './compositeMeter';
@@ -7,13 +12,15 @@ describe('compositeMeter', () => {
     const m1 = collectingMeter();
     const m2 = collectingMeter();
 
-    compositeMeter(m1, m2).counter('x', { unit: '{item}' }).add(1);
+    compositeMeter(m1, m2)
+      .counter(counterDefinition('test.x', { unit: '{item}' }))
+      .add(1);
 
     expect(m1.counters).toEqual([
-      { name: 'x', value: 1, unit: '{item}', attributes: undefined },
+      { name: 'test.x', value: 1, unit: '{item}', attributes: undefined },
     ]);
     expect(m2.counters).toEqual([
-      { name: 'x', value: 1, unit: '{item}', attributes: undefined },
+      { name: 'test.x', value: 1, unit: '{item}', attributes: undefined },
     ]);
   });
 
@@ -24,7 +31,7 @@ describe('compositeMeter', () => {
 
     // When
     compositeMeter(m1, m2)
-      .gauge('emmett.processor.lag', { unit: '{event}' })
+      .gauge(gaugeDefinition('emmett.processor.lag', { unit: '{event}' }))
       .record(3);
 
     // Then
@@ -43,7 +50,7 @@ describe('compositeMeter', () => {
     const m1 = collectingMeter({ clock: { now: () => first } });
     const m2 = collectingMeter({ clock: { now: () => second } });
     const timer = compositeMeter(m1, m2)
-      .duration('emmett.stream.appending.duration')
+      .duration(durationDefinition('emmett.stream.appending.duration'))
       .startTimer();
 
     // When
@@ -74,7 +81,9 @@ describe('compositeMeter', () => {
     const m1 = collectingMeter();
     const m2 = collectingMeter();
 
-    compositeMeter(m1, m2).duration('emmett.consumer.poll.duration').record(2);
+    compositeMeter(m1, m2)
+      .duration(durationDefinition('emmett.consumer.poll.duration'))
+      .record(2);
 
     assertThatMetrics(m1)
       .haveHistogramNamed('emmett.consumer.poll.duration')

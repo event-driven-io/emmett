@@ -1,15 +1,34 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
+  DurationInSeconds,
   MessagingAttributes,
   telemetryNameViolations,
+  type CounterDefinition,
+  type DurationDefinition,
+  type GaugeDefinition,
+  type HistogramDefinition,
 } from '@event-driven-io/almanac';
 import {
   EmmettAttributes,
-  EmmettLogEvents,
   EmmettMetrics,
   EmmettSpans,
   EmmettTelemetryNaming,
 } from './attributes';
+
+type MetricDefinition =
+  | CounterDefinition
+  | HistogramDefinition
+  | GaugeDefinition
+  | DurationDefinition;
+
+const collectMetricDefinitions = (
+  obj: Record<string, unknown>,
+): MetricDefinition[] =>
+  Object.values(obj).flatMap((value) =>
+    typeof value === 'object' && value !== null && 'instrument' in value
+      ? [value as MetricDefinition]
+      : collectMetricDefinitions(value as Record<string, unknown>),
+  );
 
 const collectLeafValues = (obj: Record<string, unknown>): string[] => {
   const values: string[] = [];
@@ -80,6 +99,25 @@ describe('EmmettAttributes for processor and consumer lifecycle logs', () => {
         first: 'emmett.processor.batch.checkpoint.first',
         last: 'emmett.processor.batch.checkpoint.last',
       },
+    });
+  });
+  it('names the outcomes recorded on the start and lock spans', () => {
+    expect({
+      processorStart: EmmettAttributes.processor.start.result,
+      consumerStart: EmmettAttributes.consumer.start.result,
+      lockAcquire: EmmettAttributes.processor.lock.acquire.result,
+      lockRelease: EmmettAttributes.processor.lock.release.result,
+    }).toEqual({
+      processorStart: 'emmett.processor.start.result',
+      consumerStart: 'emmett.consumer.start.result',
+      lockAcquire: 'emmett.processor.lock.acquire.result',
+      lockRelease: 'emmett.processor.lock.release.result',
+    });
+  });
+
+  it('names the task group of a failed task', () => {
+    expect(EmmettAttributes.taskProcessor).toEqual({
+      taskGroupId: 'emmett.task_processor.task_group.id',
     });
   });
 });
@@ -174,37 +212,75 @@ describe('EmmettSpans', () => {
 });
 
 describe('EmmettMetrics', () => {
-  it('names counters in the plural and keeps units out of names', () => {
+  it('defines every metric with its instrument and unit', () => {
+    const duration = (name: string) => ({
+      instrument: 'duration',
+      name,
+      ...DurationInSeconds,
+    });
     expect(EmmettMetrics).toEqual({
       command: {
-        handlingDuration: 'emmett.command.handling.duration',
+        handlingDuration: duration('emmett.command.handling.duration'),
       },
       event: {
-        appended: 'emmett.events.appended',
-        read: 'emmett.events.read',
+        appended: {
+          instrument: 'counter',
+          name: 'emmett.events.appended',
+          unit: '{event}',
+        },
+        read: {
+          instrument: 'counter',
+          name: 'emmett.events.read',
+          unit: '{event}',
+        },
       },
       projection: {
-        refusals: 'emmett.projection.refusals',
+        refusals: {
+          instrument: 'counter',
+          name: 'emmett.projection.refusals',
+          unit: '{refusal}',
+        },
       },
       stream: {
-        readingDuration: 'emmett.stream.reading.duration',
-        readingSize: 'emmett.stream.reading.size',
-        appendingDuration: 'emmett.stream.appending.duration',
-        appendingSize: 'emmett.stream.appending.size',
-        aggregatingDuration: 'emmett.stream.aggregating.duration',
+        readingDuration: duration('emmett.stream.reading.duration'),
+        readingSize: {
+          instrument: 'histogram',
+          name: 'emmett.stream.reading.size',
+          unit: '{event}',
+        },
+        appendingDuration: duration('emmett.stream.appending.duration'),
+        appendingSize: {
+          instrument: 'histogram',
+          name: 'emmett.stream.appending.size',
+          unit: '{event}',
+        },
+        aggregatingDuration: duration('emmett.stream.aggregating.duration'),
       },
       processor: {
-        processingDuration: 'emmett.processor.processing.duration',
-        lag: 'emmett.processor.lag',
+        processingDuration: duration('emmett.processor.processing.duration'),
+        lag: {
+          instrument: 'gauge',
+          name: 'emmett.processor.lag',
+          unit: '{event}',
+        },
       },
       workflow: {
-        processingDuration: 'emmett.workflow.processing.duration',
+        processingDuration: duration('emmett.workflow.processing.duration'),
       },
       consumer: {
-        pollDuration: 'emmett.consumer.poll.duration',
-        deliveryDuration: 'emmett.consumer.delivery.duration',
+        pollDuration: duration('emmett.consumer.poll.duration'),
+        deliveryDuration: duration('emmett.consumer.delivery.duration'),
       },
     });
+  });
+
+  it('keeps each metric name as its literal type', () => {
+    expectTypeOf(
+      EmmettMetrics.event.appended.name,
+    ).toEqualTypeOf<'emmett.events.appended'>();
+    expectTypeOf(
+      EmmettMetrics.command.handlingDuration.name,
+    ).toEqualTypeOf<'emmett.command.handling.duration'>();
   });
 });
 
@@ -219,66 +295,6 @@ describe('EmmettSpans types', () => {
   });
 });
 
-describe('EmmettLogEvents', () => {
-  it('names every log event Emmett writes', () => {
-    expect(EmmettLogEvents).toEqual({
-      command: {
-        handle: { exception: 'emmett.command.handle.exception' },
-      },
-      consumer: {
-        start: {
-          retry: 'emmett.consumer.start.retry',
-          alreadyRunning: 'emmett.consumer.start.already_running',
-        },
-        read: {
-          ended: 'emmett.consumer.read.ended',
-          retry: 'emmett.consumer.read.retry',
-        },
-        exception: 'emmett.consumer.exception',
-        source: { close: 'emmett.consumer.source.close' },
-        hooks: { onClose: 'emmett.consumer.hooks.on_close' },
-      },
-      processor: {
-        exception: 'emmett.processor.exception',
-        retry: 'emmett.processor.retry',
-        retrySkipped: 'emmett.processor.retry.skipped',
-        batch: {
-          exception: 'emmett.processor.batch.exception',
-          retry: 'emmett.processor.batch.retry',
-        },
-        message: {
-          exception: 'emmett.processor.message.exception',
-          retry: 'emmett.processor.message.retry',
-        },
-        lock: {
-          acquired: 'emmett.processor.lock.acquired',
-          notAcquired: 'emmett.processor.lock.not_acquired',
-          reused: 'emmett.processor.lock.reused',
-          released: 'emmett.processor.lock.released',
-          releaseSkipped: 'emmett.processor.lock.release.skipped',
-        },
-      },
-      projection: {
-        skipped: 'emmett.projection.skipped',
-      },
-      eventStore: {
-        hooks: {
-          onAfterCommit: {
-            exception: 'emmett.event_store.hooks.on_after_commit.exception',
-          },
-        },
-      },
-      server: {
-        listening: 'emmett.server.listening',
-      },
-      migration: {
-        invalidOptions: 'emmett.migration.invalid_options',
-        completed: 'emmett.migration.completed',
-      },
-    });
-  });
-});
-
 describe('EmmettTelemetryNaming', () => {
   it('accepts every span operation Emmett defines', () => {
     expect(
@@ -288,26 +304,22 @@ describe('EmmettTelemetryNaming', () => {
     ).toEqual([]);
   });
 
-  it.each([
-    ['attribute', EmmettAttributes],
-    ['histogram', EmmettMetrics],
-    ['event', EmmettLogEvents],
-  ] as const)('accepts every %s name Emmett defines', (kind, names) => {
+  it('accepts every attribute name Emmett defines', () => {
     expect(
-      collectLeafValues(names).flatMap((name) =>
-        telemetryNameViolations(kind, name, EmmettTelemetryNaming),
+      collectLeafValues(EmmettAttributes).flatMap((name) =>
+        telemetryNameViolations('attribute', name, EmmettTelemetryNaming),
       ),
     ).toEqual([]);
   });
 
-  it('accepts every counter name Emmett defines', () => {
+  it('accepts every metric name Emmett defines for its instrument', () => {
     expect(
-      [
-        EmmettMetrics.event.appended,
-        EmmettMetrics.event.read,
-        EmmettMetrics.projection.refusals,
-      ].flatMap((name) =>
-        telemetryNameViolations('counter', name, EmmettTelemetryNaming),
+      collectMetricDefinitions(EmmettMetrics).flatMap(({ instrument, name }) =>
+        telemetryNameViolations(
+          instrument === 'duration' ? 'histogram' : instrument,
+          name,
+          EmmettTelemetryNaming,
+        ),
       ),
     ).toEqual([]);
   });
@@ -330,7 +342,9 @@ describe('no duplicate values', () => {
   });
 
   it('within EmmettMetrics', () => {
-    const values = collectLeafValues(EmmettMetrics);
+    const values = collectMetricDefinitions(EmmettMetrics).map(
+      ({ name }) => name,
+    );
     expect(new Set(values).size).toBe(values.length);
   });
 

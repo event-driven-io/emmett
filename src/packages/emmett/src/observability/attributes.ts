@@ -1,8 +1,14 @@
 import {
   OpenTelemetryNamespaces,
+  counterDefinition,
+  durationDefinition,
+  gaugeDefinition,
+  histogramDefinition,
   spanDefinition,
   type TelemetryNaming,
 } from '@event-driven-io/almanac';
+
+export type OperationStatus = 'success' | 'failure';
 
 export const EmmettAttributes = {
   scope: {
@@ -71,8 +77,17 @@ export const EmmettAttributes = {
     lag: 'emmett.processor.lag',
     startFrom: 'emmett.processor.start_from',
     checkpoint: 'emmett.processor.checkpoint',
+    start: {
+      result: 'emmett.processor.start.result',
+    },
     lock: {
       key: 'emmett.processor.lock.key',
+      acquire: {
+        result: 'emmett.processor.lock.acquire.result',
+      },
+      release: {
+        result: 'emmett.processor.lock.release.result',
+      },
     },
   },
   workflow: {
@@ -101,39 +116,57 @@ export const EmmettAttributes = {
     delivery: {
       processorId: 'emmett.consumer.delivery.processor_id',
     },
+    start: {
+      result: 'emmett.consumer.start.result',
+    },
+  },
+  taskProcessor: {
+    taskGroupId: 'emmett.task_processor.task_group.id',
   },
 } as const;
 
 export const EmmettMetrics = {
   command: {
-    handlingDuration: 'emmett.command.handling.duration',
+    handlingDuration: durationDefinition('emmett.command.handling.duration'),
   },
   event: {
-    appended: 'emmett.events.appended',
-    read: 'emmett.events.read',
+    appended: counterDefinition('emmett.events.appended', { unit: '{event}' }),
+    read: counterDefinition('emmett.events.read', { unit: '{event}' }),
   },
   projection: {
-    refusals: 'emmett.projection.refusals',
+    refusals: counterDefinition('emmett.projection.refusals', {
+      unit: '{refusal}',
+    }),
   },
   stream: {
-    readingDuration: 'emmett.stream.reading.duration',
-    readingSize: 'emmett.stream.reading.size',
-    appendingDuration: 'emmett.stream.appending.duration',
-    appendingSize: 'emmett.stream.appending.size',
-    aggregatingDuration: 'emmett.stream.aggregating.duration',
+    readingDuration: durationDefinition('emmett.stream.reading.duration'),
+    readingSize: histogramDefinition('emmett.stream.reading.size', {
+      unit: '{event}',
+    }),
+    appendingDuration: durationDefinition('emmett.stream.appending.duration'),
+    appendingSize: histogramDefinition('emmett.stream.appending.size', {
+      unit: '{event}',
+    }),
+    aggregatingDuration: durationDefinition(
+      'emmett.stream.aggregating.duration',
+    ),
   },
   processor: {
-    processingDuration: 'emmett.processor.processing.duration',
-    lag: 'emmett.processor.lag',
+    processingDuration: durationDefinition(
+      'emmett.processor.processing.duration',
+    ),
+    lag: gaugeDefinition('emmett.processor.lag', { unit: '{event}' }),
   },
   workflow: {
-    processingDuration: 'emmett.workflow.processing.duration',
+    processingDuration: durationDefinition(
+      'emmett.workflow.processing.duration',
+    ),
   },
   consumer: {
-    pollDuration: 'emmett.consumer.poll.duration',
-    deliveryDuration: 'emmett.consumer.delivery.duration',
+    pollDuration: durationDefinition('emmett.consumer.poll.duration'),
+    deliveryDuration: durationDefinition('emmett.consumer.delivery.duration'),
   },
-} as const;
+};
 
 export const EmmettSpans = {
   command: {
@@ -195,62 +228,6 @@ export const EmmettSpans = {
     },
   },
 };
-
-export const EmmettLogEvents = {
-  command: {
-    handle: { exception: 'emmett.command.handle.exception' },
-  },
-  consumer: {
-    start: {
-      retry: 'emmett.consumer.start.retry',
-      alreadyRunning: 'emmett.consumer.start.already_running',
-    },
-    read: {
-      ended: 'emmett.consumer.read.ended',
-      retry: 'emmett.consumer.read.retry',
-    },
-    exception: 'emmett.consumer.exception',
-    source: { close: 'emmett.consumer.source.close' },
-    hooks: { onClose: 'emmett.consumer.hooks.on_close' },
-  },
-  processor: {
-    exception: 'emmett.processor.exception',
-    retry: 'emmett.processor.retry',
-    retrySkipped: 'emmett.processor.retry.skipped',
-    batch: {
-      exception: 'emmett.processor.batch.exception',
-      retry: 'emmett.processor.batch.retry',
-    },
-    message: {
-      exception: 'emmett.processor.message.exception',
-      retry: 'emmett.processor.message.retry',
-    },
-    lock: {
-      acquired: 'emmett.processor.lock.acquired',
-      notAcquired: 'emmett.processor.lock.not_acquired',
-      reused: 'emmett.processor.lock.reused',
-      released: 'emmett.processor.lock.released',
-      releaseSkipped: 'emmett.processor.lock.release.skipped',
-    },
-  },
-  projection: {
-    skipped: 'emmett.projection.skipped',
-  },
-  eventStore: {
-    hooks: {
-      onAfterCommit: {
-        exception: 'emmett.event_store.hooks.on_after_commit.exception',
-      },
-    },
-  },
-  server: {
-    listening: 'emmett.server.listening',
-  },
-  migration: {
-    invalidOptions: 'emmett.migration.invalid_options',
-    completed: 'emmett.migration.completed',
-  },
-} as const;
 
 export const EmmettTelemetryNaming: TelemetryNaming = {
   prefix: 'emmett',

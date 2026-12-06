@@ -1,5 +1,5 @@
+import type { TelemetryAttributes } from '../attributes';
 import {
-  DurationInSeconds,
   durationHistogram,
   systemClock,
   type Clock,
@@ -7,27 +7,27 @@ import {
   type Gauge,
   type Histogram,
   type HistogramOptions,
-  type InstrumentOptions,
   type Meter,
+  type MetricUnit,
 } from '../meters';
 
 export type CollectedCounter = {
   name: string;
   value: number;
-  unit: string;
-  attributes?: Record<string, unknown>;
+  unit: MetricUnit;
+  attributes?: TelemetryAttributes;
 };
 export type CollectedHistogram = {
   name: string;
   value: number;
-  unit: string;
-  attributes?: Record<string, unknown>;
+  unit: MetricUnit;
+  attributes?: TelemetryAttributes;
 };
 export type CollectedGauge = {
   name: string;
   value: number;
-  unit: string;
-  attributes?: Record<string, unknown>;
+  unit: MetricUnit;
+  attributes?: TelemetryAttributes;
 };
 
 export type CollectingMeter = Meter & {
@@ -43,28 +43,28 @@ export const collectingMeter = (
   const histograms: CollectedHistogram[] = [];
   const gauges: CollectedGauge[] = [];
 
-  const histogram = (name: string, options: HistogramOptions): Histogram => ({
+  const histogram = ({
+    name,
+    unit,
+  }: HistogramOptions & { name: string }): Histogram => ({
     record: (value, attributes) =>
-      histograms.push({ name, value, unit: options.unit, attributes }),
+      histograms.push({ name, value, unit, attributes }),
   });
 
   return {
     counters,
     histograms,
     gauges,
-    counter: (name: string, options: InstrumentOptions): Counter => ({
+    counter: ({ name, unit }): Counter => ({
       add: (value, attributes) =>
-        counters.push({ name, value, unit: options.unit, attributes }),
+        counters.push({ name, value, unit, attributes }),
     }),
     histogram,
-    duration: (name: string) =>
-      durationHistogram(
-        histogram(name, DurationInSeconds),
-        options.clock ?? systemClock,
-      ),
-    gauge: (name: string, options: InstrumentOptions): Gauge => ({
+    duration: (definition) =>
+      durationHistogram(histogram(definition), options.clock ?? systemClock),
+    gauge: ({ name, unit }): Gauge => ({
       record: (value, attributes) =>
-        gauges.push({ name, value, unit: options.unit, attributes }),
+        gauges.push({ name, value, unit, attributes }),
     }),
   };
 };

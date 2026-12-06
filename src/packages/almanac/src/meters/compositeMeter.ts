@@ -3,34 +3,36 @@ import type {
   DurationHistogram,
   Gauge,
   Histogram,
-  HistogramOptions,
-  InstrumentOptions,
   Meter,
 } from './meter';
+import type {
+  CounterDefinition,
+  DurationDefinition,
+  GaugeDefinition,
+  HistogramDefinition,
+} from './metricDefinition';
 
 export const compositeMeter = (...meters: Meter[]): Meter => ({
-  counter: (name: string, options: InstrumentOptions): Counter => ({
+  counter: (definition: CounterDefinition): Counter => ({
     add: (value, attributes) =>
-      meters.forEach((m) => m.counter(name, options).add(value, attributes)),
+      meters.forEach((m) => m.counter(definition).add(value, attributes)),
   }),
-  histogram: (name: string, options: HistogramOptions): Histogram => ({
+  histogram: (definition: HistogramDefinition): Histogram => ({
     record: (value, attributes) =>
-      meters.forEach((m) =>
-        m.histogram(name, options).record(value, attributes),
-      ),
+      meters.forEach((m) => m.histogram(definition).record(value, attributes)),
   }),
-  duration: (name: string): DurationHistogram => ({
+  duration: (definition: DurationDefinition): DurationHistogram => ({
     record: (seconds, attributes) =>
-      meters.forEach((m) => m.duration(name).record(seconds, attributes)),
+      meters.forEach((m) => m.duration(definition).record(seconds, attributes)),
     startTimer: () => {
-      const timers = meters.map((m) => m.duration(name).startTimer());
+      const timers = meters.map((m) => m.duration(definition).startTimer());
       return {
         stop: (attributes) => timers.forEach((t) => t.stop(attributes)),
       };
     },
   }),
-  gauge: (name: string, options: InstrumentOptions): Gauge => ({
+  gauge: (definition: GaugeDefinition): Gauge => ({
     record: (value, attributes) =>
-      meters.forEach((m) => m.gauge(name, options).record(value, attributes)),
+      meters.forEach((m) => m.gauge(definition).record(value, attributes)),
   }),
 });

@@ -19,12 +19,12 @@ describe('consoleLogger', () => {
   });
 
   const everyLevel = [
-    LogEvent.trace('trace message'),
-    LogEvent.debug('debug message'),
-    LogEvent.info('info message'),
-    LogEvent.warn('warn message'),
-    LogEvent.error('error message'),
-    LogEvent.fatal('fatal message'),
+    LogEvent.trace('test.trace_message', { body: 'trace message' }),
+    LogEvent.debug('test.debug_message', { body: 'debug message' }),
+    LogEvent.info('test.info_message', { body: 'info message' }),
+    LogEvent.warn('test.warn_message', { body: 'warn message' }),
+    LogEvent.error('test.error_message', { body: 'error message' }),
+    LogEvent.fatal('test.fatal_message', { body: 'fatal message' }),
   ];
 
   it('writes every level to stdout by default', () => {
@@ -62,21 +62,28 @@ describe('consoleLogger', () => {
   it('does not print a stack trace for trace-level events', () => {
     const log = consoleLogger({ minLevel: 'trace' });
 
-    log(LogEvent.trace('entering handler'));
+    log(LogEvent.trace('test.entering_handler', { body: 'entering handler' }));
 
     expect(stackTrace).not.toHaveBeenCalled();
     expect(stdout.mock.calls).toEqual([['entering handler']]);
   });
 
   it('drops debug events unless minLevel allows them', () => {
-    consoleLogger()(LogEvent.debug('dropped'));
-    consoleLogger({ minLevel: 'debug' })(LogEvent.debug('kept'));
+    consoleLogger()(LogEvent.debug('test.dropped', { body: 'dropped' }));
+    consoleLogger({ minLevel: 'debug' })(
+      LogEvent.debug('test.kept', { body: 'kept' }),
+    );
 
     expect(stdout.mock.calls).toEqual([['kept']]);
   });
 
   it('passes object + msg to the console', () => {
-    consoleLogger()(LogEvent.info({ userId: 'u1' }, 'user logged in'));
+    consoleLogger()(
+      LogEvent.info('test.user_logged_in', {
+        body: 'user logged in',
+        attributes: { userId: 'u1' },
+      }),
+    );
 
     expect(stdout.mock.calls).toEqual([['user logged in', { userId: 'u1' }]]);
   });
@@ -84,13 +91,20 @@ describe('consoleLogger', () => {
   it('passes Error + msg to the console', () => {
     const err = new Error('boom');
 
-    consoleLogger()(LogEvent.error(err, 'operation failed'));
+    consoleLogger()(
+      LogEvent.error('test.operation_failed', {
+        body: 'operation failed',
+        error: err,
+      }),
+    );
 
     expect(stdout.mock.calls).toEqual([['operation failed', err]]);
   });
 
   it('silent does nothing', () => {
-    consoleLogger({ minLevel: 'trace' })(LogEvent.silent('shh'));
+    consoleLogger({ minLevel: 'trace' })(
+      LogEvent.silent('test.shh', { body: 'shh' }),
+    );
 
     expect(stdout).not.toHaveBeenCalled();
     expect(stderr).not.toHaveBeenCalled();

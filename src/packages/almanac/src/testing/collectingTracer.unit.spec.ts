@@ -13,7 +13,7 @@ describe('collectingTracer', () => {
     });
 
     await tracer.startSpan('test-span', (span) => {
-      span.log(LogEvent.info('hello'));
+      span.log(LogEvent.info('test.hello', { body: 'hello' }));
       return Promise.resolve();
     });
 
@@ -36,7 +36,7 @@ describe('collectingTracer', () => {
     await tracer.startSpan('test-span', (span) => {
       span.log(
         LogEvent(
-          'manual',
+          'test.manual',
           { body: 'manual' },
           {
             level: 'info',

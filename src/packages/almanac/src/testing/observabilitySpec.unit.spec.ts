@@ -1,4 +1,6 @@
+import { counterDefinition } from '../meters/metricDefinition';
 import { describe, expect, it } from 'vitest';
+import { LogEvent } from '../loggers/logger';
 import { ObservabilitySpec } from './observabilitySpec';
 
 describe('ObservabilitySpec', () => {
@@ -27,7 +29,11 @@ describe('ObservabilitySpec', () => {
             return Promise.resolve();
           });
           meter
-            .counter('emmett.event.appending.count', { unit: '{event}' })
+            .counter(
+              counterDefinition('emmett.event.appending.count', {
+                unit: '{event}',
+              }),
+            )
             .add(1);
         })
         .then(() => {}),
@@ -52,10 +58,53 @@ describe('ObservabilitySpec', () => {
           span.setAttributes({ 'emmett.stream.name': 'cart-1' });
           return Promise.resolve();
         });
-        meter.counter('emmett.events.appended', { unit: '{event}' }).add(1);
+        meter
+          .counter(
+            counterDefinition('emmett.events.appended', { unit: '{event}' }),
+          )
+          .add(1);
       })
       .then(({ spans }) => {
         spans.hasSingleSpanNamed('emmett.stream.append');
+      });
+  });
+
+  it('rejects a log event name that breaks the configured naming convention', async () => {
+    // Given
+    const given = ObservabilitySpec.for({ naming: { prefix: 'emmett' } });
+
+    // When / Then
+    await expect(
+      given(({ tracer }) => ({ tracer }))
+        .when(({ tracer }) =>
+          tracer.startSpan('emmett.stream.append', (span) => {
+            span.log(LogEvent.warn('stream.append.retry'));
+            return Promise.resolve();
+          }),
+        )
+        .then(() => {}),
+    ).rejects.toThrow(
+      [
+        'Telemetry names break the naming convention:',
+        'event "stream.append.retry" must start with "emmett."',
+      ].join('\n'),
+    );
+  });
+
+  it('accepts a log event name that follows the configured naming convention', async () => {
+    // Given
+    const given = ObservabilitySpec.for({ naming: { prefix: 'emmett' } });
+
+    // When / Then
+    await given(({ tracer }) => ({ tracer }))
+      .when(({ tracer }) =>
+        tracer.startSpan('emmett.stream.append', (span) => {
+          span.log(LogEvent.warn('emmett.stream.append.retry'));
+          return Promise.resolve();
+        }),
+      )
+      .then(({ spans }) => {
+        spans.logged('warn', 'emmett.stream.append.retry');
       });
   });
 });

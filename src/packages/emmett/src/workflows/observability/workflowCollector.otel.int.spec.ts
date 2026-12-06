@@ -77,7 +77,7 @@ describe('workflowCollector with OTel', () => {
   });
 
   it('records workflow duration metric name in the resolved collector contract', () => {
-    expect(EmmettMetrics.workflow.processingDuration).toBe(
+    expect(EmmettMetrics.workflow.processingDuration.name).toBe(
       'emmett.workflow.processing.duration',
     );
   });
