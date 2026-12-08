@@ -23,7 +23,7 @@ export type ObservabilityTestConfig = {
   tracer: CollectingTracer;
   meter: CollectingMeter;
   logger: Logger;
-  propagation: TracePropagation;
+  propagation?: TracePropagation;
   contextGenerator: ObservabilityContextGenerator;
   attributeTarget: AttributeTarget;
   includeMessagePayloads: boolean;
@@ -102,7 +102,6 @@ export const ObservabilitySpec = {
                 tracer,
                 meter,
                 logger,
-                propagation: 'links',
                 contextGenerator:
                   contextGenerator ?? defaultObservabilityContextGenerator,
                 attributeTarget: 'both',

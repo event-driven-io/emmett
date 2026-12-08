@@ -973,3 +973,78 @@ Answer (2026-12-08): "I don't understand, we should use the same clock"
 Answer (2026-12-08): "i gave you the answer already"
 
 Status: decided. Almanac's `Tracer` tells the time with `now()`, and a `recordIf` scope takes its start reading from its tracer, so the tracer's clock is the only one. The scope has no `clock` option. The OpenTelemetry tracer and the no-op tracer use the system clock; the Pino, console and collecting tracers use their `clock` option; the composite tracer tells the time from its first tracer's clock and gives each inner tracer the start reading on that tracer's own clock, so inner tracers with different clocks all get the right duration.
+
+## Q101 (step 3) Where the propagation mode is applied
+
+Context: step 3 fixed two bugs: spans started inside another scope, and a `parent` passed explicitly, were turned into links by Almanac's OpenTelemetry tracer in every mode except `propagate`. The fix moved the choice between parent and link into Emmett's processor, so callers had to know the mode. On main, child scopes passed their own span as `parent` (since `dacd0460`) and inherited the mode (since `7559cc1b`), and the tracer turned the parent into a link also when no mode was set. Only the OpenTelemetry tracer applied the mode; the Pino, console and collecting tracers ignored it.
+
+Answer (2026-12-08): "Which callers? Dude, the whole reason was that callers didn't need to remember to do it"
+
+Answer (2026-12-08): "No dude, I want almanac to give propagation capability."
+
+Answer (2026-12-08): "where it happens is emmett work"
+
+Answer (2026-12-08): "I don't care what we reverse or not, I'm asking you to analyse how to do it differently without bringing back bug and asking all consumers to know what to pass."
+
+Answer (2026-12-08): "Man, you can pass link, or it was possible to pass link, then it was clear if intention is to pass link not parent"
+
+Answer (2026-12-08): "Because imho it means that parrent was wrongly passed not that this was the issue with logic. The intention was that parent is only passed in scenarios where we didn't have scope at all, so when we're starting or connecting trace."
+
+Answer (2026-12-08): "all tracers should behave the same way"
+
+Answer (2026-12-08): "message span (handling ShoppingCartConfirmed) shouldn't have parent to batch"
+
+Answer (2026-12-08): "it should either link it or if there's propagation then to original trace that appended it"
+
+Answer (2026-12-08): "this is how propagation work, doesn't it?" (on a batch of 10 messages giving 11 traces in `links` mode)
+
+Answer (2026-12-08): "Commit what you have, change spec, plan and do the fix as agreed then"
+
+Status: decided. `parent` is only for starting a trace or connecting it to another one. Almanac applies the mode once, in the scope, to the `parent` of a root scope, before any tracer is called: with `links` the parent becomes a link and the span starts a new trace; with `propagate` or no mode it stays the parent. A scope started inside another scope is always the child of that scope's span and never goes through the mode. Every tracer gets the same parent and links and records them the same way. The processor passes the message's trace context as `parent` and the batch span as a link, and doesn't read the mode: in `links` mode each message span starts its own trace and links to the batch span and to the trace that appended the message; with `propagate` it is a child of the span that appended the message and links to the batch span. One trace per message in `links` mode is how that mode works, not a problem. An explicit `observability.parent` follows the same rule.
+
+## Q102 (step 4) The open points of step 4 and the workflow default
+
+Context: step 4 left three choices without an answer: the message span's link to the batch span, a second link to the creation context with `propagate`, and the Pino field names. Applying the mode in the scope made the workflow handler's `links` default, there since `7559cc1b` with no stated reason, turn an explicit parent of a workflow's `handle` into a link. `ObservabilitySpec` also set `links` for all code under test (since `f537b69a`).
+
+Answer (2026-12-08): "1. That's a good choice." (keep the batch link)
+
+Answer (2026-12-08): "2. Such link wouldn't make sense, aye?" (no second creation link with `propagate`)
+
+Answer (2026-12-08): "3. Check what's the pino convention here."
+
+Answer (2026-12-08): "workflows default to 'links' - why?"
+
+Answer (2026-12-08): "then wtf you did it? It should follow the same behaviour as all others."
+
+Answer (2026-12-08): "I think that having different default would be weird. I see that workflows are self-contained, but this seems weird. We could allow overriding default on demand, but for all workflows? Thoughts?"
+
+Answer (2026-12-08): "ok" (to removing the workflow default, with no separate setting for all workflows)
+
+Answer (2026-12-08): "1. OK" (to removing the `ObservabilitySpec` default)
+
+Status: decided. The message span keeps its link to the batch span in both modes. With `propagate` it has no link to its creation context. The Pino tracer keeps `trace_id` and `span_id` from OpenTelemetry's trace context in logs, and `parent_span_id` and `links` from OTLP's span fields; it doesn't write `trace_flags`. Workflow handlers have no default mode, like command handlers; only processors default to `links`. A workflow can still set the mode in its own options, and workflow processors set it for the workflows they run. `ObservabilitySpec` sets no mode.
+
+## Q103 (step 4) A message without a trace context, and composite tracers
+
+Context: the step 4 review found two problems. With `propagate`, a message without a trace context got the batch span as its parent on the real OpenTelemetry SDK, because the OpenTelemetry tracer puts a root span with no parent under the active span. And a composite of the OpenTelemetry and Pino tracers gave each tracer its own span, so Pino's ids didn't match the OpenTelemetry trace; OpenTelemetry can't take ids from outside (`Tracer.cjs:50`, `SpanOptions` has no id field).
+
+Answer (2026-12-08): "Ok, then if there's nothing to propagate then it's fresh trace with no parent and link as any other propagate. What's the issue?"
+
+Answer (2026-12-08): "Can't we pas root as parent when there's no trace contex in specific places? so somethin glike parent: taceContextOf(message) ?? ROOT_CONTET"
+
+Answer (2026-12-08): "rootContext" (the name)
+
+Answer (2026-12-08): "2. Why is it inconsistent? Composite should be isolated."
+
+Answer (2026-12-08): "An explicit primary tracer.  -hack, I don't like it"
+
+Answer (2026-12-08): "I don't want to magically try to find open telemetry tracer"
+
+Answer (2026-12-08): "Ok, so my goal was to have option to have something like collector but in memory, so be able to send spans to otel, to duckdb tracer, etc. maybe we should have sinks, not composite?"
+
+Answer (2026-12-08): "Then maybe we drop composites in general? Do we use them?"
+
+Answer (2026-12-08): "then drop it, and we discuss sinks later."
+
+Status: decided. A message with nothing to propagate starts a fresh trace with no parent and a link to the batch span, in every mode. Almanac exports `rootContext`, a parent that means "start a new trace"; the processor passes `traceContextOf(message) ?? rootContext`. `compositeTracer` and `compositeMeter` are removed; nothing used them. Sending spans to several places with one set of ids (sinks) is discussed in a brainstorm after this plan.
+

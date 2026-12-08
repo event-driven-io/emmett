@@ -4,11 +4,15 @@ import { shouldLog, type LogEvent } from '../../loggers/logger';
 import { startStopwatch, systemClock, type Clock } from '../../meters/clock';
 import type {
   ActiveSpan,
+  ObservabilityContextGenerator,
+  SpanLink,
   SpanStatus,
   StartSpanOptions,
   Tracer,
 } from '../../tracers';
+import { defaultObservabilityContextGenerator } from '../../tracers/observabilityContextGenerator';
 import { errorAttributes } from '../../tracers/spanError';
+import { logEventForSpan } from '../../tracers/spanLogEvent';
 
 const writeLog = (
   pino: PinoLogger,
@@ -53,7 +57,10 @@ const writeLog = (
 
 export const pinoTracer = (
   pino: PinoLogger,
-  { clock = systemClock }: { clock?: Clock } = {},
+  {
+    clock = systemClock,
+    contextGenerator = defaultObservabilityContextGenerator,
+  }: { clock?: Clock; contextGenerator?: ObservabilityContextGenerator } = {},
 ): Tracer => ({
   now: () => clock.now(),
   log: (event) => writeLog(pino, event),
@@ -65,6 +72,27 @@ export const pinoTracer = (
     const stopwatch = startStopwatch(clock, spanOptions?.startTime);
     const attrs: Record<string, unknown> = { ...spanOptions?.attributes };
     let status: SpanStatus | undefined;
+    const context = {
+      traceId:
+        spanOptions?.parent?.traceId ?? contextGenerator.generateTraceId(),
+      spanId: contextGenerator.generateSpanId(),
+    };
+    const links: SpanLink[] = [...(spanOptions?.links ?? [])];
+    const spanFields = () => ({
+      trace_id: context.traceId,
+      span_id: context.spanId,
+      ...(spanOptions?.parent
+        ? { parent_span_id: spanOptions.parent.spanId }
+        : {}),
+      ...(links.length > 0
+        ? {
+            links: links.map((link) => ({
+              trace_id: link.traceId,
+              span_id: link.spanId,
+            })),
+          }
+        : {}),
+    });
 
     const span: ActiveSpan = {
       setAttributes: (a) => Object.assign(attrs, a),
@@ -75,9 +103,9 @@ export const pinoTracer = (
           errorAttributes(spanStatus.error, spanOptions?.attributePrefix),
         );
       },
-      spanContext: () => ({ traceId: '', spanId: '' }),
-      addLink: () => {},
-      log: (event) => writeLog(pino, event, name),
+      spanContext: () => context,
+      addLink: (link) => links.push(link),
+      log: (event) => writeLog(pino, logEventForSpan(event, context), name),
     };
     try {
       const result = await fn(span);
@@ -86,6 +114,7 @@ export const pinoTracer = (
         pino.error(
           {
             ...attrs,
+            ...spanFields(),
             'almanac.span.duration': duration,
             'otel.status_code': 'ERROR',
             err: status.error,
@@ -96,6 +125,7 @@ export const pinoTracer = (
         pino.info(
           {
             ...attrs,
+            ...spanFields(),
             'almanac.span.duration': duration,
             'otel.status_code': 'UNSET',
           },
@@ -108,6 +138,7 @@ export const pinoTracer = (
         {
           ...attrs,
           ...errorAttributes(err, spanOptions?.attributePrefix),
+          ...spanFields(),
           'almanac.span.duration': duration,
           'otel.status_code': 'ERROR',
           err,

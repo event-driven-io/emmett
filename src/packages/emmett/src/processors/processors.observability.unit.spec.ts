@@ -423,15 +423,17 @@ describe('processors as messaging consumers', () => {
       });
   });
 
-  it('records a batch in the default propagation as one trace, linking every creation context', async () => {
+  it('records each message span in the default propagation as a root, linking the batch span and its creation context', async () => {
     await given(cartReactor())
-      .when((reactor) =>
-        handle(reactor, [
+      .when(async (reactor, config) => {
+        await handle(reactor, [
           makeMessage('ProductItemAdded', { ...traceA, messageId: 'msg-1' }),
           makeMessage('ProductItemRemoved', { ...traceB, messageId: 'msg-2' }),
-        ]),
-      )
-      .then(({ spans }) => {
+        ]);
+        return config.tracer.spans.find((s) => s.name === batchSpan)!
+          .ownContext;
+      })
+      .then(({ result: batchContext, spans }) => {
         spans
           .hasSingleSpanNamed(batchSpan)
           .hasNoParent()
@@ -440,42 +442,35 @@ describe('processors as messaging consumers', () => {
           .hasSingleSpanNamed(
             'emmett.processor.message.handle ProductItemAdded',
           )
-          .hasParentSpanNamed(batchSpan)
-          .hasLinks([traceA]);
+          .hasNoParent()
+          .hasLinks([batchContext, traceA]);
         spans
           .hasSingleSpanNamed(
             'emmett.processor.message.handle ProductItemRemoved',
           )
-          .hasParentSpanNamed(batchSpan)
-          .hasLinks([traceB]);
+          .hasNoParent()
+          .hasLinks([batchContext, traceB]);
       });
   });
 
-  it('records a message without a trace context under the batch span, with no link', async () => {
-    await given(cartReactor())
-      .when((reactor) => handle(reactor, [makeMessage('ProductItemAdded')]))
-      .then(({ spans }) => {
-        spans
-          .hasSingleSpanNamed(
-            'emmett.processor.message.handle ProductItemAdded',
-          )
-          .hasParentSpanNamed(batchSpan)
-          .hasLinks([]);
-      });
-  });
-
-  it('records a message without a trace context in propagate mode under the batch span, with no link', async () => {
-    await given(cartReactor(), { propagation: 'propagate' as const })
-      .when((reactor) => handle(reactor, [makeMessage('ProductItemAdded')]))
-      .then(({ spans }) => {
-        spans
-          .hasSingleSpanNamed(
-            'emmett.processor.message.handle ProductItemAdded',
-          )
-          .hasParentSpanNamed(batchSpan)
-          .hasLinks([]);
-      });
-  });
+  for (const propagation of ['links', 'propagate'] as const) {
+    it(`records a message without a trace context in ${propagation} mode as a root, linking the batch span`, async () => {
+      await given(cartReactor(), { propagation })
+        .when(async (reactor, config) => {
+          await handle(reactor, [makeMessage('ProductItemAdded')]);
+          return config.tracer.spans.find((s) => s.name === batchSpan)!
+            .ownContext;
+        })
+        .then(({ result: batchContext, spans }) => {
+          spans
+            .hasSingleSpanNamed(
+              'emmett.processor.message.handle ProductItemAdded',
+            )
+            .hasNoParent()
+            .hasLinks([batchContext]);
+        });
+    });
+  }
 
   it('records the batch span of a projector as a root linking every creation context', async () => {
     await given((config) =>
@@ -525,7 +520,7 @@ describe('processors as messaging consumers', () => {
       });
   });
 
-  it('records each message span in propagate mode as a child of its creation context, linking the batch span and the creation context', async () => {
+  it('records each message span in propagate mode as a child of its creation context, linking the batch span', async () => {
     await given(
       cartReactor((_message, context) =>
         context.observabilityScope.scope(
@@ -552,13 +547,13 @@ describe('processors as messaging consumers', () => {
             'emmett.processor.message.handle ProductItemAdded',
           )
           .hasParent(traceA)
-          .hasLinks([batchContext, traceA]);
+          .hasLinks([batchContext]);
         spans
           .hasSingleSpanNamed(
             'emmett.processor.message.handle ProductItemRemoved',
           )
           .hasParent(traceB)
-          .hasLinks([batchContext, traceB]);
+          .hasLinks([batchContext]);
         spans
           .hasSingleSpanNamed('shop.summary.update', {
             parentSpanNamed: 'emmett.processor.message.handle ProductItemAdded',
@@ -1314,7 +1309,7 @@ describe('processor failure observability', () => {
       .then(({ spans }) => spans.loggedCount(1, 'error'));
   });
 
-  it('a retried batch keeps the message spans of its attempts under one processor.handle span', async () => {
+  it('a retried batch links the message spans of its attempts to one processor.handle span', async () => {
     const failure = new EmmettError('boom');
     let attempts = 0;
 
@@ -1368,8 +1363,8 @@ describe('processor failure observability', () => {
           .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced', {
             attributes: { [A.processor.retry.attempt]: 1 },
           })
-          .hasParent(attempt.batchContext)
-          .hasLinks([])
+          .hasNoParent()
+          .hasLinks([attempt.batchContext])
           .hasError(failure)
           .logged('warn', 'emmett.processor.message.handle.retry', {
             body: 'Processor retrying: message handling failed',
@@ -1381,8 +1376,8 @@ describe('processor failure observability', () => {
           .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced', {
             attributes: { [A.processor.retry.attempt]: 2 },
           })
-          .hasParent(attempt.batchContext)
-          .hasLinks([])
+          .hasNoParent()
+          .hasLinks([attempt.batchContext])
           .hasNoError()
           .noLogs();
         metrics

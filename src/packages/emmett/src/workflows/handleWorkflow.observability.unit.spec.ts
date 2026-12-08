@@ -127,14 +127,14 @@ describe('WorkflowHandler observability', () => {
           originalMessageId: 'workflow-input-message',
           correlationId: 'workflow-correlation',
           causationId: 'workflow-input-message',
-          traceId: 'event-store-trace',
+          traceId: 'workflow-trace',
           spanId: 'event-store-span',
         });
         expect(metadata[1]).toMatchObject({
           messageId: 'stored-output-message',
           correlationId: 'workflow-correlation',
           causationId: 'workflow-input-message',
-          traceId: 'event-store-trace',
+          traceId: 'workflow-trace',
           spanId: 'event-store-span',
         });
       });
@@ -197,14 +197,14 @@ describe('WorkflowHandler observability', () => {
           originalMessageId: 'generated-input-message',
           correlationId: 'source-correlation',
           causationId: 'generated-input-message',
-          traceId: 'event-store-trace',
+          traceId: 'workflow-trace',
           spanId: 'event-store-span',
         });
         expect(metadata[1]).toMatchObject({
           messageId: 'stored-output-message',
           correlationId: 'source-correlation',
           causationId: 'generated-input-message',
-          traceId: 'event-store-trace',
+          traceId: 'workflow-trace',
           spanId: 'event-store-span',
         });
       });
@@ -316,7 +316,8 @@ describe('WorkflowHandler observability', () => {
       .then(({ spans }) => {
         const workflowSpan = spans
           .hasSingleSpanNamed('emmett.workflow.handle InitiateGroupCheckout')
-          .hasParent(externalParent);
+          .hasParent(externalParent)
+          .hasLinks([appendLink]);
 
         workflowSpan
           .hasChildNamed('emmett.stream.append')

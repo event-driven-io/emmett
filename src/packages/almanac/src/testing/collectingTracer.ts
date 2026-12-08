@@ -43,7 +43,8 @@ export const collectingTracer = (
       fn: (span: ActiveSpan) => Promise<T>,
       options?: StartSpanOptions,
     ): Promise<T> => {
-      const traceId = contextGenerator.generateTraceId();
+      const traceId =
+        options?.parent?.traceId ?? contextGenerator.generateTraceId();
       const spanId = contextGenerator.generateSpanId();
       const context = { traceId, spanId };
 

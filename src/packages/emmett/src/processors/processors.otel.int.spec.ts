@@ -8,7 +8,7 @@ import {
 } from '@event-driven-io/almanac/otel';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 import type { TracePropagation } from '../observability';
-import { assertEqual } from '../testing';
+import { assertEqual, assertNotEqual } from '../testing';
 import type { AnyRecordedMessageMetadata } from '../typing';
 import { reactor } from './processors';
 
@@ -19,7 +19,7 @@ const creationB = { traceId: 'b'.repeat(32), spanId: 'b'.repeat(16) };
 
 const messageCreatedIn = (
   type: string,
-  creation: { traceId: string; spanId: string },
+  creation?: { traceId: string; spanId: string },
 ) => ({
   type,
   data: {},
@@ -49,7 +49,13 @@ describe('processor traces with OTel', () => {
 
   afterAll(() => tracing.shutdown());
 
-  const handleBatch = async (propagation: TracePropagation) => {
+  const handleBatch = async (
+    propagation: TracePropagation,
+    messages = [
+      messageCreatedIn('ProductItemAdded', creationA),
+      messageCreatedIn('ProductItemRemoved', creationB),
+    ],
+  ) => {
     const processor = reactor({
       processorId: 'cart-summary',
       eachMessage: () =>
@@ -66,22 +72,17 @@ describe('processor traces with OTel', () => {
     });
 
     await processor.start({});
-    await processor.handle(
-      [
-        messageCreatedIn('ProductItemAdded', creationA),
-        messageCreatedIn('ProductItemRemoved', creationB),
-      ],
-      {},
-    );
+    await processor.handle(messages, {});
     await processor.close({});
 
     return tracing.spans();
   };
 
-  it('records a batch in the default propagation as one trace, with each message span linking its creation context', async () => {
+  it('records each message span in the default propagation as the root of its own trace, linking the batch span and its creation context', async () => {
     const spans = await handleBatch('links');
     const assertSpans = otelAssertions.spans(spans);
-    const batch = spanNamed(spans, batchSpan);
+    const batch = spanNamed(spans, batchSpan).spanContext();
+    const batchLink = { traceId: batch.traceId, spanId: batch.spanId };
 
     assertSpans
       .hasSingleSpanNamed(batchSpan)
@@ -91,20 +92,20 @@ describe('processor traces with OTel', () => {
     assertSpans
       .hasSingleSpanNamed(added)
       .hasKind(SpanKind.CONSUMER)
-      .hasParent(batch.spanContext())
-      .hasLinks([creationA]);
+      .hasNoParent()
+      .hasLinks([batchLink, creationA]);
     assertSpans
       .hasSingleSpanNamed(removed)
       .hasKind(SpanKind.CONSUMER)
-      .hasParent(batch.spanContext())
-      .hasLinks([creationB]);
-    assertEqual(
+      .hasNoParent()
+      .hasLinks([batchLink, creationB]);
+    assertNotEqual(
       spanNamed(spans, added).spanContext().traceId,
-      batch.spanContext().traceId,
+      batch.traceId,
     );
   });
 
-  it('records each message span in propagate mode in the trace that created its message, linking the batch span and the creation context', async () => {
+  it('records each message span in propagate mode in the trace that created its message, linking the batch span', async () => {
     const spans = await handleBatch('propagate');
     const assertSpans = otelAssertions.spans(spans);
     const batch = spanNamed(spans, batchSpan).spanContext();
@@ -114,12 +115,32 @@ describe('processor traces with OTel', () => {
     assertSpans
       .hasSingleSpanNamed(added)
       .hasParent(creationA)
-      .hasLinks([batchLink, creationA]);
+      .hasLinks([batchLink]);
     assertSpans
       .hasSingleSpanNamed(removed)
       .hasParent(creationB)
-      .hasLinks([batchLink, creationB]);
+      .hasLinks([batchLink]);
   });
+
+  it.each(['links', 'propagate'] as const)(
+    'records a message without a trace context with %s as the root of its own trace, linking only the batch span',
+    async (propagation) => {
+      const spans = await handleBatch(propagation, [
+        messageCreatedIn('ProductItemAdded'),
+      ]);
+      const batch = spanNamed(spans, batchSpan).spanContext();
+
+      otelAssertions
+        .spans(spans)
+        .hasSingleSpanNamed(added)
+        .hasNoParent()
+        .hasLinks([{ traceId: batch.traceId, spanId: batch.spanId }]);
+      assertNotEqual(
+        spanNamed(spans, added).spanContext().traceId,
+        batch.traceId,
+      );
+    },
+  );
 
   it.each(['links', 'propagate'] as const)(
     'nests the spans of other libraries under the message span with %s',

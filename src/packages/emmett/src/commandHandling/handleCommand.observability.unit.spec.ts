@@ -149,6 +149,60 @@ describe('handler observability', () => {
         });
     });
 
+    for (const propagation of ['propagate', undefined] as const) {
+      void it(`keeps observability.parent as the parent of the command span with ${propagation ?? 'no'} propagation`, () => {
+        const parent = { traceId: 'upstream-trace', spanId: 'upstream-span' };
+
+        return given((observability) =>
+          CommandHandler<Cart, ItemAdded>({
+            evolve: (state) => state,
+            initialState: () => ({ count: 0 }),
+            observability,
+          }),
+        )
+          .when((handler) =>
+            handler(
+              getInMemoryEventStore(),
+              uuid(),
+              () => [{ type: 'ItemAdded', data: { productId: 'p1' } }],
+              { observability: { parent, propagation } },
+            ),
+          )
+          .then(({ spans }) => {
+            spans
+              .hasSingleSpanNamed('emmett.command.handle')
+              .hasParent(parent)
+              .hasLinks([]);
+          });
+      });
+    }
+
+    void it('turns observability.parent into a link in a new trace with links propagation', () => {
+      const parent = { traceId: 'upstream-trace', spanId: 'upstream-span' };
+
+      return given((observability) =>
+        CommandHandler<Cart, ItemAdded>({
+          evolve: (state) => state,
+          initialState: () => ({ count: 0 }),
+          observability,
+        }),
+      )
+        .when((handler) =>
+          handler(
+            getInMemoryEventStore(),
+            uuid(),
+            () => [{ type: 'ItemAdded', data: { productId: 'p1' } }],
+            { observability: { parent, propagation: 'links' } },
+          ),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.handle')
+            .hasNoParent()
+            .hasLinks([parent]);
+        });
+    });
+
     void it('propagates provided correlationId and causationId when there is no parent', async () => {
       const eventStore = getInMemoryEventStore();
       const streamId = uuid();

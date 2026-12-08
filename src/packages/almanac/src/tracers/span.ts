@@ -8,6 +8,11 @@ export type SpanContext = {
   spanId: string;
 };
 
+export const rootContext: SpanContext = Object.freeze({
+  traceId: '',
+  spanId: '',
+});
+
 export type SpanLink = SpanContext & {
   attributes?: TelemetryAttributes;
 };

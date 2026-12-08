@@ -42,7 +42,7 @@ export type ResolvedWorkflowObservability = {
   tracer: Tracer;
   meter: Meter;
   logger: Logger;
-  propagation: TracePropagation;
+  propagation: TracePropagation | undefined;
   contextGenerator: ObservabilityContextGenerator;
   attributeTarget: AttributeTarget;
   includeMessagePayloads: boolean;
@@ -61,7 +61,7 @@ export const workflowObservability = (
     tracer: observability?.tracer ?? noopTracer(),
     meter: observability?.meter ?? noopMeter(),
     logger: observability?.logger ?? noopLogger,
-    propagation: observability?.propagation ?? 'links',
+    propagation: observability?.propagation,
     contextGenerator:
       observability?.contextGenerator ?? defaultObservabilityContextGenerator,
     attributeTarget: observability?.attributeTarget ?? 'both',
