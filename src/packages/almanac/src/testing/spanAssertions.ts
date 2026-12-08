@@ -15,6 +15,7 @@ type SpanAssertions = {
   hasPropagation(p: TracePropagation): SpanAssertions;
   hasKind(kind: SpanKind | 'internal'): SpanAssertions;
   hasStatus(code: 'unset' | 'error'): SpanAssertions;
+  hasLinks(links: { traceId: string; spanId: string }[]): SpanAssertions;
   hasCreationLinks(
     links: { traceId: string; spanId: string }[],
   ): SpanAssertions;
@@ -247,6 +248,18 @@ export const assertThatSpan = (
       if (actual !== code)
         throw new Error(
           `Expected span "${span.name}" status to be "${code}", got "${actual}"`,
+        );
+      return self;
+    },
+    hasLinks(links) {
+      if (!span)
+        throw new Error('Expected span to have links but span was not found');
+      const actual = (span.startOptions.links ?? []).map(
+        ({ traceId, spanId }) => ({ traceId, spanId }),
+      );
+      if (JSON.stringify(actual) !== JSON.stringify(links))
+        throw new Error(
+          `Expected span "${span.name}" to have links ${JSON.stringify(links)}, got ${JSON.stringify(actual)}`,
         );
       return self;
     },

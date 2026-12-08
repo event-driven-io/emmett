@@ -35,6 +35,7 @@ void describe('SQLite event store consumer', () => {
     close: () => Promise.resolve(),
     handle: () => Promise.resolve(),
     isActive: false,
+    lastHandledCheckpoint: null,
     whenProcessed: () => Promise.resolve(),
   };
 

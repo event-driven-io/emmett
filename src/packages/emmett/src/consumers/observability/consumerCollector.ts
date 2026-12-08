@@ -10,6 +10,7 @@ import {
   type Logger,
   type Meter,
   type ObservabilityContextGenerator,
+  type ObservableGauge,
   type SpanLink,
   type TelemetryAttributes,
   type Tracer,
@@ -95,6 +96,14 @@ export const consumerCollector = (
   );
   const isTracingDeliveries = observability.pollTracing !== 'off';
 
+  const pollAttributes = (consumerId: string) => ({
+    [A.consumer.id]: consumerId,
+    [M.system.name]: MessagingSystemName,
+    [M.operation.name]: 'poll',
+    [M.operation.type]: 'receive',
+    [M.client.id]: consumerId,
+  });
+
   const recordPoll = (
     scope: ObservabilityScope,
     processorCount: number,
@@ -103,14 +112,13 @@ export const consumerCollector = (
     scope.setAttributes({
       [A.consumer.poll.message.count]: messageCount,
       [A.consumer.processor.count]: processorCount,
-      [M.system.name]: MessagingSystemName,
-      [M.operation.type]: 'receive',
+      [M.batch.messageCount]: messageCount,
       ...(messageCount === 0 ? { [A.consumer.poll.empty]: true } : {}),
     });
 
   return {
     tracePoll: async <Result extends { messages: readonly unknown[] }>(
-      context: { processorCount: () => number },
+      context: { consumerId: string; processorCount: () => number },
       fetch: () => Promise<Result>,
     ): Promise<Result> => {
       const timer = pollDuration.startTimer();
@@ -128,6 +136,7 @@ export const consumerCollector = (
           },
           {
             propagation: 'links',
+            attributes: pollAttributes(context.consumerId),
             recordIf:
               observability.pollTracing === 'active'
                 ? (result) => result.messages.length > 0
@@ -141,6 +150,17 @@ export const consumerCollector = (
         timer.stop(failureAttributes(failure));
       }
     },
+
+    observeLag: (
+      lagOf: () => Promise<{ processorId: string; lag: number }[]>,
+    ): ObservableGauge =>
+      observability.meter.observableGauge(
+        EmmettMetrics.processor.lag,
+        async (result) => {
+          for (const { processorId, lag } of await lagOf())
+            result.observe(lag, { [A.processor.id]: processorId });
+        },
+      ),
 
     lifecycleScope: <T>(
       span: SpanDefinitionWithoutTarget,

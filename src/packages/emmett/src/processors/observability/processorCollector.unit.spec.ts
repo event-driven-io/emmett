@@ -179,74 +179,7 @@ describe('processorCollector', () => {
       );
   });
 
-  it('creates child scopes per message with messaging.operation.type=process', async () => {
-    const messages = [makeMessage('OrderPlaced'), makeMessage('ItemAdded')];
-    await given((config) => processorCollector(config))
-      .when((collector) =>
-        collector.startScope(
-          { processorId: 'p1', type: 'reactor', checkpoint: null },
-          messages,
-          async (scope) => {
-            for (const msg of messages) {
-              await scope.scope(
-                spanDefinition('emmett.processor.message.handle', {
-                  requiresTarget: true,
-                }),
-                () => Promise.resolve(),
-                {
-                  target: msg.type,
-                  attributes: { [M.operationType]: 'process' },
-                },
-              );
-            }
-          },
-        ),
-      )
-      .then(({ spans }) =>
-        spans
-          .containSpanNamed('emmett.processor.message.handle OrderPlaced')
-          .containSpanNamed('emmett.processor.message.handle ItemAdded'),
-      );
-  });
-
-  it('per-message child scopes carry messaging.operation.type and messaging.message.id', async () => {
-    const messages = [makeMessage('OrderPlaced', { messageId: 'msg-42' })];
-    await given((config) => processorCollector(config))
-      .when((collector) =>
-        collector.startScope(
-          { processorId: 'p1', type: 'reactor', checkpoint: null },
-          messages,
-          async (scope) => {
-            for (const msg of messages) {
-              const meta = msg.metadata as unknown as Record<string, unknown>;
-              await scope.scope(
-                spanDefinition('emmett.processor.message.handle', {
-                  requiresTarget: true,
-                }),
-                () => Promise.resolve(),
-                {
-                  target: msg.type,
-                  attributes: {
-                    [M.operationType]: 'process',
-                    [M.messageId]: meta.messageId as string,
-                  },
-                },
-              );
-            }
-          },
-        ),
-      )
-      .then(({ spans }) =>
-        spans
-          .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced')
-          .hasAttributes({
-            [M.operationType]: 'process',
-            [M.messageId]: 'msg-42',
-          }),
-      );
-  });
-
-  it('startMessageScope uses message trace context as parent', async () => {
+  it('startMessageScope records the message span under the batch span, linking its creation context', async () => {
     const message = makeMessage('OrderPlaced', {
       messageId: 'msg-42',
       traceId: 'trace-A',
@@ -283,7 +216,9 @@ describe('processorCollector', () => {
 
         spans
           .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced')
-          .hasParent({ traceId: 'trace-A', spanId: 'span-x' })
+          .hasKind('consumer')
+          .hasParentSpanNamed('emmett.processor.handle p1')
+          .hasLinks([{ traceId: 'trace-A', spanId: 'span-x' }])
           .hasAttributes({
             [A.processor.id]: 'p1',
             [A.processor.type]: 'reactor',
@@ -293,37 +228,35 @@ describe('processorCollector', () => {
       });
   });
 
-  it("startMessageScope uses message trace context as parent when propagation is 'propagate'", async () => {
-    const message = makeMessage('OrderPlaced', {
-      traceId: 'trace-A',
-      spanId: 'span-x',
-    });
+  it("startMessageScope records the message span under its creation context, linking the batch span and the creation context, when propagation is 'propagate'", async () => {
+    const creation = { traceId: 'trace-A', spanId: 'span-x' };
+    const message = makeMessage('OrderPlaced', creation);
 
     await given((config) => processorCollector(config), {
       propagation: 'propagate',
     })
-      .when((collector) =>
-        collector.startScope(
+      .when(async (collector, config) => {
+        await collector.startScope(
           { processorId: 'p1', type: 'reactor', checkpoint: null },
           [message],
           (scope) =>
             collector.startMessageScope(
-              {
-                processorId: 'p1',
-                type: 'reactor',
-                checkpoint: null,
-              },
+              { processorId: 'p1', type: 'reactor', checkpoint: null },
               message,
               scope,
               () => Promise.resolve(),
             ),
-        ),
-      )
-      .then(({ spans }) =>
+        );
+        return config.tracer.spans.find(
+          (span) => span.name === 'emmett.processor.handle p1',
+        )!.ownContext;
+      })
+      .then(({ result: batch, spans }) =>
         spans
           .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced')
           .hasPropagation('propagate')
-          .hasParent({ traceId: 'trace-A', spanId: 'span-x' })
+          .hasParent(creation)
+          .hasLinks([batch, creation])
           .hasAttributes({
             [A.processor.id]: 'p1',
             [A.processor.type]: 'reactor',
@@ -360,27 +293,6 @@ describe('processorCollector', () => {
       .hasValue(1.5)
       .hasUnit('s')
       .hasAttributes({ [A.processor.id]: 'p1', [A.processor.type]: 'reactor' });
-  });
-
-  it('records the emmett.processor.lag gauge in events via recordLag', () => {
-    const meter = collectingMeter();
-    const obs = {
-      tracer: collectingTracer(),
-      meter,
-      logger: noopLogger,
-      propagation: 'links' as const,
-      contextGenerator: defaultObservabilityContextGenerator,
-      attributeTarget: 'both' as const,
-      includeMessagePayloads: false,
-    };
-    const collector = processorCollector(obs);
-    collector.recordLag('p1', 42);
-    assertThatMetrics(meter)
-      .haveGaugeNamed(EmmettMetrics.processor.lag.name)
-      .recordedTimes(1)
-      .hasValue(42)
-      .hasUnit('{message}')
-      .hasAttribute(A.processor.id, 'p1');
   });
 
   it("writes Emmett id names on a lifecycle span under a caller's scope with the default prefix", async () => {

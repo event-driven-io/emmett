@@ -43,6 +43,15 @@ const collectLeafValues = (obj: Record<string, unknown>): string[] => {
   return values;
 };
 
+const collectSpanOperations = (obj: Record<string, unknown>): string[] =>
+  typeof obj.operation === 'string'
+    ? [obj.operation]
+    : Object.values(obj).flatMap((value) =>
+        typeof value === 'object' && value !== null
+          ? collectSpanOperations(value as Record<string, unknown>)
+          : [],
+      );
+
 describe('EmmettAttributes', () => {
   it('all leaf values are prefixed with emmett.', () => {
     const values = collectLeafValues(EmmettAttributes);
@@ -184,11 +193,16 @@ describe('EmmettSpans', () => {
         handle: { operation: 'emmett.projection.handle', requiresTarget: true },
       },
       processor: {
-        handle: { operation: 'emmett.processor.handle', requiresTarget: true },
+        handle: {
+          operation: 'emmett.processor.handle',
+          requiresTarget: true,
+          kind: 'consumer',
+        },
         message: {
           handle: {
             operation: 'emmett.processor.message.handle',
             requiresTarget: true,
+            kind: 'consumer',
           },
         },
         start: { operation: 'emmett.processor.start', requiresTarget: false },
@@ -217,7 +231,11 @@ describe('EmmettSpans', () => {
         },
       },
       consumer: {
-        poll: { operation: 'emmett.consumer.poll', requiresTarget: false },
+        poll: {
+          operation: 'emmett.consumer.poll',
+          requiresTarget: false,
+          kind: 'client',
+        },
         deliver: { operation: 'emmett.consumer.deliver', requiresTarget: true },
         start: { operation: 'emmett.consumer.start', requiresTarget: false },
         stop: { operation: 'emmett.consumer.stop', requiresTarget: false },
@@ -339,7 +357,7 @@ describe('EmmettSpans types', () => {
 describe('EmmettTelemetryNaming', () => {
   it('accepts every span operation Emmett defines', () => {
     expect(
-      collectLeafValues(EmmettSpans).flatMap((name) =>
+      collectSpanOperations(EmmettSpans).flatMap((name) =>
         telemetryNameViolations('span', name, EmmettTelemetryNaming),
       ),
     ).toEqual([]);

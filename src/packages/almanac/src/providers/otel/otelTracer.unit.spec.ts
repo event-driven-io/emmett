@@ -399,20 +399,34 @@ describe('otelTracer', () => {
     expect(span.parentSpanContext?.traceId).toBe(parentTraceId);
   });
 
-  it('propagation=links with parent demotes parent to SpanLink', async () => {
+  it('propagation=links with parent creates child span and no link', async () => {
     const parentTraceId = 'e'.repeat(32);
     const parentSpanId = 'f'.repeat(16);
     const tracer = otelTracer();
 
-    await tracer.startSpan('new-trace-span', () => Promise.resolve(), {
+    await tracer.startSpan('child-span', () => Promise.resolve(), {
       parent: { traceId: parentTraceId, spanId: parentSpanId },
       propagation: 'links',
     });
 
     const span = exporter.getFinishedSpans()[0]!;
-    expect(span.parentSpanContext).toBeUndefined();
-    expect(span.links.some((l) => l.context.spanId === parentSpanId)).toBe(
-      true,
+    expect(span.parentSpanContext?.spanId).toBe(parentSpanId);
+    expect(span.parentSpanContext?.traceId).toBe(parentTraceId);
+    expect(span.links).toHaveLength(0);
+  });
+
+  it('propagation=links without parent starts a new trace under an active span', async () => {
+    const tracer = otelTracer();
+
+    await tracer.startSpan('caller', () =>
+      tracer.startSpan('root-span', () => Promise.resolve(), {
+        propagation: 'links',
+      }),
     );
+
+    const span = exporter
+      .getFinishedSpans()
+      .find((s) => s.name === 'root-span')!;
+    expect(span.parentSpanContext).toBeUndefined();
   });
 });

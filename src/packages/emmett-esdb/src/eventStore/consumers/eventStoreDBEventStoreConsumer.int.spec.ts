@@ -48,6 +48,7 @@ void describe('EventStoreDB event store consumer', () => {
     handle: () => Promise.resolve(),
     whenProcessed: () => Promise.resolve(),
     isActive: false,
+    lastHandledCheckpoint: null,
   };
 
   beforeAll(() => {

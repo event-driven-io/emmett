@@ -41,6 +41,15 @@ const dashboards = readdirSync(join(repositoryRoot, 'samples/webApi'))
     }
   });
 
+const readmes = dashboards.map((path) =>
+  join(path, '../../../../../README.md'),
+);
+
+type DashboardPanel = {
+  fieldConfig: { defaults: { unit?: string } };
+  targets?: { expr: string }[];
+};
+
 const valuesOf = (
   constants: object,
   pick: (value: object) => string | undefined,
@@ -130,6 +139,32 @@ describe('telemetry names used outside the code', () => {
       expect(queries.some((query) => query.includes('error_type'))).toBe(true);
     },
   );
+
+  it.each(dashboards)('charts the processor lag in messages in %s', (path) => {
+    const panels = (
+      JSON.parse(read(path)) as {
+        panels: { panels?: DashboardPanel[] }[];
+      }
+    ).panels.flatMap((row) => row.panels ?? []);
+    const lagPanels = panels.filter((panel) =>
+      panel.targets?.some((target) =>
+        target.expr.includes('emmett_processor_lag'),
+      ),
+    );
+
+    expect(lagPanels.map((panel) => panel.fieldConfig.defaults.unit)).toEqual([
+      'suffix: messages',
+    ]);
+  });
+
+  it.each(readmes)('lists the processor lag in messages in %s', (path) => {
+    const lagRows = read(path)
+      .split('\n')
+      .filter((line) => line.includes('`emmett_processor_lag`'));
+
+    expect(lagRows).toHaveLength(1);
+    expect(lagRows[0]).toMatch(/\| gauge +\|.*\| Messages /);
+  });
 
   it('uses only names that Emmett records in the guides', () => {
     const backticked = filesIn('src/docs/guides', ['.md']).flatMap((path) => [

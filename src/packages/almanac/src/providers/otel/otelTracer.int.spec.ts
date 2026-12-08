@@ -1,5 +1,6 @@
 import { spanDefinition } from '../../scopes/spanDefinition';
 import { SpanKind, SpanStatusCode, logs, trace } from '@opentelemetry/api';
+import type { ReadableSpan } from '@opentelemetry/sdk-trace';
 import { SeverityNumber } from '@opentelemetry/api';
 import {
   InMemoryLogRecordExporter,
@@ -9,6 +10,8 @@ import {
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { LogEvent, logger } from '../../loggers/logger';
 import { ObservabilityScope } from '../../scopes/scope';
+import { collectingTracer } from '../../testing/collectingTracer';
+import type { Tracer } from '../../tracers';
 import { otelLogger } from './otelLogger';
 import {
   inMemoryOtelTracing,
@@ -404,37 +407,41 @@ describe('otelTracer integration', () => {
     expect(spans[0]!.spanContext().traceId).toBe(producerTraceId);
   });
 
-  it('propagation=links demotes producer span to a SpanLink and starts a fresh trace', async () => {
+  it('makes an explicit parent the real parent in links mode, with no link to it', async () => {
     const tracer = otelTracer('almanac-integration');
     const scope = ObservabilityScope({ tracer, attributePrefix: 'emmett' });
 
-    const producerTraceId = 'c'.repeat(32);
-    const producerSpanId = 'd'.repeat(16);
+    const parent = { traceId: 'c'.repeat(32), spanId: 'd'.repeat(16) };
 
     await scope.startScope(
-      spanDefinition('processor.handle'),
-      (s) => {
-        s.setAttributes({
-          'emmett.scope.type': 'processor',
-          'emmett.processor.id': 'orders-processor',
-          'emmett.processor.type': 'reactor',
-          'messaging.system.name': 'emmett',
-        });
-        return Promise.resolve();
-      },
-      {
-        parent: { traceId: producerTraceId, spanId: producerSpanId },
-        propagation: 'links',
-      },
+      spanDefinition('command.handle'),
+      () => Promise.resolve(),
+      { parent, propagation: 'links' },
     );
 
     const spans = tracing.spans();
     expect(spans).toHaveLength(1);
-    otelAssertions
-      .span(spans[0])
-      .hasNoParent()
-      .hasCreationLinks([{ traceId: producerTraceId, spanId: producerSpanId }]);
-    expect(spans[0]!.spanContext().traceId).not.toBe(producerTraceId);
+    otelAssertions.span(spans[0]).hasParent(parent).hasLinks([]);
+    expect(spans[0]!.spanContext().traceId).toBe(parent.traceId);
+  });
+
+  it('keeps a scope started inside another scope in its trace in links mode', async () => {
+    const tracer = otelTracer('almanac-integration');
+    const scope = ObservabilityScope({
+      tracer,
+      attributePrefix: 'emmett',
+      propagation: 'links',
+    });
+
+    await scope.startScope(spanDefinition('command.handle'), (root) =>
+      root.scope(spanDefinition('stream.read'), () => Promise.resolve()),
+    );
+
+    const spans = tracing.spans();
+    const root = spans.find((s) => s.name === 'command.handle')!;
+    const child = spans.find((s) => s.name === 'stream.read')!;
+    otelAssertions.span(child).hasParent(root.spanContext()).hasLinks([]);
+    expect(child.spanContext().traceId).toBe(root.spanContext().traceId);
   });
 
   it('explicit links array links the batch span to source message spans', async () => {
@@ -463,38 +470,20 @@ describe('otelTracer integration', () => {
     otelAssertions.span(spans[0]).hasLinks([sourceLink1, sourceLink2]);
   });
 
-  it('propagation=links with extra links includes both demoted parent and additional links', async () => {
+  it('turns only the links option into links in links mode, next to an explicit parent', async () => {
     const tracer = otelTracer('almanac-integration');
 
-    const producerTraceId = '3'.repeat(32);
-    const producerSpanId = '4'.repeat(16);
+    const parent = { traceId: '3'.repeat(32), spanId: '4'.repeat(16) };
     const extraLink = { traceId: '5'.repeat(32), spanId: '6'.repeat(16) };
 
-    await tracer.startSpan(
-      'processor.handle',
-      (s) => {
-        s.setAttributes({
-          'emmett.scope.type': 'processor',
-          'emmett.processor.id': 'workflow-processor',
-          'emmett.processor.type': 'reactor',
-        });
-        return Promise.resolve();
-      },
-      {
-        parent: { traceId: producerTraceId, spanId: producerSpanId },
-        propagation: 'links',
-        links: [extraLink],
-      },
-    );
+    await tracer.startSpan('processor.handle', () => Promise.resolve(), {
+      parent,
+      propagation: 'links',
+      links: [extraLink],
+    });
 
     const spans = tracing.spans();
-    otelAssertions
-      .span(spans[0])
-      .hasNoParent()
-      .hasCreationLinks([
-        { traceId: producerTraceId, spanId: producerSpanId },
-        extraLink,
-      ]);
+    otelAssertions.span(spans[0]).hasParent(parent).hasLinks([extraLink]);
   });
 
   it('full processor batch scenario: all spans captured with correct parentage and attributes', async () => {
@@ -896,6 +885,220 @@ describe('otelTracer integration', () => {
         .spans(tracing.spans())
         .hasSingleSpanNamed('test.child')
         .hasNoParent();
+    });
+  });
+
+  describe('records the shapes Emmett uses as the collecting tracer does', () => {
+    type Shape = {
+      name: string;
+      kind: string;
+      parent: string | null;
+      links: string[];
+    };
+
+    const creationA = { traceId: 'a'.repeat(32), spanId: 'a'.repeat(16) };
+    const creationB = { traceId: 'b'.repeat(32), spanId: 'b'.repeat(16) };
+
+    const otelKinds: Record<number, string> = {
+      [SpanKind.INTERNAL]: 'internal',
+      [SpanKind.CLIENT]: 'client',
+      [SpanKind.PRODUCER]: 'producer',
+      [SpanKind.CONSUMER]: 'consumer',
+    };
+
+    const nameOf = (
+      spanId: string,
+      spans: { name: string; spanId: string }[],
+    ): string => spans.find((s) => s.spanId === spanId)?.name ?? spanId;
+
+    const exportedShapes = (spans: ReadableSpan[]): Shape[] => {
+      const ids = spans.map((s) => ({
+        name: s.name,
+        spanId: s.spanContext().spanId,
+      }));
+      return spans.map((s) => ({
+        name: s.name,
+        kind: otelKinds[s.kind]!,
+        parent: s.parentSpanContext
+          ? nameOf(s.parentSpanContext.spanId, ids)
+          : null,
+        links: s.links.map((l) => nameOf(l.context.spanId, ids)),
+      }));
+    };
+
+    const collectedShapes = async (
+      run: (tracer: Tracer) => Promise<void>,
+    ): Promise<Shape[]> => {
+      const tracer = collectingTracer();
+      await run(tracer);
+      const ids = tracer.spans.map((s) => ({
+        name: s.name,
+        spanId: s.ownContext.spanId,
+      }));
+      return tracer.spans.map((s) => ({
+        name: s.name,
+        kind: s.startOptions.kind ?? 'internal',
+        parent: s.startOptions.parent
+          ? nameOf(s.startOptions.parent.spanId, ids)
+          : null,
+        links: (s.startOptions.links ?? []).map((l) => nameOf(l.spanId, ids)),
+      }));
+    };
+
+    const byName = (shapes: Shape[]) =>
+      [...shapes].sort((a, b) => a.name.localeCompare(b.name));
+
+    const assertSameShapes = async (
+      run: (tracer: Tracer) => Promise<void>,
+      expected: Shape[],
+    ) => {
+      await run(otelTracer('test'));
+      expect(byName(exportedShapes(tracing.spans()))).toEqual(byName(expected));
+      expect(byName(await collectedShapes(run))).toEqual(byName(expected));
+    };
+
+    const batch = spanDefinition('test.batch', { kind: 'consumer' });
+    const message = (name: 'test.message.a' | 'test.message.b') =>
+      spanDefinition(name, { kind: 'consumer' });
+
+    it('a CONSUMER batch span with CONSUMER message spans under it, each linking its creation context', async () => {
+      await assertSameShapes(
+        async (tracer) => {
+          const { startScope } = ObservabilityScope({
+            tracer,
+            propagation: 'links',
+          });
+          await startScope(
+            batch,
+            async (batchScope) => {
+              const parent = {
+                traceId: batchScope.context.traceId,
+                spanId: batchScope.context.spanId,
+              };
+              await startScope(
+                message('test.message.a'),
+                () => Promise.resolve(),
+                {
+                  parent,
+                  links: [creationA],
+                },
+              );
+              await startScope(
+                message('test.message.b'),
+                () => Promise.resolve(),
+                {
+                  parent,
+                  links: [creationB],
+                },
+              );
+            },
+            { links: [creationA, creationB] },
+          );
+        },
+        [
+          {
+            name: 'test.batch',
+            kind: 'consumer',
+            parent: null,
+            links: [creationA.spanId, creationB.spanId],
+          },
+          {
+            name: 'test.message.a',
+            kind: 'consumer',
+            parent: 'test.batch',
+            links: [creationA.spanId],
+          },
+          {
+            name: 'test.message.b',
+            kind: 'consumer',
+            parent: 'test.batch',
+            links: [creationB.spanId],
+          },
+        ],
+      );
+    });
+
+    it('a CONSUMER message span with its creation context as the parent, linking the batch span and the creation context', async () => {
+      await assertSameShapes(
+        async (tracer) => {
+          const { startScope } = ObservabilityScope({
+            tracer,
+            propagation: 'propagate',
+          });
+          await startScope(
+            batch,
+            async (batchScope) => {
+              const batchLink = {
+                traceId: batchScope.context.traceId,
+                spanId: batchScope.context.spanId,
+              };
+              await startScope(
+                message('test.message.a'),
+                () => Promise.resolve(),
+                {
+                  parent: creationA,
+                  links: [batchLink, creationA],
+                },
+              );
+            },
+            { links: [creationA] },
+          );
+        },
+        [
+          {
+            name: 'test.batch',
+            kind: 'consumer',
+            parent: null,
+            links: [creationA.spanId],
+          },
+          {
+            name: 'test.message.a',
+            kind: 'consumer',
+            parent: creationA.spanId,
+            links: ['test.batch', creationA.spanId],
+          },
+        ],
+      );
+    });
+
+    it('a PRODUCER span inside an INTERNAL span', async () => {
+      await assertSameShapes(
+        async (tracer) => {
+          const { startScope } = ObservabilityScope({
+            tracer,
+            propagation: 'links',
+          });
+          await startScope(spanDefinition('test.append'), (append) =>
+            append.scope(
+              spanDefinition('test.message.append', { kind: 'producer' }),
+              () => Promise.resolve(),
+            ),
+          );
+        },
+        [
+          { name: 'test.append', kind: 'internal', parent: null, links: [] },
+          {
+            name: 'test.message.append',
+            kind: 'producer',
+            parent: 'test.append',
+            links: [],
+          },
+        ],
+      );
+    });
+
+    it('a CLIENT span as a root', async () => {
+      await assertSameShapes(
+        async (tracer) => {
+          const { startScope } = ObservabilityScope({ tracer });
+          await startScope(
+            spanDefinition('test.poll', { kind: 'client' }),
+            () => Promise.resolve(),
+            { propagation: 'links' },
+          );
+        },
+        [{ name: 'test.poll', kind: 'client', parent: null, links: [] }],
+      );
     });
   });
 });

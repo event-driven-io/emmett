@@ -78,6 +78,7 @@ void describe('eventStoreDBEventStoreConsumer client ownership', () => {
       instanceId: 'failing',
       type: 'reactor',
       isActive: false,
+      lastHandledCheckpoint: null,
       init: () => Promise.reject(failure),
       start: () => Promise.resolve('BEGINNING'),
       close: () => {

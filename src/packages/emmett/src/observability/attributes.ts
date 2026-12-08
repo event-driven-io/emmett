@@ -223,10 +223,14 @@ export const EmmettSpans = {
     }),
   },
   processor: {
-    handle: spanDefinition('emmett.processor.handle', { requiresTarget: true }),
+    handle: spanDefinition('emmett.processor.handle', {
+      requiresTarget: true,
+      kind: 'consumer',
+    }),
     message: {
       handle: spanDefinition('emmett.processor.message.handle', {
         requiresTarget: true,
+        kind: 'consumer',
       }),
     },
     start: spanDefinition('emmett.processor.start'),
@@ -243,7 +247,7 @@ export const EmmettSpans = {
     },
   },
   consumer: {
-    poll: spanDefinition('emmett.consumer.poll'),
+    poll: spanDefinition('emmett.consumer.poll', { kind: 'client' }),
     deliver: spanDefinition('emmett.consumer.deliver', {
       requiresTarget: true,
     }),

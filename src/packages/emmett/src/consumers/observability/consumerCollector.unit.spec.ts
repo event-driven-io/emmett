@@ -35,7 +35,10 @@ const given = ObservabilitySpec.for({
 
 const fetched = (count: number) => () =>
   Promise.resolve({ messages: Array.from({ length: count }, (_, i) => i) });
-const processors = (count: number) => ({ processorCount: () => count });
+const processors = (count: number) => ({
+  consumerId: 'c-1',
+  processorCount: () => count,
+});
 
 describe('consumerCollector', () => {
   it('tracePoll does not create a span when pollTracing=off', async () => {
@@ -104,7 +107,14 @@ describe('consumerCollector', () => {
         spans
           .hasSingleSpanNamed('emmett.consumer.poll')
           .hasStatus('error')
-          .hasAttribute('error.type', 'EmmettError');
+          .hasAttributes({
+            'error.type': 'EmmettError',
+            [A.consumer.id]: 'c-1',
+            [M.system.name]: MessagingSystemName,
+            [M.operation.name]: 'poll',
+            [M.operation.type]: 'receive',
+            [M.client.id]: 'c-1',
+          });
         metrics
           .haveHistogramNamed(EmmettMetrics.consumer.poll.duration.name)
           .hasAttribute('error.type', 'EmmettError');
@@ -132,10 +142,13 @@ describe('consumerCollector', () => {
       consumerCollector({ ...config, pollTracing: 'verbose' as const }),
     )
       .when((collector) =>
-        collector.tracePoll({ processorCount: () => processorCount }, () => {
-          processorCount = 1;
-          return fetched(1)();
-        }),
+        collector.tracePoll(
+          { consumerId: 'c-1', processorCount: () => processorCount },
+          () => {
+            processorCount = 1;
+            return fetched(1)();
+          },
+        ),
       )
       .then(({ spans }) =>
         spans
@@ -169,7 +182,14 @@ describe('consumerCollector', () => {
         spans
           .hasSingleSpanNamed('emmett.consumer.poll')
           .hasStatus('error')
-          .hasAttribute('error.type', 'EmmettError');
+          .hasAttributes({
+            'error.type': 'EmmettError',
+            [A.consumer.id]: 'c-1',
+            [M.system.name]: MessagingSystemName,
+            [M.operation.name]: 'poll',
+            [M.operation.type]: 'receive',
+            [M.client.id]: 'c-1',
+          });
         metrics
           .haveHistogramNamed(EmmettMetrics.consumer.poll.duration.name)
           .hasAttribute('error.type', 'EmmettError');

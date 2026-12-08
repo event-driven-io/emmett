@@ -442,4 +442,31 @@ describe('spanAssertions', () => {
       'Expected a "info" log named "test.operation.completed" with body "Other"',
     );
   });
+
+  it('asserts the exact links a span was started with', () => {
+    const linkA = { traceId: 'trace-A', spanId: 'span-a' };
+    const linkB = { traceId: 'trace-B', spanId: 'span-b' };
+    const linked: CollectedSpan = {
+      ...span('test.message.handle'),
+      startOptions: { links: [linkA] },
+    };
+
+    assertThatSpans([linked])
+      .hasSingleSpanNamed('test.message.handle')
+      .hasLinks([linkA]);
+    expect(() =>
+      assertThatSpans([linked])
+        .hasSingleSpanNamed('test.message.handle')
+        .hasLinks([linkA, linkB]),
+    ).toThrow(
+      `Expected span "test.message.handle" to have links ${JSON.stringify([linkA, linkB])}, got ${JSON.stringify([linkA])}`,
+    );
+    expect(() =>
+      assertThatSpans([span('test.message.handle')])
+        .hasSingleSpanNamed('test.message.handle')
+        .hasLinks([linkA]),
+    ).toThrow(
+      `Expected span "test.message.handle" to have links ${JSON.stringify([linkA])}, got []`,
+    );
+  });
 });

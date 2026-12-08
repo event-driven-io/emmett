@@ -2,6 +2,7 @@ import { EmmettTelemetryNaming } from '../observability/attributes';
 import {
   collectingMeter,
   collectingTracer,
+  MessagingAttributes,
   ObservabilitySpec,
 } from '@event-driven-io/almanac';
 import { describe, expectTypeOf, it, onTestFinished, vi } from 'vitest';
@@ -244,6 +245,7 @@ const testProcessor = (
       get isActive() {
         return isActive;
       },
+      lastHandledCheckpoint: null,
       whenProcessed: () => Promise.resolve(),
       handle: (messages: RecordedMessage[], context: unknown) => {
         state.handled.push(messages);
@@ -1252,6 +1254,56 @@ void describe('consumer observability', () => {
           .haveHistogramNamed(EmmettMetrics.consumer.deliver.duration.name)
           .recordedTimes(1);
       });
+  });
+
+  void it('records the poll as a CLIENT span with its messaging attributes and no destination', async () => {
+    await given((config) =>
+      testConsumer({
+        consumerId: 'c-1',
+        source: pollingSource([() => [messageAt('1')]]),
+        processors: [testProcessor('a').processor],
+        until: { noMessagesLeft: true },
+        observability: { ...config, pollTracing: 'verbose' },
+      }),
+    )
+      .when((consumer) => consumer.start())
+      .then(({ spans }) =>
+        spans
+          .hasSingleSpanNamed(S.consumer.poll.operation, {
+            attributes: { [A.consumer.poll.message.count]: 1 },
+          })
+          .hasKind('client')
+          .hasAttributes({
+            [A.consumer.id]: 'c-1',
+            [MessagingAttributes.system.name]: 'emmett',
+            [MessagingAttributes.operation.name]: 'poll',
+            [MessagingAttributes.operation.type]: 'receive',
+            [MessagingAttributes.client.id]: 'c-1',
+            [MessagingAttributes.batch.messageCount]: 1,
+          })
+          .hasNoAttributeStartingWith('messaging.destination.'),
+      );
+  });
+
+  void it('records no processor lag for a source that cannot count its messages', async () => {
+    await given((config) =>
+      testConsumer({
+        source: pollingSource([() => [messageAt('1')]]),
+        processors: [testProcessor('a').processor],
+        observability: config,
+      }),
+    )
+      .when(async (consumer, { meter }) => {
+        const running = consumer.start();
+        await consumer.whenStarted();
+        await meter.collect();
+        await consumer.stop();
+        await running;
+        return meter.gauges.map(({ name }) => name);
+      })
+      .then(({ result: gauges }) =>
+        assertFalse(gauges.includes(EmmettMetrics.processor.lag.name)),
+      );
   });
 
   void it('records the poll message and processor counts on the poll span', async () => {

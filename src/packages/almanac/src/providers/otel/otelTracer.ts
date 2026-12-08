@@ -75,27 +75,17 @@ export const otelTracer = (
         }));
       }
 
-      // parent handling depends on propagation:
-      // 'propagate' → real parent (child span under producer's trace)
-      // 'links' → demote parent to a SpanLink, start fresh trace from ROOT_CONTEXT
-      // default (no parent) → inherit active context so nested scopes chain naturally
-      let ctx =
+      // An explicit parent is always the real parent. Without one, 'links'
+      // starts a new trace and any other mode inherits the active context.
+      const baseCtx =
         options?.propagation === 'links' ? ROOT_CONTEXT : context.active();
-      if (options?.parent) {
-        const parentCtx = {
-          traceId: options.parent.traceId,
-          spanId: options.parent.spanId,
-          traceFlags: 1,
-        };
-        if (options.propagation === 'propagate') {
-          ctx = trace.setSpanContext(ctx, parentCtx);
-        } else {
-          spanOptions.links = [
-            ...(spanOptions.links ?? []),
-            { context: parentCtx },
-          ];
-        }
-      }
+      const ctx = options?.parent
+        ? trace.setSpanContext(baseCtx, {
+            traceId: options.parent.traceId,
+            spanId: options.parent.spanId,
+            traceFlags: 1,
+          })
+        : baseCtx;
 
       return tracer.startActiveSpan(
         name,
