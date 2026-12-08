@@ -17,7 +17,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   EmmettAttributes,
   EmmettMetrics,
-  MessagingSystemName,
   setDefaultObservability,
 } from '../../observability';
 import { workflowCollector, workflowObservability } from './workflowCollector';
@@ -36,12 +35,12 @@ const naming = {
 };
 
 const A = EmmettAttributes;
-const M = { system: { name: 'messaging.system.name' } };
 
 const defaultContext = {
   workflowId: 'wf-1',
   workflowType: 'OrderWorkflow',
   inputType: 'PlaceOrder',
+  streamName: 'order_workflow-123',
 };
 
 const given = ObservabilitySpec.for({ naming });
@@ -96,7 +95,7 @@ describe('workflowCollector', () => {
             .recordedTimes(2)
             .hasValue(2);
           metrics
-            .haveHistogramNamed(EmmettMetrics.workflow.processingDuration.name)
+            .haveHistogramNamed(EmmettMetrics.workflow.handle.duration.name)
             .recordedTimes(1);
           assertThatMetrics(parentMeter).haveNoCounterNamed('workflow.work');
           if (parentKind === 'noop') {
@@ -125,7 +124,6 @@ describe('workflowCollector', () => {
         spans
           .hasSingleSpanNamed('emmett.workflow.handle PlaceOrder')
           .hasAttributes({
-            [A.scope.type]: 'workflow',
             [A.scope.main]: true,
           }),
       );
@@ -139,6 +137,7 @@ describe('workflowCollector', () => {
             workflowId: 'wf-42',
             workflowType: 'ShippingWorkflow',
             inputType: 'ShipOrder',
+            streamName: 'shipping_workflow-42',
           },
           () => Promise.resolve(),
         ),
@@ -150,6 +149,7 @@ describe('workflowCollector', () => {
             [A.workflow.id]: 'wf-42',
             [A.workflow.type]: 'ShippingWorkflow',
             [A.workflow.input.type]: 'ShipOrder',
+            [A.stream.name]: 'shipping_workflow-42',
           }),
       );
   });
@@ -192,7 +192,7 @@ describe('workflowCollector', () => {
       );
   });
 
-  it('sets messaging.system.name', async () => {
+  it('records no messaging attributes', async () => {
     await given((config) => workflowCollector(config))
       .when((collector) =>
         collector.startScope(defaultContext, () => Promise.resolve()),
@@ -200,31 +200,58 @@ describe('workflowCollector', () => {
       .then(({ spans }) =>
         spans
           .hasSingleSpanNamed('emmett.workflow.handle PlaceOrder')
-          .hasAttribute(M.system.name, MessagingSystemName),
+          .hasNoAttributeStartingWith('messaging.'),
       );
   });
 
-  it('sets emmett.workflow.state_rebuild.event_count via recordStateRebuild', async () => {
+  it('records the stream versions before and after', async () => {
     await given((config) => workflowCollector(config))
       .when((collector) =>
         collector.startScope(defaultContext, (scope) => {
-          collector.recordStateRebuild(scope, 7);
+          collector.recordVersionBefore(scope, 3n);
+          collector.recordVersionAfter(scope, 5n);
           return Promise.resolve();
         }),
       )
       .then(({ spans }) =>
         spans
           .hasSingleSpanNamed('emmett.workflow.handle PlaceOrder')
-          .hasAttribute(A.workflow.stateRebuild.eventCount, 7),
+          .hasAttributes({
+            [A.stream.name]: 'order_workflow-123',
+            [A.stream.version.before]: 3,
+            [A.stream.version.after]: 5,
+          }),
+      );
+  });
+
+  it('logs a failure once at error when the caller passed no scope', async () => {
+    const error = new Error('boom');
+    await given((config) => workflowCollector(config))
+      .when((collector) =>
+        collector.startScope(defaultContext, () => Promise.reject(error)),
+      )
+      .thenThrows(({ spans }) =>
+        spans
+          .loggedCount(1)
+          .hasSingleSpanNamed('emmett.workflow.handle PlaceOrder')
+          .hasStatus('error')
+          .logged('error', 'emmett.workflow.handle.exception', {
+            error,
+            attributes: {
+              [A.workflow.id]: 'wf-1',
+              [A.workflow.type]: 'OrderWorkflow',
+              [A.stream.name]: 'order_workflow-123',
+            },
+          }),
       );
   });
 
   it.each([
-    ['success', () => Promise.resolve()],
-    ['failure', () => Promise.reject(new Error('workflow failed'))],
+    ['no error.type', undefined, () => Promise.resolve()],
+    ['error.type', 'Error', () => Promise.reject(new Error('workflow failed'))],
   ] as const)(
-    'records the processing duration in seconds with the workflow type and %s status',
-    async (status, handle) => {
+    'records the handling duration in seconds with the workflow type and %s',
+    async (_, errorType, handle) => {
       // Given
       let now = 0;
       const meter = collectingMeter({ clock: { now: () => now } });
@@ -248,13 +275,14 @@ describe('workflowCollector', () => {
 
       // Then
       assertThatMetrics(meter)
-        .haveHistogramNamed(EmmettMetrics.workflow.processingDuration.name)
+        .haveHistogramNamed(EmmettMetrics.workflow.handle.duration.name)
         .recordedTimes(1)
         .hasValue(1.5)
         .hasUnit('s')
         .hasAttributes({
           [A.workflow.type]: 'OrderWorkflow',
-          [A.workflow.status]: status,
+          'error.type': errorType,
+          'emmett.workflow.status': undefined,
         });
     },
   );
@@ -281,7 +309,7 @@ describe('workflowObservability', () => {
           .hasSingleSpanNamed('emmett.workflow.handle PlaceOrder')
           .logged('info', 'test.using_global_observability');
         metrics
-          .haveHistogramNamed(EmmettMetrics.workflow.processingDuration.name)
+          .haveHistogramNamed(EmmettMetrics.workflow.handle.duration.name)
           .hasValueAtLeast(0);
       });
   });

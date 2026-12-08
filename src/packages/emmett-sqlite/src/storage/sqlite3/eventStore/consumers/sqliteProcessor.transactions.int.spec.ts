@@ -624,9 +624,9 @@ void describe('SQLite processor transaction handling', () => {
 
       // Then
       assertThatMetrics(meter)
-        .haveCounterNamed(EmmettMetrics.event.appended.name)
+        .haveCounterNamed(EmmettMetrics.stream.append.messages.name)
         .recordedTimes(1)
-        .hasAttribute(EmmettAttributes.event.type, 'Reacted');
+        .hasAttribute(EmmettAttributes.message.type, 'Reacted');
     },
   );
 });

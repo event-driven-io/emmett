@@ -35,6 +35,7 @@ export type StartSpanOptions = {
   links?: SpanLink[];
   propagation?: TracePropagation;
   sampleRate?: number;
+  startTime?: number;
 };
 
 export const noopSpan: ActiveSpan = {

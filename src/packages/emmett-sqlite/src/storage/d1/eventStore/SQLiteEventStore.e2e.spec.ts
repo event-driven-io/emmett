@@ -96,7 +96,7 @@ void describe('SQLiteEventStore', () => {
               [EmmettAttributes.projection.name]: `projection_${index}`,
               [EmmettAttributes.projection.version]: 2,
               [EmmettAttributes.projection.handlingType]: 'inline',
-              [EmmettAttributes.projection.eventCount]: 1,
+              [EmmettAttributes.projection.event.count]: 1,
             })
             .hasChildNamed('app.update')
             .hasNoError();

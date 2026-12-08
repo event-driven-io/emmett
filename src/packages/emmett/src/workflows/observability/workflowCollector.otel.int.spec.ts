@@ -5,19 +5,13 @@ import {
   otelTracer,
   type InMemoryOtelTracing,
 } from '@event-driven-io/almanac/otel';
-import { MessagingAttributes } from '@event-driven-io/almanac';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { getInMemoryEventStore } from '../../eventStore';
-import {
-  EmmettAttributes,
-  EmmettMetrics,
-  MessagingSystemName,
-} from '../../observability';
+import { EmmettAttributes, EmmettMetrics } from '../../observability';
 import type { Event } from '../../typing';
 import { workflowCollector, workflowObservability } from './workflowCollector';
 
 describe('workflowCollector with OTel', () => {
-  const M = MessagingAttributes;
   let tracing: InMemoryOtelTracing;
 
   beforeAll(() => {
@@ -40,9 +34,10 @@ describe('workflowCollector with OTel', () => {
         workflowId: 'checkout-1',
         workflowType: 'GroupCheckoutWorkflow',
         inputType: 'GuestCheckedOut',
+        streamName: 'group_checkout-1',
       },
       (scope) => {
-        collector.recordStateRebuild(scope, 2);
+        collector.recordVersionBefore(scope, 2n);
         collector.recordOutputs(scope, [{ type: 'GroupCheckoutCompleted' }]);
         return Promise.resolve();
       },
@@ -56,13 +51,11 @@ describe('workflowCollector with OTel', () => {
       .hasSingleSpanNamed('emmett.workflow.handle GuestCheckedOut')
       .isMainScope('emmett')
       .hasAttributes({
-        [EmmettAttributes.scope.type]: 'workflow',
         [EmmettAttributes.workflow.id]: 'checkout-1',
         [EmmettAttributes.workflow.type]: 'GroupCheckoutWorkflow',
         [EmmettAttributes.workflow.input.type]: 'GuestCheckedOut',
-        [EmmettAttributes.workflow.stateRebuild.eventCount]: 2,
+        [EmmettAttributes.stream.version.before]: 2,
         [EmmettAttributes.workflow.output.count]: 1,
-        [M.system.name]: MessagingSystemName,
       });
     expect(
       spans[0]!.attributes[EmmettAttributes.workflow.output.types],
@@ -70,8 +63,8 @@ describe('workflowCollector with OTel', () => {
   });
 
   it('records workflow duration metric name in the resolved collector contract', () => {
-    expect(EmmettMetrics.workflow.processingDuration.name).toBe(
-      'emmett.workflow.processing.duration',
+    expect(EmmettMetrics.workflow.handle.duration.name).toBe(
+      'emmett.workflow.handle.duration',
     );
   });
 
@@ -101,13 +94,8 @@ describe('workflowCollector with OTel', () => {
         [EmmettAttributes.scope.main]: true,
         [EmmettAttributes.stream.operation]: 'append',
         [EmmettAttributes.stream.name]: 'orders-1',
-        [EmmettAttributes.stream.append.batchSize]: 1,
-        [EmmettAttributes.stream.append.status]: 'success',
+        [EmmettAttributes.stream.append.message.count]: 1,
         [EmmettAttributes.stream.version.after]: 1,
-        [M.operation.type]: 'send',
-        [M.batch.messageCount]: 1,
-        [M.destination.name]: 'orders-1',
-        [M.system.name]: MessagingSystemName,
       });
 
     otelAssertions
@@ -117,12 +105,8 @@ describe('workflowCollector with OTel', () => {
       .haveAttributes({
         [EmmettAttributes.stream.operation]: 'read',
         [EmmettAttributes.stream.name]: 'orders-1',
-        [EmmettAttributes.stream.read.status]: 'success',
-        [EmmettAttributes.stream.read.event.count]: 1,
-        [EmmettAttributes.stream.read.event.types]: ['OrderPlaced'],
-        [M.operation.type]: 'receive',
-        [M.destination.name]: 'orders-1',
-        [M.system.name]: MessagingSystemName,
+        [EmmettAttributes.stream.read.message.count]: 1,
+        [EmmettAttributes.stream.read.message.types]: ['OrderPlaced'],
       });
 
     otelAssertions
@@ -139,11 +123,7 @@ describe('workflowCollector with OTel', () => {
         [EmmettAttributes.scope.main]: true,
         [EmmettAttributes.stream.operation]: 'aggregate',
         [EmmettAttributes.stream.name]: 'orders-1',
-        [EmmettAttributes.stream.aggregate.status]: 'success',
         [EmmettAttributes.stream.version.after]: 1,
-        [M.operation.type]: 'process',
-        [M.destination.name]: 'orders-1',
-        [M.system.name]: MessagingSystemName,
       });
 
     aggregateSpan.hasChildNamed('emmett.stream.read').hasAttributes({

@@ -1,6 +1,6 @@
 import {
   defaultObservabilityContextGenerator,
-  MessagingAttributes,
+  LogEvent,
   noopLogger,
   noopMeter,
   noopTracer,
@@ -16,13 +16,15 @@ import {
   EmmettAttributes,
   EmmettMetrics,
   EmmettSpans,
-  MessagingSystemName,
-  ScopeTypes,
   type EmmettObservabilityConfig,
   type OperationObservabilityOptions,
   withOperationAttributes,
-  type OperationStatus,
 } from '../../observability';
+import {
+  asError,
+  exceptionLogLevel,
+  failureAttributes,
+} from '../../observability/failures';
 import { mergeWithDefaultObservability } from '../../observability/defaultObservability';
 
 export type WorkflowObservabilityConfig = Pick<
@@ -71,6 +73,7 @@ export type WorkflowCollectorContext = {
   workflowId: string;
   workflowType: string;
   inputType: string;
+  streamName: string;
 };
 
 export const workflowCollector = (
@@ -81,9 +84,8 @@ export const workflowCollector = (
     attributePrefix: 'emmett',
   });
   const A = EmmettAttributes;
-  const M = MessagingAttributes;
-  const processingDuration = observability.meter.duration(
-    EmmettMetrics.workflow.processingDuration,
+  const handleDuration = observability.meter.duration(
+    EmmettMetrics.workflow.handle.duration,
   );
 
   return {
@@ -92,36 +94,44 @@ export const workflowCollector = (
       fn: (scope: ObservabilityScope) => Promise<T>,
       options?: OperationObservabilityOptions,
     ): Promise<T> => {
-      const timer = processingDuration.startTimer();
+      const timer = handleDuration.startTimer();
+      const workflowIds = {
+        [A.workflow.id]: context.workflowId,
+        [A.workflow.type]: context.workflowType,
+        [A.stream.name]: context.streamName,
+      };
       return startScope(
         EmmettSpans.workflow.handle,
         async (scope) => {
-          scope.setAttributes({
-            [A.scope.type]: ScopeTypes.workflow,
-            [A.workflow.id]: context.workflowId,
-            [A.workflow.type]: context.workflowType,
-            [A.workflow.input.type]: context.inputType,
-            [M.system.name]: MessagingSystemName,
-          });
-
-          let status: OperationStatus = 'success';
+          let failure: { error: unknown } | undefined;
           try {
-            const result = await fn(scope);
-            return result;
-          } catch (err) {
-            status = 'failure';
-            throw err;
+            return await fn(scope);
+          } catch (error) {
+            failure = { error };
+            if (!options?.scope)
+              scope.log(
+                LogEvent(
+                  `${EmmettSpans.workflow.handle.operation}.exception`,
+                  {
+                    body: 'Workflow handling failed',
+                    error: asError(error),
+                    attributes: workflowIds,
+                  },
+                  { level: exceptionLogLevel(error) },
+                ),
+              );
+            throw error;
           } finally {
             timer.stop({
               [A.workflow.type]: context.workflowType,
-              [A.workflow.status]: status,
+              ...failureAttributes(failure),
             });
           }
         },
         {
           ...withOperationAttributes(options, {
-            [A.scope.type]: ScopeTypes.workflow,
-            [A.workflow.type]: context.workflowType,
+            ...workflowIds,
+            [A.workflow.input.type]: context.inputType,
           }),
           target: context.inputType,
         },
@@ -138,13 +148,12 @@ export const workflowCollector = (
       });
     },
 
-    recordStateRebuild: (
-      scope: ObservabilityScope,
-      eventCount: number,
-    ): void => {
-      scope.setAttributes({
-        [A.workflow.stateRebuild.eventCount]: eventCount,
-      });
+    recordVersionBefore: (scope: ObservabilityScope, version: bigint): void => {
+      scope.setAttributes({ [A.stream.version.before]: Number(version) });
+    },
+
+    recordVersionAfter: (scope: ObservabilityScope, version: bigint): void => {
+      scope.setAttributes({ [A.stream.version.after]: Number(version) });
     },
   };
 };

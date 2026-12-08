@@ -13,7 +13,6 @@ import {
   EmmettAttributes,
   EmmettMetrics,
   EmmettSpans,
-  MessagingSystemName,
 } from '../observability/attributes';
 import { withOperationScope } from '../observability/options';
 import { assertDeepEqual } from '../testing';
@@ -23,7 +22,7 @@ import type {
   MessageHandlerContext,
 } from '../typing';
 import { ProcessorCheckpoint } from './checkpoints';
-import { projector, reactor } from './processors';
+import { MessageProcessor, projector, reactor } from './processors';
 
 const naming = {
   ...EmmettTelemetryNaming,
@@ -92,10 +91,9 @@ describe('processors observability wiring', () => {
             [A.projection.name]: 'carts',
             [A.projection.version]: 2,
             [A.projection.handlingType]: 'async',
-            [A.projection.eventCount]: 2,
-            [M.operationType]: 'process',
-            [M.system.name]: MessagingSystemName,
-          });
+            [A.projection.event.count]: 2,
+          })
+          .hasNoAttributeStartingWith('messaging.');
       });
   });
 
@@ -122,14 +120,12 @@ describe('processors observability wiring', () => {
       })
       .then(({ spans }) => {
         spans.hasSingleSpanNamed('emmett.processor.handle test').hasAttributes({
-          [A.scope.type]: 'processor',
           [A.scope.main]: true,
           [A.processor.id]: 'test',
           [A.processor.type]: 'reactor',
-          [A.processor.batch.size]: 1,
-          [A.processor.eventTypes]: ['OrderPlaced'],
-          [A.processor.status]: 'ack',
-          [M.system.name]: MessagingSystemName,
+          [A.processor.batch.message.count]: 1,
+          [A.processor.batch.message.types]: ['OrderPlaced'],
+          [A.processor.result]: 'ack',
           [M.batchMessageCount]: 1,
         });
 
@@ -137,7 +133,6 @@ describe('processors observability wiring', () => {
           .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced')
           .hasParent({ traceId: 'trace-A', spanId: 'span-x' })
           .hasAttributes({
-            [A.scope.type]: 'reactor',
             [A.processor.id]: 'test',
             [A.processor.type]: 'reactor',
             [M.operationType]: 'process',
@@ -163,7 +158,6 @@ describe('processors observability wiring', () => {
           .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced')
           .hasNoParent()
           .hasAttributes({
-            [A.scope.type]: 'reactor',
             [A.processor.id]: 'test',
             [A.processor.type]: 'reactor',
             [M.operationType]: 'process',
@@ -228,7 +222,6 @@ describe('processors observability wiring', () => {
           .hasPropagation('propagate')
           .hasParent({ traceId: 'trace-A', spanId: 'span-x' })
           .hasAttributes({
-            [A.scope.type]: 'reactor',
             [A.processor.id]: 'test',
             [A.processor.type]: 'reactor',
             [M.operationType]: 'process',
@@ -890,12 +883,21 @@ describe('processor failure observability', () => {
         observability: config,
       }),
     )
-      .when(async (reactor) => {
+      .when(async (reactor, config) => {
         await reactor.start({});
         const result = await reactor.handle([failingMessage], {});
-        return { result, isActive: reactor.isActive };
+        return {
+          result,
+          isActive: reactor.isActive,
+          logAttributeNames: () =>
+            config.tracer.spans.flatMap((span) =>
+              span.logs.flatMap((log) =>
+                Object.keys(log.data.attributes ?? {}),
+              ),
+            ),
+        };
       })
-      .then(({ result, spans }) => {
+      .then(({ result: { logAttributeNames, ...result }, spans }) => {
         assertDeepEqual(result, {
           result: {
             type: 'STOP',
@@ -905,13 +907,17 @@ describe('processor failure observability', () => {
           },
           isActive: false,
         });
+        assertDeepEqual(
+          logAttributeNames().filter((name) => name.startsWith('messaging.')),
+          [],
+        );
         spans
           .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced')
           .logged('error', 'emmett.processor.message.handle.exception', {
             attributes: {
               ...processorIds,
-              [A.event.type]: 'OrderPlaced',
-              'messaging.message.id': 'message-1',
+              [A.message.type]: 'OrderPlaced',
+              [A.message.id]: 'message-1',
               [A.stream.name]: 'order-1',
               [A.stream.position]: 3,
               [A.processor.checkpoint.before]: checkpointBefore,
@@ -1050,21 +1056,18 @@ describe('processor failure observability', () => {
           .hasNoError()
           .noLogs()
           .hasAttributes({
-            [A.scope.type]: 'processor',
             [A.scope.main]: true,
             [A.processor.id]: 'orders',
             [A.processor.type]: 'reactor',
-            [A.processor.batch.size]: 1,
-            [A.processor.eventTypes]: ['OrderPlaced'],
-            [A.processor.status]: 'ack',
-            [M.system.name]: MessagingSystemName,
+            [A.processor.batch.message.count]: 1,
+            [A.processor.batch.message.types]: ['OrderPlaced'],
+            [A.processor.result]: 'ack',
             [M.batchMessageCount]: 1,
           });
         spans
           .haveSpansNamed('emmett.processor.message.handle OrderPlaced')
           .hasCount(2)
           .haveAttributes({
-            [A.scope.type]: 'reactor',
             [A.processor.id]: 'orders',
             [A.processor.type]: 'reactor',
             [M.operationType]: 'process',
@@ -1090,12 +1093,11 @@ describe('processor failure observability', () => {
           .hasNoError()
           .noLogs();
         metrics
-          .haveHistogramNamed(EmmettMetrics.processor.processingDuration.name)
+          .haveHistogramNamed(EmmettMetrics.processor.handle.duration.name)
           .recordedTimes(1)
           .hasAttributes({
             [A.processor.id]: 'orders',
             [A.processor.type]: 'reactor',
-            [A.processor.status]: 'success',
           });
       });
   });
@@ -1250,14 +1252,14 @@ describe('processor failure observability', () => {
           .logged('warn', 'emmett.processor.handle.retry', {
             attributes: {
               ...processorIds,
-              [A.processor.batch.size]: 1,
+              [A.processor.batch.message.count]: 1,
               [A.processor.retry.attempt]: 1,
             },
           })
           .logged('error', 'emmett.processor.handle.exception', {
             attributes: {
               ...processorIds,
-              [A.processor.batch.size]: 1,
+              [A.processor.batch.message.count]: 1,
             },
           })
           .hasAttributes({
@@ -1266,22 +1268,19 @@ describe('processor failure observability', () => {
           })
           .loggedCount(2)
           .hasAttributes({
-            [A.scope.type]: 'processor',
             [A.scope.main]: true,
             [A.processor.id]: 'orders',
             [A.processor.type]: 'reactor',
-            [A.processor.batch.size]: 1,
-            [A.processor.eventTypes]: ['OrderPlaced'],
-            [M.system.name]: MessagingSystemName,
+            [A.processor.batch.message.count]: 1,
+            [A.processor.batch.message.types]: ['OrderPlaced'],
             [M.batchMessageCount]: 1,
           });
         metrics
-          .haveHistogramNamed(EmmettMetrics.processor.processingDuration.name)
+          .haveHistogramNamed(EmmettMetrics.processor.handle.duration.name)
           .recordedTimes(1)
           .hasAttributes({
             [A.processor.id]: 'orders',
             [A.processor.type]: 'reactor',
-            [A.processor.status]: 'failure',
           });
       });
   });
@@ -1314,7 +1313,7 @@ describe('processor failure observability', () => {
           .logged('error', 'emmett.processor.handle.exception', {
             attributes: {
               ...processorIds,
-              [A.processor.batch.size]: 1,
+              [A.processor.batch.message.count]: 1,
             },
           })
           .loggedCount(1);
@@ -1361,7 +1360,7 @@ describe('processor failure observability', () => {
           .logged('error', 'emmett.processor.handle.exception', {
             attributes: {
               ...processorIds,
-              [A.processor.batch.size]: 2,
+              [A.processor.batch.message.count]: 2,
               [A.processor.batch.checkpoint.first]: '3',
               [A.processor.batch.checkpoint.last]: '4',
               [A.processor.checkpoint.before]: checkpointBefore,
@@ -1392,6 +1391,223 @@ describe('processor failure observability', () => {
           .logged('error', 'emmett.processor.handle.exception', {
             error: failure,
           }),
+      );
+  });
+});
+
+describe('processor result and failure status', () => {
+  const productItemAdded = makeMessage('ProductItemAdded', {
+    messageId: 'msg-1',
+    checkpoint: ProcessorCheckpoint('14'),
+  });
+  const cartConfirmed = makeMessage('ShoppingCartConfirmed', {
+    messageId: 'msg-2',
+    checkpoint: ProcessorCheckpoint('15'),
+  });
+  const durationName = EmmettMetrics.processor.handle.duration.name;
+
+  it('records ack, the batch message types and no failure when the handler returns nothing', async () => {
+    await given((config) =>
+      reactor({
+        processorId: 'cart-summary',
+        eachMessage: () => Promise.resolve(),
+        observability: config,
+      }),
+    )
+      .when(async (reactor) => {
+        await reactor.start({});
+        await reactor.handle([productItemAdded, cartConfirmed], {});
+      })
+      .then(({ spans, metrics }) => {
+        spans
+          .hasSingleSpanNamed('emmett.processor.handle cart-summary')
+          .hasStatus('unset')
+          .hasAttributes({
+            [A.processor.result]: 'ack',
+            [A.processor.batch.message.types]: [
+              'ProductItemAdded',
+              'ShoppingCartConfirmed',
+            ],
+          });
+        metrics
+          .haveHistogramNamed(durationName)
+          .hasAttribute('error.type', undefined);
+      });
+  });
+
+  it('records skip when the handler skips a message', async () => {
+    await given((config) =>
+      reactor({
+        processorId: 'cart-summary',
+        eachMessage: () => Promise.resolve(MessageProcessor.result.skip()),
+        observability: config,
+      }),
+    )
+      .when(async (reactor) => {
+        await reactor.start({});
+        await reactor.handle([productItemAdded], {});
+      })
+      .then(({ spans }) =>
+        spans
+          .hasSingleSpanNamed('emmett.processor.handle cart-summary')
+          .hasStatus('unset')
+          .hasAttribute(A.processor.result, 'skip'),
+      );
+  });
+
+  it('records stop and leaves the status unset when the handler stops without an error', async () => {
+    await given((config) =>
+      reactor({
+        processorId: 'cart-summary',
+        eachMessage: () => Promise.resolve(MessageProcessor.result.stop()),
+        observability: config,
+      }),
+    )
+      .when(async (reactor) => {
+        await reactor.start({});
+        await reactor.handle([productItemAdded], {});
+      })
+      .then(({ spans }) =>
+        spans
+          .hasSingleSpanNamed('emmett.processor.handle cart-summary')
+          .hasStatus('unset')
+          .hasAttribute(A.processor.result, 'stop'),
+      );
+  });
+
+  it('marks the message and batch spans failed when the handler throws', async () => {
+    await given((config) =>
+      reactor({
+        processorId: 'cart-summary',
+        eachMessage: () => Promise.reject(new EmmettError('boom')),
+        observability: config,
+      }),
+    )
+      .when(async (reactor) => {
+        await reactor.start({});
+        await reactor.handle([productItemAdded], {});
+      })
+      .then(({ spans, metrics }) => {
+        spans
+          .hasSingleSpanNamed(
+            'emmett.processor.message.handle ProductItemAdded',
+          )
+          .hasStatus('error')
+          .hasAttribute('error.type', 'EmmettError');
+        spans
+          .hasSingleSpanNamed('emmett.processor.handle cart-summary')
+          .hasStatus('error')
+          .hasAttribute('error.type', 'EmmettError');
+        metrics
+          .haveHistogramNamed(durationName)
+          .hasAttribute('error.type', 'EmmettError');
+      });
+  });
+
+  it('marks the message and batch spans failed when the handler returns stop with an error', async () => {
+    await given((config) =>
+      reactor({
+        processorId: 'cart-summary',
+        eachMessage: () =>
+          Promise.resolve(
+            MessageProcessor.result.stop({ error: new EmmettError('boom') }),
+          ),
+        observability: config,
+      }),
+    )
+      .when(async (reactor) => {
+        await reactor.start({});
+        await reactor.handle([productItemAdded], {});
+      })
+      .then(({ spans, metrics }) => {
+        spans
+          .hasSingleSpanNamed(
+            'emmett.processor.message.handle ProductItemAdded',
+          )
+          .hasStatus('error')
+          .hasAttribute('error.type', 'EmmettError');
+        spans
+          .hasSingleSpanNamed('emmett.processor.handle cart-summary')
+          .hasStatus('error')
+          .hasAttributes({
+            'error.type': 'EmmettError',
+            [A.processor.result]: 'stop',
+          });
+        metrics
+          .haveHistogramNamed(durationName)
+          .hasAttribute('error.type', 'EmmettError');
+      });
+  });
+
+  it('marks the batch span failed when the retries run out', async () => {
+    await given((config) =>
+      reactor({
+        processorId: 'cart-summary',
+        retry: { retries: 2, minTimeout: 1, factor: 1 },
+        eachMessage: () => Promise.reject(new EmmettError('boom')),
+        observability: config,
+      }),
+    )
+      .when(async (reactor) => {
+        await reactor.start({});
+        await reactor.handle([productItemAdded], {});
+      })
+      .then(({ spans }) =>
+        spans
+          .hasSingleSpanNamed('emmett.processor.handle cart-summary')
+          .hasStatus('error')
+          .hasAttribute('error.type', 'EmmettError'),
+      );
+  });
+
+  it('records the stored checkpoint on the batch span', async () => {
+    await given((config) =>
+      reactor({
+        processorId: 'cart-summary',
+        eachMessage: () => Promise.resolve(),
+        checkpoints: {
+          read: () => Promise.resolve({ lastCheckpoint: null }),
+          store: () =>
+            Promise.resolve({
+              success: true,
+              newCheckpoint: ProcessorCheckpoint('15'),
+            }),
+        },
+        observability: config,
+      }),
+    )
+      .when(async (reactor) => {
+        await reactor.start({});
+        await reactor.handle([cartConfirmed], {});
+      })
+      .then(({ spans }) =>
+        spans
+          .hasSingleSpanNamed('emmett.processor.handle cart-summary')
+          .hasAttribute(A.processor.checkpoint.after, '15'),
+      );
+  });
+
+  it('records no checkpoint after when the checkpoint store does not succeed', async () => {
+    await given((config) =>
+      reactor({
+        processorId: 'cart-summary',
+        eachMessage: () => Promise.resolve(),
+        checkpoints: {
+          read: () => Promise.resolve({ lastCheckpoint: null }),
+          store: () =>
+            Promise.resolve({ success: false, reason: 'IGNORED' as const }),
+        },
+        observability: config,
+      }),
+    )
+      .when(async (reactor) => {
+        await reactor.start({});
+        await reactor.handle([cartConfirmed], {});
+      })
+      .then(({ spans }) =>
+        spans
+          .hasSingleSpanNamed('emmett.processor.handle cart-summary')
+          .hasAttribute(A.processor.checkpoint.after, undefined),
       );
   });
 });

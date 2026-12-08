@@ -1,5 +1,5 @@
 import { spanDefinition } from '../../scopes/spanDefinition';
-import { SpanKind, SpanStatusCode, logs } from '@opentelemetry/api';
+import { SpanKind, SpanStatusCode, logs, trace } from '@opentelemetry/api';
 import { SeverityNumber } from '@opentelemetry/api';
 import {
   InMemoryLogRecordExporter,
@@ -592,6 +592,18 @@ describe('otelTracer integration', () => {
     });
   });
 
+  it('writes a log outside a span to the provided logger, without span ids', () => {
+    const logged: LogEvent[] = [];
+    const tracer = otelTracer('almanac-integration', {
+      logger: (e) => void logged.push(e),
+    });
+    const event = LogEvent.info('test.logged', { body: 'hello' });
+
+    tracer.log(event);
+
+    expect(logged).toEqual([event]);
+  });
+
   it('delegates to a provided logger instead of the OTel Logs API', async () => {
     const logged: LogEvent[] = [];
     const captureLogger = logger({
@@ -798,5 +810,92 @@ describe('otelTracer integration', () => {
 
     expect(tracing.spans()).toHaveLength(1);
     expect(logExporter.getFinishedLogRecords()).toHaveLength(0);
+  });
+
+  describe('with recordIf', () => {
+    const inMilliseconds = ([seconds, nanoseconds]: [number, number]) =>
+      seconds * 1_000 + nanoseconds / 1_000_000;
+    const delay = (ms: number) =>
+      new Promise<void>((resolve) => setTimeout(resolve, ms));
+    const hasItems = (result: { items: string[] }) => result.items.length > 0;
+
+    it('exports no span when the check fails', async () => {
+      const { startScope } = ObservabilityScope({
+        tracer: otelTracer('test'),
+      });
+
+      await startScope(
+        spanDefinition('test.poll'),
+        () => Promise.resolve({ items: [] }),
+        { recordIf: hasItems },
+      );
+
+      expect(tracing.spans()).toHaveLength(0);
+    });
+
+    it('exports a span that starts when the function started, when the check passes', async () => {
+      const { startScope } = ObservabilityScope({
+        tracer: otelTracer('test'),
+      });
+
+      await startScope(
+        spanDefinition('test.poll'),
+        async () => {
+          await delay(30);
+          return { items: ['a'] };
+        },
+        { recordIf: hasItems },
+      );
+
+      const [span] = tracing.spans();
+      expect(
+        inMilliseconds(span!.endTime) - inMilliseconds(span!.startTime),
+      ).toBeGreaterThanOrEqual(25);
+    });
+
+    it('exports a failed span when the function throws', async () => {
+      const { startScope } = ObservabilityScope({
+        tracer: otelTracer('test'),
+      });
+      const failure = new Error('fetch failed');
+
+      await expect(
+        startScope(spanDefinition('test.poll'), () => Promise.reject(failure), {
+          recordIf: hasItems,
+        }),
+      ).rejects.toBe(failure);
+
+      otelAssertions
+        .spans(tracing.spans())
+        .hasSingleSpanNamed('test.poll')
+        .hasStatus(SpanStatusCode.ERROR);
+    });
+
+    it('exports child scopes as roots, also under an active caller span', async () => {
+      const { startScope } = ObservabilityScope({
+        tracer: otelTracer('test'),
+      });
+
+      await trace
+        .getTracer('caller')
+        .startActiveSpan('caller.operation', async (caller) => {
+          await startScope(
+            spanDefinition('test.poll'),
+            async (scope) => {
+              await scope.scope(spanDefinition('test.child'), () =>
+                Promise.resolve(),
+              );
+              return { items: ['a'] };
+            },
+            { recordIf: hasItems },
+          );
+          caller.end();
+        });
+
+      otelAssertions
+        .spans(tracing.spans())
+        .hasSingleSpanNamed('test.child')
+        .hasNoParent();
+    });
   });
 });

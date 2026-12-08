@@ -12,6 +12,7 @@ import {
   trace,
 } from '@opentelemetry/api';
 import { type Logger, noopLogger } from '../../loggers/logger';
+import { systemClock } from '../../meters/clock';
 import type {
   ActiveSpan,
   SpanContext,
@@ -49,6 +50,8 @@ export const otelTracer = (
   const log = tracerOptions?.logger ?? noopLogger;
 
   return {
+    now: () => systemClock.now(),
+    log,
     startSpan: async <T>(
       name: string,
       fn: (span: ActiveSpan) => Promise<T>,
@@ -60,6 +63,8 @@ export const otelTracer = (
         trace.getTracer(tracerName);
       const spanOptions: SpanOptions = {};
       if (options?.kind) spanOptions.kind = otelSpanKinds[options.kind];
+      if (options?.startTime !== undefined)
+        spanOptions.startTime = options.startTime;
 
       // Links always added as-is: OTel requires them at creation time.
       if (options?.links?.length) {

@@ -159,7 +159,7 @@ void describe('InMemoryEventStore onAfterCommit', () => {
             .hasParentSpanNamed('emmett.stream.append')
             .hasAttributes({
               [EmmettAttributes.stream.name]: streamName,
-              [EmmettAttributes.stream.append.batchSize]: 2,
+              [EmmettAttributes.stream.append.message.count]: 2,
             })
             .hasError(failure)
             .logged(
@@ -168,7 +168,7 @@ void describe('InMemoryEventStore onAfterCommit', () => {
               {
                 attributes: {
                   [EmmettAttributes.stream.name]: streamName,
-                  [EmmettAttributes.stream.append.batchSize]: 2,
+                  [EmmettAttributes.stream.append.message.count]: 2,
                 },
                 error: failure,
               },

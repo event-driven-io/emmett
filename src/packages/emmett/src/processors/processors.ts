@@ -1,6 +1,5 @@
 import {
   LogEvent,
-  MessagingAttributes,
   noopScope,
   type ObservabilityScope,
   type TelemetryName,
@@ -17,7 +16,6 @@ import type {
 import {
   EmmettAttributes,
   EmmettSpans,
-  MessagingSystemName,
   withOperationScope,
 } from '../observability';
 import type { ProjectionDefinition } from '../projections';
@@ -730,7 +728,7 @@ export const reactor = <
       err,
       {
         ...processorIds,
-        [EmmettAttributes.processor.batch.size]: messages.length,
+        [EmmettAttributes.processor.batch.message.count]: messages.length,
         ...(first !== null
           ? { [EmmettAttributes.processor.batch.checkpoint.first]: first }
           : {}),
@@ -753,9 +751,9 @@ export const reactor = <
       err,
       {
         ...processorIds,
-        [EmmettAttributes.event.type]: message.type,
+        [EmmettAttributes.message.type]: message.type,
         ...(meta.messageId !== undefined
-          ? { [MessagingAttributes.message.id]: meta.messageId }
+          ? { [EmmettAttributes.message.id]: meta.messageId }
           : {}),
         ...(meta.streamName !== undefined
           ? { [EmmettAttributes.stream.name]: meta.streamName }
@@ -789,7 +787,6 @@ export const reactor = <
                 processorId,
                 type,
                 checkpoint: lastCheckpoint,
-                archetypeType: type,
               },
               message,
               context.observabilityScope,
@@ -1077,16 +1074,21 @@ export const reactor = <
                 context,
               );
 
+            // TODO: Handle a checkpoint store that returns success: false
             if (storeCheckpointResult.success) {
               // TODO: Add correct handling of the storing checkpoint
               lastCheckpoint = storeCheckpointResult.newCheckpoint;
               lastStoredCheckpoint = storeCheckpointResult.newCheckpoint;
+              scope.setAttributes({
+                [EmmettAttributes.processor.checkpoint.after]:
+                  storeCheckpointResult.newCheckpoint ?? undefined,
+              });
             }
           }
 
           scope.setAttributes({
-            [EmmettAttributes.processor.status]:
-              messageProcessingResult?.type ?? 'ack',
+            [EmmettAttributes.processor.result]:
+              messageProcessingResult?.type.toLowerCase() ?? 'ack',
           });
 
           if (isStop) {
@@ -1466,9 +1468,7 @@ export const projector = <
             [EmmettAttributes.projection.name]: projection.name,
             [EmmettAttributes.projection.version]: projection.version ?? 1,
             [EmmettAttributes.projection.handlingType]: 'async',
-            [EmmettAttributes.projection.eventCount]: events.length,
-            [MessagingAttributes.operation.type]: 'process',
-            [MessagingAttributes.system.name]: MessagingSystemName,
+            [EmmettAttributes.projection.event.count]: events.length,
           },
         },
       ),

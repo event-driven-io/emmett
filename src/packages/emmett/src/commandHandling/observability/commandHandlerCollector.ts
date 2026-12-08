@@ -1,6 +1,5 @@
 import {
   LogEvent,
-  MessagingAttributes,
   defaultObservabilityContextGenerator,
   noopLogger,
   noopMeter,
@@ -13,19 +12,15 @@ import {
   type Tracer,
 } from '@event-driven-io/almanac';
 import {
-  ConcurrencyError,
-  IllegalStateError,
-  NotFoundError,
-  ValidationError,
-} from '../../errors';
-import {
   EmmettAttributes,
   EmmettMetrics,
   EmmettSpans,
-  MessagingSystemName,
-  ScopeTypes,
-  type OperationStatus,
 } from '../../observability/attributes';
+import {
+  asError,
+  exceptionLogLevel,
+  failureAttributes,
+} from '../../observability/failures';
 import { mergeWithDefaultObservability } from '../../observability/defaultObservability';
 import type {
   EmmettObservabilityConfig,
@@ -78,12 +73,6 @@ export type CommandHandlerCollectorContext = {
   commandType?: string | string[];
 };
 
-const isExpectedFailure = (error: unknown): boolean =>
-  error instanceof ConcurrencyError ||
-  error instanceof ValidationError ||
-  error instanceof IllegalStateError ||
-  error instanceof NotFoundError;
-
 export const commandHandlerCollector = (
   observability: ResolvedCommandObservability,
 ) => {
@@ -92,9 +81,8 @@ export const commandHandlerCollector = (
     attributePrefix: 'emmett',
   });
   const A = EmmettAttributes;
-  const M = MessagingAttributes;
   const commandHandlingDuration = observability.meter.duration(
-    EmmettMetrics.command.handlingDuration,
+    EmmettMetrics.command.handle.duration,
   );
 
   return {
@@ -104,48 +92,36 @@ export const commandHandlerCollector = (
       options?: OperationObservabilityOptions,
     ): Promise<T> => {
       const timer = commandHandlingDuration.startTimer();
+      const commandType = context.commandType
+        ? { [A.command.type]: context.commandType }
+        : {};
       return startScope(
         EmmettSpans.command.handle,
         async (scope) => {
-          scope.setAttributes({
-            [A.scope.type]: ScopeTypes.command,
-            [M.system.name]: MessagingSystemName,
-            [M.destination.name]: context.streamName,
-            ...(context.commandType
-              ? { [A.command.type]: context.commandType }
-              : {}),
-          });
-
-          let status: OperationStatus = 'success';
+          let failure: { error: unknown } | undefined;
           try {
-            const result = await fn(scope);
-            status = 'success';
-            scope.setAttributes({ [A.command.status]: 'success' });
-            return result;
-          } catch (err) {
-            status = 'failure';
-            scope.setAttributes({ [A.command.status]: 'failure' });
+            return await fn(scope);
+          } catch (error) {
+            failure = { error };
             if (!options?.scope)
               scope.log(
                 LogEvent(
                   `${EmmettSpans.command.handle.operation}.exception`,
                   {
                     body: 'Command handling failed',
-                    error: err instanceof Error ? err : new Error(String(err)),
+                    error: asError(error),
                     attributes: {
                       [A.stream.name]: context.streamName,
-                      ...(context.commandType
-                        ? { [A.command.type]: context.commandType }
-                        : {}),
+                      ...commandType,
                     },
                   },
-                  { level: isExpectedFailure(err) ? 'debug' : 'error' },
+                  { level: exceptionLogLevel(error) },
                 ),
               );
-            throw err;
+            throw error;
           } finally {
             timer.stop({
-              [A.command.status]: status,
+              ...failureAttributes(failure),
               ...(typeof context.commandType === 'string'
                 ? { [A.command.type]: context.commandType }
                 : {}),
@@ -154,11 +130,8 @@ export const commandHandlerCollector = (
         },
         {
           ...withOperationAttributes(options, {
-            [A.scope.type]: ScopeTypes.command,
             [A.stream.name]: context.streamName,
-            ...(context.commandType
-              ? { [A.command.type]: context.commandType }
-              : {}),
+            ...commandType,
           }),
           target:
             typeof context.commandType === 'string'
@@ -168,16 +141,10 @@ export const commandHandlerCollector = (
       );
     },
 
-    recordEvents: (
-      scope: ObservabilityScope,
-      events: Event[],
-      status: string,
-    ): void => {
+    recordEvents: (scope: ObservabilityScope, events: Event[]): void => {
       scope.setAttributes({
         [A.command.event.count]: events.length,
         [A.command.event.types]: [...new Set(events.map((e) => e.type))],
-        [M.batch.messageCount]: events.length,
-        [A.command.status]: status,
       });
     },
 

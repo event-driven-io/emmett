@@ -4,9 +4,12 @@ import {
   type SpanLink,
   type StartSpanOptions,
 } from './span';
+import { systemClock } from '../meters/clock';
 import type { Tracer } from './tracer';
 
 export const compositeTracer = (...tracers: Tracer[]): Tracer => ({
+  now: () => (tracers[0] ?? systemClock).now(),
+  log: (event) => tracers.forEach((tracer) => tracer.log(event)),
   startSpan: async <T>(
     name: string,
     fn: (span: ActiveSpan) => Promise<T>,
@@ -14,14 +17,22 @@ export const compositeTracer = (...tracers: Tracer[]): Tracer => ({
   ): Promise<T> => {
     if (tracers.length === 0) return fn(noopSpan);
 
+    const elapsed =
+      options?.startTime !== undefined
+        ? tracers[0]!.now() - options.startTime
+        : undefined;
+
     const nest = (index: number, collectedSpans: ActiveSpan[]): Promise<T> => {
       if (index >= tracers.length) {
         return fn(compositeSpan(collectedSpans));
       }
-      return tracers[index]!.startSpan(
+      const tracer = tracers[index]!;
+      return tracer.startSpan(
         name,
         async (span) => nest(index + 1, [...collectedSpans, span]),
-        options,
+        elapsed === undefined
+          ? options
+          : { ...options, startTime: tracer.now() - elapsed },
       );
     };
 

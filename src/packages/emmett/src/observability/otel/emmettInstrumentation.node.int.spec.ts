@@ -54,7 +54,7 @@ describe('EmmettInstrumentation with NodeSDK', () => {
     const merged = mergeWithDefaultObservability(undefined, undefined);
     const scope = ObservabilityScope(merged as ScopeObservability);
     await scope.startScope(spanDefinition('emmett.command.handle'), (s) => {
-      s.setAttributes({ 'emmett.scope.type': 'command' });
+      s.setAttributes({ 'emmett.command.type': 'AddProductItem' });
       return Promise.resolve();
     });
 
@@ -65,7 +65,7 @@ describe('EmmettInstrumentation with NodeSDK', () => {
       .spans(tracing.spans())
       .hasSingleSpanNamed('emmett.command.handle')
       .isMainScope('emmett')
-      .hasAttribute('emmett.scope.type', 'command');
+      .hasAttribute('emmett.command.type', 'AddProductItem');
   });
 
   it('builds working observability from an injected SDK via @event-driven-io/emmett/otel-node', () => {

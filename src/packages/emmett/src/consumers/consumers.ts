@@ -3,7 +3,6 @@ import {
   startStopwatch,
   type ObservabilityScope,
   type SpanLink,
-  type TelemetryAttributes,
   type TelemetryName,
 } from '@event-driven-io/almanac';
 import { v7 as uuid } from 'uuid';
@@ -53,6 +52,7 @@ import {
   consumerCollector,
   consumerObservability,
   type ConsumerObservabilityConfig,
+  type ConsumerReadTrace,
 } from './observability';
 
 /**
@@ -348,19 +348,6 @@ export const consumer = <
       },
     );
 
-  const recordRead = (attributes: TelemetryAttributes) =>
-    void collector.lifecycleScope(
-      EmmettSpans.consumer.read,
-      lifecycleContext(),
-      (readScope) => {
-        readScope.setAttributes(
-          { [EmmettAttributes.consumer.id]: consumerId, ...attributes },
-          { target: 'currentSpan' },
-        );
-        return Promise.resolve();
-      },
-    );
-
   const positionOf = (from: CurrentMessageProcessorPosition): string =>
     typeof from === 'string' ? from : from.lastCheckpoint;
 
@@ -527,7 +514,7 @@ export const consumer = <
               ConsumerMessageType,
               MessageMetadataType
             >[],
-            pollScope: ObservabilityScope,
+            waitInSeconds: number,
           ) =>
             scope(async (context) => {
               const active = processors.filter((p) => p.isActive);
@@ -535,11 +522,13 @@ export const consumer = <
 
               const results = await Promise.allSettled(
                 active.map((p) =>
-                  collector.traceDelivery(pollScope, p.id, async () =>
-                    p.handle(
-                      startPositions.afterStartPosition(p.id, messages),
-                      context,
-                    ),
+                  collector.traceDelivery(
+                    { processorId: p.id, waitInSeconds },
+                    async () =>
+                      p.handle(
+                        startPositions.afterStartPosition(p.id, messages),
+                        context,
+                      ),
                   ),
                 ),
               );
@@ -565,19 +554,28 @@ export const consumer = <
 
           startedAwaiter.resolve();
 
+          let readTrace: ConsumerReadTrace | undefined;
           const batches = FusionStreams.from(
             readWithRetry(source, {
               from: startPositions.earliestPosition,
               batchSize,
               signal: controller.signal,
               retryOptions: options.resilience?.retryOptions,
-              onReadEnded: ({ from, end, messages, durationInSeconds }) =>
-                recordRead({
+              tracePoll: (fetch) =>
+                collector.tracePoll(
+                  {
+                    processorCount: () =>
+                      processors.filter((p) => p.isActive).length,
+                  },
+                  fetch,
+                ),
+              onReadStarted: ({ from }) => {
+                readTrace = collector.traceRead(lifecycleContext(), {
                   [EmmettAttributes.consumer.read.from]: positionOf(from),
-                  [EmmettAttributes.consumer.read.end]: end,
-                  [EmmettAttributes.consumer.read.messages]: messages,
-                  [EmmettAttributes.consumer.read.duration]: durationInSeconds,
-                }),
+                });
+              },
+              onReadEnded: ({ end, messages, error }) =>
+                readTrace?.end({ end, messages, error }),
               onRetry: (error, attempt) =>
                 void collector.lifecycleScope(
                   EmmettSpans.consumer.readRetry,
@@ -605,18 +603,10 @@ export const consumer = <
           for await (const batch of batches) {
             const { messages, caughtUp } = splitControlMessages(batch);
 
-            const result = await collector.tracePoll(
-              {
-                batchSize: messages.length,
-                processorCount: processors.filter((p) => p.isActive).length,
-                empty: messages.length === 0,
-                waitInSeconds: waitingForBatch.elapsedSeconds(),
-              },
-              (pollScope) =>
-                messages.length > 0
-                  ? handleBatch(messages, pollScope)
-                  : Promise.resolve('CONTINUE' as const),
-            );
+            const result =
+              messages.length > 0
+                ? await handleBatch(messages, waitingForBatch.elapsedSeconds())
+                : 'CONTINUE';
 
             if (result === 'STOP') {
               controller.abort();

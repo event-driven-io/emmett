@@ -82,31 +82,66 @@ describe('EmmettAttributes for processor and consumer lifecycle logs', () => {
       position: 'emmett.stream.position',
       operation: 'emmett.stream.operation',
       read: {
-        event: {
-          count: 'emmett.stream.read.event.count',
-          types: 'emmett.stream.read.event.types',
+        message: {
+          count: 'emmett.stream.read.message.count',
+          types: 'emmett.stream.read.message.types',
         },
-        status: 'emmett.stream.read.status',
       },
       append: {
-        batchSize: 'emmett.stream.append.batch_size',
-        status: 'emmett.stream.append.status',
-      },
-      aggregate: {
-        status: 'emmett.stream.aggregate.status',
+        message: {
+          count: 'emmett.stream.append.message.count',
+        },
       },
     });
   });
 
-  it('names the size and the first and last checkpoint of a processed batch', () => {
+  it('names the message count, message types and the first and last checkpoint of a processed batch', () => {
     expect(EmmettAttributes.processor.batch).toEqual({
-      size: 'emmett.processor.batch.size',
+      message: {
+        count: 'emmett.processor.batch.message.count',
+        types: 'emmett.processor.batch.message.types',
+      },
       checkpoint: {
         first: 'emmett.processor.batch.checkpoint.first',
         last: 'emmett.processor.batch.checkpoint.last',
       },
     });
   });
+
+  it('defines none of the renamed or removed names', () => {
+    const values = collectLeafValues(EmmettAttributes);
+    for (const removed of [
+      'emmett.stream.append.batch_size',
+      'emmett.stream.read.event.count',
+      'emmett.stream.read.event.types',
+      'emmett.event.type',
+      'emmett.processor.batch.size',
+      'emmett.processor.event_types',
+      'emmett.projection.event_count',
+      'emmett.projection.message_ids',
+      'emmett.consumer.batch_size',
+      'emmett.consumer.processor_count',
+      'emmett.consumer.read.messages',
+      'emmett.consumer.delivery.processor_id',
+      'emmett.consumer.read.duration',
+      'emmett.scope.type',
+      'emmett.command.status',
+      'emmett.stream.read.status',
+      'emmett.stream.append.status',
+      'emmett.stream.aggregate.status',
+      'emmett.processor.status',
+      'emmett.workflow.status',
+    ])
+      expect(values).not.toContain(removed);
+  });
+
+  it('defines no workflow position or lag attributes, which the workflow stream names and the lag gauge record', () => {
+    const values = collectLeafValues(EmmettAttributes);
+    expect(values).not.toContain('emmett.workflow.stream_position');
+    expect(values).not.toContain('emmett.workflow.state_rebuild.event_count');
+    expect(values).not.toContain('emmett.processor.lag');
+  });
+
   it('names the outcomes recorded on the start and lock spans', () => {
     expect({
       processorStart: EmmettAttributes.processor.start.result,
@@ -224,69 +259,69 @@ describe('EmmettMetrics', () => {
       name,
       ...DurationInSeconds,
     });
+    const messages = (name: string) => ({
+      instrument: 'counter',
+      name,
+      unit: '{message}',
+    });
+    const messageCount = (name: string) => ({
+      instrument: 'histogram',
+      name,
+      unit: '{message}',
+    });
     expect(EmmettMetrics).toEqual({
       command: {
-        handlingDuration: duration('emmett.command.handling.duration'),
-      },
-      event: {
-        appended: {
-          instrument: 'counter',
-          name: 'emmett.events.appended',
-          unit: '{event}',
-        },
-        read: {
-          instrument: 'counter',
-          name: 'emmett.events.read',
-          unit: '{event}',
-        },
+        handle: { duration: duration('emmett.command.handle.duration') },
       },
       projection: {
-        refusals: {
-          instrument: 'counter',
-          name: 'emmett.projection.refusals',
-          unit: '{refusal}',
+        handle: {
+          refusals: {
+            instrument: 'counter',
+            name: 'emmett.projection.handle.refusals',
+            unit: '{refusal}',
+          },
         },
       },
       stream: {
-        readingDuration: duration('emmett.stream.reading.duration'),
-        readingSize: {
-          instrument: 'histogram',
-          name: 'emmett.stream.reading.size',
-          unit: '{event}',
+        read: {
+          duration: duration('emmett.stream.read.duration'),
+          messages: messages('emmett.stream.read.messages'),
+          messageCount: messageCount('emmett.stream.read.message.count'),
         },
-        appendingDuration: duration('emmett.stream.appending.duration'),
-        appendingSize: {
-          instrument: 'histogram',
-          name: 'emmett.stream.appending.size',
-          unit: '{event}',
+        append: {
+          duration: duration('emmett.stream.append.duration'),
+          messages: messages('emmett.stream.append.messages'),
+          messageCount: messageCount('emmett.stream.append.message.count'),
         },
-        aggregatingDuration: duration('emmett.stream.aggregating.duration'),
+        aggregate: {
+          duration: duration('emmett.stream.aggregate.duration'),
+        },
       },
       processor: {
-        processingDuration: duration('emmett.processor.processing.duration'),
+        handle: { duration: duration('emmett.processor.handle.duration') },
         lag: {
           instrument: 'gauge',
           name: 'emmett.processor.lag',
-          unit: '{event}',
+          unit: '{message}',
         },
       },
       workflow: {
-        processingDuration: duration('emmett.workflow.processing.duration'),
+        handle: { duration: duration('emmett.workflow.handle.duration') },
       },
       consumer: {
-        pollDuration: duration('emmett.consumer.poll.duration'),
-        deliveryDuration: duration('emmett.consumer.delivery.duration'),
+        poll: { duration: duration('emmett.consumer.poll.duration') },
+        deliver: { duration: duration('emmett.consumer.deliver.duration') },
       },
     });
   });
 
   it('keeps each metric name as its literal type', () => {
     expectTypeOf(
-      EmmettMetrics.event.appended.name,
-    ).toEqualTypeOf<'emmett.events.appended'>();
+      EmmettMetrics.stream.append.messages.name,
+    ).toEqualTypeOf<'emmett.stream.append.messages'>();
     expectTypeOf(
-      EmmettMetrics.command.handlingDuration.name,
-    ).toEqualTypeOf<'emmett.command.handling.duration'>();
+      EmmettMetrics.command.handle.duration.name,
+    ).toEqualTypeOf<'emmett.command.handle.duration'>();
   });
 });
 

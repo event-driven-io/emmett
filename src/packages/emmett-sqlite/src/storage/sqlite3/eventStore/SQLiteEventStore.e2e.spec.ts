@@ -7,7 +7,6 @@ import {
 } from '@event-driven-io/dumbo/sqlite3';
 import { sqliteTableName } from '@event-driven-io/dumbo/sqlite';
 import {
-  MessagingAttributes,
   ObservabilitySpec,
   testObservabilityContextGenerator,
   spanDefinition,
@@ -21,7 +20,6 @@ import {
   assertThrowsAsync,
   assertTrue,
   EmmettAttributes,
-  MessagingSystemName,
   projections,
   type ProjectionHandlerContext,
   type ReadEvent,
@@ -98,15 +96,13 @@ void describe('SQLiteEventStore', () => {
               [EmmettAttributes.projection.name]: `projection_${index}`,
               [EmmettAttributes.projection.version]: 2,
               [EmmettAttributes.projection.handlingType]: 'inline',
-              [EmmettAttributes.projection.eventCount]: 1,
+              [EmmettAttributes.projection.event.count]: 1,
             })
             .hasChildNamed('app.update')
             .hasNoError();
         }
       });
   });
-
-  const M = MessagingAttributes;
   const given = ObservabilitySpec.for({ naming });
   const testDatabasePath = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
@@ -692,13 +688,8 @@ void describe('SQLiteEventStore', () => {
         spans.hasSingleSpanNamed('emmett.stream.append').hasAttributes({
           [EmmettAttributes.stream.operation]: 'append',
           [EmmettAttributes.stream.name]: shoppingCartId,
-          [EmmettAttributes.stream.append.batchSize]: 1,
-          [EmmettAttributes.stream.append.status]: 'success',
+          [EmmettAttributes.stream.append.message.count]: 1,
           [EmmettAttributes.stream.version.after]: 1,
-          [M.operation.type]: 'send',
-          [M.batch.messageCount]: 1,
-          [M.destination.name]: shoppingCartId,
-          [M.system.name]: MessagingSystemName,
         });
       });
   });
@@ -826,12 +817,8 @@ void describe('SQLiteEventStore', () => {
         spans.hasSingleSpanNamed('emmett.stream.read').hasAttributes({
           [EmmettAttributes.stream.operation]: 'read',
           [EmmettAttributes.stream.name]: shoppingCartId,
-          [EmmettAttributes.stream.read.status]: 'success',
-          [EmmettAttributes.stream.read.event.count]: 1,
-          [EmmettAttributes.stream.read.event.types]: ['ProductItemAdded'],
-          [M.operation.type]: 'receive',
-          [M.destination.name]: shoppingCartId,
-          [M.system.name]: MessagingSystemName,
+          [EmmettAttributes.stream.read.message.count]: 1,
+          [EmmettAttributes.stream.read.message.types]: ['ProductItemAdded'],
         });
       });
   });
@@ -873,13 +860,8 @@ void describe('SQLiteEventStore', () => {
             [EmmettAttributes.scope.main]: true,
             [EmmettAttributes.stream.operation]: 'append',
             [EmmettAttributes.stream.name]: shoppingCartId,
-            [EmmettAttributes.stream.append.batchSize]: 1,
-            [EmmettAttributes.stream.append.status]: 'success',
+            [EmmettAttributes.stream.append.message.count]: 1,
             [EmmettAttributes.stream.version.after]: 1,
-            [M.operation.type]: 'send',
-            [M.batch.messageCount]: 1,
-            [M.destination.name]: shoppingCartId,
-            [M.system.name]: MessagingSystemName,
           });
 
         appendSpan
@@ -889,9 +871,6 @@ void describe('SQLiteEventStore', () => {
           .hasAttributes({
             [EmmettAttributes.scope.main]: undefined,
             [EmmettAttributes.stream.name]: shoppingCartId,
-            [M.operation.type]: 'process',
-            [M.destination.name]: shoppingCartId,
-            [M.system.name]: MessagingSystemName,
           });
       });
   });
@@ -936,10 +915,6 @@ void describe('SQLiteEventStore', () => {
             [EmmettAttributes.scope.main]: true,
             [EmmettAttributes.stream.operation]: 'aggregate',
             [EmmettAttributes.stream.name]: shoppingCartId,
-            [M.operation.type]: 'process',
-            [M.destination.name]: shoppingCartId,
-            [M.system.name]: MessagingSystemName,
-            [EmmettAttributes.stream.aggregate.status]: 'success',
             [EmmettAttributes.stream.version.after]: 1,
           });
 
@@ -947,12 +922,8 @@ void describe('SQLiteEventStore', () => {
           [EmmettAttributes.scope.main]: undefined,
           [EmmettAttributes.stream.operation]: 'read',
           [EmmettAttributes.stream.name]: shoppingCartId,
-          [EmmettAttributes.stream.read.status]: 'success',
-          [EmmettAttributes.stream.read.event.count]: 1,
-          [EmmettAttributes.stream.read.event.types]: ['ProductItemAdded'],
-          [M.operation.type]: 'receive',
-          [M.destination.name]: shoppingCartId,
-          [M.system.name]: MessagingSystemName,
+          [EmmettAttributes.stream.read.message.count]: 1,
+          [EmmettAttributes.stream.read.message.types]: ['ProductItemAdded'],
         });
       });
   });

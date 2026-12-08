@@ -330,7 +330,7 @@ export const WorkflowHandler =
     });
 
     const result = await collector.startScope(
-      { workflowId, workflowType, inputType },
+      { workflowId, workflowType, inputType, streamName },
       async (scope) =>
         asyncRetry(
           () =>
@@ -456,7 +456,7 @@ export const WorkflowHandler =
 
               const { currentStreamVersion } = aggregationResult;
 
-              collector.recordStateRebuild(scope, Number(currentStreamVersion));
+              collector.recordVersionBefore(scope, currentStreamVersion);
 
               const { userState: state, processedInputIds } =
                 aggregationResult.state;
@@ -602,6 +602,10 @@ export const WorkflowHandler =
                 });
 
               // 5. Return result with output messages only
+              collector.recordVersionAfter(
+                scope,
+                appendResult.nextExpectedStreamVersion,
+              );
               collector.recordOutputs(scope, outputMessages);
               return {
                 ...appendResult,

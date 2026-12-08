@@ -1,6 +1,5 @@
 import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
 import {
-  MessagingAttributes,
   ObservabilitySpec,
   testObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
@@ -16,7 +15,6 @@ import {
   assertTrue,
   EmmettAttributes,
   EmmettError,
-  MessagingSystemName,
   projections,
   type Event,
   type ReadEvent,
@@ -46,7 +44,6 @@ import { postgreSQLProjection } from './projections';
 import { pongoSingleStreamProjection } from './projections/pongo/pongoProjections';
 
 void describe('PostgreSQLEventStore', () => {
-  const M = MessagingAttributes;
   const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
   let database: PostgreSQLTestDatabase;
   let eventStore: PostgresEventStore;
@@ -639,13 +636,8 @@ void describe('PostgreSQLEventStore', () => {
         spans.hasSingleSpanNamed('emmett.stream.append').hasAttributes({
           [EmmettAttributes.stream.operation]: 'append',
           [EmmettAttributes.stream.name]: observedShoppingCartId,
-          [EmmettAttributes.stream.append.batchSize]: 1,
-          [EmmettAttributes.stream.append.status]: 'success',
+          [EmmettAttributes.stream.append.message.count]: 1,
           [EmmettAttributes.stream.version.after]: 1,
-          [M.operation.type]: 'send',
-          [M.batch.messageCount]: 1,
-          [M.destination.name]: observedShoppingCartId,
-          [M.system.name]: MessagingSystemName,
         });
       });
   });
@@ -775,12 +767,8 @@ void describe('PostgreSQLEventStore', () => {
         spans.hasSingleSpanNamed('emmett.stream.read').hasAttributes({
           [EmmettAttributes.stream.operation]: 'read',
           [EmmettAttributes.stream.name]: observedShoppingCartId,
-          [EmmettAttributes.stream.read.status]: 'success',
-          [EmmettAttributes.stream.read.event.count]: 1,
-          [EmmettAttributes.stream.read.event.types]: ['ProductItemAdded'],
-          [M.operation.type]: 'receive',
-          [M.destination.name]: observedShoppingCartId,
-          [M.system.name]: MessagingSystemName,
+          [EmmettAttributes.stream.read.message.count]: 1,
+          [EmmettAttributes.stream.read.message.types]: ['ProductItemAdded'],
         });
       });
   });
@@ -822,13 +810,8 @@ void describe('PostgreSQLEventStore', () => {
             [EmmettAttributes.scope.main]: true,
             [EmmettAttributes.stream.operation]: 'append',
             [EmmettAttributes.stream.name]: observedShoppingCartId,
-            [EmmettAttributes.stream.append.batchSize]: 1,
-            [EmmettAttributes.stream.append.status]: 'success',
+            [EmmettAttributes.stream.append.message.count]: 1,
             [EmmettAttributes.stream.version.after]: 1,
-            [M.operation.type]: 'send',
-            [M.batch.messageCount]: 1,
-            [M.destination.name]: observedShoppingCartId,
-            [M.system.name]: MessagingSystemName,
           });
 
         appendSpan
@@ -836,9 +819,6 @@ void describe('PostgreSQLEventStore', () => {
           .hasAttributes({
             [EmmettAttributes.scope.main]: undefined,
             [EmmettAttributes.stream.name]: observedShoppingCartId,
-            [M.operation.type]: 'process',
-            [M.destination.name]: observedShoppingCartId,
-            [M.system.name]: MessagingSystemName,
           });
       });
   });
@@ -882,10 +862,6 @@ void describe('PostgreSQLEventStore', () => {
             [EmmettAttributes.scope.main]: true,
             [EmmettAttributes.stream.operation]: 'aggregate',
             [EmmettAttributes.stream.name]: observedShoppingCartId,
-            [M.operation.type]: 'process',
-            [M.destination.name]: observedShoppingCartId,
-            [M.system.name]: MessagingSystemName,
-            [EmmettAttributes.stream.aggregate.status]: 'success',
             [EmmettAttributes.stream.version.after]: 1,
           });
 
@@ -893,12 +869,8 @@ void describe('PostgreSQLEventStore', () => {
           [EmmettAttributes.scope.main]: undefined,
           [EmmettAttributes.stream.operation]: 'read',
           [EmmettAttributes.stream.name]: observedShoppingCartId,
-          [EmmettAttributes.stream.read.status]: 'success',
-          [EmmettAttributes.stream.read.event.count]: 1,
-          [EmmettAttributes.stream.read.event.types]: ['ProductItemAdded'],
-          [M.operation.type]: 'receive',
-          [M.destination.name]: observedShoppingCartId,
-          [M.system.name]: MessagingSystemName,
+          [EmmettAttributes.stream.read.message.count]: 1,
+          [EmmettAttributes.stream.read.message.types]: ['ProductItemAdded'],
         });
       });
   });

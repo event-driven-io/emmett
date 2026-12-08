@@ -8,16 +8,12 @@ import {
   type TelemetryNaming,
 } from '@event-driven-io/almanac';
 
-export type OperationStatus = 'success' | 'failure';
-
 export const EmmettAttributes = {
   scope: {
-    type: 'emmett.scope.type',
     main: 'emmett.scope.main',
   },
   command: {
     type: 'emmett.command.type',
-    status: 'emmett.command.status',
     event: {
       count: 'emmett.command.event.count',
       types: 'emmett.command.event.types',
@@ -32,37 +28,35 @@ export const EmmettAttributes = {
     position: 'emmett.stream.position',
     operation: 'emmett.stream.operation',
     read: {
-      event: {
-        count: 'emmett.stream.read.event.count',
-        types: 'emmett.stream.read.event.types',
+      message: {
+        count: 'emmett.stream.read.message.count',
+        types: 'emmett.stream.read.message.types',
       },
-      status: 'emmett.stream.read.status',
     },
     append: {
-      batchSize: 'emmett.stream.append.batch_size',
-      status: 'emmett.stream.append.status',
-    },
-    aggregate: {
-      status: 'emmett.stream.aggregate.status',
+      message: {
+        count: 'emmett.stream.append.message.count',
+      },
     },
   },
   error: {
     code: 'emmett.error.code',
   },
   message: {
+    id: 'emmett.message.id',
+    type: 'emmett.message.type',
     correlationId: 'emmett.message.correlation_id',
     causationId: 'emmett.message.causation_id',
-  },
-  event: {
-    type: 'emmett.event.type',
   },
   projection: {
     name: 'emmett.projection.name',
     version: 'emmett.projection.version',
     partition: 'emmett.projection.partition',
     handlingType: 'emmett.projection.handling_type',
-    eventCount: 'emmett.projection.event_count',
-    messageIds: 'emmett.projection.message_ids',
+    event: {
+      count: 'emmett.projection.event.count',
+      ids: 'emmett.projection.event.ids',
+    },
     stream: {
       names: 'emmett.projection.stream.names',
       positions: 'emmett.projection.stream.positions',
@@ -76,20 +70,21 @@ export const EmmettAttributes = {
     id: 'emmett.processor.id',
     instanceId: 'emmett.processor.instance_id',
     type: 'emmett.processor.type',
-    status: 'emmett.processor.status',
-    eventTypes: 'emmett.processor.event_types',
+    result: 'emmett.processor.result',
     retry: {
       attempt: 'emmett.processor.retry.attempt',
       decision: 'emmett.processor.retry.decision',
     },
     batch: {
-      size: 'emmett.processor.batch.size',
+      message: {
+        count: 'emmett.processor.batch.message.count',
+        types: 'emmett.processor.batch.message.types',
+      },
       checkpoint: {
         first: 'emmett.processor.batch.checkpoint.first',
         last: 'emmett.processor.batch.checkpoint.last',
       },
     },
-    lag: 'emmett.processor.lag',
     checkpoint: {
       last: 'emmett.processor.checkpoint.last',
       before: 'emmett.processor.checkpoint.before',
@@ -112,7 +107,6 @@ export const EmmettAttributes = {
   workflow: {
     id: 'emmett.workflow.id',
     type: 'emmett.workflow.type',
-    status: 'emmett.workflow.status',
     input: {
       type: 'emmett.workflow.input.type',
     },
@@ -120,32 +114,30 @@ export const EmmettAttributes = {
       types: 'emmett.workflow.output.types',
       count: 'emmett.workflow.output.count',
     },
-    streamPosition: 'emmett.workflow.stream_position',
-    stateRebuild: {
-      eventCount: 'emmett.workflow.state_rebuild.event_count',
-    },
   },
   consumer: {
     id: 'emmett.consumer.id',
-    batchSize: 'emmett.consumer.batch_size',
-    processorCount: 'emmett.consumer.processor_count',
+    processor: {
+      count: 'emmett.consumer.processor.count',
+    },
     retry: {
       attempt: 'emmett.consumer.retry.attempt',
     },
     read: {
       from: 'emmett.consumer.read.from',
       end: 'emmett.consumer.read.end',
-      messages: 'emmett.consumer.read.messages',
-      duration: 'emmett.consumer.read.duration',
+      message: {
+        count: 'emmett.consumer.read.message.count',
+      },
     },
     poll: {
       empty: 'emmett.consumer.poll.empty',
+      message: {
+        count: 'emmett.consumer.poll.message.count',
+      },
       wait: {
         duration: 'emmett.consumer.poll.wait.duration',
       },
-    },
-    delivery: {
-      processorId: 'emmett.consumer.delivery.processor_id',
     },
     start: {
       result: 'emmett.consumer.start.result',
@@ -158,44 +150,58 @@ export const EmmettAttributes = {
 
 export const EmmettMetrics = {
   command: {
-    handlingDuration: durationDefinition('emmett.command.handling.duration'),
-  },
-  event: {
-    appended: counterDefinition('emmett.events.appended', { unit: '{event}' }),
-    read: counterDefinition('emmett.events.read', { unit: '{event}' }),
+    handle: {
+      duration: durationDefinition('emmett.command.handle.duration'),
+    },
   },
   projection: {
-    refusals: counterDefinition('emmett.projection.refusals', {
-      unit: '{refusal}',
-    }),
+    handle: {
+      refusals: counterDefinition('emmett.projection.handle.refusals', {
+        unit: '{refusal}',
+      }),
+    },
   },
   stream: {
-    readingDuration: durationDefinition('emmett.stream.reading.duration'),
-    readingSize: histogramDefinition('emmett.stream.reading.size', {
-      unit: '{event}',
-    }),
-    appendingDuration: durationDefinition('emmett.stream.appending.duration'),
-    appendingSize: histogramDefinition('emmett.stream.appending.size', {
-      unit: '{event}',
-    }),
-    aggregatingDuration: durationDefinition(
-      'emmett.stream.aggregating.duration',
-    ),
+    read: {
+      duration: durationDefinition('emmett.stream.read.duration'),
+      messages: counterDefinition('emmett.stream.read.messages', {
+        unit: '{message}',
+      }),
+      messageCount: histogramDefinition('emmett.stream.read.message.count', {
+        unit: '{message}',
+      }),
+    },
+    append: {
+      duration: durationDefinition('emmett.stream.append.duration'),
+      messages: counterDefinition('emmett.stream.append.messages', {
+        unit: '{message}',
+      }),
+      messageCount: histogramDefinition('emmett.stream.append.message.count', {
+        unit: '{message}',
+      }),
+    },
+    aggregate: {
+      duration: durationDefinition('emmett.stream.aggregate.duration'),
+    },
   },
   processor: {
-    processingDuration: durationDefinition(
-      'emmett.processor.processing.duration',
-    ),
-    lag: gaugeDefinition('emmett.processor.lag', { unit: '{event}' }),
+    handle: {
+      duration: durationDefinition('emmett.processor.handle.duration'),
+    },
+    lag: gaugeDefinition('emmett.processor.lag', { unit: '{message}' }),
   },
   workflow: {
-    processingDuration: durationDefinition(
-      'emmett.workflow.processing.duration',
-    ),
+    handle: {
+      duration: durationDefinition('emmett.workflow.handle.duration'),
+    },
   },
   consumer: {
-    pollDuration: durationDefinition('emmett.consumer.poll.duration'),
-    deliveryDuration: durationDefinition('emmett.consumer.delivery.duration'),
+    poll: {
+      duration: durationDefinition('emmett.consumer.poll.duration'),
+    },
+    deliver: {
+      duration: durationDefinition('emmett.consumer.deliver.duration'),
+    },
   },
 };
 
@@ -264,14 +270,5 @@ export const EmmettTelemetryNaming: TelemetryNaming = {
   prefix: 'emmett',
   standardNamespaces: OpenTelemetryNamespaces,
 };
-
-export const ScopeTypes = {
-  command: 'command',
-  processor: 'processor',
-  reactor: 'reactor',
-  projector: 'projector',
-  workflow: 'workflow',
-  consumer: 'consumer',
-} as const;
 
 export const MessagingSystemName = 'emmett' as const;

@@ -17,7 +17,6 @@ import {
   EmmettAttributes,
   EmmettMetrics,
   EmmettSpans,
-  MessagingSystemName,
 } from '../../observability/attributes';
 import type { AnyRecordedMessageMetadata } from '../../typing';
 import {
@@ -62,13 +61,12 @@ describe('processorCollector', () => {
       )
       .then(({ spans }) =>
         spans.hasSingleSpanNamed('emmett.processor.handle p1').hasAttributes({
-          [A.scope.type]: 'processor',
           [A.scope.main]: true,
         }),
       );
   });
 
-  it('sets emmett.processor.id, emmett.processor.type, emmett.processor.batch.size', async () => {
+  it('sets emmett.processor.id, emmett.processor.type, emmett.processor.batch.message.count', async () => {
     const messages = [makeMessage('OrderPlaced'), makeMessage('ItemAdded')];
     await given((config) => processorCollector(config))
       .when((collector) =>
@@ -84,7 +82,7 @@ describe('processorCollector', () => {
           .hasAttributes({
             [A.processor.id]: 'my-processor',
             [A.processor.type]: 'projector',
-            [A.processor.batch.size]: 2,
+            [A.processor.batch.message.count]: 2,
           }),
       );
   });
@@ -101,7 +99,6 @@ describe('processorCollector', () => {
       )
       .then(({ spans }) =>
         spans.hasSingleSpanNamed('emmett.processor.handle p1').hasAttributes({
-          [M.system.name]: MessagingSystemName,
           [M.batchMessageCount]: 1,
         }),
       );
@@ -124,7 +121,10 @@ describe('processorCollector', () => {
       .then(({ spans }) =>
         spans
           .hasSingleSpanNamed('emmett.processor.handle p1')
-          .hasAttribute(A.processor.eventTypes, ['OrderPlaced', 'ItemAdded']),
+          .hasAttribute(A.processor.batch.message.types, [
+            'OrderPlaced',
+            'ItemAdded',
+          ]),
       );
   });
 
@@ -264,7 +264,6 @@ describe('processorCollector', () => {
                 processorId: 'p1',
                 type: 'reactor',
                 checkpoint: null,
-                archetypeType: 'reactor',
               },
               message,
               scope,
@@ -274,13 +273,11 @@ describe('processorCollector', () => {
       )
       .then(({ spans }) => {
         spans.hasSingleSpanNamed('emmett.processor.handle p1').hasAttributes({
-          [A.scope.type]: 'processor',
           [A.scope.main]: true,
           [A.processor.id]: 'p1',
           [A.processor.type]: 'reactor',
-          [A.processor.batch.size]: 1,
-          [A.processor.eventTypes]: ['OrderPlaced'],
-          [M.system.name]: MessagingSystemName,
+          [A.processor.batch.message.count]: 1,
+          [A.processor.batch.message.types]: ['OrderPlaced'],
           [M.batchMessageCount]: 1,
         });
 
@@ -288,7 +285,6 @@ describe('processorCollector', () => {
           .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced')
           .hasParent({ traceId: 'trace-A', spanId: 'span-x' })
           .hasAttributes({
-            [A.scope.type]: 'reactor',
             [A.processor.id]: 'p1',
             [A.processor.type]: 'reactor',
             [M.operationType]: 'process',
@@ -316,7 +312,6 @@ describe('processorCollector', () => {
                 processorId: 'p1',
                 type: 'reactor',
                 checkpoint: null,
-                archetypeType: 'reactor',
               },
               message,
               scope,
@@ -330,7 +325,6 @@ describe('processorCollector', () => {
           .hasPropagation('propagate')
           .hasParent({ traceId: 'trace-A', spanId: 'span-x' })
           .hasAttributes({
-            [A.scope.type]: 'reactor',
             [A.processor.id]: 'p1',
             [A.processor.type]: 'reactor',
             [M.operationType]: 'process',
@@ -361,7 +355,7 @@ describe('processorCollector', () => {
       },
     );
     assertThatMetrics(meter)
-      .haveHistogramNamed(EmmettMetrics.processor.processingDuration.name)
+      .haveHistogramNamed(EmmettMetrics.processor.handle.duration.name)
       .recordedTimes(1)
       .hasValue(1.5)
       .hasUnit('s')
@@ -385,7 +379,7 @@ describe('processorCollector', () => {
       .haveGaugeNamed(EmmettMetrics.processor.lag.name)
       .recordedTimes(1)
       .hasValue(42)
-      .hasUnit('{event}')
+      .hasUnit('{message}')
       .hasAttribute(A.processor.id, 'p1');
   });
 
@@ -448,7 +442,7 @@ describe('processorObservability', () => {
           .hasSingleSpanNamed('emmett.processor.handle p1')
           .logged('info', 'test.using_global_observability');
         metrics
-          .haveHistogramNamed(EmmettMetrics.processor.processingDuration.name)
+          .haveHistogramNamed(EmmettMetrics.processor.handle.duration.name)
           .hasValueAtLeast(0);
       });
   });

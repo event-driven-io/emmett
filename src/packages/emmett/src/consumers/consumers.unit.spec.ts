@@ -48,6 +48,7 @@ import type {
   MessageSource,
   MessageSourceMessage,
 } from './messageSources/messageSource';
+import { pollingMessageSource } from './messageSources/pollingMessageSource';
 
 const messageAt = (checkpoint: string): RecordedMessage =>
   ({
@@ -157,6 +158,38 @@ const sourceFailingReads = (
 
 const fastRetries = { ...DefaultConsumerReadRetryOptions, minTimeout: 0 };
 
+const pollingSource = (
+  fetches: (() => RecordedMessage[])[],
+  options?: { pullingFrequencyInMs?: number },
+) => {
+  let fetch = 0;
+  return pollingMessageSource({
+    readBatch: () => {
+      const messages = fetches[fetch]?.() ?? [];
+      fetch++;
+      return {
+        messages,
+        currentCheckpoint: null,
+        areMessagesLeft: fetch < fetches.length,
+      };
+    },
+    readLastMessageCheckpoint: () => null,
+    pullingFrequencyInMs: options?.pullingFrequencyInMs ?? 1,
+  });
+};
+
+const finishingSource = (
+  messages: MessageSourceMessage[],
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+): MessageSource<any, any> => ({
+  read: async function* () {
+    await Promise.resolve();
+    yield* messages;
+  },
+  readLastMessageCheckpoint: () => Promise.resolve(null),
+  close: () => Promise.resolve(),
+});
+
 type TestProcessorState = {
   handled: RecordedMessage[][];
   inits: number;
@@ -171,7 +204,7 @@ const testProcessor = (
     startFrom?: CurrentMessageProcessorPosition;
     onHandle?: (
       messages: RecordedMessage[],
-    ) => { type: 'STOP'; reason?: string } | undefined;
+    ) => { type: 'STOP'; reason?: string; error?: EmmettError } | undefined;
   },
 ): {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1111,7 +1144,7 @@ void describe('consumer observability', () => {
           .hasNoError()
           .hasAttributes({
             [A.consumer.id]: 'orders-consumer',
-            [A.consumer.processorCount]: 1,
+            [A.consumer.processor.count]: 1,
             [A.consumer.start.result]: 'started',
             [A.scope.main]: true,
           })
@@ -1122,13 +1155,18 @@ void describe('consumer observability', () => {
       );
   });
 
-  void it('records how long each batch took in seconds and a delivery duration for each processor', async () => {
+  void it('records how long each fetch took as the poll duration, and a delivery duration for each processor', async () => {
     let now = 0;
     await given(
       (config) =>
         testConsumer({
           consumerId: 'orders-consumer',
-          source: testSource([messageAt('1'), caughtUpAt('1')]).source,
+          source: pollingSource([
+            () => {
+              now += 100;
+              return [messageAt('1')];
+            },
+          ]),
           processors: [
             testProcessor('a', {
               onHandle: () => {
@@ -1148,27 +1186,33 @@ void describe('consumer observability', () => {
         }),
       { clock: { now: () => now } },
     )
-      .when((consumer) => consumer.start())
-      .then(({ metrics }) => {
+      .when(async (consumer, config) => {
+        await consumer.start();
+        return config.meter.histograms
+          .filter(
+            ({ name }) => name === EmmettMetrics.consumer.poll.duration.name,
+          )
+          .map(({ value }) => value);
+      })
+      .then(({ result: pollDurations, metrics }) => {
+        assertEqual(pollDurations[0], 0.1);
         metrics
-          .haveHistogramNamed(EmmettMetrics.consumer.pollDuration.name)
-          .recordedTimes(1)
-          .hasValue(0.6)
+          .haveHistogramNamed(EmmettMetrics.consumer.poll.duration.name)
           .hasUnit('s');
         metrics
-          .haveHistogramNamed(EmmettMetrics.consumer.deliveryDuration.name)
+          .haveHistogramNamed(EmmettMetrics.consumer.deliver.duration.name)
           .recordedTimes(2)
           .hasUnit('s');
       });
   });
 
-  void it('traces each batch with a delivery span per processor when poll tracing is active', async () => {
+  void it('records a root deliver span per processor, with the processor id on the span and the duration, when poll tracing is active', async () => {
     await given((config) =>
       testConsumer({
         consumerId: 'orders-consumer',
-        source: testSource([messageAt('1'), caughtUpAt('1')]).source,
+        source: pollingSource([() => [messageAt('1')]]),
         processors: [
-          testProcessor('a').processor,
+          testProcessor('cart-summary').processor,
           testProcessor('b').processor,
         ],
         until: { noMessagesLeft: true },
@@ -1176,19 +1220,260 @@ void describe('consumer observability', () => {
       }),
     )
       .when((consumer) => consumer.start())
-      .then(({ spans }) => {
-        spans.hasSingleSpanNamed(S.consumer.poll.operation).hasAttributes({
-          [A.consumer.batchSize]: 1,
-          [A.consumer.processorCount]: 2,
-        });
+      .then(({ spans, metrics }) => {
         spans
-          .hasSingleSpanNamed(`${S.consumer.deliver.operation} a`)
-          .hasParentSpanNamed(S.consumer.poll.operation)
-          .hasAttributes({ [A.consumer.delivery.processorId]: 'a' });
+          .hasSingleSpanNamed(`${S.consumer.deliver.operation} cart-summary`)
+          .hasNoParent()
+          .hasAttributes({ [A.processor.id]: 'cart-summary' });
         spans
           .hasSingleSpanNamed(`${S.consumer.deliver.operation} b`)
-          .hasParentSpanNamed(S.consumer.poll.operation)
-          .hasAttributes({ [A.consumer.delivery.processorId]: 'b' });
+          .hasNoParent();
+        metrics
+          .haveHistogramNamed(EmmettMetrics.consumer.deliver.duration.name, {
+            attributes: { [A.processor.id]: 'cart-summary' },
+          })
+          .recordedTimes(1);
+      });
+  });
+
+  void it('records no deliver span when poll tracing is off, and still records the delivery duration', async () => {
+    await given((config) =>
+      testConsumer({
+        source: pollingSource([() => [messageAt('1')]]),
+        processors: [testProcessor('a').processor],
+        until: { noMessagesLeft: true },
+        observability: { ...config, pollTracing: 'off' },
+      }),
+    )
+      .when((consumer) => consumer.start())
+      .then(({ spans, metrics }) => {
+        spans.haveSpansNamed(`${S.consumer.deliver.operation} a`).hasCount(0);
+        metrics
+          .haveHistogramNamed(EmmettMetrics.consumer.deliver.duration.name)
+          .recordedTimes(1);
+      });
+  });
+
+  void it('records the poll message and processor counts on the poll span', async () => {
+    await given((config) =>
+      testConsumer({
+        source: pollingSource([() => ['1', '2', '3', '4', '5'].map(messageAt)]),
+        processors: [
+          testProcessor('a').processor,
+          testProcessor('b').processor,
+        ],
+        until: { noMessagesLeft: true },
+        observability: { ...config, pollTracing: 'verbose' },
+      }),
+    )
+      .when((consumer) => consumer.start())
+      .then(({ spans }) =>
+        spans
+          .hasSingleSpanNamed(S.consumer.poll.operation, {
+            attributes: { [A.consumer.poll.message.count]: 5 },
+          })
+          .hasAttribute(A.consumer.processor.count, 2),
+      );
+  });
+
+  void it('reads the processor count of the next poll after one of two processors stopped', async () => {
+    const stopping = testProcessor('a', { onHandle: () => ({ type: 'STOP' }) });
+    const unread = ['1', '2'];
+    const source = pollingMessageSource({
+      readBatch: () => {
+        const canRead =
+          unread.length === 2 || stopping.state.handled.length > 0;
+        const messages = canRead ? unread.splice(0, 1).map(messageAt) : [];
+        return {
+          messages,
+          currentCheckpoint: null,
+          areMessagesLeft: unread.length > 0,
+        };
+      },
+      readLastMessageCheckpoint: () => null,
+      pullingFrequencyInMs: 1,
+    });
+
+    await given((config) =>
+      testConsumer({
+        source,
+        processors: [stopping.processor, testProcessor('b').processor],
+        until: { noMessagesLeft: true },
+        observability: { ...config, pollTracing: 'verbose' },
+      }),
+    )
+      .when((consumer) => consumer.start())
+      .then(({ spans }) => {
+        spans.hasSingleSpanNamed(S.consumer.poll.operation, {
+          attributes: {
+            [A.consumer.poll.message.count]: 1,
+            [A.consumer.processor.count]: 2,
+          },
+        });
+        spans.hasSingleSpanNamed(S.consumer.poll.operation, {
+          attributes: {
+            [A.consumer.poll.message.count]: 1,
+            [A.consumer.processor.count]: 1,
+          },
+        });
+      });
+  });
+
+  void it('records the time the consumer waited for a batch on the deliver span, not on the poll span', async () => {
+    await given((config) =>
+      testConsumer({
+        source: pollingSource([() => [messageAt('1')]]),
+        processors: [testProcessor('a').processor],
+        until: { noMessagesLeft: true },
+        observability: { ...config, pollTracing: 'verbose' },
+      }),
+    )
+      .when(async (consumer, config) => {
+        await consumer.start();
+        return config.tracer.spans
+          .filter((span) => span.name === `${S.consumer.deliver.operation} a`)
+          .map((span) => typeof span.attributes[A.consumer.poll.wait.duration]);
+      })
+      .then(({ result: waitTypes, spans }) => {
+        assertDeepEqual(waitTypes, ['number']);
+        spans
+          .haveSpansNamed(S.consumer.poll.operation)
+          .haveAttribute(A.consumer.poll.wait.duration, undefined);
+      });
+  });
+
+  void it('records error.type on the poll duration when a fetch fails with an EmmettError and the consumer stops', async () => {
+    await given((config) =>
+      testConsumer({
+        source: pollingMessageSource({
+          readBatch: () => {
+            throw new EmmettError('boom');
+          },
+          readLastMessageCheckpoint: () => null,
+          pullingFrequencyInMs: 1,
+        }),
+        processors: [testProcessor('a').processor],
+        until: { noMessagesLeft: true },
+        observability: { ...config, pollTracing: 'verbose' },
+      }),
+    )
+      .when((consumer) => consumer.start())
+      .thenThrows(({ spans, metrics }) => {
+        metrics
+          .haveHistogramNamed(EmmettMetrics.consumer.poll.duration.name, {
+            attributes: { 'error.type': 'EmmettError' },
+          })
+          .recordedTimes(1);
+        spans
+          .hasSingleSpanNamed(S.consumer.poll.operation)
+          .hasStatus('error')
+          .hasAttribute('error.type', 'EmmettError');
+      });
+  });
+
+  void it('records error.type on the durations of a failed fetch and of a delivery whose processor stopped with an error, and not on successful ones', async () => {
+    let failFetch = true;
+    await given((config) =>
+      testConsumer({
+        source: pollingMessageSource({
+          readBatch: () => {
+            if (failFetch) {
+              failFetch = false;
+              throw new TransientError('Lost');
+            }
+            return {
+              messages: [messageAt('1')],
+              currentCheckpoint: null,
+              areMessagesLeft: false,
+            };
+          },
+          readLastMessageCheckpoint: () => null,
+          pullingFrequencyInMs: 1,
+        }),
+        processors: [
+          testProcessor('a', {
+            onHandle: () => ({ type: 'STOP', error: new EmmettError('boom') }),
+          }).processor,
+          testProcessor('b').processor,
+        ],
+        until: { noMessagesLeft: true },
+        resilience: { retryOptions: fastRetries },
+        observability: config,
+      }),
+    )
+      .when((consumer) => consumer.start())
+      .then(({ metrics }) => {
+        metrics
+          .haveHistogramNamed(EmmettMetrics.consumer.poll.duration.name, {
+            attributes: { 'error.type': 'TransientError' },
+          })
+          .recordedTimes(1);
+        metrics
+          .haveHistogramNamed(EmmettMetrics.consumer.poll.duration.name, {
+            attributes: { 'error.type': undefined },
+          })
+          .hasUnit('s');
+        metrics
+          .haveHistogramNamed(EmmettMetrics.consumer.deliver.duration.name, {
+            attributes: { [A.processor.id]: 'a' },
+          })
+          .hasAttribute('error.type', 'EmmettError');
+        metrics
+          .haveHistogramNamed(EmmettMetrics.consumer.deliver.duration.name, {
+            attributes: { [A.processor.id]: 'b' },
+          })
+          .hasAttributes({
+            'error.type': undefined,
+            'emmett.consumer.deliver.status': undefined,
+          });
+      });
+  });
+
+  void it('marks the deliver span failed when a reactor handler throws', async () => {
+    await given((config) =>
+      testConsumer({
+        source: pollingSource([() => [messageAt('1')]]),
+        processors: [
+          reactor({
+            processorId: 'cart-summary',
+            eachMessage: () => Promise.reject(new EmmettError('boom')),
+            observability: config,
+          }),
+        ],
+        until: { noMessagesLeft: true },
+        observability: { ...config, pollTracing: 'active' },
+      }),
+    )
+      .when((consumer) => consumer.start().catch(() => undefined))
+      .then(({ spans }) =>
+        spans
+          .hasSingleSpanNamed(`${S.consumer.deliver.operation} cart-summary`)
+          .hasStatus('error')
+          .hasAttribute('error.type', 'EmmettError'),
+      );
+  });
+
+  void it('records no poll span and no poll duration for a source that is not polled', async () => {
+    await given((config) =>
+      testConsumer({
+        source: testSource([messageAt('1'), caughtUpAt('1')]).source,
+        processors: [testProcessor('a').processor],
+        until: { noMessagesLeft: true },
+        observability: { ...config, pollTracing: 'verbose' },
+      }),
+    )
+      .when(async (consumer, config) => {
+        await consumer.start();
+        return config.meter.histograms.map(({ name }) => name);
+      })
+      .then(({ result: histograms, spans }) => {
+        spans.haveSpansNamed(S.consumer.poll.operation).hasCount(0);
+        assertTrue(
+          histograms.includes(EmmettMetrics.consumer.deliver.duration.name),
+        );
+        assertFalse(
+          histograms.includes(EmmettMetrics.consumer.poll.duration.name),
+        );
       });
   });
 
@@ -1245,7 +1530,7 @@ void describe('consumer observability', () => {
           .hasCreationLinks([startContext])
           .hasAttributes({
             [A.consumer.id]: 'orders-consumer',
-            [A.consumer.processorCount]: 1,
+            [A.consumer.processor.count]: 1,
             [A.scope.main]: true,
           })
           .logged('info', 'emmett.consumer.stop.completed', {
@@ -1381,7 +1666,7 @@ void describe('consumer observability', () => {
           .hasNoError()
           .hasAttributes({
             [A.consumer.id]: 'orders-consumer',
-            [A.consumer.processorCount]: 1,
+            [A.consumer.processor.count]: 1,
           })
           .logged('warn', 'emmett.consumer.read.retry', {
             attributes: {
@@ -1471,36 +1756,132 @@ void describe('consumer observability', () => {
         observability: config,
       }),
     )
-      .when(async (consumer, config) => {
-        await consumer.start();
-        return config.tracer.spans
-          .filter((span) => span.name === S.consumer.read.operation)
-          .map((span) => typeof span.attributes[A.consumer.read.duration]);
-      })
-      .then(({ result: durationTypes, spans }) => {
+      .when((consumer) => consumer.start())
+      .then(({ spans }) => {
         spans
           .haveSpansNamed(S.consumer.read.operation)
           .hasCount(2)
-          .haveAttributes({ [A.consumer.id]: 'orders-consumer' });
+          .haveAttributes({
+            [A.consumer.id]: 'orders-consumer',
+            'emmett.consumer.read.duration': undefined,
+          });
         spans
           .hasSingleSpanNamed(S.consumer.read.operation, {
             attributes: {
               [A.consumer.read.from]: 'BEGINNING',
               [A.consumer.read.end]: 'failed',
-              [A.consumer.read.messages]: 1,
+              [A.consumer.read.message.count]: 1,
             },
           })
+          .hasStatus('error')
+          .hasAttribute('error.type', 'TransientError')
           .noLogs();
         spans
           .hasSingleSpanNamed(S.consumer.read.operation, {
             attributes: {
               [A.consumer.read.from]: '1',
               [A.consumer.read.end]: 'stopped',
-              [A.consumer.read.messages]: 0,
+              [A.consumer.read.message.count]: 0,
             },
           })
+          .hasStatus('unset')
           .noLogs();
-        assertDeepEqual(durationTypes, ['number', 'number']);
+      });
+  });
+
+  void it('records a completed read with its message count', async () => {
+    await given((config) =>
+      testConsumer({
+        source: finishingSource(
+          ['1', '2', '3', '4', '5', '6', '7'].map(messageAt),
+        ),
+        processors: [testProcessor('a').processor],
+        observability: config,
+      }),
+    )
+      .when((consumer) => consumer.start())
+      .then(({ spans }) =>
+        spans
+          .hasSingleSpanNamed(S.consumer.read.operation)
+          .hasNoParent()
+          .hasStatus('unset')
+          .hasAttributes({
+            [A.consumer.read.end]: 'completed',
+            [A.consumer.read.message.count]: 7,
+            'emmett.consumer.read.duration': undefined,
+          }),
+      );
+  });
+
+  void it('marks a read that failed with an error that cannot clear', async () => {
+    const failure = new EmmettError('boom');
+    const { source } = sourceFailingReads([{ messages: [], error: failure }]);
+    await given((config) =>
+      testConsumer({
+        source,
+        processors: [testProcessor('a').processor],
+        observability: config,
+      }),
+    )
+      .when((consumer) => consumer.start().catch(() => undefined))
+      .then(({ spans }) =>
+        spans
+          .hasSingleSpanNamed(S.consumer.read.operation)
+          .hasStatus('error')
+          .hasAttributes({
+            [A.consumer.read.end]: 'failed',
+            'error.type': 'EmmettError',
+          }),
+      );
+  });
+
+  void it('records no metric named after messaging, with a stream or destination label, or with a status label', async () => {
+    await given((config) => {
+      const eventStore = getInMemoryEventStore({ observability: config });
+      return {
+        eventStore,
+        consumer: testConsumer({
+          source: pollingSource([() => [messageAt('1')]]),
+          processors: [
+            reactor({
+              processorId: 'cart-summary',
+              eachMessage: async () => {
+                await eventStore.appendToStream('shopping_cart-123', [
+                  { type: 'ProductItemAdded', data: {} },
+                ]);
+                await eventStore.readStream('shopping_cart-123');
+              },
+              observability: config,
+            }),
+          ],
+          until: { noMessagesLeft: true },
+          observability: { ...config, pollTracing: 'verbose' },
+        }),
+      };
+    })
+      .when(async ({ consumer }, config) => {
+        await consumer.start();
+        return [
+          ...config.meter.counters,
+          ...config.meter.histograms,
+          ...config.meter.gauges,
+        ];
+      })
+      .then(({ result: recorded }) => {
+        assertTrue(recorded.length > 0);
+        assertDeepEqual(
+          recorded.filter(
+            ({ name, attributes }) =>
+              name.startsWith('messaging.') ||
+              Object.keys(attributes ?? {}).some(
+                (key) =>
+                  key === A.stream.name ||
+                  key === 'messaging.destination.name' ||
+                  key.endsWith('.status'),
+              ),
+          ),
+          [],
+        );
       });
   });
 

@@ -76,7 +76,7 @@ export async function tryPublishMessagesAfterCommit<
 
   const attributes = {
     [EmmettAttributes.stream.name]: messages[0]?.metadata.streamName,
-    [EmmettAttributes.stream.append.batchSize]: messages.length,
+    [EmmettAttributes.stream.append.message.count]: messages.length,
   };
 
   return (options?.observabilityScope ?? noopScope)

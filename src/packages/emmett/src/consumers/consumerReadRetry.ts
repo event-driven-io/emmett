@@ -1,4 +1,3 @@
-import { startStopwatch, type Clock } from '@event-driven-io/almanac';
 import { isTransientError } from '../errors';
 import { MessageSourceControlMessage } from '../eventStore/events';
 import {
@@ -10,6 +9,7 @@ import { delayOrAbort, type AsyncRetryOptions } from '../utils';
 import type {
   MessageSource,
   MessageSourceMessage,
+  MessageSourceTracePoll,
 } from './messageSources/messageSource';
 
 export type MessageConsumerResilienceOptions = {
@@ -111,7 +111,6 @@ export type ConsumerReadEnded = {
   from: CurrentMessageProcessorPosition;
   end: ConsumerReadEnd;
   messages: number;
-  durationInSeconds: number;
   error?: unknown;
 };
 
@@ -123,23 +122,29 @@ export async function* readWithRetry<
   options: ConsumerRetryOptions & {
     from: CurrentMessageProcessorPosition;
     batchSize?: number;
-    clock?: Clock;
+    tracePoll?: MessageSourceTracePoll;
+    onReadStarted?: (read: { from: CurrentMessageProcessorPosition }) => void;
     onReadEnded?: (read: ConsumerReadEnded) => void;
   },
 ): AsyncGenerator<MessageSourceMessage<MessageType, MessageMetadataType>> {
-  const { batchSize, signal, onReadEnded, clock } = options;
+  const { batchSize, signal, tracePoll, onReadStarted, onReadEnded } = options;
   const retry = consumerRetry(options);
   let from = options.from;
 
   while (!signal.aborted) {
     const readFrom = from;
-    const stopwatch = startStopwatch(clock);
     let messages = 0;
     let end: ConsumerReadEnd = 'stopped';
     let failure: unknown;
 
+    onReadStarted?.({ from: readFrom });
     try {
-      for await (const message of source.read({ from, batchSize, signal })) {
+      for await (const message of source.read({
+        from,
+        batchSize,
+        signal,
+        tracePoll,
+      })) {
         yield message;
         retry.succeeded();
 
@@ -160,7 +165,6 @@ export async function* readWithRetry<
         from: readFrom,
         end,
         messages,
-        durationInSeconds: stopwatch.elapsedSeconds(),
         error: failure,
       });
     }
