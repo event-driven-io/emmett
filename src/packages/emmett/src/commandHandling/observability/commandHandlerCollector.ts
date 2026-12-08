@@ -8,6 +8,7 @@ import {
   type AttributeTarget,
   type Logger,
   type Meter,
+  type MetricAttributes,
   type ObservabilityContextGenerator,
   type Tracer,
 } from '@event-driven-io/almanac';
@@ -28,6 +29,7 @@ import type {
 } from '../../observability/options';
 import { withOperationAttributes } from '../../observability/options';
 import type { Event } from '../../typing';
+import type { DecisionHandlingResult } from '../middleware';
 
 export type CommandObservabilityConfig = Pick<
   EmmettObservabilityConfig,
@@ -84,6 +86,9 @@ export const commandHandlerCollector = (
   const commandHandlingDuration = observability.meter.duration(
     EmmettMetrics.command.handle.duration,
   );
+  const commandDecideDuration = observability.meter.duration(
+    EmmettMetrics.command.decide.duration,
+  );
 
   return {
     startScope: <T>(
@@ -139,6 +144,45 @@ export const commandHandlerCollector = (
               : undefined,
         },
       );
+    },
+
+    decide: async <Output extends Event>(
+      scope: ObservabilityScope,
+      commandType: string,
+      decision: () => Promise<DecisionHandlingResult<Output>>,
+    ): Promise<DecisionHandlingResult<Output>> => {
+      const timer = commandDecideDuration.startTimer();
+      let outcome: MetricAttributes = {};
+      try {
+        return await scope.scope(
+          EmmettSpans.command.decide,
+          async (decideScope) => {
+            const result = await decision();
+            const commandResult = result.type.toLowerCase();
+            outcome = { [A.command.result]: commandResult };
+            decideScope.setAttributes(
+              {
+                [A.command.result]: commandResult,
+                [A.command.event.count]: result.outputs.length,
+                [A.command.event.types]: [
+                  ...new Set(result.outputs.map((e) => e.type)),
+                ],
+              },
+              { target: 'currentSpan' },
+            );
+            return result;
+          },
+          {
+            target: commandType,
+            attributes: { [A.command.type]: commandType },
+          },
+        );
+      } catch (error) {
+        outcome = failureAttributes({ error });
+        throw error;
+      } finally {
+        timer.stop({ [A.command.type]: commandType, ...outcome });
+      }
     },
 
     recordEvents: (scope: ObservabilityScope, events: Event[]): void => {

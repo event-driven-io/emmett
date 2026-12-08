@@ -137,16 +137,17 @@ export const CommandHandler =
 
     await beforeAll?.(handle, { streamName, handleOptions });
 
-    // TODO: for array-of-handlers we record all types as an
-    // `emmett.command.type` array attribute on the parent span and drop the
-    // type label from the handling-duration histogram (OTel metric labels
-    // must be scalar). An alternative is a child scope per handler with its
-    // own type: revisit when per-command metrics become important.
     const commandType: string | string[] | undefined =
       handleOptions?.commandType ??
       options.commandType ??
       options.name ??
       handlerNames(handle);
+    const handlers = Array.isArray(handle) ? handle : [handle];
+    const stepCommandTypes = decideCommandTypes(
+      handleOptions?.commandType ?? options.commandType,
+      options.name,
+      handlers,
+    );
     const commandScopeOptions = handleOptions?.observability;
     const appendOptionsFromHandle = toAppendOptions<
       Store,
@@ -199,12 +200,11 @@ export const CommandHandler =
               const stateBeforeBatch = aggregationResult.state;
               let state = stateBeforeBatch;
 
-              const handlers = Array.isArray(handle) ? handle : [handle];
               let eventsToAppend: StreamEvent[] = [];
               let events: StreamEvent[] = [];
 
               // 3. Run business logic
-              for (const handler of handlers) {
+              for (const [step, handler] of handlers.entries()) {
                 const decision = composeMiddleware<
                   State,
                   CommandMiddlewareContext,
@@ -215,7 +215,11 @@ export const CommandHandler =
                     ? result
                     : append(Array.isArray(result) ? result : [result]);
                 }, decisionMiddleware);
-                const result = await decision(state, undefined);
+                const result = await collector.decide(
+                  scope,
+                  stepCommandTypes[step]!,
+                  () => decision(state, undefined),
+                );
                 events = [...events, ...result.outputs];
 
                 if (
@@ -359,6 +363,18 @@ const handlerNames = <State, StreamEvent extends Event>(
   }
   return handle.name || undefined;
 };
+
+const decideCommandTypes = <State, StreamEvent extends Event>(
+  commandType: string | string[] | undefined,
+  name: string | undefined,
+  handlers: CommandHandlerFunction<State, StreamEvent>[],
+): string[] =>
+  handlers.map((handler, step) => {
+    if (Array.isArray(commandType) && commandType.length === handlers.length)
+      return commandType[step]!;
+    if (typeof commandType === 'string') return commandType;
+    return name ?? (handler.name || 'unnamed');
+  });
 
 const isDecisionHandlingResult = <Output>(
   value: unknown,
