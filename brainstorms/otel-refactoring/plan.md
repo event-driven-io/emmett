@@ -1,6 +1,6 @@
 # Plan: Telemetry names and messaging conventions for Emmett and Almanac
 
-Revision: 6. Built from spec r22.
+Revision: 9. Built from spec r28.
 
 Spec: `spec.md`. Q&A: `qa.md`.
 
@@ -269,7 +269,7 @@ Acceptance criteria
 3. An operator sees processors and consumers as OpenTelemetry messaging consumers: with their span kinds and messaging attributes, one trace per batch, and the lag; messaging names can't leak onto internal spans.
 - 3.1. (was 2.1) GIVEN a span definition without a kind WHEN a test records that span with `messaging.operation.type = process` and runs the naming assertions THEN the assertion fails and names the span and the attribute.
 - 3.2. (was 2.2) GIVEN a span definition with the kind `consumer` WHEN a test records that span with `messaging.operation.type = process` and runs the naming assertions THEN the assertion passes.
-- 3.3. (was 14.4) GIVEN any Almanac scope started as a child of another scope, outside processors WHEN it runs with the `links` propagation THEN it is a child of its scope, not a new trace.
+- 3.3. Changed in step 4 (Q101).
 - 3.4. (was 4.1) GIVEN a consumer with poll tracing set to `verbose` WHEN it polls a batch THEN the `emmett.consumer.poll` span has the kind CLIENT.
 - 3.5. (was 4.2) GIVEN a reactor and a projector WHEN each handles a batch THEN each `emmett.processor.handle` span has the kind CONSUMER.
 - 3.6. (was 4.3) GIVEN a reactor WHEN it handles a message THEN the `emmett.processor.message.handle` span has the kind CONSUMER.
@@ -280,16 +280,16 @@ Acceptance criteria
 - 3.11. (was 9.2) GIVEN a reactor whose `eachMessage` calls `context.observabilityScope.setAttributes({ 'shop.product.id': 'p-1' })` without a target WHEN it handles 2 messages THEN each message span has `shop.product.id` and the batch span doesn't. This protects existing behaviour after the trace fix. (Q81)
 - 3.12. (was 11.8) GIVEN the in-memory event store WHEN a processor handles a batch THEN its spans have neither `messaging.destination.name` nor `messaging.destination.partition.id`.
 - 3.13. (was 12.2) GIVEN a message `msg-1` with the correlation id `corr-1` WHEN a reactor handles it THEN the message span has `emmett.message.correlation_id = corr-1` and `emmett.message.causation_id = msg-1`, and `messaging.message.conversation_id = corr-1`.
-- 3.14. (was 13.1) GIVEN a reactor with the default propagation and two messages created in trace A and trace B WHEN it handles them in one batch THEN the batch span is the root of a new trace and links to both creation contexts, and each message span is a child of the batch span with one link to its own creation context.
-- 3.15. (was 13.2) GIVEN the same reactor WHEN it handles a batch THEN no message span is the root of a trace.
-- 3.16. (was 13.3) GIVEN a message without a trace context WHEN a reactor handles it THEN its message span is a child of the batch span and has no link to a creation context.
+- 3.14. Changed in step 4 (Q101).
+- 3.15. Changed in step 4 (Q101).
+- 3.16. Changed in step 4 (Q101).
 - 3.17. (was 13.4) GIVEN a projector with the default propagation WHEN it handles a batch of messages from trace A and trace B THEN the batch span is the root of a new trace and links to both creation contexts. This protects existing behaviour.
 - 3.18. (was 14.1) GIVEN the default propagation WHEN a handler starts an Almanac child scope THEN the child span is a child of the message span, in the same trace, with no link.
 - 3.19. (was 14.2) GIVEN `propagate` WHEN a handler starts an Almanac child scope THEN the child span is a child of the message span. This protects existing behaviour.
 - 3.20. (was 14.3) GIVEN any propagation WHEN a handler calls code instrumented by another library, such as a database driver THEN that library's span is a child of the current Almanac span. This protects existing behaviour.
-- 3.21. (was 15.1) GIVEN a reactor with `propagate` and a message created in trace A WHEN it handles the message THEN the message span is a child of the message's creation context in trace A, and links to the batch span and to the creation context.
+- 3.21. Changed in step 4 (Q101).
 - 3.22. (was 15.2) GIVEN a reactor with `propagate` WHEN it handles a batch THEN the batch span links to the creation context of every message. This protects existing behaviour.
-- 3.23. (was 16.1) GIVEN a reactor whose handler fails once with a transient error and succeeds on retry WHEN the batch is handled THEN both attempts' message spans are children of the same batch span.
+- 3.23. Changed in step 4 (Q101).
 - 3.24. (was 18.23) GIVEN a reactor whose `eachMessage` calls `context.observabilityScope.setAttributes({ 'shop.product.id': 'p-1' }, { target: 'currentSpan' })` WHEN it handles 2 messages THEN each message span has `shop.product.id` and the batch span doesn't. (Q56) Criterion 3.11 covers the call without a target. This protects existing behaviour.
 - 3.25. (was 19.6.2 in-memory part) GIVEN an in-memory processor that handled up to global position 2 of 6 WHEN metrics are collected THEN the gauge is 4. (Q80)
 - 3.26. (was 19.6.4) GIVEN the sample Grafana dashboards and READMEs WHEN they are read THEN the lag panel and row show `emmett_processor_lag` in messages. (Q14, Q38)
@@ -299,7 +299,7 @@ Acceptance criteria
 Tests
 - 3.1: fails when an internal span carries a messaging attribute - asserts the error names the span and messaging.operation.type
 - 3.2: passes a consumer span with messaging attributes - asserts no error
-- 3.3: keeps a nested scope in its parent's trace in links mode - asserts the child span's parent is the scope span and the trace id is shared
+- 3.3: changed in step 4 (Q101).
 - 3.4: poll span is CLIENT - setup: pollingMessageSource with a readBatch that returns 1 message, poll tracing verbose; asserts kind client
 - 3.5: batch spans are CONSUMER - asserts kind consumer for a reactor and a projector
 - 3.6: message span is CONSUMER - asserts kind consumer
@@ -310,16 +310,16 @@ Tests
 - 3.11: untargeted setAttributes in eachMessage lands on the message span - asserts shop.product.id on each message span and not on the batch span
 - 3.12: in-memory processor spans have no destination - asserts both destination attributes absent. This protects existing behaviour
 - 3.13: message span carries the message's ids - asserts correlation_id corr-1, causation_id msg-1, conversation_id corr-1
-- 3.14: default batch is one trace with links - asserts batch root with two links and message spans as children with one link each, on the collecting tracer and on the real SDK through the step 1 helper
-- 3.15: no message span is a root - asserts every message span has a parent
-- 3.16: message without trace context gets no link - asserts child of batch, zero links
+- 3.14: changed in step 4 (Q101).
+- 3.15: changed in step 4 (Q101).
+- 3.16: changed in step 4 (Q101).
 - 3.17: projector batch is a root linking creation contexts - asserts root and two links
 - 3.18: handler child scope nests under the message span - asserts parent, same trace, no link
 - 3.19: handler child scope nests under the message span with propagate - asserts parent
 - 3.20: other library spans nest under the Almanac span - asserts parent on the real OTel SDK
-- 3.21: propagate makes the message span a child of its creation context - asserts parent in trace A and links to batch and creation context, on the collecting tracer and on the real SDK through the step 1 helper
+- 3.21: changed in step 4 (Q101).
 - 3.22: propagate batch links every creation context - asserts links
-- 3.23: retried attempts share the batch span - asserts both attempts' message spans have the same parent
+- 3.23: changed in step 4 (Q101).
 - 3.24: targeted setAttributes stays on the message span - asserts shop.product.id on each message span and not on the batch span
 - 3.25: in-memory processor lag - setup: append 2 messages and wait until the handler has handled position 2; then make the handler await a promise, append 4 more, collect metrics inside when while it waits, and release the promise; asserts gauge 4
 - 3.26: dashboards and READMEs show lag in messages - asserts the lag panel and row query emmett_processor_lag with unit messages
@@ -343,7 +343,66 @@ The processor observability specs that expect a message span without a parent, a
 
 ---
 
-## Step 4. Command decide spans
+## Step 4. One propagation rule for every tracer
+
+```text
+Use the `implement-step` skill.
+
+What to build
+`parent` is only for starting a trace or connecting it to another one. Almanac's scope applies the propagation mode to the `parent` of a root scope (`startScope`, with or without `recordIf`) before it calls the tracer: with `links` the parent becomes a link and no parent is passed; with `propagate` or no mode it stays the parent. Child scopes don't go through it and keep their scope's span as parent. Every built-in tracer records parent and links the same way: the console and collecting tracers take the trace id from the parent, and the Pino tracer generates ids and writes `trace_id`, `span_id`, `parent_span_id` and `links` in its span entries and the span's ids in logs written in it. The processor passes the message's creation context as `parent` and the batch span as a link, and no longer reads the mode. `creationContextOf` in the processor collector is renamed `traceContextOf`. (Q101) Almanac exports `rootContext`: a root scope given it as `parent` starts a new trace with no parent and no link to it, in every mode; the processor passes `traceContextOf(message) ?? rootContext`. `compositeTracer` and `compositeMeter` are removed from Almanac and from Emmett's exports. (Q103)
+
+Context
+- `src/packages/almanac/src/scopes/scope.ts`: child scopes at 214-256, `startRecordedIf` at 335-407, `startScope` at 409-463.
+- `src/packages/almanac/src/providers/otel/otelTracer.ts:78-88` (explicit parent always the parent; `links` with no parent starts from `ROOT_CONTEXT`).
+- `src/packages/almanac/src/providers/console/consoleTracer.ts:52-62,104-121`, `testing/collectingTracer.ts:46-56`, `providers/pino/pinoTracer.ts:25-110`, `tracers/compositeTracer.ts` and `meters/compositeMeter.ts` (removed in this step).
+- `src/packages/emmett/src/processors/observability/processorCollector.ts:92-99,194-258`.
+
+Similar code
+- `scope.unit.spec.ts` for scope behaviour on the collecting tracer; `otelTracer.int.spec.ts` with the in-memory exporter helper; `consoleTracer.unit.spec.ts`; `pinoTracer.int.spec.ts`.
+- `processors.observability.unit.spec.ts` and `processors.otel.int.spec.ts` for the processor trace structure.
+
+Blocked by
+Step 3.
+
+Acceptance criteria
+- 1.15. (new in r26) GIVEN a root scope started with a `parent` from trace A and the `links` propagation WHEN it runs through any built-in tracer THEN its span starts a new trace, has no parent, and links to that parent. (Q101)
+- 1.16. (new in r26) GIVEN a root scope started with a `parent` from trace A and the `propagate` propagation, or no propagation WHEN it runs through any built-in tracer THEN its span is in trace A, a child of that parent, with no link to it. (Q101)
+- 1.17. (new in r26) GIVEN a root scope started with the `links` propagation and no `parent` WHEN it runs through any built-in tracer THEN its span starts a new trace. This protects existing behaviour.
+- 1.18. (new in r26) GIVEN a scope with links passed in its options WHEN it runs through any built-in tracer THEN the span records those links. This protects existing behaviour for the OpenTelemetry, console and collecting tracers.
+- 1.19. (new in r26) GIVEN a child scope WHEN it runs through the console, collecting or Pino tracer THEN its span has its parent's trace id and records its parent's span id, as the OpenTelemetry tracer does. (Q101)
+- 1.20. (new in r26) GIVEN the Pino tracer WHEN a span ends THEN its entry has `trace_id`, `span_id`, `parent_span_id` when it has a parent, and `links` when it has links, and logs written in the span have its `trace_id` and `span_id`, with the field names the Pino tracer already uses for logs. (Q101, Q102)
+- 1.21. (new in r27) GIVEN `ObservabilitySpec` with no propagation in its config WHEN it gives its config to the code under test THEN the config has no mode, so the code's own default applies. (Q102)
+- 1.22. (new in r28) GIVEN a root scope started with `rootContext` as its `parent`, inside another span WHEN it runs through any built-in tracer, with any propagation THEN its span starts a new trace, has no parent and no link to `rootContext`. (Q103)
+- 3.3. (was 14.4) GIVEN any Almanac scope started as a child of another scope WHEN it runs with the `links` propagation THEN it is a child of its scope, not a new trace, with no link, in every tracer. (Q101)
+- 3.14. (was 13.1) GIVEN a reactor with the default propagation and two messages created in trace A and trace B WHEN it handles them in one batch THEN the batch span is the root of a new trace and links to both creation contexts, and each message span is the root of a trace of its own, with a link to the batch span and a link to its own creation context. (Q101)
+- 3.15. (was 13.2) GIVEN the same reactor WHEN it handles a batch THEN no message span is a child of the batch span or of its creation context. (Q101)
+- 3.16. (was 13.3) GIVEN a message without a trace context WHEN a reactor handles it, with any propagation THEN its message span is the root of a trace of its own, with one link, to the batch span, on every tracer. (Q101, Q103)
+- 3.21. (was 15.1) GIVEN a reactor with `propagate` and a message created in trace A WHEN it handles the message THEN the message span is a child of the message's creation context in trace A, with one link, to the batch span. (Q101)
+- 3.23. (was 16.1) GIVEN a reactor whose handler fails once with a transient error and succeeds on retry WHEN the batch is handled THEN both attempts' message spans link to the same batch span. (Q101)
+- 4.2. (was 14.5) GIVEN no propagation set WHEN a command handler's `handle` is called with `observability.parent` set to a span context from trace A THEN the `emmett.command.handle` span is a child of that span context in trace A and has no link to it; GIVEN the `links` propagation THEN the span starts a new trace and links to that span context. (Q82, Q101)
+- 4.3. (new in r27) GIVEN no propagation set WHEN a workflow's `handle` is called with `observability.parent` set to a span context from trace A THEN the `emmett.workflow.handle` span is a child of that span context in trace A and has no link to it. (Q102)
+
+Tests
+- 1.15 to 1.18, 1.22: one Almanac spec that runs each scope through the OpenTelemetry tracer with the in-memory exporter, and the console, collecting and Pino tracers - asserts the same parent, trace and links for each tracer
+- 1.19: child scope on the console, collecting and Pino tracers - asserts the parent's trace id and span id
+- 1.20: Pino span entry and log - asserts trace_id, span_id, parent_span_id and links
+- 3.3: child scope in links mode keeps its scope's span as parent - on every tracer
+- 3.14, 3.15: default reactor batch - asserts the batch root with two links and each message span a root with links to the batch span and its creation context, on the collecting tracer and on the real SDK
+- 3.16: message without a trace context - asserts a root with one link to the batch span, in both modes, on the collecting tracer and on the real SDK
+- 1.22: `rootContext` as the parent of a root scope - asserts no parent, no link to it and the `links` mode passed to the tracer, in every mode
+- 3.21: propagate - asserts the message span's parent is its creation context in trace A and its one link is the batch span, on the collecting tracer and on the real SDK
+- 3.23: retried attempts link the same batch span
+- 4.2: explicit parent with no mode is the real parent, and with links becomes a link - on the real SDK
+- 4.3: workflow `handle` with an explicit parent and no mode - asserts the parent and no link to it
+- 1.21: workflow and processor collector specs resolve the `ObservabilitySpec` config through `workflowObservability` and `processorObservability`, so they run with the production defaults
+
+Existing tests this step breaks
+The processor observability and OpenTelemetry specs and the processor collector spec that expect message spans under the batch span; the scope tests that expect a root scope with a parent in links mode to pass that parent to the tracer; the console and collecting tracer tests that expect a fresh trace id for a span with a parent; the workflow observability spec that expects `propagation` to default to `links`. Update them to the new rule. The composite tracer and meter specs are removed with the composites.
+```
+
+---
+
+## Step 5. Command decide spans
 
 ```text
 Use the `implement-step` skill.
@@ -364,7 +423,6 @@ Step 3.
 Acceptance criteria
 4. An operator sees each command decision as its own span and measures decisions per command type.
 - 4.1. (was 4.4) GIVEN a command handled through `handleCommand`, a workflow handled through its handler, an append with an inline projection, and an in-memory consumer with poll tracing `verbose` running a reactor WHEN they run THEN the command, command decide, workflow, read, aggregate, append, projection, hook, consumer read, deliver, start, close, lock and checkpoint spans all have the kind INTERNAL.
-- 4.2. (was 14.5) GIVEN the `links` propagation WHEN a command handler's `handle` is called with `observability.parent` set to a span context from trace A THEN the `emmett.command.handle` span is a child of that span context in trace A and has no link to it. (Q82)
 - 4.3. (was 18.24) GIVEN `DeciderCommandHandler` called with the commands `AddProductItem` and `ConfirmCart` WHEN they decide 1 and 2 events THEN the `emmett.command.handle` span has `emmett.command.type = ["AddProductItem", "ConfirmCart"]` and `emmett.command.event.count = 3`, and it has two child spans, `emmett.command.decide AddProductItem` with `emmett.command.type = AddProductItem`, `emmett.command.result = append` and `emmett.command.event.count = 1`, and `emmett.command.decide ConfirmCart` with `emmett.command.type = ConfirmCart`, `emmett.command.result = append` and `emmett.command.event.count = 2`. Under the default `attributeTarget`, after both decide spans end, the command span's `emmett.command.type` is still the array, its `emmett.command.event.count` is still 3, and it has no `emmett.command.result`. With `includeMessagePayloads` on, the command span has no attribute starting with `emmett.message.data.`. (Q58, Q61, Q62, Q63, Q65, Q81)
 - 4.4. (was 18.25) GIVEN `DeciderCommandHandler` called with one command WHEN it runs THEN the command span has one child span, `emmett.command.decide {command type}`. (Q62, Q63)
 - 4.5. (was 18.26) GIVEN a `CommandHandler` with two handlers where the second rejects WHEN it runs THEN the second `emmett.command.decide` span has `emmett.command.result = reject` and status Unset, and nothing is appended. (Q63, Q65, Q77)
@@ -377,7 +435,6 @@ Acceptance criteria
 
 Tests
 - 4.1: non-messaging spans are INTERNAL - asserts kind internal for every listed span. Only the decide span is new; the rest protects existing behaviour
-- 4.2: explicit parent is the real parent in links mode - on the real SDK through the step 1 helper, asserts the command span's parent and trace id are trace A's and no link. It checks step 3's Almanac rule through the command handler
 - 4.3: two decider commands get two decide spans - asserts the command span's type array, count 3, no result and no payload, and each decide span's type, result and count
 - 4.4: one decider command gets one decide span - asserts one child named emmett.command.decide {type}
 - 4.5: rejected step keeps status Unset - asserts result reject, status Unset and no append
@@ -397,7 +454,7 @@ Command observability tests that expect the command's attributes directly on the
 
 ---
 
-## Step 5. Create spans and message payloads in Emmett core
+## Step 6. Create spans and message payloads in Emmett core
 
 ```text
 Use the `implement-step` skill.
@@ -417,7 +474,7 @@ Similar code
 - OpenTelemetry Kafka instrumentation catching hook errors: `research/raw/otel/js_kafkajs_instrumentation.ts`; Wolverine per-type audited members: `research/raw/wolverine/logging.md:209-257`.
 
 Blocked by
-Step 4.
+Step 5.
 
 Acceptance criteria
 5. An operator sees where each message was created, and, when opted in, the message's data on the spans that describe one message.
@@ -470,13 +527,13 @@ In-memory tests that expect messages to hold the append span's trace and span id
 
 ---
 
-## Step 6. PostgreSQL: create spans, destination and lag
+## Step 7. PostgreSQL: create spans, destination and lag
 
 ```text
 Use the `implement-step` skill.
 
 What to build
-PostgreSQL uses the create spans and message payloads from step 5 when it builds each message's metadata, and accepts `includeMessagePayloads`, `messageAttributes` and `spanPerAppendedMessage` in its setup. Its consumer, processor and create spans carry the destination the spec gives for PostgreSQL. Its message source provides the count of messages between two global positions, so its consumers record lag (Q92). The PostgreSQL message source passes its partition to `readBatch`, so a source with a partition reads only that partition.
+PostgreSQL uses the create spans and message payloads from step 6 when it builds each message's metadata, and accepts `includeMessagePayloads`, `messageAttributes` and `spanPerAppendedMessage` in its setup. Its consumer, processor and create spans carry the destination the spec gives for PostgreSQL. Its message source provides the count of messages between two global positions, so its consumers record lag (Q92). The PostgreSQL message source passes its partition to `readBatch`, so a source with a partition reads only that partition.
 
 Context
 - `src/packages/emmett-postgresql/src/eventStore/schema/appendToStream.ts:61,250-270` (metadata with trace ids, default partition), `consumers/messageSource/postgreSQLMessageSource.ts:55-59` (`readBatch` doesn't pass the partition), `schema/readMessagesBatch.ts:111,146`, `consumers/postgreSQLEventStoreConsumer.ts`, `consumers/postgreSQLProcessor.ts`.
@@ -486,7 +543,7 @@ Similar code
 - `postgreSQLEventStoreConsumer.handling.int.spec.ts` and `postgreSQLEventStore.e2e.spec.ts` (ObservabilitySpec), `postgreSQLProjection.lock.int.spec.ts`.
 
 Blocked by
-Step 5.
+Step 6.
 
 Acceptance criteria
 6. An operator using PostgreSQL sees each message's create span, tells consumers apart by the table and partition they read, finds polls and batches by their messaging attributes, and charts the processor lag.
@@ -546,13 +603,13 @@ PostgreSQL tests that expect messages to hold the append span's ids: update them
 
 ---
 
-## Step 7. SQLite, MongoDB, EventStoreDB and the telemetry naming document
+## Step 8. SQLite, MongoDB, EventStoreDB and the telemetry naming document
 
 ```text
 Use the `implement-step` skill.
 
 What to build
-SQLite, MongoDB and EventStoreDB each use the create spans and message payloads from step 5 when they build each message's metadata, and accept `includeMessagePayloads`, `messageAttributes` and `spanPerAppendedMessage` in their setup. Their consumer, processor and create spans carry the destination the spec gives for each store. The SQLite message source provides the count of messages between two global positions, and an EventStoreDB source reading one stream provides it between two revisions, so they record lag; EventStoreDB sources reading `$all` and MongoDB sources don't, so they record none (Q92). Once the three stores are done, `src/packages/almanac/TELEMETRY_NAMING.md` is rewritten from the spec: the contract (Emmett names plus the stable OpenTelemetry parts), the naming rules, the messaging layer with semantic conventions v1.45.0, the span kind of each Emmett span, span status rules, how forwarders are instrumented, and which consumers record no lag. Each rule is an instruction with an example, a reason of one or two sentences and a permalink to its source; no history of the names, no comparison of options, no claim without a source (Q27). It describes what steps 1 to 7 built, so it is written at the end of this step. This step covers three stores and the document together at Oskar's request to merge as many steps as possible (Q90); the stores follow one pattern, and the document needs all of them.
+SQLite, MongoDB and EventStoreDB each use the create spans and message payloads from step 6 when they build each message's metadata, and accept `includeMessagePayloads`, `messageAttributes` and `spanPerAppendedMessage` in their setup. Their consumer, processor and create spans carry the destination the spec gives for each store. The SQLite message source provides the count of messages between two global positions, and an EventStoreDB source reading one stream provides it between two revisions, so they record lag; EventStoreDB sources reading `$all` and MongoDB sources don't, so they record none (Q92). Once the three stores are done, `src/packages/almanac/TELEMETRY_NAMING.md` is rewritten from the spec: the contract (Emmett names plus the stable OpenTelemetry parts), the naming rules, the messaging layer with semantic conventions v1.45.0, the span kind of each Emmett span, span status rules, how forwarders are instrumented, and which consumers record no lag. Each rule is an instruction with an example, a reason of one or two sentences and a permalink to its source; no history of the names, no comparison of options, no claim without a source (Q27). It describes what steps 1 to 8 built, so it is written at the end of this step. This step covers three stores and the document together at Oskar's request to merge as many steps as possible (Q90); the stores follow one pattern, and the document needs all of them.
 
 Context
 - `src/packages/emmett-sqlite/src/eventStore/schema/appendToStream.ts:90-100` (metadata with trace ids), `eventStore/consumers/messageSource/sqliteMessageSource.ts` (no partition option), `eventStore/consumers/sqliteEventStoreConsumer.ts`.
@@ -569,10 +626,10 @@ Similar code
 - `mongoDBEventStore.e2e.spec.ts`, `consumers/mongoDBEventStoreConsumer.handling.int.spec.ts`.
 - `eventstoreDBEventStore.observability.int.spec.ts`, `consumers/eventStoreDBEventStoreConsumer.handling.int.spec.ts`, `consumers/eventStoreDBEventStoreConsumer.observability.unit.spec.ts`, `src/packages/emmett-tests/src/eventStore/esdb/eventstoreDBEventStore.e2e.spec.ts`.
 - The current `TELEMETRY_NAMING.md` structure (Rules, How Almanac helps, How Emmett applies them, References).
-- Step 6 (PostgreSQL) for the pattern of create spans, destination, setup options and lag tests.
+- Step 7 (PostgreSQL) for the pattern of create spans, destination, setup options and lag tests.
 
 Blocked by
-Step 6.
+Step 7.
 
 Acceptance criteria
 7. An operator using SQLite sees each message's create span, the destination its consumers read and the processor lag.

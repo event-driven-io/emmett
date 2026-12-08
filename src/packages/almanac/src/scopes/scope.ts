@@ -17,6 +17,7 @@ import {
   defaultObservabilityContextGenerator,
   noopSpan,
   noopTracer,
+  rootContext,
 } from '../tracers';
 import { logEventForSpan } from '../tracers/spanLogEvent';
 import type {
@@ -133,6 +134,19 @@ type AnyStartScopeOptions<T> = StartScopeOptions<T> &
 
 const spanName = (span: SpanDefinition, target: string | undefined): string =>
   target ? `${span.operation} ${target}` : span.operation;
+
+const connectTrace = (
+  parent: SpanContext | undefined,
+  links: SpanLink[] | undefined,
+  propagation: TracePropagation | undefined,
+) => {
+  if (parent === rootContext)
+    return { parent: undefined, links, propagation: 'links' as const };
+
+  return parent && propagation === 'links'
+    ? { parent: undefined, links: [...(links ?? []), parent], propagation }
+    : { parent, links, propagation };
+};
 
 const hasSpanContext = (context: SpanContext): boolean =>
   context.traceId !== '' && context.spanId !== '';
@@ -398,9 +412,11 @@ export const ObservabilityScope = (
         kind: span.kind,
         attributePrefix,
         attributes,
-        links: options.links,
-        parent: options.parent,
-        propagation: options.propagation ?? observability.propagation,
+        ...connectTrace(
+          options.parent,
+          options.links,
+          options.propagation ?? observability.propagation,
+        ),
         startTime,
       },
     );
@@ -455,9 +471,11 @@ export const ObservabilityScope = (
         kind: span.kind,
         attributePrefix,
         attributes: mergedAttrs,
-        links: options?.links,
-        parent: options?.parent,
-        propagation: options?.propagation ?? observability.propagation,
+        ...connectTrace(
+          options?.parent,
+          options?.links,
+          options?.propagation ?? observability.propagation,
+        ),
       },
     );
   };

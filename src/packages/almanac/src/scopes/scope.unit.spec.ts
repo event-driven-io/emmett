@@ -14,6 +14,7 @@ import {
   defaultObservabilityContextGenerator,
   noopSpan,
   noopTracer,
+  rootContext,
 } from '../tracers';
 import type { ScopeObservability, StartScopeOptions } from './scope';
 import { noopScope, ObservabilityScope } from './scope';
@@ -1585,5 +1586,98 @@ describe('ObservabilityScope with recordIf', () => {
       .exclude<undefined>()
       .toHaveProperty('recordIf')
       .toEqualTypeOf<((result: { items: string[] }) => boolean) | undefined>();
+  });
+});
+
+describe('ObservabilityScope connecting a trace', () => {
+  const operation = spanDefinition('test.operation');
+  const upstream = { traceId: 'trace-a', spanId: 'span-a' };
+  const existingLink = { traceId: 'trace-b', spanId: 'span-b' };
+
+  for (const propagation of ['links', 'propagate', undefined] as const) {
+    it(`starts a root scope with rootContext as its parent in a new trace, with no parent and no link to it, with ${propagation ?? 'no'} propagation`, async () => {
+      const tracer = collectingTracer();
+      const { startScope } = ObservabilityScope({ tracer, propagation });
+
+      await startScope(operation, () => Promise.resolve(), {
+        parent: rootContext,
+        links: [existingLink],
+      });
+
+      const [span] = tracer.spans;
+      expect(span!.startOptions.parent).toBeUndefined();
+      expect(span!.startOptions.links).toEqual([existingLink]);
+      expect(span!.startOptions.propagation).toBe('links');
+    });
+  }
+
+  it('turns the parent of a root scope into a link in links mode', async () => {
+    const tracer = collectingTracer();
+    const { startScope } = ObservabilityScope({ tracer, propagation: 'links' });
+
+    await startScope(operation, () => Promise.resolve(), {
+      parent: upstream,
+      links: [existingLink],
+    });
+
+    const [span] = tracer.spans;
+    expect(span!.startOptions.parent).toBeUndefined();
+    expect(span!.startOptions.links).toEqual([existingLink, upstream]);
+  });
+
+  it('keeps the parent of a root scope in propagate mode', async () => {
+    const tracer = collectingTracer();
+    const { startScope } = ObservabilityScope({
+      tracer,
+      propagation: 'propagate',
+    });
+
+    await startScope(operation, () => Promise.resolve(), {
+      parent: upstream,
+      links: [existingLink],
+    });
+
+    const [span] = tracer.spans;
+    expect(span!.startOptions.parent).toEqual(upstream);
+    expect(span!.startOptions.links).toEqual([existingLink]);
+  });
+
+  it('keeps the parent of a root scope when no mode is set', async () => {
+    const tracer = collectingTracer();
+    const { startScope } = ObservabilityScope({ tracer });
+
+    await startScope(operation, () => Promise.resolve(), { parent: upstream });
+
+    const [span] = tracer.spans;
+    expect(span!.startOptions.parent).toEqual(upstream);
+    expect(span!.startOptions.links ?? []).toEqual([]);
+  });
+
+  it('turns the parent of a recordIf scope into a link in links mode', async () => {
+    const tracer = collectingTracer();
+    const { startScope } = ObservabilityScope({ tracer, propagation: 'links' });
+
+    await startScope(operation, () => Promise.resolve(true), {
+      parent: upstream,
+      recordIf: (recorded) => recorded,
+    });
+
+    const [span] = tracer.spans;
+    expect(span!.startOptions.parent).toBeUndefined();
+    expect(span!.startOptions.links).toEqual([upstream]);
+  });
+
+  it("keeps a child scope under its scope's span in links mode, with no link", async () => {
+    const tracer = collectingTracer();
+    const { startScope } = ObservabilityScope({ tracer, propagation: 'links' });
+
+    await startScope(operation, (scope) =>
+      scope.scope(spanDefinition('test.child'), () => Promise.resolve()),
+    );
+
+    const root = tracer.spans.find(({ name }) => name === 'test.operation')!;
+    const child = tracer.spans.find(({ name }) => name === 'test.child')!;
+    expect(child.startOptions.parent).toEqual(root.ownContext);
+    expect(child.startOptions.links ?? []).toEqual([]);
   });
 });

@@ -339,20 +339,28 @@ describe('pinoTracer', () => {
     ]);
   });
 
-  it('addLink does not throw', async () => {
+  it('writes the links added while the span runs after the links it started with', async () => {
     const stream = pinoTest.sink();
-    const logger = pino(stream);
-    const tracer = pinoTracer(logger);
+    const tracer = pinoTracer(pino(stream));
 
-    await expect(
-      tracer.startSpan('my-span', (span) => {
+    await tracer.startSpan(
+      'my-span',
+      (span) => {
         span.addLink({ traceId: 'a'.repeat(32), spanId: 'b'.repeat(16) });
         return Promise.resolve();
-      }),
-    ).resolves.toBeUndefined();
+      },
+      { links: [{ traceId: 'c'.repeat(32), spanId: 'd'.repeat(16) }] },
+    );
+
+    await pinoTest.once(stream, (received: Record<string, unknown>) => {
+      expect(received.links).toEqual([
+        { trace_id: 'c'.repeat(32), span_id: 'd'.repeat(16) },
+        { trace_id: 'a'.repeat(32), span_id: 'b'.repeat(16) },
+      ]);
+    });
   });
 
-  it('spanContext returns empty traceId and spanId', async () => {
+  it('spanContext returns the trace id and span id of the span', async () => {
     const stream = pinoTest.sink();
     const logger = pino(stream);
     const tracer = pinoTracer(logger);
@@ -363,7 +371,8 @@ describe('pinoTracer', () => {
       return Promise.resolve();
     });
 
-    expect(ctx).toEqual({ traceId: '', spanId: '' });
+    expect(ctx?.traceId).toMatch(/^[0-9a-f]{32}$/);
+    expect(ctx?.spanId).toMatch(/^[0-9a-f]{16}$/);
   });
 
   it('LogEvent.error with an Error logs pino.error with err field', async () => {
@@ -515,7 +524,7 @@ describe('pinoTracer', () => {
     });
   });
 
-  it('scope logs without a trace have no trace_id or span_id fields', async () => {
+  it("scope logs carry the span's trace_id and span_id", async () => {
     const stream = pinoTest.sink();
     const tracer = pinoTracer(pino(stream));
     const scope = ObservabilityScope({ tracer });
@@ -539,8 +548,8 @@ describe('pinoTracer', () => {
       });
       expect(received).not.toHaveProperty('messaging.message.correlation_id');
       expect(received).not.toHaveProperty('messaging.message.causation_id');
-      expect(received).not.toHaveProperty('trace_id');
-      expect(received).not.toHaveProperty('span_id');
+      expect(received).toHaveProperty('trace_id');
+      expect(received).toHaveProperty('span_id');
     });
   });
 
@@ -564,6 +573,8 @@ describe('pinoTracer', () => {
         'error.type': 'EmmettError',
         err: { message: 'boom' },
       });
+      expect(received.trace_id).toMatch(/^[0-9a-f]{32}$/);
+      expect(received.span_id).toMatch(/^[0-9a-f]{16}$/);
     });
   });
 
@@ -590,6 +601,8 @@ describe('pinoTracer', () => {
         'error.type': 'EmmettError',
         'emmett.error.code': 'EMT_ERR_CONFLICT',
       });
+      expect(received.trace_id).toMatch(/^[0-9a-f]{32}$/);
+      expect(received.span_id).toMatch(/^[0-9a-f]{16}$/);
       expect(received).not.toHaveProperty('almanac.error.code');
     });
   });
@@ -612,10 +625,9 @@ describe('pinoTracer', () => {
     });
   });
 
-  it('startSpan options are silently ignored', async () => {
+  it('writes the parent and the start links on the span entry, in the parent trace', async () => {
     const stream = pinoTest.sink();
-    const logger = pino(stream);
-    const tracer = pinoTracer(logger);
+    const tracer = pinoTracer(pino(stream));
 
     await expect(
       tracer.startSpan('my-span', () => Promise.resolve('result'), {
@@ -624,6 +636,29 @@ describe('pinoTracer', () => {
         propagation: 'propagate',
       }),
     ).resolves.toBe('result');
+
+    await pinoTest.once(stream, (received: Record<string, unknown>) => {
+      expect(received).toMatchObject({
+        trace_id: 'a'.repeat(32),
+        parent_span_id: 'b'.repeat(16),
+        links: [{ trace_id: 'c'.repeat(32), span_id: 'd'.repeat(16) }],
+      });
+      expect(received.span_id).toMatch(/^[0-9a-f]{16}$/);
+    });
+  });
+
+  it('writes no parent_span_id or links on a span without a parent or links', async () => {
+    const stream = pinoTest.sink();
+    const tracer = pinoTracer(pino(stream));
+
+    await tracer.startSpan('my-span', () => Promise.resolve());
+
+    await pinoTest.once(stream, (received: Record<string, unknown>) => {
+      expect(received.trace_id).toMatch(/^[0-9a-f]{32}$/);
+      expect(received.span_id).toMatch(/^[0-9a-f]{16}$/);
+      expect(received).not.toHaveProperty('parent_span_id');
+      expect(received).not.toHaveProperty('links');
+    });
   });
 
   it('logs the attributes given when the span starts', async () => {
@@ -707,6 +742,27 @@ describe('pinoTracer', () => {
       expect(received).not.toHaveProperty('trace_id');
       expect(received).not.toHaveProperty('span_id');
       expect(received).not.toHaveProperty('almanac.span.name');
+    });
+  });
+
+  it("writes the span's trace and span id on logs written in the span", async () => {
+    const stream = pinoTest.sink();
+    const tracer = pinoTracer(pino(stream));
+    let spanContext = { traceId: '', spanId: '' };
+
+    await tracer.startSpan('test.operation', (span) => {
+      spanContext = span.spanContext();
+      span.log(LogEvent.info('test.logged', { body: 'inside' }));
+      return Promise.resolve();
+    });
+
+    await pinoTest.once(stream, (received: Record<string, unknown>) => {
+      expect(received).toMatchObject({
+        msg: 'inside',
+        trace_id: spanContext.traceId,
+        span_id: spanContext.spanId,
+        'almanac.span.name': 'test.operation',
+      });
     });
   });
 });

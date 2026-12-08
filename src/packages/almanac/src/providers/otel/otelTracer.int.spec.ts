@@ -407,7 +407,7 @@ describe('otelTracer integration', () => {
     expect(spans[0]!.spanContext().traceId).toBe(producerTraceId);
   });
 
-  it('makes an explicit parent the real parent in links mode, with no link to it', async () => {
+  it('turns an explicit parent of a root scope into a link in links mode, in a new trace', async () => {
     const tracer = otelTracer('almanac-integration');
     const scope = ObservabilityScope({ tracer, attributePrefix: 'emmett' });
 
@@ -421,8 +421,8 @@ describe('otelTracer integration', () => {
 
     const spans = tracing.spans();
     expect(spans).toHaveLength(1);
-    otelAssertions.span(spans[0]).hasParent(parent).hasLinks([]);
-    expect(spans[0]!.spanContext().traceId).toBe(parent.traceId);
+    otelAssertions.span(spans[0]).hasNoParent().hasLinks([parent]);
+    expect(spans[0]!.spanContext().traceId).not.toBe(parent.traceId);
   });
 
   it('keeps a scope started inside another scope in its trace in links mode', async () => {
@@ -961,7 +961,7 @@ describe('otelTracer integration', () => {
     const message = (name: 'test.message.a' | 'test.message.b') =>
       spanDefinition(name, { kind: 'consumer' });
 
-    it('a CONSUMER batch span with CONSUMER message spans under it, each linking its creation context', async () => {
+    it('CONSUMER message spans that start their own traces, linking the batch span and their creation context', async () => {
       await assertSameShapes(
         async (tracer) => {
           const { startScope } = ObservabilityScope({
@@ -971,7 +971,7 @@ describe('otelTracer integration', () => {
           await startScope(
             batch,
             async (batchScope) => {
-              const parent = {
+              const batchLink = {
                 traceId: batchScope.context.traceId,
                 spanId: batchScope.context.spanId,
               };
@@ -979,16 +979,16 @@ describe('otelTracer integration', () => {
                 message('test.message.a'),
                 () => Promise.resolve(),
                 {
-                  parent,
-                  links: [creationA],
+                  parent: creationA,
+                  links: [batchLink],
                 },
               );
               await startScope(
                 message('test.message.b'),
                 () => Promise.resolve(),
                 {
-                  parent,
-                  links: [creationB],
+                  parent: creationB,
+                  links: [batchLink],
                 },
               );
             },
@@ -1005,20 +1005,20 @@ describe('otelTracer integration', () => {
           {
             name: 'test.message.a',
             kind: 'consumer',
-            parent: 'test.batch',
-            links: [creationA.spanId],
+            parent: null,
+            links: ['test.batch', creationA.spanId],
           },
           {
             name: 'test.message.b',
             kind: 'consumer',
-            parent: 'test.batch',
-            links: [creationB.spanId],
+            parent: null,
+            links: ['test.batch', creationB.spanId],
           },
         ],
       );
     });
 
-    it('a CONSUMER message span with its creation context as the parent, linking the batch span and the creation context', async () => {
+    it('a CONSUMER message span with its creation context as the parent, linking the batch span', async () => {
       await assertSameShapes(
         async (tracer) => {
           const { startScope } = ObservabilityScope({
@@ -1037,7 +1037,7 @@ describe('otelTracer integration', () => {
                 () => Promise.resolve(),
                 {
                   parent: creationA,
-                  links: [batchLink, creationA],
+                  links: [batchLink],
                 },
               );
             },
@@ -1055,7 +1055,7 @@ describe('otelTracer integration', () => {
             name: 'test.message.a',
             kind: 'consumer',
             parent: creationA.spanId,
-            links: ['test.batch', creationA.spanId],
+            links: ['test.batch'],
           },
         ],
       );

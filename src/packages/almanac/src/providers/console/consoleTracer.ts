@@ -49,7 +49,8 @@ export const consoleTracer = (options?: ConsoleTracerOptions): Tracer => {
       fn: (span: ActiveSpan) => Promise<T>,
       spanOptions?: StartSpanOptions,
     ): Promise<T> => {
-      const traceId = contextGenerator.generateTraceId();
+      const traceId =
+        spanOptions?.parent?.traceId ?? contextGenerator.generateTraceId();
       const spanId = contextGenerator.generateSpanId();
       const context = { traceId, spanId };
       const stopwatch = startStopwatch(clock, spanOptions?.startTime);

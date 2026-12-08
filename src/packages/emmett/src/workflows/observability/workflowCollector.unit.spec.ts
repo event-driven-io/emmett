@@ -52,7 +52,9 @@ describe('workflowCollector', () => {
     it(`uses the configured meter with a ${parentKind} parent and preserves child inheritance`, async () => {
       // Given
       const parentMeter = collectingMeter();
-      await given((config) => workflowCollector(config))
+      await given((config) =>
+        workflowCollector(workflowObservability({ observability: config })),
+      )
         .when((collector, config) => {
           // When
           const handle = (scope: ObservabilityScope) =>
@@ -116,7 +118,9 @@ describe('workflowCollector', () => {
   }
 
   it('creates workflow.handle scope with emmett.scope.type=workflow and emmett.scope.main=true', async () => {
-    await given((config) => workflowCollector(config))
+    await given((config) =>
+      workflowCollector(workflowObservability({ observability: config })),
+    )
       .when((collector) =>
         collector.startScope(defaultContext, () => Promise.resolve()),
       )
@@ -130,7 +134,9 @@ describe('workflowCollector', () => {
   });
 
   it('sets emmett.workflow.id, emmett.workflow.type, emmett.workflow.input.type', async () => {
-    await given((config) => workflowCollector(config))
+    await given((config) =>
+      workflowCollector(workflowObservability({ observability: config })),
+    )
       .when((collector) =>
         collector.startScope(
           {
@@ -156,7 +162,9 @@ describe('workflowCollector', () => {
 
   it('sets emmett.workflow.output.types and emmett.workflow.output.count via recordOutputs', async () => {
     const outputs = [{ type: 'OrderShipped' }, { type: 'NotificationSent' }];
-    await given((config) => workflowCollector(config))
+    await given((config) =>
+      workflowCollector(workflowObservability({ observability: config })),
+    )
       .when((collector) =>
         collector.startScope(defaultContext, (scope) => {
           collector.recordOutputs(scope, outputs);
@@ -174,7 +182,9 @@ describe('workflowCollector', () => {
   });
 
   it('creates child scopes for evolve and decide', async () => {
-    await given((config) => workflowCollector(config))
+    await given((config) =>
+      workflowCollector(workflowObservability({ observability: config })),
+    )
       .when((collector) =>
         collector.startScope(defaultContext, async (scope) => {
           await scope.scope(spanDefinition('workflow.evolve'), () =>
@@ -193,7 +203,9 @@ describe('workflowCollector', () => {
   });
 
   it('records no messaging attributes', async () => {
-    await given((config) => workflowCollector(config))
+    await given((config) =>
+      workflowCollector(workflowObservability({ observability: config })),
+    )
       .when((collector) =>
         collector.startScope(defaultContext, () => Promise.resolve()),
       )
@@ -205,7 +217,9 @@ describe('workflowCollector', () => {
   });
 
   it('records the stream versions before and after', async () => {
-    await given((config) => workflowCollector(config))
+    await given((config) =>
+      workflowCollector(workflowObservability({ observability: config })),
+    )
       .when((collector) =>
         collector.startScope(defaultContext, (scope) => {
           collector.recordVersionBefore(scope, 3n);
@@ -226,7 +240,9 @@ describe('workflowCollector', () => {
 
   it('logs a failure once at error when the caller passed no scope', async () => {
     const error = new Error('boom');
-    await given((config) => workflowCollector(config))
+    await given((config) =>
+      workflowCollector(workflowObservability({ observability: config })),
+    )
       .when((collector) =>
         collector.startScope(defaultContext, () => Promise.reject(error)),
       )
@@ -320,11 +336,11 @@ describe('workflowObservability', () => {
     await collector.startScope(defaultContext, () => Promise.resolve());
   });
 
-  it('returns noop tracer, meter, propagation=links, attributeTarget=both when no options', () => {
+  it('returns noop tracer, meter, no propagation, attributeTarget=both when no options', () => {
     const resolved = workflowObservability(undefined);
     expect(resolved.tracer).toBeDefined();
     expect(resolved.meter).toBeDefined();
-    expect(resolved.propagation).toBe('links');
+    expect(resolved.propagation).toBeUndefined();
     expect(resolved.attributeTarget).toBe('both');
   });
 

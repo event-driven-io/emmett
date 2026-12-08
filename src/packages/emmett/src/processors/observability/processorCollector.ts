@@ -7,6 +7,7 @@ import {
   noopScope,
   noopTracer,
   ObservabilityScope,
+  rootContext,
   type AttributeTarget,
   type Logger,
   type Meter,
@@ -89,7 +90,7 @@ export type ProcessorLifecycleContext = {
   type: string;
 };
 
-const creationContextOf = (message: {
+const traceContextOf = (message: {
   metadata?: unknown;
 }): SpanContext | undefined => {
   const meta = message.metadata as Record<string, unknown> | undefined;
@@ -139,7 +140,7 @@ export const processorCollector = (
       fn: (scope: ObservabilityScope) => Promise<T>,
     ): Promise<T> => {
       const sourceLinks = messages
-        .map(creationContextOf)
+        .map(traceContextOf)
         .filter((link) => link !== undefined)
         .filter(
           (link, index, links) =>
@@ -202,13 +203,10 @@ export const processorCollector = (
       fn: (scope: ObservabilityScope) => Promise<T>,
     ): Promise<T> => {
       const meta = message.metadata as Record<string, unknown>;
-      const creation = creationContextOf(message);
       const batch = {
         traceId: batchScope.context.traceId,
         spanId: batchScope.context.spanId,
       };
-      const propagated =
-        observability.propagation === 'propagate' && creation !== undefined;
 
       return startScope(
         EmmettSpans.processor.message.handle,
@@ -223,12 +221,8 @@ export const processorCollector = (
           return result;
         },
         {
-          parent: propagated ? creation : batch,
-          links: propagated
-            ? [batch, creation]
-            : creation !== undefined
-              ? [creation]
-              : [],
+          parent: traceContextOf(message) ?? rootContext,
+          links: [batch],
           target: message.type,
           attributes: {
             [A.processor.id]: context.processorId,
