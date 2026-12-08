@@ -24,6 +24,32 @@ describe('compositeMeter', () => {
     ]);
   });
 
+  it('registers an observable gauge on all inner meters and removes it from all', async () => {
+    const m1 = collectingMeter();
+    const m2 = collectingMeter();
+
+    const gauge = compositeMeter(m1, m2).observableGauge(
+      gaugeDefinition('test.lag', { unit: '{message}' }),
+      (result) => result.observe(4, { 'test.processor.id': 'carts' }),
+    );
+    await m1.collect();
+    await m2.collect();
+    gauge.remove();
+    await m1.collect();
+    await m2.collect();
+
+    const expected = [
+      {
+        name: 'test.lag',
+        value: 4,
+        unit: '{message}',
+        attributes: { 'test.processor.id': 'carts' },
+      },
+    ];
+    expect(m1.gauges).toEqual(expected);
+    expect(m2.gauges).toEqual(expected);
+  });
+
   it('passes the unit to all inner meters', () => {
     // Given
     const m1 = collectingMeter();

@@ -1,4 +1,4 @@
-import type { TelemetryAttributes } from '../attributes';
+import type { MetricAttributes } from '../attributes';
 import { startStopwatch, type Clock } from './clock';
 import type {
   CounterDefinition,
@@ -8,19 +8,31 @@ import type {
 } from './metricDefinition';
 
 export type Counter = {
-  add(value: number, attributes?: TelemetryAttributes): void;
+  add(value: number, attributes?: MetricAttributes): void;
 };
 
 export type Histogram = {
-  record(value: number, attributes?: TelemetryAttributes): void;
+  record(value: number, attributes?: MetricAttributes): void;
 };
 
 export type Gauge = {
-  record(value: number, attributes?: TelemetryAttributes): void;
+  record(value: number, attributes?: MetricAttributes): void;
+};
+
+export type ObservableResult = {
+  observe(value: number, attributes?: MetricAttributes): void;
+};
+
+export type ObservableCallback = (
+  result: ObservableResult,
+) => void | Promise<void>;
+
+export type ObservableGauge = {
+  remove(): void;
 };
 
 export type Timer = {
-  stop(attributes?: TelemetryAttributes): void;
+  stop(attributes?: MetricAttributes): void;
 };
 
 export type DurationHistogram = Histogram & {
@@ -46,6 +58,10 @@ export type Meter = {
   histogram(definition: HistogramDefinition): Histogram;
   duration(definition: DurationDefinition): DurationHistogram;
   gauge(definition: GaugeDefinition): Gauge;
+  observableGauge(
+    definition: GaugeDefinition,
+    callback: ObservableCallback,
+  ): ObservableGauge;
 };
 
 const noMetrics: Meter = {
@@ -56,6 +72,7 @@ const noMetrics: Meter = {
     startTimer: () => ({ stop: () => {} }),
   }),
   gauge: () => ({ record: () => {} }),
+  observableGauge: () => ({ remove: () => {} }),
 };
 
 export const noopMeter = (): Meter => noMetrics;

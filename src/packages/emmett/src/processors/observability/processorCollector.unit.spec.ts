@@ -6,6 +6,7 @@ import {
   defaultObservabilityContextGenerator,
   LogEvent,
   noopLogger,
+  ObservabilityScope,
   ObservabilitySpec,
   testObservabilityContextGenerator,
   spanDefinition,
@@ -15,6 +16,7 @@ import { setDefaultObservability } from '../../observability';
 import {
   EmmettAttributes,
   EmmettMetrics,
+  EmmettSpans,
   MessagingSystemName,
 } from '../../observability/attributes';
 import type { AnyRecordedMessageMetadata } from '../../typing';
@@ -27,7 +29,7 @@ const A = EmmettAttributes;
 
 afterEach(() => setDefaultObservability(undefined));
 const M = {
-  system: 'messaging.system',
+  system: { name: 'messaging.system.name' },
   batchMessageCount: 'messaging.batch.message_count',
   operationType: 'messaging.operation.type',
   messageId: 'messaging.message.id',
@@ -87,7 +89,7 @@ describe('processorCollector', () => {
       );
   });
 
-  it('sets messaging.system and messaging.batch.message_count', async () => {
+  it('sets messaging.system.name and messaging.batch.message_count', async () => {
     const messages = [makeMessage('OrderPlaced')];
     await given((config) => processorCollector(config))
       .when((collector) =>
@@ -99,7 +101,7 @@ describe('processorCollector', () => {
       )
       .then(({ spans }) =>
         spans.hasSingleSpanNamed('emmett.processor.handle p1').hasAttributes({
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
           [M.batchMessageCount]: 1,
         }),
       );
@@ -278,7 +280,7 @@ describe('processorCollector', () => {
           [A.processor.type]: 'reactor',
           [A.processor.batch.size]: 1,
           [A.processor.eventTypes]: ['OrderPlaced'],
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
           [M.batchMessageCount]: 1,
         });
 
@@ -385,6 +387,29 @@ describe('processorCollector', () => {
       .hasValue(42)
       .hasUnit('{event}')
       .hasAttribute(A.processor.id, 'p1');
+  });
+
+  it("writes Emmett id names on a lifecycle span under a caller's scope with the default prefix", async () => {
+    await ObservabilitySpec.for()((config) => processorCollector(config))
+      .when((collector, config) =>
+        ObservabilityScope(config).startScope(
+          spanDefinition('test.request'),
+          (request) =>
+            collector.lifecycleScope(
+              EmmettSpans.processor.close,
+              { processorId: 'p1', instanceId: 'i1', type: 'reactor' },
+              () => Promise.resolve(),
+              request,
+            ),
+          { context: { correlationId: 'corr-1' } },
+        ),
+      )
+      .then(({ spans }) => {
+        spans.hasSingleSpanNamed('emmett.processor.close').hasAttributes({
+          [A.message.correlationId]: 'corr-1',
+          'almanac.message.correlation_id': undefined,
+        });
+      });
   });
 
   it('works with noop observability', async () => {

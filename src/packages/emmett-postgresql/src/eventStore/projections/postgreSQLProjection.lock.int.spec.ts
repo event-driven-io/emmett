@@ -1132,6 +1132,7 @@ describe('Inline projection lock handling during appends', () => {
               return ObservabilityScope({
                 tracer: config.tracer,
                 meter: parentMeter,
+                attributePrefix: 'emmett',
               }).startScope(spanDefinition('test.request'), append);
             return append(noopScope);
           })

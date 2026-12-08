@@ -1,4 +1,4 @@
-import { counterDefinition } from '../meters/metricDefinition';
+import { counterDefinition, gaugeDefinition } from '../meters/metricDefinition';
 import { describe, expect, it } from 'vitest';
 import { LogEvent } from '../loggers/logger';
 import { ObservabilitySpec } from './observabilitySpec';
@@ -13,6 +13,37 @@ describe('ObservabilitySpec', () => {
       })
       .then(({ sut }) => {
         expect(sut.value).toBe(41);
+      });
+  });
+
+  it('collects an observable gauge while the code under test still runs', async () => {
+    let handled = 2;
+    let release!: () => void;
+    const running = new Promise<void>((resolve) => (release = resolve));
+
+    await ObservabilitySpec.for()(({ meter }) => meter)
+      .when(async (meter) => {
+        meter.observableGauge(
+          gaugeDefinition('test.processor.lag', { unit: '{message}' }),
+          async (result) => {
+            await Promise.resolve();
+            result.observe(6 - handled, { 'test.processor.id': 'carts' });
+          },
+        );
+        const work = running.then(() => {
+          handled = 6;
+        });
+        await meter.collect();
+        release();
+        await work;
+        await meter.collect();
+      })
+      .then(({ metrics }) => {
+        metrics
+          .haveGaugeNamed('test.processor.lag')
+          .recordedValues([4, 0])
+          .hasAttribute('test.processor.id', 'carts')
+          .hasUnit('{message}');
       });
   });
 
@@ -67,6 +98,53 @@ describe('ObservabilitySpec', () => {
       .then(({ spans }) => {
         spans.hasSingleSpanNamed('emmett.stream.append');
       });
+  });
+
+  it('accepts span attributes under a declared template prefix, as their keys are written', async () => {
+    // Given
+    const given = ObservabilitySpec.for({
+      naming: { prefix: 'emmett', templatePrefixes: ['emmett.message.data.'] },
+    });
+
+    // When / Then
+    await given(({ tracer }) => tracer)
+      .when(async (tracer) => {
+        await tracer.startSpan('emmett.stream.append', (span) => {
+          span.setAttributes({
+            'emmett.message.data.productId': 'p-1',
+            'emmett.message.data.product_id': 'p-1',
+            'emmett.message.data.product_name': 'Shoes',
+          });
+          return Promise.resolve();
+        });
+      })
+      .then(({ spans }) => {
+        spans.hasSingleSpanNamed('emmett.stream.append');
+      });
+  });
+
+  it('rejects a template prefix used as a span attribute name', async () => {
+    // Given
+    const given = ObservabilitySpec.for({
+      naming: { prefix: 'emmett', templatePrefixes: ['emmett.message.data.'] },
+    });
+
+    // When / Then
+    await expect(
+      given(({ tracer }) => tracer)
+        .when(async (tracer) => {
+          await tracer.startSpan('emmett.stream.append', (span) => {
+            span.setAttributes({ 'emmett.message.data': 'p-1' });
+            return Promise.resolve();
+          });
+        })
+        .then(() => {}),
+    ).rejects.toThrow(
+      [
+        'Telemetry names break the naming convention:',
+        'attribute "emmett.message.data" is a template prefix, not a name',
+      ].join('\n'),
+    );
   });
 
   it('rejects an attribute name that is also the namespace of another recorded name', async () => {

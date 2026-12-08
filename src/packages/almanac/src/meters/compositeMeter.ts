@@ -4,6 +4,8 @@ import type {
   Gauge,
   Histogram,
   Meter,
+  ObservableCallback,
+  ObservableGauge,
 } from './meter';
 import type {
   CounterDefinition,
@@ -35,4 +37,11 @@ export const compositeMeter = (...meters: Meter[]): Meter => ({
     record: (value, attributes) =>
       meters.forEach((m) => m.gauge(definition).record(value, attributes)),
   }),
+  observableGauge: (
+    definition: GaugeDefinition,
+    callback: ObservableCallback,
+  ): ObservableGauge => {
+    const gauges = meters.map((m) => m.observableGauge(definition, callback));
+    return { remove: () => gauges.forEach((g) => g.remove()) };
+  },
 });

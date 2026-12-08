@@ -645,7 +645,7 @@ void describe('PostgreSQLEventStore', () => {
           [M.operation.type]: 'send',
           [M.batch.messageCount]: 1,
           [M.destination.name]: observedShoppingCartId,
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
         });
       });
   });
@@ -780,7 +780,7 @@ void describe('PostgreSQLEventStore', () => {
           [EmmettAttributes.stream.read.event.types]: ['ProductItemAdded'],
           [M.operation.type]: 'receive',
           [M.destination.name]: observedShoppingCartId,
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
         });
       });
   });
@@ -828,7 +828,7 @@ void describe('PostgreSQLEventStore', () => {
             [M.operation.type]: 'send',
             [M.batch.messageCount]: 1,
             [M.destination.name]: observedShoppingCartId,
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
           });
 
         appendSpan
@@ -838,7 +838,7 @@ void describe('PostgreSQLEventStore', () => {
             [EmmettAttributes.stream.name]: observedShoppingCartId,
             [M.operation.type]: 'process',
             [M.destination.name]: observedShoppingCartId,
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
           });
       });
   });
@@ -884,7 +884,7 @@ void describe('PostgreSQLEventStore', () => {
             [EmmettAttributes.stream.name]: observedShoppingCartId,
             [M.operation.type]: 'process',
             [M.destination.name]: observedShoppingCartId,
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
             [EmmettAttributes.stream.aggregate.status]: 'success',
             [EmmettAttributes.stream.version.after]: 1,
           });
@@ -898,7 +898,7 @@ void describe('PostgreSQLEventStore', () => {
           [EmmettAttributes.stream.read.event.types]: ['ProductItemAdded'],
           [M.operation.type]: 'receive',
           [M.destination.name]: observedShoppingCartId,
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
         });
       });
   });

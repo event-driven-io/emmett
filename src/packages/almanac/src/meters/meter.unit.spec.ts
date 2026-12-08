@@ -4,7 +4,7 @@ import {
   gaugeDefinition,
   histogramDefinition,
 } from './metricDefinition';
-import { describe, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { noopMeter } from './meter';
 
 describe('noopMeter', () => {
@@ -24,6 +24,19 @@ describe('noopMeter', () => {
     noopMeter()
       .gauge(gaugeDefinition('test.lag', { unit: '{event}' }))
       .record(10);
+  });
+
+  it('observableGauge never calls its callback and can be removed', () => {
+    let called = false;
+    const gauge = noopMeter().observableGauge(
+      gaugeDefinition('test.lag', { unit: '{message}' }),
+      () => {
+        called = true;
+      },
+    );
+
+    gauge.remove();
+    expect(called).toBe(false);
   });
 
   it('duration timer does not throw', () => {

@@ -170,7 +170,7 @@ describe('EventStoreDBEventStore', () => {
             [M.operation.type]: 'send',
             [M.batch.messageCount]: 1,
             [M.destination.name]: streamName,
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
           });
         });
     } finally {
@@ -202,7 +202,7 @@ describe('EventStoreDBEventStore', () => {
             [EmmettAttributes.stream.read.event.types]: ['Observed'],
             [M.operation.type]: 'receive',
             [M.destination.name]: streamName,
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
           });
         });
     } finally {
@@ -240,7 +240,7 @@ describe('EventStoreDBEventStore', () => {
             [EmmettAttributes.stream.version.after]: 0,
             [M.operation.type]: 'process',
             [M.destination.name]: streamName,
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
           });
 
           spans.hasSingleSpanNamed('emmett.stream.read').hasAttributes({
@@ -251,7 +251,7 @@ describe('EventStoreDBEventStore', () => {
             [EmmettAttributes.stream.read.event.types]: ['Observed'],
             [M.operation.type]: 'receive',
             [M.destination.name]: streamName,
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
           });
         });
     } finally {

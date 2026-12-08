@@ -1,6 +1,9 @@
 import { spanDefinition } from '@event-driven-io/almanac';
-import { resetOtelGlobals } from '@event-driven-io/almanac/otel';
-import { otelAssertions } from '@event-driven-io/almanac/otel';
+import {
+  inMemoryOtelTracing,
+  otelAssertions,
+  type InMemoryOtelTracing,
+} from '@event-driven-io/almanac/otel';
 import {
   currentDefaultObservability,
   mergeWithDefaultObservability,
@@ -13,13 +16,6 @@ import {
   EmmettInstrumentation,
   otelTracer,
 } from '@event-driven-io/emmett/otel';
-import { context, trace } from '@opentelemetry/api';
-import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
-import {
-  TracerProvider,
-  InMemorySpanExporter,
-  SimpleSpanProcessor,
-} from '@opentelemetry/sdk-trace';
 import {
   afterAll,
   afterEach,
@@ -31,21 +27,14 @@ import {
 } from 'vitest';
 
 describe('EmmettInstrumentation integration', () => {
-  const globalExporter = new InMemorySpanExporter();
-  const globalProvider = new TracerProvider({
-    spanProcessors: [new SimpleSpanProcessor({ exporter: globalExporter })],
-  });
+  let globalTracing: InMemoryOtelTracing;
 
   beforeAll(() => {
-    resetOtelGlobals();
-    const contextManager = new AsyncLocalStorageContextManager();
-    contextManager.enable();
-    context.setGlobalContextManager(contextManager);
-    trace.setGlobalTracerProvider(globalProvider);
+    globalTracing = inMemoryOtelTracing();
   });
 
   beforeEach(() => {
-    globalExporter.reset();
+    globalTracing.reset();
     setupEmmettObservability(undefined);
   });
 
@@ -53,9 +42,7 @@ describe('EmmettInstrumentation integration', () => {
     setupEmmettObservability(undefined);
   });
 
-  afterAll(async () => {
-    await globalProvider.shutdown();
-  });
+  afterAll(() => globalTracing.shutdown());
 
   it('publishes a working observability that emits a real span through the merge chain', async () => {
     new EmmettInstrumentation();
@@ -69,20 +56,17 @@ describe('EmmettInstrumentation integration', () => {
     });
 
     otelAssertions
-      .spans(globalExporter.getFinishedSpans())
+      .spans(globalTracing.spans())
       .hasSingleSpanNamed('emmett.command.handle')
       .isMainScope('emmett')
       .hasAttribute('emmett.scope.type', 'command');
   });
 
   it('routes spans to an injected tracer provider instead of the global one', async () => {
-    const injectedExporter = new InMemorySpanExporter();
-    const injectedProvider = new TracerProvider({
-      spanProcessors: [new SimpleSpanProcessor({ exporter: injectedExporter })],
-    });
+    const injected = inMemoryOtelTracing({ global: false });
 
     const instrumentation = new EmmettInstrumentation();
-    instrumentation.setTracerProvider(injectedProvider);
+    instrumentation.setTracerProvider(injected.provider);
 
     const observability = mergeWithDefaultObservability(undefined, undefined);
     const scope = ObservabilityScope(observability as ScopeObservability);
@@ -92,22 +76,19 @@ describe('EmmettInstrumentation integration', () => {
     );
 
     otelAssertions
-      .spans(injectedExporter.getFinishedSpans())
+      .spans(injected.spans())
       .hasSingleSpanNamed('emmett.command.handle')
       .isMainScope('emmett');
-    otelAssertions.spans(globalExporter.getFinishedSpans()).haveNoSpans();
+    otelAssertions.spans(globalTracing.spans()).haveNoSpans();
 
-    await injectedProvider.shutdown();
+    await injected.shutdown();
   });
 
   it('restores the prior observability on disable and routes spans back through it', async () => {
-    const priorExporter = new InMemorySpanExporter();
-    const priorProvider = new TracerProvider({
-      spanProcessors: [new SimpleSpanProcessor({ exporter: priorExporter })],
-    });
+    const priorTracing = inMemoryOtelTracing({ global: false });
     const prior: EmmettObservabilityConfig = {
       tracer: otelTracer('prior', {
-        tracer: priorProvider.getTracer('prior'),
+        tracer: priorTracing.provider.getTracer('prior'),
       }),
       attributePrefix: 'emmett',
     };
@@ -127,11 +108,11 @@ describe('EmmettInstrumentation integration', () => {
     );
 
     otelAssertions
-      .spans(priorExporter.getFinishedSpans())
+      .spans(priorTracing.spans())
       .hasSingleSpanNamed('emmett.command.handle')
       .isMainScope('emmett');
-    otelAssertions.spans(globalExporter.getFinishedSpans()).haveNoSpans();
+    otelAssertions.spans(globalTracing.spans()).haveNoSpans();
 
-    await priorProvider.shutdown();
+    await priorTracing.shutdown();
   });
 });

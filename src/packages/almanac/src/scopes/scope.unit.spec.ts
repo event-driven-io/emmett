@@ -10,7 +10,11 @@ import {
   ObservabilitySpec,
   testObservabilityContextGenerator,
 } from '../testing';
-import { noopTracer } from '../tracers';
+import {
+  defaultObservabilityContextGenerator,
+  noopSpan,
+  noopTracer,
+} from '../tracers';
 import type { ScopeObservability, StartScopeOptions } from './scope';
 import { noopScope, ObservabilityScope } from './scope';
 import {
@@ -376,6 +380,280 @@ describe('ObservabilityScope', () => {
       .hasAttribute('x', 1);
   });
 
+  it('child scope setStatus with the default target marks the child and the main span failed', async () => {
+    class EmmettError extends Error {}
+    const error = new EmmettError('boom');
+    const tracer = collectingTracer();
+
+    await ObservabilityScope(defaultObservability({ tracer })).startScope(
+      spanDefinition('test.root'),
+      (scope) =>
+        scope.scope(spanDefinition('test.child'), (child) => {
+          child.setStatus({ code: 'error', error });
+          return Promise.resolve();
+        }),
+    );
+
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.child')
+      .hasStatus('error')
+      .hasAttribute('error.type', 'EmmettError');
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.root')
+      .hasStatus('error')
+      .hasAttribute('error.type', 'EmmettError');
+  });
+
+  it('child scope setStatus with target=currentSpan leaves the main span unset', async () => {
+    const tracer = collectingTracer();
+
+    await ObservabilityScope(defaultObservability({ tracer })).startScope(
+      spanDefinition('test.root'),
+      (scope) =>
+        scope.scope(spanDefinition('test.child'), (child) => {
+          child.setStatus(
+            { code: 'error', error: new Error('boom') },
+            { target: 'currentSpan' },
+          );
+          return Promise.resolve();
+        }),
+    );
+
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.child')
+      .hasStatus('error');
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.root')
+      .hasStatus('unset')
+      .hasAttribute('error.type', undefined);
+  });
+
+  it('every scope span carries the correlation and causation ids of its context, generated ones included', async () => {
+    const tracer = collectingTracer();
+    const o11y = defaultObservability({
+      tracer,
+      contextGenerator: testObservabilityContextGenerator({
+        traceIds: ['trace-1'],
+        spanIds: ['span-1', 'span-2'],
+        correlationIds: ['corr-generated'],
+      }),
+    });
+
+    await ObservabilityScope(o11y).startScope(
+      spanDefinition('test.root'),
+      (scope) =>
+        scope.scope(spanDefinition('test.child'), () => Promise.resolve(), {
+          context: { causationId: 'cause-1' },
+        }),
+    );
+
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.root')
+      .hasAttributes({
+        'almanac.message.correlation_id': 'corr-generated',
+        'almanac.message.causation_id': 'corr-generated',
+      });
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.child')
+      .hasAttributes({
+        'almanac.message.correlation_id': 'corr-generated',
+        'almanac.message.causation_id': 'cause-1',
+      });
+  });
+
+  it('writes a child scope and its children under the prefix passed for that call', async () => {
+    const tracer = collectingTracer();
+    const o11y = defaultObservability({
+      tracer,
+      contextGenerator: testObservabilityContextGenerator({
+        traceIds: ['trace-1'],
+        spanIds: ['span-1', 'span-2', 'span-3'],
+        correlationIds: ['corr-1'],
+      }),
+    });
+
+    await ObservabilityScope(o11y).startScope(
+      spanDefinition('test.request'),
+      (scope) =>
+        scope.scope(
+          spanDefinition('emmett.command.handle'),
+          (child) =>
+            child.scope(spanDefinition('emmett.stream.append'), () =>
+              Promise.resolve(),
+            ),
+          { attributePrefix: 'emmett' },
+        ),
+    );
+
+    const spans = assertThatSpans(tracer.spans);
+    spans.hasSingleSpanNamed('test.request').hasAttributes({
+      'almanac.message.correlation_id': 'corr-1',
+      'emmett.message.correlation_id': undefined,
+    });
+    spans.hasSingleSpanNamed('emmett.command.handle').hasAttributes({
+      'emmett.message.correlation_id': 'corr-1',
+      'emmett.message.causation_id': 'corr-1',
+      'almanac.message.correlation_id': undefined,
+    });
+    spans.hasSingleSpanNamed('emmett.stream.append').hasAttributes({
+      'emmett.message.correlation_id': 'corr-1',
+      'almanac.message.correlation_id': undefined,
+    });
+  });
+
+  it('starts a scope under a supplied scope with the prefix of its own factory', async () => {
+    const tracer = collectingTracer();
+    const callerScope = ObservabilityScope(defaultObservability({ tracer }));
+    const emmettScope = ObservabilityScope(
+      defaultObservability({ tracer, attributePrefix: 'emmett' }),
+    );
+
+    await callerScope.startScope(spanDefinition('test.request'), (scope) =>
+      emmettScope.startScope(
+        spanDefinition('emmett.command.handle'),
+        () => Promise.resolve(),
+        { scope },
+      ),
+    );
+
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('emmett.command.handle')
+      .hasAttribute('almanac.message.correlation_id', undefined)
+      .hasAttribute(
+        'emmett.message.correlation_id',
+        tracer.spans[0]!.attributes['almanac.message.correlation_id'],
+      );
+  });
+
+  it('names the error code of a failed span after the scope prefix', async () => {
+    class EmmettError extends Error {
+      code = 'EMT_ERR_CONFLICT';
+    }
+    const tracer = collectingTracer();
+
+    await ObservabilityScope(defaultObservability({ tracer })).startScope(
+      spanDefinition('test.request'),
+      (scope) =>
+        scope.scope(
+          spanDefinition('emmett.command.handle'),
+          (child) => {
+            child.setStatus(
+              { code: 'error', error: new EmmettError('boom') },
+              { target: 'currentSpan' },
+            );
+            return Promise.resolve();
+          },
+          { attributePrefix: 'emmett' },
+        ),
+    );
+
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('emmett.command.handle')
+      .hasAttributes({
+        'emmett.error.code': 'EMT_ERR_CONFLICT',
+        'almanac.error.code': undefined,
+      });
+  });
+
+  it('generates no ids for a scope whose tracer records nothing', async () => {
+    const generate = (): string => {
+      throw new Error('generated an id');
+    };
+
+    await ObservabilityScope(
+      defaultObservability({
+        tracer: noopTracer(),
+        contextGenerator: {
+          generateTraceId: generate,
+          generateSpanId: generate,
+          generateCorrelationId: generate,
+          generateMessageId: generate,
+          generateCausationId: generate,
+        },
+      }),
+    ).startScope(spanDefinition('test.root'), () => Promise.resolve());
+  });
+
+  it('generates no ids for a child scope whose tracer records nothing', async () => {
+    const tracer = collectingTracer();
+
+    await ObservabilityScope(
+      defaultObservability({
+        tracer: {
+          startSpan: (name, fn, options) =>
+            name === 'test.child'
+              ? fn(noopSpan)
+              : tracer.startSpan(name, fn, options),
+        },
+        contextGenerator: {
+          ...defaultObservabilityContextGenerator,
+          generateSpanId: () => {
+            throw new Error('generated a span id');
+          },
+        },
+      }),
+    ).startScope(spanDefinition('test.root'), (scope) =>
+      scope.scope(spanDefinition('test.child'), () => Promise.resolve()),
+    );
+  });
+
+  it('writes a root scope under the prefix passed for that call', async () => {
+    const tracer = collectingTracer();
+
+    await ObservabilityScope(defaultObservability({ tracer })).startScope(
+      spanDefinition('emmett.command.handle'),
+      () => Promise.resolve(),
+      { attributePrefix: 'emmett', context: { correlationId: 'corr-1' } },
+    );
+
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('emmett.command.handle')
+      .hasAttributes({
+        'emmett.scope.main': true,
+        'emmett.message.correlation_id': 'corr-1',
+        'almanac.message.correlation_id': undefined,
+      });
+  });
+
+  it('logs a sampled-out root scope under the prefix passed for that call', async () => {
+    const logs: AnyLogEvent[] = [];
+
+    await ObservabilityScope(
+      defaultObservability({
+        sampler: neverSample,
+        logger: (log) => logs.push(log),
+      }),
+    ).startScope(
+      spanDefinition('emmett.command.handle'),
+      (scope) => {
+        scope.log(LogEvent.info('emmett.command.handle.started', {}));
+        return Promise.resolve();
+      },
+      { attributePrefix: 'emmett' },
+    );
+
+    expect(logs[0]!.metadata.attributePrefix).toBe('emmett');
+  });
+
+  it('passes the kind of a span definition to the tracer for root and child scopes', async () => {
+    const tracer = collectingTracer();
+
+    await ObservabilityScope(defaultObservability({ tracer })).startScope(
+      spanDefinition('test.batch', { kind: 'consumer' }),
+      (scope) =>
+        scope.scope(spanDefinition('test.fetch', { kind: 'client' }), () =>
+          Promise.resolve(),
+        ),
+    );
+
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.batch')
+      .hasKind('consumer');
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.fetch')
+      .hasKind('client');
+  });
+
   it('log writes to the configured logger with span context', async () => {
     const tracer = collectingTracer();
     const logs: AnyLogEvent[] = [];
@@ -649,8 +927,12 @@ describe('ObservabilityScope', () => {
 
   it('accepts only span attribute values that OpenTelemetry can export', () => {
     noopScope.setAttributes({ 'test.name': 'cart', 'test.missing': undefined });
-    // @ts-expect-error OpenTelemetry drops object attribute values
-    noopScope.setAttributes({ 'test.cart': { id: 'cart-1' } });
+    noopScope.setAttributes({
+      'test.cart': { id: 'cart-1', items: [{ sku: 'shoes', quantity: 2 }] },
+      'test.items': [{ sku: 'shoes' }, { sku: 'socks' }],
+    });
+    // @ts-expect-error OpenTelemetry cannot export functions
+    noopScope.setAttributes({ 'test.callback': () => {} });
   });
 
   it('accepts only telemetry names as span operations', () => {
@@ -874,6 +1156,7 @@ describe('ObservabilityScope', () => {
           spanId: tracer.spans[0]!.ownContext.spanId,
           correlationId: 'corr-1',
           causationId: 'cause-1',
+          attributePrefix: 'almanac',
         },
       },
     ]);
@@ -904,7 +1187,9 @@ describe('ObservabilityScope', () => {
       { context: { correlationId: 'corr-1', causationId: 'cause-1' } },
     );
 
-    expect(logs).toEqual([event]);
+    expect(logs).toEqual([
+      { ...event, metadata: { ...event.metadata, attributePrefix: 'almanac' } },
+    ]);
   });
 
   it('a scope without a real span still adds correlation and causation ids', async () => {
@@ -933,6 +1218,7 @@ describe('ObservabilityScope', () => {
           timestamp: event.metadata.timestamp,
           correlationId: 'corr-1',
           causationId: 'cause-1',
+          attributePrefix: 'almanac',
         },
       },
     ]);
@@ -968,6 +1254,7 @@ describe('ObservabilityScope', () => {
           spanId: tracer.spans[1]!.ownContext.spanId,
           correlationId: 'corr-1',
           causationId: 'cause-1',
+          attributePrefix: 'almanac',
         },
       },
     ]);

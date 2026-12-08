@@ -7,6 +7,7 @@ import {
 import { resetOtelGlobals } from './otelTesting';
 import {
   AggregationTemporality,
+  type DataPoint,
   InMemoryMetricExporter,
   MeterProvider,
   PeriodicExportingMetricReader,
@@ -83,6 +84,39 @@ describe('otelMeter', () => {
       .find((m) => m.descriptor.name === 'queue.depth');
 
     expect(metric).toBeDefined();
+  });
+
+  it('observableGauge reads an async callback when metrics are collected', async () => {
+    let lag = 4;
+    const meter = otelMeter('test-observable-gauge');
+    const gauge = meter.observableGauge(
+      gaugeDefinition('processor.lag', { unit: '{message}' }),
+      async (result) => {
+        await Promise.resolve();
+        result.observe(lag, { 'processor.id': 'carts' });
+      },
+    );
+
+    const first = await collectMetrics();
+    lag = 2;
+    exporter.reset();
+    const second = await collectMetrics();
+    gauge.remove();
+
+    const points = (collected: typeof first) =>
+      collected
+        .flatMap((rm) => rm.scopeMetrics)
+        .filter((sm) => sm.scope.name === 'test-observable-gauge')
+        .flatMap((sm) => sm.metrics)
+        .filter((m) => m.descriptor.name === 'processor.lag')
+        .flatMap((m) => m.dataPoints as DataPoint<number>[])
+        .map(({ value, attributes }) => ({ value, attributes }));
+    expect(points(first)).toEqual([
+      { value: 4, attributes: { 'processor.id': 'carts' } },
+    ]);
+    expect(points(second)).toEqual([
+      { value: 2, attributes: { 'processor.id': 'carts' } },
+    ]);
   });
 
   it.each([

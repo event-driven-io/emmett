@@ -99,7 +99,7 @@ describe('consumerCollector', () => {
             [A.scope.main]: true,
             [A.consumer.batchSize]: 3,
             [A.consumer.processorCount]: 1,
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
             [M.operation.type]: 'receive',
           })
           .logged('info', 'test.using_global_observability');
@@ -129,7 +129,7 @@ describe('consumerCollector', () => {
           [A.scope.main]: true,
           [A.consumer.batchSize]: 3,
           [A.consumer.processorCount]: 1,
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
           [M.operation.type]: 'receive',
         }),
       );
@@ -177,7 +177,7 @@ describe('consumerCollector', () => {
       );
   });
 
-  it('tracePoll sets messaging.system=emmett and messaging.operation.type=receive', async () => {
+  it('tracePoll sets messaging.system.name=emmett and messaging.operation.type=receive', async () => {
     await given((config) =>
       consumerCollector({
         ...config,
@@ -192,7 +192,7 @@ describe('consumerCollector', () => {
       )
       .then(({ spans }) =>
         spans.hasSingleSpanNamed('emmett.consumer.poll').hasAttributes({
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
           [M.operation.type]: 'receive',
         }),
       );
@@ -388,7 +388,7 @@ describe('consumerObservability', () => {
           [A.scope.main]: true,
           [A.consumer.batchSize]: 3,
           [A.consumer.processorCount]: 1,
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
           [M.operation.type]: 'receive',
         }),
       );

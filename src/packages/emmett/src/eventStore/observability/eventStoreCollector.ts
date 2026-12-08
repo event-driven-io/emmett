@@ -99,7 +99,7 @@ export const eventStoreCollector = (
     [A.stream.name]: streamName,
     [M.operation.type]: 'receive',
     [M.destination.name]: streamName,
-    [M.system]: MessagingSystemName,
+    [M.system.name]: MessagingSystemName,
   });
 
   const readStream = <
@@ -174,11 +174,6 @@ export const eventStoreCollector = (
       return startScope(
         EmmettSpans.stream.append,
         async (scope) => {
-          const { correlationId, causationId } = scope.context;
-          scope.setAttributes({
-            [M.message.correlationId]: correlationId,
-            ...(causationId ? { [M.message.causationId]: causationId } : {}),
-          });
           let status: OperationStatus = 'success';
           try {
             const result = await fn(scope);
@@ -212,7 +207,7 @@ export const eventStoreCollector = (
           [M.operation.type]: 'send',
           [M.batch.messageCount]: events.length,
           [M.destination.name]: streamName,
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
         }),
       );
     },
@@ -249,7 +244,7 @@ export const eventStoreCollector = (
           [A.stream.name]: streamName,
           [M.operation.type]: 'process',
           [M.destination.name]: streamName,
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
         }),
       );
     },

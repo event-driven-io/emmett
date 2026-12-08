@@ -244,7 +244,7 @@ describe('WorkflowHandler observability', () => {
             [EmmettAttributes.workflow.id]: groupCheckoutId,
             [EmmettAttributes.workflow.type]: 'GroupCheckoutWorkflow',
             [EmmettAttributes.workflow.input.type]: 'InitiateGroupCheckout',
-            [MessagingAttributes.system]: MessagingSystemName,
+            [MessagingAttributes.system.name]: MessagingSystemName,
           });
 
         const aggregateSpan = workflowSpan
@@ -257,7 +257,7 @@ describe('WorkflowHandler observability', () => {
             [EmmettAttributes.stream.version.after]: 0,
             [MessagingAttributes.operation.type]: 'process',
             [MessagingAttributes.destination.name]: streamName,
-            [MessagingAttributes.system]: MessagingSystemName,
+            [MessagingAttributes.system.name]: MessagingSystemName,
           });
 
         aggregateSpan.hasChildNamed('emmett.stream.read').hasAttributes({
@@ -269,7 +269,7 @@ describe('WorkflowHandler observability', () => {
           [EmmettAttributes.stream.read.event.types]: [],
           [MessagingAttributes.operation.type]: 'receive',
           [MessagingAttributes.destination.name]: streamName,
-          [MessagingAttributes.system]: MessagingSystemName,
+          [MessagingAttributes.system.name]: MessagingSystemName,
         });
 
         workflowSpan.hasChildNamed('emmett.stream.append').hasAttributes({
@@ -282,7 +282,7 @@ describe('WorkflowHandler observability', () => {
           [MessagingAttributes.operation.type]: 'send',
           [MessagingAttributes.batch.messageCount]: 3,
           [MessagingAttributes.destination.name]: streamName,
-          [MessagingAttributes.system]: MessagingSystemName,
+          [MessagingAttributes.system.name]: MessagingSystemName,
         });
       });
   });
@@ -345,7 +345,7 @@ describe('WorkflowHandler observability', () => {
             [MessagingAttributes.operation.type]: 'send',
             [MessagingAttributes.batch.messageCount]: 3,
             [MessagingAttributes.destination.name]: streamName,
-            [MessagingAttributes.system]: MessagingSystemName,
+            [MessagingAttributes.system.name]: MessagingSystemName,
           })
           .hasCreationLinks([appendLink]);
       });
@@ -390,7 +390,7 @@ describe('WorkflowHandler observability', () => {
             [EmmettAttributes.workflow.id]: groupCheckoutId,
             [EmmettAttributes.workflow.type]: 'GroupCheckoutWorkflow',
             [EmmettAttributes.workflow.input.type]: 'InitiateGroupCheckout',
-            [MessagingAttributes.system]: MessagingSystemName,
+            [MessagingAttributes.system.name]: MessagingSystemName,
           });
 
         spans
@@ -405,7 +405,7 @@ describe('WorkflowHandler observability', () => {
             [EmmettAttributes.stream.version.after]: 0,
             [MessagingAttributes.operation.type]: 'process',
             [MessagingAttributes.destination.name]: streamName,
-            [MessagingAttributes.system]: MessagingSystemName,
+            [MessagingAttributes.system.name]: MessagingSystemName,
           });
 
         workflowSpan.hasChildNamed('emmett.stream.append').hasAttributes({
@@ -418,7 +418,7 @@ describe('WorkflowHandler observability', () => {
           [MessagingAttributes.operation.type]: 'send',
           [MessagingAttributes.batch.messageCount]: 3,
           [MessagingAttributes.destination.name]: streamName,
-          [MessagingAttributes.system]: MessagingSystemName,
+          [MessagingAttributes.system.name]: MessagingSystemName,
         });
       });
   });

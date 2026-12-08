@@ -96,17 +96,12 @@ export const workflowCollector = (
       return startScope(
         EmmettSpans.workflow.handle,
         async (scope) => {
-          const { correlationId, causationId } = scope.context;
           scope.setAttributes({
             [A.scope.type]: ScopeTypes.workflow,
             [A.workflow.id]: context.workflowId,
             [A.workflow.type]: context.workflowType,
             [A.workflow.input.type]: context.inputType,
-            [M.system]: MessagingSystemName,
-            ...(correlationId
-              ? { [M.message.correlationId]: correlationId }
-              : {}),
-            ...(causationId ? { [M.message.causationId]: causationId } : {}),
+            [M.system.name]: MessagingSystemName,
           });
 
           let status: OperationStatus = 'success';

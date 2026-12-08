@@ -83,14 +83,14 @@ describe('handler observability', () => {
             [EmmettAttributes.command.event.count]: 1,
             [EmmettAttributes.stream.version.before]: 0,
             [EmmettAttributes.stream.version.after]: 1,
-            [MessagingAttributes.message.correlationId]: expectedCorrelationId,
+            [EmmettAttributes.message.correlationId]: expectedCorrelationId,
             [MessagingAttributes.batch.messageCount]: 1,
             [MessagingAttributes.destination.name]: streamId,
-            [MessagingAttributes.system]: MessagingSystemName,
+            [MessagingAttributes.system.name]: MessagingSystemName,
           });
 
         commandSpan.hasChildNamed('emmett.stream.append').hasAttributes({
-          [MessagingAttributes.message.correlationId]: expectedCorrelationId,
+          [EmmettAttributes.message.correlationId]: expectedCorrelationId,
         });
       });
   });
@@ -145,14 +145,13 @@ describe('handler observability', () => {
             .hasSingleSpanNamed('emmett.command.handle')
             .hasParent({ traceId: expectedTraceId, spanId: expectedSpanId })
             .hasAttributes({
-              [MessagingAttributes.message.correlationId]:
-                expectedCorrelationId,
-              [MessagingAttributes.message.causationId]: expectedCausationId,
+              [EmmettAttributes.message.correlationId]: expectedCorrelationId,
+              [EmmettAttributes.message.causationId]: expectedCausationId,
             });
 
           commandSpan.hasChildNamed('emmett.stream.append').hasAttributes({
-            [MessagingAttributes.message.correlationId]: expectedCorrelationId,
-            [MessagingAttributes.message.causationId]: expectedCausationId,
+            [EmmettAttributes.message.correlationId]: expectedCorrelationId,
+            [EmmettAttributes.message.causationId]: expectedCausationId,
           });
         });
     });
@@ -200,14 +199,13 @@ describe('handler observability', () => {
             .hasSingleSpanNamed('emmett.command.handle')
             .hasNoParent()
             .hasAttributes({
-              [MessagingAttributes.message.correlationId]:
-                expectedCorrelationId,
-              [MessagingAttributes.message.causationId]: expectedCausationId,
+              [EmmettAttributes.message.correlationId]: expectedCorrelationId,
+              [EmmettAttributes.message.causationId]: expectedCausationId,
             });
 
           commandSpan.hasChildNamed('emmett.stream.append').hasAttributes({
-            [MessagingAttributes.message.correlationId]: expectedCorrelationId,
-            [MessagingAttributes.message.causationId]: expectedCausationId,
+            [EmmettAttributes.message.correlationId]: expectedCorrelationId,
+            [EmmettAttributes.message.causationId]: expectedCausationId,
           });
         });
     });
@@ -250,14 +248,13 @@ describe('handler observability', () => {
             .hasSingleSpanNamed('emmett.command.handle')
             .hasNoParent()
             .hasAttributes({
-              [MessagingAttributes.message.correlationId]:
-                expectedCorrelationId,
-              [MessagingAttributes.message.causationId]: expectedCorrelationId,
+              [EmmettAttributes.message.correlationId]: expectedCorrelationId,
+              [EmmettAttributes.message.causationId]: expectedCorrelationId,
             });
 
           commandSpan.hasChildNamed('emmett.stream.append').hasAttributes({
-            [MessagingAttributes.message.correlationId]: expectedCorrelationId,
-            [MessagingAttributes.message.causationId]: expectedCorrelationId,
+            [EmmettAttributes.message.correlationId]: expectedCorrelationId,
+            [EmmettAttributes.message.causationId]: expectedCorrelationId,
           });
         });
     });
@@ -311,7 +308,7 @@ describe('handler observability', () => {
               [MessagingAttributes.operation.type]: 'send',
               [MessagingAttributes.batch.messageCount]: 1,
               [MessagingAttributes.destination.name]: streamId,
-              [MessagingAttributes.system]: MessagingSystemName,
+              [MessagingAttributes.system.name]: MessagingSystemName,
             })
             .hasCreationLinks([appendLink]);
         });
@@ -507,7 +504,7 @@ describe('handler observability', () => {
               [EmmettAttributes.stream.version.after]: 1,
               [MessagingAttributes.batch.messageCount]: 1,
               [MessagingAttributes.destination.name]: streamId,
-              [MessagingAttributes.system]: MessagingSystemName,
+              [MessagingAttributes.system.name]: MessagingSystemName,
             });
 
           const aggregateSpan = commandSpan
@@ -520,7 +517,7 @@ describe('handler observability', () => {
               [EmmettAttributes.stream.version.after]: 0,
               [MessagingAttributes.operation.type]: 'process',
               [MessagingAttributes.destination.name]: streamId,
-              [MessagingAttributes.system]: MessagingSystemName,
+              [MessagingAttributes.system.name]: MessagingSystemName,
             });
 
           aggregateSpan.hasChildNamed('emmett.stream.read').hasAttributes({
@@ -532,7 +529,7 @@ describe('handler observability', () => {
             [EmmettAttributes.stream.read.event.types]: [],
             [MessagingAttributes.operation.type]: 'receive',
             [MessagingAttributes.destination.name]: streamId,
-            [MessagingAttributes.system]: MessagingSystemName,
+            [MessagingAttributes.system.name]: MessagingSystemName,
           });
 
           commandSpan.hasChildNamed('emmett.stream.append').hasAttributes({
@@ -545,7 +542,7 @@ describe('handler observability', () => {
             [MessagingAttributes.operation.type]: 'send',
             [MessagingAttributes.batch.messageCount]: 1,
             [MessagingAttributes.destination.name]: streamId,
-            [MessagingAttributes.system]: MessagingSystemName,
+            [MessagingAttributes.system.name]: MessagingSystemName,
           });
         });
     });
@@ -615,7 +612,7 @@ describe('handler observability', () => {
               [EmmettAttributes.stream.version.after]: 1,
               [MessagingAttributes.batch.messageCount]: 1,
               [MessagingAttributes.destination.name]: streamId,
-              [MessagingAttributes.system]: MessagingSystemName,
+              [MessagingAttributes.system.name]: MessagingSystemName,
             });
 
           spans
@@ -630,7 +627,7 @@ describe('handler observability', () => {
               [EmmettAttributes.stream.version.after]: 0,
               [MessagingAttributes.operation.type]: 'process',
               [MessagingAttributes.destination.name]: streamId,
-              [MessagingAttributes.system]: MessagingSystemName,
+              [MessagingAttributes.system.name]: MessagingSystemName,
             });
 
           commandSpan.hasChildNamed('emmett.stream.append').hasAttributes({
@@ -643,7 +640,7 @@ describe('handler observability', () => {
             [MessagingAttributes.operation.type]: 'send',
             [MessagingAttributes.batch.messageCount]: 1,
             [MessagingAttributes.destination.name]: streamId,
-            [MessagingAttributes.system]: MessagingSystemName,
+            [MessagingAttributes.system.name]: MessagingSystemName,
           });
         });
     });

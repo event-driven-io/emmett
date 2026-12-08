@@ -698,7 +698,7 @@ void describe('SQLiteEventStore', () => {
           [M.operation.type]: 'send',
           [M.batch.messageCount]: 1,
           [M.destination.name]: shoppingCartId,
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
         });
       });
   });
@@ -831,7 +831,7 @@ void describe('SQLiteEventStore', () => {
           [EmmettAttributes.stream.read.event.types]: ['ProductItemAdded'],
           [M.operation.type]: 'receive',
           [M.destination.name]: shoppingCartId,
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
         });
       });
   });
@@ -879,7 +879,7 @@ void describe('SQLiteEventStore', () => {
             [M.operation.type]: 'send',
             [M.batch.messageCount]: 1,
             [M.destination.name]: shoppingCartId,
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
           });
 
         appendSpan
@@ -891,7 +891,7 @@ void describe('SQLiteEventStore', () => {
             [EmmettAttributes.stream.name]: shoppingCartId,
             [M.operation.type]: 'process',
             [M.destination.name]: shoppingCartId,
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
           });
       });
   });
@@ -938,7 +938,7 @@ void describe('SQLiteEventStore', () => {
             [EmmettAttributes.stream.name]: shoppingCartId,
             [M.operation.type]: 'process',
             [M.destination.name]: shoppingCartId,
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
             [EmmettAttributes.stream.aggregate.status]: 'success',
             [EmmettAttributes.stream.version.after]: 1,
           });
@@ -952,7 +952,7 @@ void describe('SQLiteEventStore', () => {
           [EmmettAttributes.stream.read.event.types]: ['ProductItemAdded'],
           [M.operation.type]: 'receive',
           [M.destination.name]: shoppingCartId,
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
         });
       });
   });

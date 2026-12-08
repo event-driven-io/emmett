@@ -49,6 +49,7 @@ export const handleInlineProjections = async <
       },
       {
         target: projection.name ?? 'unnamed',
+        attributePrefix: 'emmett',
         attributes: {
           [EmmettAttributes.projection.name]: projection.name,
           [EmmettAttributes.projection.version]: projection.version ?? 1,
@@ -58,7 +59,7 @@ export const handleInlineProjections = async <
           [EmmettAttributes.stream.name]: streamName,
           [MessagingAttributes.operation.type]: 'process',
           [MessagingAttributes.destination.name]: streamName,
-          [MessagingAttributes.system]: MessagingSystemName,
+          [MessagingAttributes.system.name]: MessagingSystemName,
         },
       },
     );

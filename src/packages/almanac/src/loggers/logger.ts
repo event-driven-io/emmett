@@ -71,6 +71,7 @@ export type LogEventMetadata = {
   spanId?: string;
   correlationId?: string;
   causationId?: string;
+  attributePrefix?: string;
 };
 
 export type LogEventMetadataInput = {

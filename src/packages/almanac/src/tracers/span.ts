@@ -12,14 +12,24 @@ export type SpanLink = SpanContext & {
   attributes?: TelemetryAttributes;
 };
 
+export type SpanKind = 'client' | 'producer' | 'consumer';
+
+export type SpanStatus = {
+  code: 'error';
+  error: Error;
+};
+
 export type ActiveSpan = {
   setAttributes(attrs: TelemetryAttributes): void;
+  setStatus(status: SpanStatus): void;
   spanContext(): SpanContext;
   addLink(link: SpanLink): void;
   log: Logger;
 };
 
 export type StartSpanOptions = {
+  kind?: SpanKind;
+  attributePrefix?: string;
   parent?: SpanContext;
   attributes?: TelemetryAttributes;
   links?: SpanLink[];
@@ -29,6 +39,7 @@ export type StartSpanOptions = {
 
 export const noopSpan: ActiveSpan = {
   setAttributes: () => {},
+  setStatus: () => {},
   spanContext: () => ({ traceId: '', spanId: '' }),
   addLink: () => {},
   log: noopLogger,

@@ -1,5 +1,5 @@
 import type { LogEvent } from '../loggers/logger';
-import type { SpanLink, StartSpanOptions } from '../tracers';
+import type { SpanLink, SpanStatus, StartSpanOptions } from '../tracers';
 
 export type LoggedEvent = LogEvent;
 
@@ -11,4 +11,5 @@ export type CollectedSpan = {
   startOptions: StartSpanOptions;
   ownContext: { traceId: string; spanId: string };
   error?: unknown;
+  status?: SpanStatus;
 };

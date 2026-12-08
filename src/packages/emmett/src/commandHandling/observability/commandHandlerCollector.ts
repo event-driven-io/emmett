@@ -107,18 +107,13 @@ export const commandHandlerCollector = (
       return startScope(
         EmmettSpans.command.handle,
         async (scope) => {
-          const { correlationId, causationId } = scope.context;
           scope.setAttributes({
             [A.scope.type]: ScopeTypes.command,
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
             [M.destination.name]: context.streamName,
             ...(context.commandType
               ? { [A.command.type]: context.commandType }
               : {}),
-            ...(correlationId
-              ? { [M.message.correlationId]: correlationId }
-              : {}),
-            ...(causationId ? { [M.message.causationId]: causationId } : {}),
           });
 
           let status: OperationStatus = 'success';

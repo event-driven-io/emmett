@@ -1,7 +1,4 @@
-import type {
-  TelemetryAttributeValue,
-  TelemetryAttributes,
-} from '../attributes';
+import type { MetricAttributeValue, MetricAttributes } from '../attributes';
 import type { MetricUnit } from '../meters';
 import type {
   CollectedCounter,
@@ -13,7 +10,7 @@ import type {
 type CollectedEntry = {
   value: number;
   unit?: MetricUnit;
-  attributes?: TelemetryAttributes;
+  attributes?: MetricAttributes;
 };
 
 type CounterAssertions = {
@@ -22,9 +19,9 @@ type CounterAssertions = {
   recordedValues(values: number[]): CounterAssertions;
   hasAttribute(
     key: string,
-    value: TelemetryAttributeValue | undefined,
+    value: MetricAttributeValue | undefined,
   ): CounterAssertions;
-  hasAttributes(attrs: TelemetryAttributes): CounterAssertions;
+  hasAttributes(attrs: MetricAttributes): CounterAssertions;
   hasUnit(unit: MetricUnit): CounterAssertions;
 };
 
@@ -35,9 +32,9 @@ type HistogramAssertions = {
   recordedValues(values: number[]): HistogramAssertions;
   hasAttribute(
     key: string,
-    value: TelemetryAttributeValue | undefined,
+    value: MetricAttributeValue | undefined,
   ): HistogramAssertions;
-  hasAttributes(attrs: TelemetryAttributes): HistogramAssertions;
+  hasAttributes(attrs: MetricAttributes): HistogramAssertions;
   hasUnit(unit: MetricUnit): HistogramAssertions;
 };
 
@@ -47,14 +44,14 @@ type GaugeAssertions = {
   recordedValues(values: number[]): GaugeAssertions;
   hasAttribute(
     key: string,
-    value: TelemetryAttributeValue | undefined,
+    value: MetricAttributeValue | undefined,
   ): GaugeAssertions;
-  hasAttributes(attrs: TelemetryAttributes): GaugeAssertions;
+  hasAttributes(attrs: MetricAttributes): GaugeAssertions;
   hasUnit(unit: MetricUnit): GaugeAssertions;
 };
 
 export type MetricFilter = {
-  attributes?: TelemetryAttributes;
+  attributes?: MetricAttributes;
 };
 
 export type MeterCollectionAssertions = {
@@ -103,7 +100,7 @@ const metricsAssertions = <Self>(
       );
     return self();
   },
-  hasAttribute(key: string, value: TelemetryAttributeValue | undefined): Self {
+  hasAttribute(key: string, value: MetricAttributeValue | undefined): Self {
     if (entries.length === 0)
       throw new Error(
         `Expected ${kind} "${name}" to exist but it was not recorded`,
@@ -112,7 +109,7 @@ const metricsAssertions = <Self>(
       assertAttribute(kind, name, entry.attributes, key, value);
     return self();
   },
-  hasAttributes(attrs: TelemetryAttributes): Self {
+  hasAttributes(attrs: MetricAttributes): Self {
     for (const [key, value] of Object.entries(attrs))
       for (const entry of entries)
         assertAttribute(kind, name, entry.attributes, key, value);

@@ -247,7 +247,7 @@ describe('consoleSpanLogger', () => {
       const [output] = consoleSpy.mock.calls[0] as [string];
       assert.strictEqual(
         output,
-        '[info] Operation completed messaging.message.correlation_id=corr-1',
+        '[info] Operation completed almanac.message.correlation_id=corr-1',
       );
     });
 

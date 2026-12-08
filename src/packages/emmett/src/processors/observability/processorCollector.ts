@@ -139,7 +139,7 @@ export const processorCollector = (
             [A.processor.type]: context.type,
             [A.processor.batch.size]: messages.length,
             [A.processor.eventTypes]: [...new Set(messages.map((m) => m.type))],
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
             [M.batch.messageCount]: messages.length,
             ...(context.checkpoint
               ? { [A.processor.checkpoint.before]: context.checkpoint }
@@ -225,7 +225,7 @@ export const processorCollector = (
       };
 
       return callerScope && callerScope !== noopScope
-        ? callerScope.scope(span, fn, { attributes })
+        ? callerScope.scope(span, fn, { attributes, attributePrefix: 'emmett' })
         : startScope(span, fn, { attributes });
     },
 

@@ -1,8 +1,14 @@
-import { MessagingAttributes } from '../../attributes/attributes';
+import { scopeAttributes } from '../../attributes/attributes';
 import type { Logger as PinoLogger } from 'pino';
 import { shouldLog } from '../../loggers/logger';
 import { startStopwatch, type Clock } from '../../meters/clock';
-import type { ActiveSpan, StartSpanOptions, Tracer } from '../../tracers';
+import type {
+  ActiveSpan,
+  SpanStatus,
+  StartSpanOptions,
+  Tracer,
+} from '../../tracers';
+import { errorAttributes } from '../../tracers/spanError';
 
 export const pinoTracer = (
   pino: PinoLogger,
@@ -15,9 +21,17 @@ export const pinoTracer = (
   ): Promise<T> => {
     const stopwatch = startStopwatch(options.clock);
     const attrs: Record<string, unknown> = { ...spanOptions?.attributes };
+    let status: SpanStatus | undefined;
 
     const span: ActiveSpan = {
       setAttributes: (a) => Object.assign(attrs, a),
+      setStatus: (spanStatus) => {
+        status = spanStatus;
+        Object.assign(
+          attrs,
+          errorAttributes(spanStatus.error, spanOptions?.attributePrefix),
+        );
+      },
       spanContext: () => ({ traceId: '', spanId: '' }),
       addLink: () => {},
       log: (event) => {
@@ -27,6 +41,9 @@ export const pinoTracer = (
         )
           return;
 
+        const messageAttributes = scopeAttributes(
+          event.metadata.attributePrefix,
+        ).message;
         pino[event.metadata.level](
           {
             ...(event.data.attributes ?? {}),
@@ -40,14 +57,13 @@ export const pinoTracer = (
               : {}),
             ...(event.metadata.correlationId !== undefined
               ? {
-                  [MessagingAttributes.message.correlationId]:
+                  [messageAttributes.correlationId]:
                     event.metadata.correlationId,
                 }
               : {}),
             ...(event.metadata.causationId !== undefined
               ? {
-                  [MessagingAttributes.message.causationId]:
-                    event.metadata.causationId,
+                  [messageAttributes.causationId]: event.metadata.causationId,
                 }
               : {}),
             'almanac.span.name': name,
@@ -59,20 +75,32 @@ export const pinoTracer = (
     try {
       const result = await fn(span);
       const duration = stopwatch.elapsedSeconds();
-      pino.info(
-        {
-          ...attrs,
-          'almanac.span.duration': duration,
-          'otel.status_code': 'OK',
-        },
-        name,
-      );
+      if (status)
+        pino.error(
+          {
+            ...attrs,
+            'almanac.span.duration': duration,
+            'otel.status_code': 'ERROR',
+            err: status.error,
+          },
+          name,
+        );
+      else
+        pino.info(
+          {
+            ...attrs,
+            'almanac.span.duration': duration,
+            'otel.status_code': 'UNSET',
+          },
+          name,
+        );
       return result;
     } catch (err) {
       const duration = stopwatch.elapsedSeconds();
       pino.error(
         {
           ...attrs,
+          ...errorAttributes(err, spanOptions?.attributePrefix),
           'almanac.span.duration': duration,
           'otel.status_code': 'ERROR',
           err,

@@ -14,6 +14,7 @@ import {
   LogLevel,
   noopLogger,
 } from '../../tracers';
+import { errorAttributes } from '../../tracers/spanError';
 import { logEventForSpan } from '../../tracers/spanLogEvent';
 import { createConsoleSpanLogSink } from './consoleSpanLogSink';
 import type { ConsoleFormat } from './consoleSpanLogger';
@@ -55,21 +56,31 @@ export const consoleTracer = (options?: ConsoleTracerOptions): Tracer => {
       };
       const links: SpanLink[] = [...(spanOptions?.links ?? [])];
 
+      let ok = true;
+      let spanError: Error | undefined;
+
       const span: ActiveSpan = {
         spanContext: () => context,
         setAttributes: (attrs) => Object.assign(attributes, attrs),
+        setStatus: ({ error }) => {
+          ok = false;
+          spanError = error;
+          Object.assign(
+            attributes,
+            errorAttributes(error, spanOptions?.attributePrefix),
+          );
+        },
         addLink: (link) => links.push(link),
         log: (event) => log(logEventForSpan(event, context)),
       };
 
-      let ok = true;
-      let spanError: Error | undefined;
-
       try {
         return await fn(span);
       } catch (e) {
-        ok = false;
-        spanError = e instanceof Error ? e : new Error(String(e));
+        span.setStatus({
+          code: 'error',
+          error: e instanceof Error ? e : new Error(String(e)),
+        });
         throw e;
       } finally {
         const durationInSeconds = stopwatch.elapsedSeconds();
@@ -97,7 +108,7 @@ export const consoleTracer = (options?: ConsoleTracerOptions): Tracer => {
             ).toString(),
             attributes,
             status: {
-              code: ok ? 'OK' : 'ERROR',
+              code: ok ? 'UNSET' : 'ERROR',
               ...(spanError !== undefined
                 ? { message: spanError.message }
                 : {}),

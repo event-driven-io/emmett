@@ -103,7 +103,7 @@ export const consumerCollector = (
             [A.scope.type]: ScopeTypes.consumer,
             [A.consumer.batchSize]: context.batchSize,
             [A.consumer.processorCount]: context.processorCount,
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
             [M.operation.type]: 'receive',
             ...(context.empty ? { [A.consumer.poll.empty]: true } : {}),
             ...(context.waitInSeconds != null

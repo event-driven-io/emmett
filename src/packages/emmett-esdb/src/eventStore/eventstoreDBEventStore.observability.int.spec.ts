@@ -66,7 +66,7 @@ void describe('EventStoreDBEventStore observability', () => {
             [M.operation.type]: 'send',
             [M.batch.messageCount]: 1,
             [M.destination.name]: streamName,
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
           });
         });
     },
@@ -193,7 +193,7 @@ void describe('EventStoreDBEventStore observability', () => {
               [EmmettAttributes.stream.read.event.types]: ['ProductItemAdded'],
               [M.operation.type]: 'receive',
               [M.destination.name]: streamName,
-              [M.system]: MessagingSystemName,
+              [M.system.name]: MessagingSystemName,
             });
         });
     },
@@ -238,7 +238,7 @@ void describe('EventStoreDBEventStore observability', () => {
               [EmmettAttributes.stream.version.after]: 0,
               [M.operation.type]: 'process',
               [M.destination.name]: streamName,
-              [M.system]: MessagingSystemName,
+              [M.system.name]: MessagingSystemName,
             });
 
           aggregateSpan.hasChildNamed('emmett.stream.read').hasAttributes({
@@ -250,7 +250,7 @@ void describe('EventStoreDBEventStore observability', () => {
             [EmmettAttributes.stream.read.event.types]: ['ProductItemAdded'],
             [M.operation.type]: 'receive',
             [M.destination.name]: streamName,
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
           });
         });
     },
