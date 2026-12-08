@@ -189,6 +189,7 @@ export type MessageProcessor<
     closeOptions?: PartialHandlerContext<HandlerContext>,
   ) => Promise<void>;
   isActive: boolean;
+  lastHandledCheckpoint: ProcessorCheckpoint | null;
   /**
    * Resolves once the processor has stored a checkpoint at or past the given
    * one. Resolves immediately when that point was already reached, so it never
@@ -862,6 +863,7 @@ export const reactor = <
 
   let lastCheckpoint: ProcessorCheckpoint | null = null;
   let lastStoredCheckpoint: ProcessorCheckpoint | null = null;
+  let lastHandledCheckpoint: ProcessorCheckpoint | null = null;
   let closeSignal: (() => void) | null = null;
 
   const checkpointWaiters = new Set<{
@@ -1057,6 +1059,15 @@ export const reactor = <
             messageProcessingResult?.type === 'STOP'
               ? messageProcessingResult.lastSuccessfulMessage
               : messagesAboveCheckpoint[messagesAboveCheckpoint.length - 1];
+
+          if (checkpointMessage)
+            lastHandledCheckpoint =
+              getCheckpoint(
+                checkpointMessage as RecordedMessage<
+                  MessageType,
+                  MessageMetadataType
+                >,
+              ) ?? lastHandledCheckpoint;
 
           if (checkpointMessage && checkpointer) {
             const storeCheckpointResult: StoreProcessorCheckpointResult =
@@ -1364,6 +1375,7 @@ export const reactor = <
             }
 
             lastCheckpoint = lastStoredCheckpoint;
+            lastHandledCheckpoint = lastStoredCheckpoint;
 
             if (lastCheckpoint !== null) {
               started('checkpoint', lastCheckpoint);
@@ -1372,6 +1384,7 @@ export const reactor = <
 
             if (startFrom !== undefined && typeof startFrom !== 'string') {
               lastCheckpoint = startFrom.lastCheckpoint;
+              lastHandledCheckpoint = startFrom.lastCheckpoint;
               started('explicit', startFrom.lastCheckpoint);
               return startFrom;
             }
@@ -1397,6 +1410,9 @@ export const reactor = <
     },
     get isActive() {
       return isActive;
+    },
+    get lastHandledCheckpoint() {
+      return lastHandledCheckpoint;
     },
     whenProcessed,
     handle: async (

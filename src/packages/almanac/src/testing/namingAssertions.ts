@@ -21,6 +21,7 @@ export const assertTelemetryNames = (
     ...spans.flatMap((span) => [
       ...telemetryNameViolations('span', span.name, naming),
       ...attributeViolations(span.attributes, naming),
+      ...messagingKindViolations(span),
       ...span.logs.flatMap((log) =>
         telemetryNameViolations('event', log.name, naming),
       ),
@@ -50,6 +51,16 @@ export const assertTelemetryNames = (
       ),
     );
 };
+
+const messagingKindViolations = (span: CollectedSpan): string[] =>
+  span.startOptions.kind
+    ? []
+    : Object.keys(span.attributes)
+        .filter((key) => key.startsWith('messaging.'))
+        .map(
+          (key) =>
+            `span "${span.name}" must declare a messaging kind to carry "${key}"`,
+        );
 
 const isTemplateKey = (name: string, naming: TelemetryNaming): boolean =>
   naming.templatePrefixes?.some((prefix) =>

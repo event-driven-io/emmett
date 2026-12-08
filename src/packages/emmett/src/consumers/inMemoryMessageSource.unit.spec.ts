@@ -174,6 +174,24 @@ void describe('inMemoryMessageSource', () => {
     second.abort();
   });
 
+  void it('counts the messages between two global positions, and every message up to the last one without a position', () => {
+    const source = inMemoryMessageSource({
+      messages: ['1', '2', '3', '4', '5', '6'].map(messageAt),
+    });
+
+    assertEqual(
+      source.countMessagesBetween?.(
+        ProcessorCheckpoint('2'),
+        ProcessorCheckpoint('6'),
+      ),
+      4,
+    );
+    assertEqual(
+      source.countMessagesBetween?.(null, ProcessorCheckpoint('6')),
+      6,
+    );
+  });
+
   void it('rejects the pulling frequency option', () => {
     inMemoryMessageSource({
       // @ts-expect-error the source is pushed to, it does not poll
@@ -289,6 +307,28 @@ void describe('inMemoryMessageSource', () => {
       ]);
 
       second.abort();
+    });
+
+    void it('counts the messages between two global positions', () => {
+      const source = inMemoryMessageSource({
+        messages: asyncIterable<RecordedMessage[]>([])(),
+        readLastMessageCheckpoint: () => ProcessorCheckpoint('6'),
+      });
+
+      assertEqual(
+        source.countMessagesBetween?.(
+          ProcessorCheckpoint('0000000000000000002'),
+          ProcessorCheckpoint('0000000000000000006'),
+        ),
+        4,
+      );
+      assertEqual(
+        source.countMessagesBetween?.(
+          null,
+          ProcessorCheckpoint('0000000000000000006'),
+        ),
+        6,
+      );
     });
 
     void it('closes with the given close', async () => {

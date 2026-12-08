@@ -10,7 +10,7 @@ import {
   type AttributeTarget,
   type Logger,
   type Meter,
-  type SpanLink,
+  type SpanContext,
   type ObservabilityContextGenerator,
   type TracePropagation,
   type Tracer,
@@ -89,6 +89,22 @@ export type ProcessorLifecycleContext = {
   type: string;
 };
 
+const creationContextOf = (message: {
+  metadata?: unknown;
+}): SpanContext | undefined => {
+  const meta = message.metadata as Record<string, unknown> | undefined;
+  return meta?.traceId && meta?.spanId
+    ? { traceId: meta.traceId as string, spanId: meta.spanId as string }
+    : undefined;
+};
+
+const consumerAttributes = (processorId: string) => ({
+  [MessagingAttributes.system.name]: MessagingSystemName,
+  [MessagingAttributes.operation.name]: 'handle',
+  [MessagingAttributes.operation.type]: 'process',
+  [MessagingAttributes.consumer.group.name]: processorId,
+});
+
 const markReturnedFailure = (scope: ObservabilityScope, result: unknown) => {
   const failure = returnedFailure(result);
   if (failure)
@@ -111,7 +127,6 @@ export const processorCollector = (
   const processingDuration = observability.meter.duration(
     EmmettMetrics.processor.handle.duration,
   );
-  const lagEvents = observability.meter.gauge(EmmettMetrics.processor.lag);
 
   return {
     startScope: <
@@ -123,38 +138,24 @@ export const processorCollector = (
       messages: RecordedMessage<MessageType, MessageMetadataType>[],
       fn: (scope: ObservabilityScope) => Promise<T>,
     ): Promise<T> => {
-      const sourceLinks: SpanLink[] = messages
+      const sourceLinks = messages
+        .map(creationContextOf)
+        .filter((link) => link !== undefined)
         .filter(
-          (m) =>
-            (m.metadata as Record<string, unknown>)?.traceId &&
-            (m.metadata as Record<string, unknown>)?.spanId,
-        )
-        .reduce<SpanLink[]>((acc, m) => {
-          const meta = m.metadata as Record<string, unknown>;
-          const link = {
-            traceId: meta.traceId as string,
-            spanId: meta.spanId as string,
-          };
-          return acc.some(
-            (l) => l.traceId === link.traceId && l.spanId === link.spanId,
-          )
-            ? acc
-            : [...acc, link];
-        }, []);
+          (link, index, links) =>
+            links.findIndex(
+              (l) => l.traceId === link.traceId && l.spanId === link.spanId,
+            ) === index,
+        );
 
       const timer = processingDuration.startTimer();
       return startScope(
         EmmettSpans.processor.handle,
         async (scope) => {
           scope.setAttributes({
-            [A.processor.id]: context.processorId,
-            [A.processor.type]: context.type,
-            [A.processor.batch.message.count]: messages.length,
             [A.processor.batch.message.types]: [
               ...new Set(messages.map((m) => m.type)),
             ],
-            [M.system.name]: MessagingSystemName,
-            [M.batch.messageCount]: messages.length,
             ...(context.checkpoint
               ? { [A.processor.checkpoint.before]: context.checkpoint }
               : {}),
@@ -176,7 +177,17 @@ export const processorCollector = (
             });
           }
         },
-        { links: sourceLinks, target: context.processorId },
+        {
+          links: sourceLinks,
+          target: context.processorId,
+          attributes: {
+            [A.processor.id]: context.processorId,
+            [A.processor.type]: context.type,
+            [A.processor.batch.message.count]: messages.length,
+            ...consumerAttributes(context.processorId),
+            [M.batch.messageCount]: messages.length,
+          },
+        },
       );
     },
 
@@ -191,34 +202,52 @@ export const processorCollector = (
       fn: (scope: ObservabilityScope) => Promise<T>,
     ): Promise<T> => {
       const meta = message.metadata as Record<string, unknown>;
-      const parent =
-        meta?.traceId && meta?.spanId
-          ? { traceId: meta.traceId as string, spanId: meta.spanId as string }
-          : undefined;
-      const batchContext = batchScope.context;
-      const links: SpanLink[] = batchContext.traceId
-        ? [{ traceId: batchContext.traceId, spanId: batchContext.spanId }]
-        : [];
+      const creation = creationContextOf(message);
+      const batch = {
+        traceId: batchScope.context.traceId,
+        spanId: batchScope.context.spanId,
+      };
+      const propagated =
+        observability.propagation === 'propagate' && creation !== undefined;
 
       return startScope(
         EmmettSpans.processor.message.handle,
         async (scope) => {
-          scope.setAttributes({
-            [A.processor.id]: context.processorId,
-            [A.processor.type]: context.type,
-            [M.operation.type]: 'process',
-            ...(meta?.messageId
-              ? { [M.message.id]: meta.messageId as string }
-              : {}),
-          });
+          // TODO: use Emmett's own conversation id once it exists
+          scope.setAttributes(
+            { [M.message.conversationId]: scope.context.correlationId },
+            { target: 'currentSpan' },
+          );
           const result = await fn(scope);
           markReturnedFailure(scope, result);
           return result;
         },
         {
-          parent,
+          parent: propagated ? creation : batch,
+          links: propagated
+            ? [batch, creation]
+            : creation !== undefined
+              ? [creation]
+              : [],
           target: message.type,
-          links,
+          attributes: {
+            [A.processor.id]: context.processorId,
+            [A.processor.type]: context.type,
+            [A.message.type]: message.type,
+            ...(meta?.messageId !== undefined
+              ? {
+                  [A.message.id]: meta.messageId as string,
+                  [M.message.id]: meta.messageId as string,
+                }
+              : {}),
+            ...(meta?.streamName !== undefined
+              ? { [A.stream.name]: meta.streamName as string }
+              : {}),
+            ...(meta?.streamPosition !== undefined
+              ? { [A.stream.position]: Number(meta.streamPosition) }
+              : {}),
+            ...consumerAttributes(context.processorId),
+          },
           // whatever the handler appends is caused by the message it handles
           context: {
             correlationId: meta?.correlationId as string | undefined,
@@ -243,10 +272,6 @@ export const processorCollector = (
       return callerScope && callerScope !== noopScope
         ? callerScope.scope(span, fn, { attributes, attributePrefix: 'emmett' })
         : startScope(span, fn, { attributes });
-    },
-
-    recordLag: (processorId: string, lag: number): void => {
-      lagEvents.record(lag, { [A.processor.id]: processorId });
     },
   };
 };

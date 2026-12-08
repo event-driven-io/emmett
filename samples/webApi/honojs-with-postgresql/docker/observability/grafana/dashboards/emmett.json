@@ -577,7 +577,7 @@
           "title": "Processor Lag",
           "gridPos": { "h": 8, "w": 24, "x": 0, "y": 41 },
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "fieldConfig": { "defaults": { "unit": "short", "min": 0 }, "overrides": [] },
+          "fieldConfig": { "defaults": { "unit": "suffix: messages", "min": 0 }, "overrides": [] },
           "options": {
             "tooltip": { "mode": "multi", "sort": "desc" },
             "legend": { "calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "right", "showLegend": true }

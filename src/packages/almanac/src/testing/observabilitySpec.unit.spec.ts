@@ -1,6 +1,8 @@
 import { counterDefinition, gaugeDefinition } from '../meters/metricDefinition';
 import { describe, expect, it } from 'vitest';
 import { LogEvent } from '../loggers/logger';
+import { ObservabilityScope } from '../scopes/scope';
+import { spanDefinition } from '../scopes/spanDefinition';
 import { ObservabilitySpec } from './observabilitySpec';
 
 describe('ObservabilitySpec', () => {
@@ -209,6 +211,54 @@ describe('ObservabilitySpec', () => {
       )
       .then(({ spans }) => {
         spans.logged('warn', 'emmett.stream.append.retry');
+      });
+  });
+
+  it('rejects a messaging attribute on a span whose definition has no kind', async () => {
+    // Given
+    const given = ObservabilitySpec.for({ naming: { prefix: 'emmett' } });
+
+    // When / Then
+    await expect(
+      given(({ tracer }) =>
+        ObservabilityScope({ tracer, attributePrefix: 'emmett' }),
+      )
+        .when(({ startScope }) =>
+          startScope(spanDefinition('emmett.processor.handle'), (scope) => {
+            scope.setAttributes({ 'messaging.operation.type': 'process' });
+            return Promise.resolve();
+          }),
+        )
+        .then(() => {}),
+    ).rejects.toThrow(
+      [
+        'Telemetry names break the naming convention:',
+        'span "emmett.processor.handle" must declare a messaging kind to carry "messaging.operation.type"',
+      ].join('\n'),
+    );
+  });
+
+  it('accepts a messaging attribute on a span whose definition has the kind consumer', async () => {
+    // Given
+    const given = ObservabilitySpec.for({ naming: { prefix: 'emmett' } });
+
+    // When / Then
+    await given(({ tracer }) =>
+      ObservabilityScope({ tracer, attributePrefix: 'emmett' }),
+    )
+      .when(({ startScope }) =>
+        startScope(
+          spanDefinition('emmett.processor.handle', { kind: 'consumer' }),
+          (scope) => {
+            scope.setAttributes({ 'messaging.operation.type': 'process' });
+            return Promise.resolve();
+          },
+        ),
+      )
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed('emmett.processor.handle')
+          .hasAttribute('messaging.operation.type', 'process');
       });
   });
 });

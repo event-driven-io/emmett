@@ -65,6 +65,17 @@ export type MessageSource<
    */
   readLastMessageCheckpoint(): MaybePromise<ProcessorCheckpoint | null>;
   /**
+   * Return how many messages lie after `after` up to and including `upTo`,
+   * computed from the two checkpoints alone, without reading the store. `null`
+   * as `after` counts every message up to `upTo`. Provide it only when the
+   * difference of two of your checkpoints is a number of messages, e.g. global
+   * positions; without it, the consumer records no processor lag.
+   */
+  countMessagesBetween?: (
+    after: ProcessorCheckpoint | null,
+    upTo: ProcessorCheckpoint,
+  ) => number;
+  /**
    * Release what you own, e.g. a connection you opened. Skip it when the
    * lifetime of everything you use is somebody else's business.
    */

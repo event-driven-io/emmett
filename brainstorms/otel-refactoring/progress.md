@@ -86,3 +86,22 @@ Open, minor: test titles that still name old telemetry; duplicate store collecto
 - Logs (Q99): no log is lost. Every scope without a span (`recordIf`, sampled out, no-trace) writes each log at once, without span ids, through the scope's `logger` or else the tracer's new `log`. The held-logs buffer is gone.
 - Clock (Q100): Almanac's `Tracer` has `now()`. A `recordIf` scope takes its start reading from it; the scope's `clock` option is gone. The composite tracer gives each inner tracer the start on its own clock.
 - Review `20261208T124921_step2_review.md`: Step-1, Step-2, Step-4, Standards-2 and Standards-3 fixed. Still open, minor: Step-3 (a child of a `recordIf` scope loses writes aimed at the main span), Step-5 (a synchronous throw gets no span), Step-6 and Standards-5 (Emmett per-call options leave out `recordIf`), Standards-1 (casts in `pending.scope`), Standards-4 (the roots test checks an internal option).
+
+## Step 3. Processors and consumers as messaging consumers
+
+Built. Not ticked in `todo.md`.
+
+- Almanac: the naming assertions fail when a span with no kind carries a `messaging.` attribute. In every mode the OpenTelemetry tracer now treats an explicit `parent` as the real parent and turns only `links` into links. A root with `links` and no parent still starts a new trace. The collecting span assertions gained `hasLinks` (exact list). Shape specs check that the real SDK and the collecting tracer record the same kind, parent and links for the four Emmett shapes.
+- Emmett: poll is CLIENT, and the batch and message spans are CONSUMER. Each carries the messaging attributes the spec lists, set at span start, with no destination yet. The poll span also gets `emmett.consumer.id` and `messaging.client.id`. The message span gets the message id, type, stream name and position, plus `messaging.message.conversation_id` from the scope's correlation id, with a TODO. In `links` mode the message span is a child of the batch span and links to its creation context. In `propagate` mode it is a child of its creation context and links to the batch span and the creation context. A message with no trace context goes under the batch span with no link.
+- Lag: `MessageSource.countMessagesBetween?(after, upTo)` is optional, and the in-memory source provides it. `MessageProcessor.lastHandledCheckpoint` is a new required field. It is set after each handled batch, whether or not a checkpoint store exists, and is kept when a batch fails. It starts from the stored checkpoint or an explicit `startFrom.lastCheckpoint`. While running, the consumer registers an observable gauge `emmett.processor.lag` that reads the last checkpoint once per collection, and removes the gauge on stop. On an empty store the gauge observes 0. `processorCollector.recordLag` is removed.
+- Dashboards: the unit of the lag panel changed from `short` to `suffix: messages`. The READMEs already said "Messages".
+- The test doubles of `MessageProcessor` in the core, PostgreSQL, SQLite (3 files), MongoDB and EventStoreDB specs got `lastHandledCheckpoint: null`.
+- Review: two fresh reviewers (Step and Standards) were started, but their results had not come back before this handoff. No review file has been saved.
+
+### Step 3 review fixes (2026-12-08)
+
+- Review `reviews/20261208T161137_step3_review.md`, first round. Step-3 accepted by the coordinator (Q80): `lastHandledCheckpoint` stays required.
+- Lag: the consumer reads every processor's position before it reads the store's last checkpoint, so the gauge can't go negative (Step-4). A restarted processor with no stored position starts from null again (Step-6). New tests cover an explicit `startFrom.lastCheckpoint` (Step-1) and an empty store, which observes 0 (Step-2). The lag specs use `asyncAwaiter` instead of their own `gate()` (Standards-2). `consumers.ts` no longer uses `.bind` (Standards-4).
+- Poll span: the fixed messaging attributes are set when the span starts, so a failed poll has them too (Step-5). `emmett.consumer.id` stays on the poll span, as spec criterion 6.7 and Q6 decide (Step-7).
+- Tests: `propagate` with a message that has no trace context (Step-8); a real-SDK check that a handler's child scope is in the message span's trace (Step-9); the console test renamed (Standards-1); processor specs use `MessagingAttributes` constants (Standards-3).
+- Open: Standards-5, whether the console test may spy on `console.log`, is a question for Oskar.

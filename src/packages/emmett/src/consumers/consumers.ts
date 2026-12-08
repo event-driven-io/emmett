@@ -2,6 +2,7 @@ import {
   LogEvent,
   startStopwatch,
   type ObservabilityScope,
+  type ObservableGauge,
   type SpanLink,
   type TelemetryName,
 } from '@event-driven-io/almanac';
@@ -366,6 +367,26 @@ export const consumer = <
       },
     });
 
+  const observeLag = (): ObservableGauge | undefined => {
+    const { countMessagesBetween } = source;
+    if (!countMessagesBetween) return undefined;
+
+    return collector.observeLag(async () => {
+      const handled = processors.map((processor) => ({
+        processorId: processor.id,
+        checkpoint: processor.lastHandledCheckpoint,
+      }));
+      const lastCheckpoint = await source.readLastMessageCheckpoint();
+      return handled.map(({ processorId, checkpoint }) => ({
+        processorId,
+        lag:
+          lastCheckpoint === null
+            ? 0
+            : countMessagesBetween(checkpoint, lastCheckpoint),
+      }));
+    });
+  };
+
   const stop = async () => {
     if (!isRunning) return;
     isRunning = false;
@@ -450,6 +471,7 @@ export const consumer = <
       failedProcessorId = undefined;
 
       start = (async () => {
+        let lag: ObservableGauge | undefined;
         let startLink: SpanLink | undefined;
         let failure: unknown;
         try {
@@ -552,6 +574,7 @@ export const consumer = <
               return allSucceeded ? 'CONTINUE' : 'STOP';
             });
 
+          lag = observeLag();
           startedAwaiter.resolve();
 
           let readTrace: ConsumerReadTrace | undefined;
@@ -564,6 +587,7 @@ export const consumer = <
               tracePoll: (fetch) =>
                 collector.tracePoll(
                   {
+                    consumerId,
                     processorCount: () =>
                       processors.filter((p) => p.isActive).length,
                   },
@@ -629,6 +653,7 @@ export const consumer = <
           throw error;
         } finally {
           isRunning = false;
+          lag?.remove();
           await collector.lifecycleScope(
             EmmettSpans.consumer.stop,
             lifecycleContext(),
