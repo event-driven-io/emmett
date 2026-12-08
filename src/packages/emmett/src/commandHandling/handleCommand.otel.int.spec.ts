@@ -12,6 +12,7 @@ import type { TracePropagation } from '../observability';
 import { assertNotEqual } from '../testing';
 import type { Event } from '../typing';
 import { CommandHandler } from './handleCommand';
+import { before } from './middleware';
 
 type ItemAdded = Event<'ItemAdded', { productId: string }>;
 type Cart = { count: number };
@@ -77,5 +78,32 @@ describe('command handler traces with OTel', () => {
       .hasNoParent()
       .hasLinks([upstream]);
     assertNotEqual(command.spanContext().traceId, upstream.traceId);
+  });
+
+  it("nests a span the decision middleware starts under the step's decide span", async () => {
+    const handle = CommandHandler<Cart, ItemAdded>({
+      evolve: (state) => state,
+      initialState: () => ({ count: 0 }),
+      commandType: 'AddItem',
+      middleware: {
+        decision: [
+          before(() =>
+            trace
+              .getTracer('validation')
+              .startActiveSpan('validate', (span) => span.end()),
+          ),
+        ],
+      },
+      observability: { tracer: otelTracer('emmett-command-test') },
+    });
+
+    await handle(getInMemoryEventStore(), uuid(), () => [
+      { type: 'ItemAdded', data: { productId: 'p1' } },
+    ]);
+
+    otelAssertions
+      .spans(tracing.spans())
+      .hasSingleSpanNamed('validate')
+      .hasParentSpanNamed('emmett.command.decide AddItem');
   });
 });

@@ -118,3 +118,19 @@ Built. Not ticked in `todo.md`.
 - `rootContext` (Q103): exported from `tracers/span.ts` and re-exported from Emmett. `connectTrace` turns it into no parent and the `links` mode. The processor passes `traceContextOf(message) ?? rootContext`. `processors.otel.int.spec.ts` covers a message without a trace context in both modes on the real SDK; it failed with `propagate` before the change.
 - `compositeTracer` and `compositeMeter` removed with their specs and exports (Q103).
 - Review fixes: `handleCommand.otel.int.spec.ts` covers 4.2 on the real SDK, inside an active HTTP span; Pino tests read back links added during a span, the ids on failed-span entries, and the absence of `parent_span_id` and `links`; the consistency spec gives Pino a synchronous destination; the command collector test change was reverted.
+
+## Step 5. Command decide spans (2026-12-08)
+
+Built. Not ticked in `todo.md`.
+
+- Names: `emmett.command.result`, span `emmett.command.decide` (requires a target) and histogram `emmett.command.decide.duration` in `attributes.ts`.
+- `commandHandlerCollector.decide(scope, commandType, decision)` runs one step in an INTERNAL child span `emmett.command.decide {type}` with `emmett.command.type` at start. After the decision it sets `emmett.command.result` (the result type in lower case), `event.count` and `event.types` with `target: 'currentSpan'`. It records the decide duration with the type and the result, or `error.type` when the step throws. A throw fails the decide span through the tracer; only the command span logs.
+- `CommandHandler` wraps each step's `decision(state)` (decision middleware included) in `collector.decide`, so each retry attempt gets new decide spans. `decideCommandTypes` applies the spec rule: matching-length array by position, a single string, `name`, the function's name, `unnamed`. The command span's type and the handle duration are unchanged. The TODOs in `handleCommand.ts` and `handleCommandWithDecider.ts` are removed.
+- Tests: command spec (4.5, 4.6 plus array length mismatch, 4.7, 4.9, append_and_stop, a throwing handler, totals stay on the command span), decider spec (4.3, 4.4, 4.10 single and several commands, 4.11), real SDK (4.8 in `handleCommand.otel.int.spec.ts`), and 4.1 in the new `observability/spanKinds.unit.spec.ts`.
+- Reviews: `reviews/20261208T225622_step5_review.md` and `reviews/20261208T230014_step5_review.md`. First round: Step-1 and Standards-2 fixed. Second round was the last one, so its findings stay open.
+
+Open:
+
+- Plan (first review Step-2): plan step 5 says an explicit `observability.parent` "is the real parent in `links` mode". Spec r28 line 352 (Q101, Q102) says the reverse, and the code follows the spec. The plan sentence should be corrected.
+- Second review Step-1: `DeciderCommandHandler` spreads `...handleOptions` after its own `commandType`, so a per-call `commandType` replaces each command's type on the decide spans and labels. The spec says the decider uses each command's type. Untested and not fixed.
+- Minor, implementation: the decide type rule and the command span rule sit side by side in `handleCommand.ts` (they differ on purpose); 4.1 lives in a cross-module spec file instead of the module specs; the skip and append_and_stop tests check only `productId` of stored events; the decider tests share a `shoppingCartHandler` with `rejectOn` that only 4.11 needs.

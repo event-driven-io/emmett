@@ -151,6 +151,17 @@ describe('EmmettAttributes for processor and consumer lifecycle logs', () => {
     expect(values).not.toContain('emmett.processor.lag');
   });
 
+  it('names the type, result and decided events of a command', () => {
+    expect(EmmettAttributes.command).toEqual({
+      type: 'emmett.command.type',
+      result: 'emmett.command.result',
+      event: {
+        count: 'emmett.command.event.count',
+        types: 'emmett.command.event.types',
+      },
+    });
+  });
+
   it('names the outcomes recorded on the start and lock spans', () => {
     expect({
       processorStart: EmmettAttributes.processor.start.result,
@@ -177,6 +188,7 @@ describe('EmmettSpans', () => {
     expect(EmmettSpans).toEqual({
       command: {
         handle: { operation: 'emmett.command.handle', requiresTarget: true },
+        decide: { operation: 'emmett.command.decide', requiresTarget: true },
       },
       workflow: {
         handle: { operation: 'emmett.workflow.handle', requiresTarget: true },
@@ -290,6 +302,7 @@ describe('EmmettMetrics', () => {
     expect(EmmettMetrics).toEqual({
       command: {
         handle: { duration: duration('emmett.command.handle.duration') },
+        decide: { duration: duration('emmett.command.decide.duration') },
       },
       projection: {
         handle: {

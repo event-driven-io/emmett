@@ -14,6 +14,7 @@ export const EmmettAttributes = {
   },
   command: {
     type: 'emmett.command.type',
+    result: 'emmett.command.result',
     event: {
       count: 'emmett.command.event.count',
       types: 'emmett.command.event.types',
@@ -153,6 +154,9 @@ export const EmmettMetrics = {
     handle: {
       duration: durationDefinition('emmett.command.handle.duration'),
     },
+    decide: {
+      duration: durationDefinition('emmett.command.decide.duration'),
+    },
   },
   projection: {
     handle: {
@@ -208,6 +212,7 @@ export const EmmettMetrics = {
 export const EmmettSpans = {
   command: {
     handle: spanDefinition('emmett.command.handle', { requiresTarget: true }),
+    decide: spanDefinition('emmett.command.decide', { requiresTarget: true }),
   },
   workflow: {
     handle: spanDefinition('emmett.workflow.handle', { requiresTarget: true }),

@@ -3,9 +3,10 @@ import { ObservabilitySpec } from '@event-driven-io/almanac';
 import { randomUUID } from 'node:crypto';
 import { describe, it } from 'vitest';
 import { getInMemoryEventStore } from '../eventStore';
-import { EmmettAttributes } from '../observability/attributes';
+import { EmmettAttributes, EmmettMetrics } from '../observability/attributes';
 import type { Event } from '../typing';
 import { DeciderCommandHandler } from './handleCommandWithDecider';
+import { rejectOn } from './middleware';
 
 type CartCommand =
   | { type: 'AddItem'; data: { productId: string } }
@@ -26,6 +27,49 @@ const evolve = (state: Cart, event: CartEvent): Cart =>
     : { ...state, confirmed: true };
 
 const initialState = (): Cart => ({ items: [], confirmed: false });
+
+type ShoppingCartCommand =
+  | { type: 'AddProductItem'; data: { productId: string } }
+  | { type: 'ConfirmCart'; data: { reject: boolean } };
+type ShoppingCartEvent =
+  | Event<'ProductItemAdded', { productId: string }>
+  | Event<'ShoppingCartConfirmed', { reject: boolean }>
+  | Event<'ShoppingCartTotalsCalculated', { itemCount: number }>;
+type ShoppingCart = { itemCount: number };
+
+const shoppingCartHandler = (
+  observability: DeciderCommandHandlerObservability,
+) =>
+  DeciderCommandHandler<ShoppingCart, ShoppingCartCommand, ShoppingCartEvent>({
+    evolve: (state, event) =>
+      event.type === 'ProductItemAdded'
+        ? { itemCount: state.itemCount + 1 }
+        : state,
+    initialState: () => ({ itemCount: 0 }),
+    decide: (command, state): ShoppingCartEvent | ShoppingCartEvent[] =>
+      command.type === 'AddProductItem'
+        ? { type: 'ProductItemAdded', data: command.data }
+        : [
+            { type: 'ShoppingCartConfirmed', data: command.data },
+            {
+              type: 'ShoppingCartTotalsCalculated',
+              data: { itemCount: state.itemCount },
+            },
+          ],
+    middleware: {
+      decision: [
+        rejectOn(
+          (event) =>
+            event.type === 'ShoppingCartConfirmed' && event.data.reject,
+        ),
+      ],
+    },
+    observability,
+  });
+
+type DeciderCommandHandlerObservability = Parameters<
+  typeof DeciderCommandHandler
+>[0]['observability'];
 
 describe('DeciderCommandHandler observability', () => {
   const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
@@ -53,6 +97,133 @@ describe('DeciderCommandHandler observability', () => {
           .hasAttribute(EmmettAttributes.command.type, 'AddItem');
       });
   });
+
+  void it('records each command decision on its own decide span and keeps the totals on the command span', () =>
+    given((observability) =>
+      shoppingCartHandler({ ...observability, includeMessagePayloads: true }),
+    )
+      .when((handler) =>
+        handler(getInMemoryEventStore(), randomUUID(), [
+          { type: 'AddProductItem', data: { productId: 'p-1' } },
+          { type: 'ConfirmCart', data: { reject: false } },
+        ]),
+      )
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed('emmett.command.handle')
+          .hasAttributes({
+            [EmmettAttributes.command.type]: ['AddProductItem', 'ConfirmCart'],
+            [EmmettAttributes.command.event.count]: 3,
+            [EmmettAttributes.command.result]: undefined,
+          })
+          .hasNoAttributeStartingWith('emmett.message.data.');
+        spans
+          .hasSingleSpanNamed('emmett.command.decide AddProductItem')
+          .hasParentSpanNamed('emmett.command.handle')
+          .hasAttributes({
+            [EmmettAttributes.command.type]: 'AddProductItem',
+            [EmmettAttributes.command.result]: 'append',
+            [EmmettAttributes.command.event.count]: 1,
+            [EmmettAttributes.command.event.types]: ['ProductItemAdded'],
+          });
+        spans
+          .hasSingleSpanNamed('emmett.command.decide ConfirmCart')
+          .hasParentSpanNamed('emmett.command.handle')
+          .hasAttributes({
+            [EmmettAttributes.command.type]: 'ConfirmCart',
+            [EmmettAttributes.command.result]: 'append',
+            [EmmettAttributes.command.event.count]: 2,
+            [EmmettAttributes.command.event.types]: [
+              'ShoppingCartConfirmed',
+              'ShoppingCartTotalsCalculated',
+            ],
+          });
+      }));
+
+  void it('records one decide span for a single command', () =>
+    given((observability) => shoppingCartHandler(observability))
+      .when((handler) =>
+        handler(getInMemoryEventStore(), randomUUID(), {
+          type: 'AddProductItem',
+          data: { productId: 'p-1' },
+        }),
+      )
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed('emmett.command.decide AddProductItem')
+          .hasParentSpanNamed('emmett.command.handle AddProductItem');
+        spans.haveSpansNamed('emmett.command.decide ConfirmCart').hasCount(0);
+      }));
+
+  void it('labels the handling duration with the command type for a single command', () =>
+    given((observability) => shoppingCartHandler(observability))
+      .when((handler) =>
+        handler(getInMemoryEventStore(), randomUUID(), {
+          type: 'AddProductItem',
+          data: { productId: 'p-1' },
+        }),
+      )
+      .then(({ spans, metrics }) => {
+        spans
+          .hasSingleSpanNamed('emmett.command.handle AddProductItem')
+          .hasAttribute(EmmettAttributes.command.type, 'AddProductItem');
+        metrics
+          .haveHistogramNamed(EmmettMetrics.command.handle.duration.name)
+          .recordedTimes(1)
+          .hasAttribute(EmmettAttributes.command.type, 'AddProductItem');
+      }));
+
+  void it('leaves the command type off the handling duration for several commands', () =>
+    given((observability) => shoppingCartHandler(observability))
+      .when((handler) =>
+        handler(getInMemoryEventStore(), randomUUID(), [
+          { type: 'AddProductItem', data: { productId: 'p-1' } },
+          { type: 'ConfirmCart', data: { reject: false } },
+        ]),
+      )
+      .then(({ metrics }) => {
+        metrics
+          .haveHistogramNamed(EmmettMetrics.command.handle.duration.name)
+          .recordedTimes(1)
+          .hasAttribute(EmmettAttributes.command.type, undefined);
+      }));
+
+  void it('records the decide duration per command type and result', () =>
+    given((observability) => shoppingCartHandler(observability))
+      .when((handler) =>
+        handler(getInMemoryEventStore(), randomUUID(), [
+          { type: 'AddProductItem', data: { productId: 'p-1' } },
+          { type: 'ConfirmCart', data: { reject: true } },
+        ]),
+      )
+      .then(({ spans, metrics }) => {
+        spans
+          .hasSingleSpanNamed('emmett.command.decide ConfirmCart')
+          .hasStatus('unset')
+          .hasAttribute(EmmettAttributes.command.result, 'reject');
+        metrics
+          .haveHistogramNamed(EmmettMetrics.command.decide.duration.name)
+          .recordedTimes(2)
+          .hasUnit('s');
+        metrics
+          .haveHistogramNamed(EmmettMetrics.command.decide.duration.name, {
+            attributes: {
+              [EmmettAttributes.command.type]: 'AddProductItem',
+              [EmmettAttributes.command.result]: 'append',
+            },
+          })
+          .recordedTimes(1)
+          .hasValueAtLeast(0);
+        metrics
+          .haveHistogramNamed(EmmettMetrics.command.decide.duration.name, {
+            attributes: {
+              [EmmettAttributes.command.type]: 'ConfirmCart',
+              [EmmettAttributes.command.result]: 'reject',
+            },
+          })
+          .recordedTimes(1)
+          .hasValueAtLeast(0);
+      }));
 
   void it('forwards command.type as an array for multiple commands', () => {
     const streamId = randomUUID();
