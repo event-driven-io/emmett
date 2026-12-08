@@ -51,3 +51,38 @@ Not done here: the sample READMEs still show `messaging.message.correlation_id` 
 - The full `npm test` run found five PostgreSQL lock tests that step 1 broke: their own caller scopes used the default prefix, so the naming check rejected `almanac.message.correlation_id` and `causation_id`. Fixed by giving those scopes `attributePrefix: 'emmett'`, as the Emmett core specs already do (`postgreSQLProcessorLock.int.spec.ts`, `postgreSQLProjection.lock.int.spec.ts`). Both files pass.
 - The ten SQLite and D1 spec files that failed under the full run pass when run on their own (144 tests), so those failures came from load.
 - The Express.js and Hono tests for the default port 3000 fail because the observability stack's Grafana container holds that port. Not a code problem.
+
+## Step 2. Emmett names, failure status and logs
+
+Built, with one spec question open (below).
+
+- Constants: `attributes.ts` holds the renamed attributes and metrics with `{message}` and `{refusal}` units. `emmett.scope.type`, every `*.status` attribute, the attribute `emmett.processor.lag` and the workflow position and rebuild attributes are gone. Tests 2.16 and 2.17 list the old names.
+- Failures: `observability/failures.ts` (internal) holds `exceptionLogLevel`, `asError`, `failureAttributes` and `returnedFailure`. Almanac exports `errorType`, so metric `error.type` matches the tracers. Emmett re-exports it because `index.unit.spec.ts` requires every Almanac value. Durations get `error.type` only on failure.
+- Store, command and workflow collectors: no messaging attributes. Each failure is logged once, at debug for expected failures, and not when the caller passed a scope. The workflow span records `emmett.stream.name` and both versions.
+- Processors: `emmett.processor.result` (`ack`, `skip`, `stop`) goes on the batch span. A thrown or returned error marks the message, batch and deliver spans and the duration. `checkpoint.after` is set once the checkpoint is stored, with a TODO where `success` is false.
+- Consumers: the read span runs from the start of the read to its end and is not active; `emmett.consumer.read.duration` is gone. The polling source records the poll around `readBatch`, through a `tracePoll` field in its read options. Poll and deliver spans are roots (`propagation: 'links'`), also when a caller span is active. `poll.wait.duration` is on the deliver span.
+- Real-SDK spec `consumers.otel.int.spec.ts` covers 2.37, 2.47, the pause between polls and root spans under a caller span.
+- Docs and samples: both Grafana dashboards, both READMEs, `stack.ts`, the samples' `api.int.spec.ts`, `observability.md` and the alert rule snippets use the new names. Failure panels filter on `error_type`. `telemetryReferences.unit.spec.ts` checks them against the constants; it fails on the HEAD versions of those files. `promtool test rules` passes in Docker. The sample int specs use the published 0.43.0-beta.35 packages, so they pass only after a release; they were not run.
+- Driver specs: the messaging assertions on stream and inline projection spans were removed (PostgreSQL, SQLite, D1, Durable Object, MongoDB, EventStoreDB, emmett-tests).
+
+Reviews: `reviews/20261208T092259_step2_review.md` and `reviews/20261208T093429_step2_review.md`. The second review found only minor findings, so they stay open.
+
+Decision needed from Oskar (spec):
+
+- With `pollTracing: 'active'`, the plan wants no poll span for an empty fetch, and the spec says the poll span covers the fetch and a failed fetch ends it with status Error. Almanac cannot drop a started span or set a span's start time, so both can't hold. As built, `active` records the poll span after a fetch that returned messages, so the span does not cover the fetch time, and a failed fetch gets only the duration with `error.type`, no span. `verbose` wraps the fetch. Options: add a start-time option to Almanac's span options, so `active` can record the span after the fetch with the real start; record a span for every fetch in `active` too, which makes idle consumers noisy; or accept the current behaviour.
+
+Open, minor: test titles that still name old telemetry; duplicate store collector tests; wall-clock bounds in the real-SDK spec; a non-Error returned failure gives `error.type = Error` on spans and `_OTHER` on metrics. Also kept: the new public `errorType` export and `hasNoAttributeStartingWith` assertion.
+
+### Q98: the poll span in `active` mode (2026-12-08)
+
+- Almanac: `startScope` takes `recordIf: (result) => boolean`. With it, the scope takes a reading from its `Clock` (`systemClock`, `performance.now()`) at start and runs the function on a scope that collects attributes, status, links and logs without a span. When the function ends, it records the span with that reading as `StartSpanOptions.startTime` if the check passes or the function threw. Otherwise it records nothing and writes the held logs without a span. Child scopes are roots (`propagation: 'links'`, no parent). There is no `startTime` on the scope options. `ScopeObservability` gained `clock`, so tests can set the reading.
+- Tracers: OTel passes the reading as the span's start time. Pino and console start their stopwatch from it (`startStopwatch(clock, startedAt)`). The collecting tracer keeps it in `startOptions`. The composite tracer forwards it.
+- Emmett: `tracePoll` wraps the fetch in one `startScope` in `verbose` and `active`. `active` adds `recordIf: (result) => result.messages.length > 0`. The record-after-the-fact branch is gone. `OperationObservabilityOptions` leaves out `recordIf`, so store, command and processor calls can't skip their spans; a type test guards this.
+- Tests: Almanac scope with the collecting tracer, real-SDK OTel, and Pino and console at tracer level. Emmett: an `active` failed fetch gives a poll span with Error and `error.type`; an `active` slow fetch gives a poll span that covers the fetch; an `active` empty fetch gives no span and still records the duration (existing test).
+- Review: `reviews/20261208T124921_step2_review.md`, one round as asked. All findings are minor and stay open. Three of them need a decision: whether a `recordIf` scope's logs wait until the end or go out straight away; whether Emmett operations should refuse `recordIf` (built that way); and whether the scope should keep its own `clock` option, which can disagree with the Pino or console tracer's clock. Implementation gaps left open: a child of a `recordIf` scope loses writes aimed at the main span; a function that throws synchronously gets no span; Pino and console are not tested through a scope; the replay and skipped-log paths have no test; there are casts in `pending.scope`.
+
+### Logs and clock in `recordIf` scopes (2026-12-08)
+
+- Logs (Q99): no log is lost. Every scope without a span (`recordIf`, sampled out, no-trace) writes each log at once, without span ids, through the scope's `logger` or else the tracer's new `log`. The held-logs buffer is gone.
+- Clock (Q100): Almanac's `Tracer` has `now()`. A `recordIf` scope takes its start reading from it; the scope's `clock` option is gone. The composite tracer gives each inner tracer the start on its own clock.
+- Review `20261208T124921_step2_review.md`: Step-1, Step-2, Step-4, Standards-2 and Standards-3 fixed. Still open, minor: Step-3 (a child of a `recordIf` scope loses writes aimed at the main span), Step-5 (a synchronous throw gets no span), Step-6 and Standards-5 (Emmett per-call options leave out `recordIf`), Standards-1 (casts in `pending.scope`), Standards-4 (the roots test checks an internal option).

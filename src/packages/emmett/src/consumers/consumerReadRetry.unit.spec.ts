@@ -206,10 +206,7 @@ void describe('readWithRetry', () => {
         from: 'BEGINNING',
         signal: new AbortController().signal,
         retryOptions: fastRetries,
-        onReadEnded: ({ durationInSeconds, ...read }) => {
-          assertEqual(typeof durationInSeconds, 'number');
-          ended.push(read);
-        },
+        onReadEnded: (read) => ended.push(read),
       }),
     );
 
@@ -224,30 +221,31 @@ void describe('readWithRetry', () => {
     ]);
   });
 
-  void it('tells how long a read took in seconds', async () => {
-    let now = 0;
-    const durations: number[] = [];
-    const source: MessageSource = {
-      read: async function* () {
-        await Promise.resolve();
-        now += 1500;
-        yield messageAt('1');
-      },
-      readLastMessageCheckpoint: () => Promise.resolve(null),
-      close: () => Promise.resolve(),
-    };
+  void it('tells where each read starts before it delivers its first message', async () => {
+    const events: unknown[] = [];
+    const failure = new TransientError('Lost');
+    const { source } = sourceReading([
+      { messages: [messageAt('1')], error: failure },
+      { messages: [MessageSourceCaughtUp(ProcessorCheckpoint('1'))] },
+    ]);
 
-    const reading = readWithRetry(source, {
+    for await (const message of readWithRetry(source, {
       from: 'BEGINNING',
       signal: new AbortController().signal,
       retryOptions: fastRetries,
-      clock: { now: () => now },
-      onReadEnded: ({ durationInSeconds }) => durations.push(durationInSeconds),
-    });
-    await reading.next();
-    await reading.return(undefined);
+      onReadStarted: ({ from }) => events.push({ started: from }),
+      onReadEnded: ({ end }) => events.push({ ended: end }),
+    }))
+      events.push({ delivered: (message as { type: string }).type });
 
-    assertDeepEqual(durations, [1.5]);
+    assertDeepEqual(events, [
+      { started: 'BEGINNING' },
+      { delivered: messageAt('1').type },
+      { ended: 'failed' },
+      { started: { lastCheckpoint: ProcessorCheckpoint('1') } },
+      { delivered: MessageSourceCaughtUp(ProcessorCheckpoint('1')).type },
+      { ended: 'completed' },
+    ]);
   });
 
   void it('tells that a read was stopped when aborted', async () => {

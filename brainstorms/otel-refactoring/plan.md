@@ -1,6 +1,6 @@
 # Plan: Telemetry names and messaging conventions for Emmett and Almanac
 
-Revision: 5. Built from spec r21.
+Revision: 6. Built from spec r22.
 
 Spec: `spec.md`. Q&A: `qa.md`.
 
@@ -230,6 +230,9 @@ Tests
 - extra: in-memory consumer, a subscription source - covers no poll span and no emmett.consumer.poll.duration
 - extra: processor count after one of two processors stops - covers the next poll span having processor.count = 1
 - extra: pollTracing active with an empty fetch - covers no poll span and a poll duration still recorded
+- extra: pollTracing active with a slow fetch that returns messages - covers the poll span starting before the fetch (Q98)
+- extra: pollTracing active with a failed fetch - covers a poll span with status Error and error.type (Q98)
+- extra: Almanac scope with recordIf - covers no span when the check fails, a span with the start reading when it passes or the function throws, in the OpenTelemetry (real SDK), Pino, console and collecting tracers, and child scopes being roots (Q98)
 - extra: storeCheckpointResult.success false - covers no checkpoint.after on the batch span
 
 Existing tests this step breaks

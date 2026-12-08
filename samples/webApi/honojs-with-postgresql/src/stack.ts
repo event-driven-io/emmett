@@ -30,7 +30,7 @@ export const URLS = {
   otelCollectorMetrics: 'http://localhost:8889/metrics',
 } as const;
 
-const COMMAND_METRIC = 'emmett_command_handling_duration_seconds_count';
+const COMMAND_METRIC = 'emmett_command_handle_duration_seconds_count';
 
 // ─── resource handles ─────────────────────────────────────────────────────────
 

@@ -51,7 +51,7 @@ describe('EmmettInstrumentation integration', () => {
     const scope = ObservabilityScope(observability as ScopeObservability);
 
     await scope.startScope(spanDefinition('emmett.command.handle'), (s) => {
-      s.setAttributes({ 'emmett.scope.type': 'command' });
+      s.setAttributes({ 'emmett.command.type': 'AddProductItem' });
       return Promise.resolve();
     });
 
@@ -59,7 +59,7 @@ describe('EmmettInstrumentation integration', () => {
       .spans(globalTracing.spans())
       .hasSingleSpanNamed('emmett.command.handle')
       .isMainScope('emmett')
-      .hasAttribute('emmett.scope.type', 'command');
+      .hasAttribute('emmett.command.type', 'AddProductItem');
   });
 
   it('routes spans to an injected tracer provider instead of the global one', async () => {

@@ -91,23 +91,27 @@ export type ObservabilityScope = {
   context: ObservabilityContext;
 };
 
-export type StartScopeOptions =
-  | (Omit<ScopeOptions, 'meter'> & { scope?: never })
+export type StartScopeOptions<Result = unknown> =
+  | (Omit<ScopeOptions, 'meter'> & {
+      scope?: never;
+      recordIf?: (result: Result) => boolean;
+    })
   | (Omit<ScopeOptions, 'meter' | 'parent'> & {
       scope: ObservabilityScope;
       parent?: never;
+      recordIf?: never;
     });
 
 export type StartScope = {
   <T>(
     span: SpanDefinitionWithTarget,
     fn: (scope: ObservabilityScope) => Promise<T>,
-    options: StartScopeOptions & SpanTargetOptions,
+    options: StartScopeOptions<T> & SpanTargetOptions,
   ): Promise<T>;
   <T>(
     span: SpanDefinitionWithoutTarget,
     fn: (scope: ObservabilityScope) => Promise<T>,
-    options?: StartScopeOptions,
+    options?: StartScopeOptions<T>,
   ): Promise<T>;
 };
 
@@ -124,7 +128,8 @@ export type ScopeObservability = {
 
 type AnyScopeOptions = ScopeOptions & Partial<SpanTargetOptions>;
 
-type AnyStartScopeOptions = StartScopeOptions & Partial<SpanTargetOptions>;
+type AnyStartScopeOptions<T> = StartScopeOptions<T> &
+  Partial<SpanTargetOptions>;
 
 const spanName = (span: SpanDefinition, target: string | undefined): string =>
   target ? `${span.operation} ${target}` : span.operation;
@@ -282,7 +287,11 @@ const makeNoTraceScope = (
   makeScope(
     noopSpan,
     noopSpan,
-    { ...observability, tracer: noopTracer() },
+    {
+      ...observability,
+      logger: observability.logger ?? observability.tracer.log,
+      tracer: noopTracer(),
+    },
     context,
   );
 
@@ -298,10 +307,109 @@ export const ObservabilityScope = (
   const sampler = observability.sampler ?? alwaysSample;
   const defaultAttrs = factoryOptions?.defaultAttributes ?? {};
 
+  const rootScope = (
+    rootSpan: ActiveSpan,
+    attributePrefix: string,
+    attributes: TelemetryAttributes,
+    context: MessageContext | undefined,
+  ): ObservabilityScope => {
+    const scope = makeScope(
+      rootSpan,
+      rootSpan,
+      { ...observability, attributePrefix },
+      context,
+    );
+    rootSpan.setAttributes({
+      [scopeAttributes(attributePrefix).main]: true,
+    });
+    if (rootSpan !== noopSpan)
+      rootSpan.setAttributes(
+        messageContextAttributes(attributePrefix, scope.context),
+      );
+    if (Object.keys(attributes).length > 0) {
+      rootSpan.setAttributes(attributes);
+    }
+    return scope;
+  };
+
+  const startRecordedIf = async <T>(
+    span: SpanDefinition,
+    fn: (scope: ObservabilityScope) => Promise<T>,
+    recordIf: (result: T) => boolean,
+    options: AnyStartScopeOptions<T>,
+    attributePrefix: string,
+    attributes: TelemetryAttributes,
+  ): Promise<T> => {
+    const startTime = observability.tracer.now();
+    const unrecorded = makeScope(
+      noopSpan,
+      noopSpan,
+      {
+        ...observability,
+        attributePrefix,
+        logger: observability.logger ?? observability.tracer.log,
+      },
+      options.context,
+    );
+    const calls: ((scope: ObservabilityScope) => void)[] = [];
+    const pending: ObservabilityScope = {
+      meter: unrecorded.meter,
+      setAttributes: (attrs, opts?) =>
+        calls.push((scope) => scope.setAttributes(attrs, opts)),
+      setStatus: (status, opts?) =>
+        calls.push((scope) => scope.setStatus(status, opts)),
+      log: (event) => unrecorded.log(event),
+      addLink: (link) => calls.push((scope) => scope.addLink(link)),
+      scope: <C>(
+        childSpan: SpanDefinition,
+        childFn: (child: ObservabilityScope) => Promise<C>,
+        childOpts?: AnyScopeOptions,
+      ): Promise<C> =>
+        unrecorded.scope(childSpan as SpanDefinitionWithoutTarget, childFn, {
+          ...childOpts,
+          propagation: childOpts?.propagation ?? 'links',
+        } as ScopeOptions),
+      get context() {
+        return unrecorded.context;
+      },
+    };
+
+    const execution = fn(pending);
+    let succeeded: { result: T } | undefined;
+    try {
+      succeeded = { result: await execution };
+    } catch {
+      succeeded = undefined;
+    }
+
+    if (succeeded && !recordIf(succeeded.result)) return succeeded.result;
+
+    return observability.tracer.startSpan(
+      spanName(span, options.target),
+      (rootSpan) => {
+        const scope = rootScope(rootSpan, attributePrefix, attributes, {
+          correlationId: unrecorded.context.correlationId,
+          causationId: unrecorded.context.causationId,
+        });
+        calls.forEach((call) => call(scope));
+        return execution;
+      },
+      {
+        kind: span.kind,
+        attributePrefix,
+        attributes,
+        links: options.links,
+        parent: options.parent,
+        propagation: options.propagation ?? observability.propagation,
+        startTime,
+      },
+    );
+  };
+
   const startScope: StartScope = <T>(
     span: SpanDefinition,
     fn: (scope: ObservabilityScope) => Promise<T>,
-    options?: AnyStartScopeOptions,
+    options?: AnyStartScopeOptions<T>,
   ): Promise<T> => {
     const mergedAttrs = { ...defaultAttrs, ...(options?.attributes ?? {}) };
     if (options?.scope) {
@@ -329,27 +437,20 @@ export const ObservabilityScope = (
       );
     }
 
+    if (options?.recordIf)
+      return startRecordedIf(
+        span,
+        fn,
+        options.recordIf,
+        options,
+        attributePrefix,
+        mergedAttrs,
+      );
+
     return observability.tracer.startSpan(
       spanName(span, options?.target),
-      async (rootSpan) => {
-        const scope = makeScope(
-          rootSpan,
-          rootSpan,
-          { ...observability, attributePrefix },
-          options?.context,
-        );
-        rootSpan.setAttributes({
-          [scopeAttributes(attributePrefix).main]: true,
-        });
-        if (rootSpan !== noopSpan)
-          rootSpan.setAttributes(
-            messageContextAttributes(attributePrefix, scope.context),
-          );
-        if (Object.keys(mergedAttrs).length > 0) {
-          rootSpan.setAttributes(mergedAttrs);
-        }
-        return fn(scope);
-      },
+      (rootSpan) =>
+        fn(rootScope(rootSpan, attributePrefix, mergedAttrs, options?.context)),
       {
         kind: span.kind,
         attributePrefix,

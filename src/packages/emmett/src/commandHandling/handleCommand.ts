@@ -296,7 +296,7 @@ export const CommandHandler =
                     : error;
                 });
 
-              collector.recordEvents(scope, eventsToAppend, 'success');
+              collector.recordEvents(scope, eventsToAppend);
               collector.recordVersions(
                 scope,
                 currentStreamVersion,

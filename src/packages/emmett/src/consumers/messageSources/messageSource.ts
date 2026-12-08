@@ -12,10 +12,22 @@ import type {
 } from '../../typing';
 import type { MaybePromise } from '../../utils';
 
+/**
+ * Wraps one fetch from your store, so the consumer can time and trace it as a
+ * poll. A polling source calls it around each fetch; a source that is pushed
+ * messages has no fetch to wrap and ignores it.
+ */
+export type MessageSourceTracePoll = <
+  Result extends { messages: readonly unknown[] },
+>(
+  fetch: () => Promise<Result>,
+) => Promise<Result>;
+
 export type MessageSourceReadOptions = {
   from: CurrentMessageProcessorPosition;
   batchSize?: number;
   signal: AbortSignal;
+  tracePoll?: MessageSourceTracePoll;
 };
 
 /**

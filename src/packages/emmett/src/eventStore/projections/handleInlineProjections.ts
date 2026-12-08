@@ -1,12 +1,5 @@
-import {
-  MessagingAttributes,
-  type ObservabilityScope,
-} from '@event-driven-io/almanac';
-import {
-  EmmettAttributes,
-  EmmettSpans,
-  MessagingSystemName,
-} from '../../observability/attributes';
+import type { ObservabilityScope } from '@event-driven-io/almanac';
+import { EmmettAttributes, EmmettSpans } from '../../observability/attributes';
 import type { ProjectionDefinition } from '../../projections';
 import type { AnyReadEventMetadata, Event, ReadEvent } from '../../typing';
 
@@ -55,11 +48,8 @@ export const handleInlineProjections = async <
           [EmmettAttributes.projection.version]: projection.version ?? 1,
           [EmmettAttributes.projection.partition]: partition,
           [EmmettAttributes.projection.handlingType]: 'inline',
-          [EmmettAttributes.projection.eventCount]: matchingEvents.length,
+          [EmmettAttributes.projection.event.count]: matchingEvents.length,
           [EmmettAttributes.stream.name]: streamName,
-          [MessagingAttributes.operation.type]: 'process',
-          [MessagingAttributes.destination.name]: streamName,
-          [MessagingAttributes.system.name]: MessagingSystemName,
         },
       },
     );

@@ -25,6 +25,7 @@ export {
   defaultObservabilityContextGenerator,
   durationDefinition,
   durationHistogram,
+  errorType,
   gaugeDefinition,
   histogramDefinition,
   lifecycle,

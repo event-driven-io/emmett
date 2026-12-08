@@ -168,8 +168,8 @@ export const handleProjections = async <EventType extends Event = Event>(
           };
           const eventAttributes = {
             ...metricAttributes,
-            [EmmettAttributes.projection.eventCount]: filteredEvents.length,
-            [EmmettAttributes.projection.messageIds]: filteredEvents.map(
+            [EmmettAttributes.projection.event.count]: filteredEvents.length,
+            [EmmettAttributes.projection.event.ids]: filteredEvents.map(
               ({ metadata }) => metadata.messageId,
             ),
             [EmmettAttributes.projection.stream.names]: filteredEvents.map(
@@ -183,7 +183,7 @@ export const handleProjections = async <EventType extends Event = Event>(
             target: 'currentSpan',
           });
           observabilityScope.meter
-            .counter(EmmettMetrics.projection.refusals)
+            .counter(EmmettMetrics.projection.handle.refusals)
             .add(1, metricAttributes);
 
           if (onInlineProjectionRefused === 'fail') {

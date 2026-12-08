@@ -648,4 +648,65 @@ describe('pinoTracer', () => {
       });
     });
   });
+
+  it('logs the duration in seconds from the given start reading', async () => {
+    let now = 2000;
+    const stream = pinoTest.sink();
+    const tracer = pinoTracer(pino(stream), { clock: { now: () => now } });
+
+    await tracer.startSpan(
+      'test.poll',
+      () => {
+        now += 500;
+        return Promise.resolve();
+      },
+      { startTime: 1000 },
+    );
+
+    await pinoTest.once(stream, (received: Record<string, unknown>) => {
+      expect(received).toMatchObject({
+        msg: 'test.poll',
+        'almanac.span.duration': 1.5,
+      });
+    });
+  });
+
+  it('measures a scope recorded through recordIf from its own clock reading at the start', async () => {
+    let now = 2000;
+    const stream = pinoTest.sink();
+    const tracer = pinoTracer(pino(stream), { clock: { now: () => now } });
+
+    await ObservabilityScope({ tracer }).startScope(
+      spanDefinition('test.poll'),
+      () => {
+        now += 500;
+        return Promise.resolve({ items: ['a'] });
+      },
+      { recordIf: (result) => result.items.length > 0 },
+    );
+
+    await pinoTest.once(stream, (received: Record<string, unknown>) => {
+      expect(received).toMatchObject({
+        msg: 'test.poll',
+        'almanac.span.duration': 0.5,
+      });
+    });
+  });
+
+  it('writes a log outside a span without span ids or span name', async () => {
+    const stream = pinoTest.sink();
+    const tracer = pinoTracer(pino(stream));
+
+    tracer.log(LogEvent.info('test.logged', { body: 'hello' }));
+
+    await pinoTest.once(stream, (received: Record<string, unknown>) => {
+      expect(received).toMatchObject({
+        msg: 'hello',
+        'event.name': 'test.logged',
+      });
+      expect(received).not.toHaveProperty('trace_id');
+      expect(received).not.toHaveProperty('span_id');
+      expect(received).not.toHaveProperty('almanac.span.name');
+    });
+  });
 });

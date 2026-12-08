@@ -1,4 +1,5 @@
-import { shouldLog } from '../loggers/logger';
+import { shouldLog, type LogEvent } from '../loggers/logger';
+import { systemClock, type Clock } from '../meters/clock';
 import type {
   ActiveSpan,
   StartSpanOptions,
@@ -12,21 +13,31 @@ import type { CollectedSpan } from './collectedSpan';
 
 export type CollectingTracer = Tracer & {
   spans: CollectedSpan[];
+  logs: LogEvent[];
 };
 
 export type CollectingTracerOptions = {
   contextGenerator?: ObservabilityContextGenerator;
+  clock?: Clock;
 };
 
 export const collectingTracer = (
   options?: CollectingTracerOptions,
 ): CollectingTracer => {
   const spans: CollectedSpan[] = [];
+  const logs: LogEvent[] = [];
   const contextGenerator =
     options?.contextGenerator ?? defaultObservabilityContextGenerator;
 
+  const clock = options?.clock ?? systemClock;
+
   return {
     spans,
+    logs,
+    now: () => clock.now(),
+    log: (event) => {
+      if (shouldLog(event.metadata.level, 'trace')) logs.push(event);
+    },
     startSpan: async <T>(
       name: string,
       fn: (span: ActiveSpan) => Promise<T>,

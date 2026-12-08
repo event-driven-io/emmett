@@ -580,6 +580,8 @@ describe('ObservabilityScope', () => {
     await ObservabilityScope(
       defaultObservability({
         tracer: {
+          now: () => tracer.now(),
+          log: (event) => tracer.log(event),
           startSpan: (name, fn, options) =>
             name === 'test.child'
               ? fn(noopSpan)
@@ -1396,5 +1398,192 @@ describe('ObservabilityScope', () => {
         getRandomValues.mockRestore();
       }
     });
+  });
+});
+
+describe('ObservabilityScope without a span', () => {
+  it('writes logs through the tracer in a scope the sampler skips', async () => {
+    const tracer = collectingTracer();
+    const { startScope } = ObservabilityScope({
+      tracer,
+      sampler: neverSample,
+    });
+
+    await startScope(spanDefinition('test.skipped'), (scope) => {
+      scope.log(LogEvent.info('test.skipped', { body: 'still written' }));
+      return Promise.resolve();
+    });
+
+    expect(tracer.spans).toEqual([]);
+    expect(tracer.logs).toMatchObject([
+      { name: 'test.skipped', data: { body: 'still written' } },
+    ]);
+  });
+});
+
+describe('ObservabilityScope with recordIf', () => {
+  const poll = spanDefinition('test.poll');
+  const recordIfAny = (result: { items: string[] }) => result.items.length > 0;
+
+  const givenScope = () => {
+    let now = 100;
+    const tracer = collectingTracer({ clock: { now: () => now } });
+    const { startScope } = ObservabilityScope({ tracer });
+    return {
+      tracer,
+      startScope,
+      advance: (ms: number) => {
+        now += ms;
+      },
+    };
+  };
+
+  it('records no span when the check on the result fails, and returns the result', async () => {
+    const { tracer, startScope } = givenScope();
+
+    const result = await startScope(
+      poll,
+      (scope) => {
+        scope.setAttributes({ 'test.items': 0 });
+        return Promise.resolve({ items: [] });
+      },
+      { recordIf: recordIfAny },
+    );
+
+    expect(result).toEqual({ items: [] });
+    expect(tracer.spans).toEqual([]);
+  });
+
+  it("records the span with the tracer's clock reading taken at the start when the check passes", async () => {
+    const { tracer, startScope, advance } = givenScope();
+
+    await startScope(
+      poll,
+      (scope) => {
+        advance(30);
+        scope.setAttributes({ 'test.items': 1 });
+        return Promise.resolve({ items: ['a'] });
+      },
+      { recordIf: recordIfAny, attributes: { 'test.source': 'store' } },
+    );
+
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.poll')
+      .hasAttributes({
+        'almanac.scope.main': true,
+        'test.source': 'store',
+        'test.items': 1,
+      });
+    expect(tracer.spans[0]!.startOptions.startTime).toBe(100);
+  });
+
+  it('records the span with status Error and rethrows when the function throws', async () => {
+    const { tracer, startScope } = givenScope();
+    const failure = new Error('fetch failed');
+
+    await expect(
+      startScope(poll, () => Promise.reject(failure), {
+        recordIf: recordIfAny,
+      }),
+    ).rejects.toBe(failure);
+
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.poll')
+      .hasError(failure);
+    expect(tracer.spans[0]!.startOptions.startTime).toBe(100);
+  });
+
+  it('starts child scopes as roots', async () => {
+    const { tracer, startScope } = givenScope();
+
+    await startScope(
+      poll,
+      async (scope) => {
+        await scope.scope(spanDefinition('test.child'), () =>
+          Promise.resolve(),
+        );
+        return { items: ['a'] };
+      },
+      { recordIf: recordIfAny },
+    );
+
+    const child = tracer.spans.find(({ name }) => name === 'test.child')!;
+    expect(child.startOptions.parent).toBeUndefined();
+    expect(child.startOptions.propagation).toBe('links');
+  });
+
+  it('writes logs straight away, whether or not the span is recorded', async () => {
+    const tracer = collectingTracer();
+    const logs: AnyLogEvent[] = [];
+    const { startScope } = ObservabilityScope({
+      tracer,
+      logger: (log) => logs.push(log),
+    });
+
+    const fetch = (items: string[]) =>
+      startScope(
+        poll,
+        (scope) => {
+          scope.log(
+            LogEvent.info('test.poll', { body: `fetched ${items.length}` }),
+          );
+          expect(logs).toHaveLength(1);
+          logs.length = 0;
+          return Promise.resolve({ items });
+        },
+        { recordIf: recordIfAny },
+      );
+
+    await fetch([]);
+    await fetch(['a']);
+
+    expect(logs).toEqual([]);
+    expect(tracer.spans).toHaveLength(1);
+  });
+
+  it("writes logs through the tracer when the scope has no logger, even if the span isn't recorded", async () => {
+    const tracer = collectingTracer();
+    const { startScope } = ObservabilityScope({ tracer });
+
+    await startScope(
+      poll,
+      (scope) => {
+        scope.log(LogEvent.info('test.poll', { body: 'fetching' }));
+        expect(tracer.logs).toHaveLength(1);
+        return Promise.resolve({ items: [] });
+      },
+      { recordIf: recordIfAny },
+    );
+
+    expect(tracer.spans).toEqual([]);
+    expect(tracer.logs).toMatchObject([
+      { name: 'test.poll', data: { body: 'fetching' } },
+    ]);
+  });
+
+  it('adds links made inside the function to the recorded span', async () => {
+    const { tracer, startScope } = givenScope();
+    const link = { traceId: 'a'.repeat(32), spanId: 'b'.repeat(16) };
+
+    await startScope(
+      poll,
+      (scope) => {
+        scope.addLink(link);
+        return Promise.resolve({ items: ['a'] });
+      },
+      { recordIf: recordIfAny },
+    );
+
+    expect(tracer.spans[0]!.links).toEqual([link]);
+  });
+
+  it('passes the function result to the check', () => {
+    const { startScope } = givenScope();
+
+    expectTypeOf(startScope<{ items: string[] }>)
+      .parameter(2)
+      .exclude<undefined>()
+      .toHaveProperty('recordIf')
+      .toEqualTypeOf<((result: { items: string[] }) => boolean) | undefined>();
   });
 });

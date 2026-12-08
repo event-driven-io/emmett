@@ -21,9 +21,12 @@ import {
   EmmettMetrics,
   EmmettSpans,
   MessagingSystemName,
-  ScopeTypes,
-  type OperationStatus,
 } from '../../observability/attributes';
+import {
+  asError,
+  failureAttributes,
+  returnedFailure,
+} from '../../observability/failures';
 import { mergeWithDefaultObservability } from '../../observability/defaultObservability';
 import type { EmmettObservabilityConfig } from '../../observability/options';
 import type {
@@ -86,6 +89,16 @@ export type ProcessorLifecycleContext = {
   type: string;
 };
 
+const markReturnedFailure = (scope: ObservabilityScope, result: unknown) => {
+  const failure = returnedFailure(result);
+  if (failure)
+    scope.setStatus(
+      { code: 'error', error: asError(failure.error) },
+      { target: 'currentSpan' },
+    );
+  return failure;
+};
+
 export const processorCollector = (
   observability: ResolvedProcessorObservability,
 ) => {
@@ -96,7 +109,7 @@ export const processorCollector = (
   const A = EmmettAttributes;
   const M = MessagingAttributes;
   const processingDuration = observability.meter.duration(
-    EmmettMetrics.processor.processingDuration,
+    EmmettMetrics.processor.handle.duration,
   );
   const lagEvents = observability.meter.gauge(EmmettMetrics.processor.lag);
 
@@ -134,11 +147,12 @@ export const processorCollector = (
         EmmettSpans.processor.handle,
         async (scope) => {
           scope.setAttributes({
-            [A.scope.type]: ScopeTypes.processor,
             [A.processor.id]: context.processorId,
             [A.processor.type]: context.type,
-            [A.processor.batch.size]: messages.length,
-            [A.processor.eventTypes]: [...new Set(messages.map((m) => m.type))],
+            [A.processor.batch.message.count]: messages.length,
+            [A.processor.batch.message.types]: [
+              ...new Set(messages.map((m) => m.type)),
+            ],
             [M.system.name]: MessagingSystemName,
             [M.batch.messageCount]: messages.length,
             ...(context.checkpoint
@@ -146,18 +160,19 @@ export const processorCollector = (
               : {}),
           });
 
-          let status: OperationStatus = 'success';
+          let failure: { error: unknown } | undefined;
           try {
             const result = await fn(scope);
+            failure = markReturnedFailure(scope, result);
             return result;
-          } catch (err) {
-            status = 'failure';
-            throw err;
+          } catch (error) {
+            failure = { error };
+            throw error;
           } finally {
             timer.stop({
               [A.processor.id]: context.processorId,
               [A.processor.type]: context.type,
-              [A.processor.status]: status,
+              ...failureAttributes(failure),
             });
           }
         },
@@ -170,7 +185,7 @@ export const processorCollector = (
       MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
       T = void,
     >(
-      context: ProcessorCollectorContext & { archetypeType: string },
+      context: ProcessorCollectorContext,
       message: RecordedMessage<MessageType, MessageMetadataType>,
       batchScope: ObservabilityScope,
       fn: (scope: ObservabilityScope) => Promise<T>,
@@ -189,7 +204,6 @@ export const processorCollector = (
         EmmettSpans.processor.message.handle,
         async (scope) => {
           scope.setAttributes({
-            [A.scope.type]: context.archetypeType,
             [A.processor.id]: context.processorId,
             [A.processor.type]: context.type,
             [M.operation.type]: 'process',
@@ -197,7 +211,9 @@ export const processorCollector = (
               ? { [M.message.id]: meta.messageId as string }
               : {}),
           });
-          return fn(scope);
+          const result = await fn(scope);
+          markReturnedFailure(scope, result);
+          return result;
         },
         {
           parent,

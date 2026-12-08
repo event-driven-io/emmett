@@ -10,8 +10,11 @@ export type Stopwatch = {
   elapsedSeconds(): number;
 };
 
-export const startStopwatch = (clock: Clock = systemClock): Stopwatch => {
-  const start = clock.now();
+export const startStopwatch = (
+  clock: Clock = systemClock,
+  startedAt: number = clock.now(),
+): Stopwatch => {
+  const start = startedAt;
   return {
     elapsedSeconds: () => (clock.now() - start) / 1000,
   };

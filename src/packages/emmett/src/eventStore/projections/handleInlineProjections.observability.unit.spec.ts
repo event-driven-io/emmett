@@ -6,8 +6,7 @@ import {
   spanDefinition,
 } from '@event-driven-io/almanac';
 import { describe, expect, it } from 'vitest';
-import { MessagingAttributes } from '@event-driven-io/almanac';
-import { EmmettAttributes, MessagingSystemName } from '../../observability';
+import { EmmettAttributes } from '../../observability';
 import { bigIntProcessorCheckpoint } from '../../processors/checkpoints';
 import type { ProjectionDefinition } from '../../projections';
 import type { Event, ReadEvent } from '../../typing';
@@ -138,12 +137,10 @@ describe('inline projection observability', () => {
               [A.projection.version]: version,
               [A.projection.partition]: 'tenant',
               [A.projection.handlingType]: 'inline',
-              [A.projection.eventCount]: count,
+              [A.projection.event.count]: count,
               [A.stream.name]: 'cart-1',
-              [MessagingAttributes.operation.type]: 'process',
-              [MessagingAttributes.destination.name]: 'cart-1',
-              [MessagingAttributes.system.name]: MessagingSystemName,
             })
+            .hasNoAttributeStartingWith('messaging.')
             .hasChildNamed(`app.handle ${name}`)
             .hasNoError();
         }

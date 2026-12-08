@@ -11,6 +11,8 @@ import {
 import { LogEvent } from '../../loggers/logger';
 import { testObservabilityContextGenerator } from '../../testing';
 import { consoleTracer } from './consoleTracer';
+import { ObservabilityScope } from '../../scopes/scope';
+import { spanDefinition } from '../../scopes/spanDefinition';
 
 type OtlpSpan = {
   name: string;
@@ -87,6 +89,46 @@ describe('consoleTracer', () => {
       now += 12;
       return Promise.resolve();
     });
+
+    const [output] = consoleSpy.mock.calls[0] as [string];
+    const parsed = JSON.parse(output) as OtlpSpan;
+    assert.strictEqual(
+      BigInt(parsed.endTimeUnixNano) - BigInt(parsed.startTimeUnixNano),
+      12_000_000n,
+    );
+  });
+
+  it('span summary measures the duration from the given start reading', async () => {
+    let now = 20;
+    const tracer = consoleTracer({ clock: { now: () => now } });
+    await tracer.startSpan(
+      'my-span',
+      () => {
+        now += 12;
+        return Promise.resolve();
+      },
+      { startTime: 5 },
+    );
+
+    const [output] = consoleSpy.mock.calls[0] as [string];
+    const parsed = JSON.parse(output) as OtlpSpan;
+    assert.strictEqual(
+      BigInt(parsed.endTimeUnixNano) - BigInt(parsed.startTimeUnixNano),
+      27_000_000n,
+    );
+  });
+
+  it('span summary measures a scope recorded through recordIf from its own clock reading at the start', async () => {
+    let now = 20;
+    const tracer = consoleTracer({ clock: { now: () => now } });
+    await ObservabilityScope({ tracer }).startScope(
+      spanDefinition('test.poll'),
+      () => {
+        now += 12;
+        return Promise.resolve({ items: ['a'] });
+      },
+      { recordIf: (result) => result.items.length > 0 },
+    );
 
     const [output] = consoleSpy.mock.calls[0] as [string];
     const parsed = JSON.parse(output) as OtlpSpan;
@@ -186,6 +228,23 @@ describe('consoleTracer', () => {
       };
       assert.strictEqual(firstParsed.severityText, 'INFO');
       assert.strictEqual(firstParsed.body, 'hello from span');
+    });
+
+    it('logs written outside a span carry no trace_id or span_id', () => {
+      const tracer = consoleTracer({ logLevel: 'info' });
+
+      tracer.log(LogEvent.info('test.logged', { body: 'hello' }));
+
+      assert.strictEqual(consoleSpy.mock.calls.length, 1);
+      const [output] = consoleSpy.mock.calls[0] as [string];
+      const log = JSON.parse(output) as {
+        body: string;
+        traceId?: string;
+        spanId?: string;
+      };
+      assert.strictEqual(log.body, 'hello');
+      assert.strictEqual(log.traceId, undefined);
+      assert.strictEqual(log.spanId, undefined);
     });
 
     it('logs carry the span trace_id and span_id', async () => {

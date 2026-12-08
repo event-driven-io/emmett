@@ -1,13 +1,11 @@
 import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
 import {
-  MessagingAttributes,
   ObservabilitySpec,
   testObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
 import {
   assertDeepEqual,
   EmmettAttributes,
-  MessagingSystemName,
   type Event,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
@@ -24,7 +22,6 @@ type ProductItemAdded = Event<
 >;
 
 void describe('EventStoreDBEventStore observability', () => {
-  const M = MessagingAttributes;
   const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
   const withDeadline = { timeout: 30000 };
   let eventStoreDB: SharedEventStoreDB;
@@ -60,13 +57,8 @@ void describe('EventStoreDBEventStore observability', () => {
             [EmmettAttributes.scope.main]: true,
             [EmmettAttributes.stream.operation]: 'append',
             [EmmettAttributes.stream.name]: streamName,
-            [EmmettAttributes.stream.append.batchSize]: 1,
-            [EmmettAttributes.stream.append.status]: 'success',
+            [EmmettAttributes.stream.append.message.count]: 1,
             [EmmettAttributes.stream.version.after]: 0,
-            [M.operation.type]: 'send',
-            [M.batch.messageCount]: 1,
-            [M.destination.name]: streamName,
-            [M.system.name]: MessagingSystemName,
           });
         });
     },
@@ -188,12 +180,10 @@ void describe('EventStoreDBEventStore observability', () => {
               [EmmettAttributes.scope.main]: true,
               [EmmettAttributes.stream.operation]: 'read',
               [EmmettAttributes.stream.name]: streamName,
-              [EmmettAttributes.stream.read.status]: 'success',
-              [EmmettAttributes.stream.read.event.count]: 1,
-              [EmmettAttributes.stream.read.event.types]: ['ProductItemAdded'],
-              [M.operation.type]: 'receive',
-              [M.destination.name]: streamName,
-              [M.system.name]: MessagingSystemName,
+              [EmmettAttributes.stream.read.message.count]: 1,
+              [EmmettAttributes.stream.read.message.types]: [
+                'ProductItemAdded',
+              ],
             });
         });
     },
@@ -234,23 +224,15 @@ void describe('EventStoreDBEventStore observability', () => {
               [EmmettAttributes.scope.main]: true,
               [EmmettAttributes.stream.operation]: 'aggregate',
               [EmmettAttributes.stream.name]: streamName,
-              [EmmettAttributes.stream.aggregate.status]: 'success',
               [EmmettAttributes.stream.version.after]: 0,
-              [M.operation.type]: 'process',
-              [M.destination.name]: streamName,
-              [M.system.name]: MessagingSystemName,
             });
 
           aggregateSpan.hasChildNamed('emmett.stream.read').hasAttributes({
             [EmmettAttributes.scope.main]: undefined,
             [EmmettAttributes.stream.operation]: 'read',
             [EmmettAttributes.stream.name]: streamName,
-            [EmmettAttributes.stream.read.status]: 'success',
-            [EmmettAttributes.stream.read.event.count]: 1,
-            [EmmettAttributes.stream.read.event.types]: ['ProductItemAdded'],
-            [M.operation.type]: 'receive',
-            [M.destination.name]: streamName,
-            [M.system.name]: MessagingSystemName,
+            [EmmettAttributes.stream.read.message.count]: 1,
+            [EmmettAttributes.stream.read.message.types]: ['ProductItemAdded'],
           });
         });
     },

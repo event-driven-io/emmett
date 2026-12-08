@@ -140,6 +140,26 @@ describe('spanAssertions', () => {
     );
   });
 
+  it('asserts a span has no attribute starting with a prefix', () => {
+    assertThatSpans([
+      span('emmett.stream.append', { 'emmett.stream.name': 's' }),
+    ])
+      .hasSingleSpanNamed('emmett.stream.append')
+      .hasNoAttributeStartingWith('messaging.');
+  });
+
+  it('throws when a span has an attribute starting with the prefix', () => {
+    expect(() =>
+      assertThatSpans([
+        span('emmett.stream.append', { 'messaging.system.name': 'emmett' }),
+      ])
+        .hasSingleSpanNamed('emmett.stream.append')
+        .hasNoAttributeStartingWith('messaging.'),
+    ).toThrow(
+      'Expected span "emmett.stream.append" to have no attribute starting with "messaging.", got ["messaging.system.name"]',
+    );
+  });
+
   it('asserts span trace id', () => {
     assertThatSpans([span('eventStore.inlineProjection')])
       .hasSingleSpanNamed('eventStore.inlineProjection')

@@ -8,7 +8,7 @@ import type {
 } from '../../tracers';
 import { formatSimpleAttributes } from '../../loggers/formatters/simpleFormatter';
 import { logger } from '../../loggers/logger';
-import { startStopwatch, type Clock } from '../../meters/clock';
+import { startStopwatch, systemClock, type Clock } from '../../meters/clock';
 import {
   defaultObservabilityContextGenerator,
   LogLevel,
@@ -28,6 +28,7 @@ export type ConsoleTracerOptions = {
 };
 
 export const consoleTracer = (options?: ConsoleTracerOptions): Tracer => {
+  const clock = options?.clock ?? systemClock;
   const mode = options?.mode ?? 'compact';
   const suppressLogs = options?.suppressLogs ?? false;
   const contextGenerator =
@@ -41,6 +42,8 @@ export const consoleTracer = (options?: ConsoleTracerOptions): Tracer => {
       });
 
   return {
+    now: () => clock.now(),
+    log,
     startSpan: async <T>(
       name: string,
       fn: (span: ActiveSpan) => Promise<T>,
@@ -49,8 +52,10 @@ export const consoleTracer = (options?: ConsoleTracerOptions): Tracer => {
       const traceId = contextGenerator.generateTraceId();
       const spanId = contextGenerator.generateSpanId();
       const context = { traceId, spanId };
-      const startUnixMs = Date.now();
-      const stopwatch = startStopwatch(options?.clock);
+      const stopwatch = startStopwatch(clock, spanOptions?.startTime);
+      const startUnixMs = Math.round(
+        Date.now() - stopwatch.elapsedSeconds() * 1000,
+      );
       const attributes: Record<string, unknown> = {
         ...spanOptions?.attributes,
       };

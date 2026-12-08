@@ -4,13 +4,13 @@ import {
   testObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
 import { describe, expect, it } from 'vitest';
-import { getInMemoryEventStore } from '../eventStore';
 import {
-  EmmettAttributes,
-  MessagingAttributes,
-  MessagingSystemName,
-} from '../observability';
+  ExpectedVersionConflictError,
+  getInMemoryEventStore,
+} from '../eventStore';
+import { EmmettAttributes } from '../observability';
 import { EventStoreBehaviours, WrapEventStore } from '../testing';
+import { NoRetries } from '../utils';
 import { WorkflowHandler, workflowStreamName } from './handleWorkflow';
 import {
   workflowOptions,
@@ -239,12 +239,10 @@ describe('WorkflowHandler observability', () => {
         const workflowSpan = spans
           .hasSingleSpanNamed('emmett.workflow.handle InitiateGroupCheckout')
           .hasAttributes({
-            [EmmettAttributes.scope.type]: 'workflow',
             [EmmettAttributes.scope.main]: true,
             [EmmettAttributes.workflow.id]: groupCheckoutId,
             [EmmettAttributes.workflow.type]: 'GroupCheckoutWorkflow',
             [EmmettAttributes.workflow.input.type]: 'InitiateGroupCheckout',
-            [MessagingAttributes.system.name]: MessagingSystemName,
           });
 
         const aggregateSpan = workflowSpan
@@ -253,36 +251,23 @@ describe('WorkflowHandler observability', () => {
             [EmmettAttributes.scope.main]: undefined,
             [EmmettAttributes.stream.operation]: 'aggregate',
             [EmmettAttributes.stream.name]: streamName,
-            [EmmettAttributes.stream.aggregate.status]: 'success',
             [EmmettAttributes.stream.version.after]: 0,
-            [MessagingAttributes.operation.type]: 'process',
-            [MessagingAttributes.destination.name]: streamName,
-            [MessagingAttributes.system.name]: MessagingSystemName,
           });
 
         aggregateSpan.hasChildNamed('emmett.stream.read').hasAttributes({
           [EmmettAttributes.scope.main]: undefined,
           [EmmettAttributes.stream.operation]: 'read',
           [EmmettAttributes.stream.name]: streamName,
-          [EmmettAttributes.stream.read.status]: 'success',
-          [EmmettAttributes.stream.read.event.count]: 0,
-          [EmmettAttributes.stream.read.event.types]: [],
-          [MessagingAttributes.operation.type]: 'receive',
-          [MessagingAttributes.destination.name]: streamName,
-          [MessagingAttributes.system.name]: MessagingSystemName,
+          [EmmettAttributes.stream.read.message.count]: 0,
+          [EmmettAttributes.stream.read.message.types]: [],
         });
 
         workflowSpan.hasChildNamed('emmett.stream.append').hasAttributes({
           [EmmettAttributes.scope.main]: undefined,
           [EmmettAttributes.stream.operation]: 'append',
           [EmmettAttributes.stream.name]: streamName,
-          [EmmettAttributes.stream.append.batchSize]: 3,
-          [EmmettAttributes.stream.append.status]: 'success',
+          [EmmettAttributes.stream.append.message.count]: 3,
           [EmmettAttributes.stream.version.after]: 3,
-          [MessagingAttributes.operation.type]: 'send',
-          [MessagingAttributes.batch.messageCount]: 3,
-          [MessagingAttributes.destination.name]: streamName,
-          [MessagingAttributes.system.name]: MessagingSystemName,
         });
       });
   });
@@ -339,13 +324,8 @@ describe('WorkflowHandler observability', () => {
             'test.workflow.append.option': 'kept',
             [EmmettAttributes.stream.operation]: 'append',
             [EmmettAttributes.stream.name]: streamName,
-            [EmmettAttributes.stream.append.batchSize]: 3,
-            [EmmettAttributes.stream.append.status]: 'success',
+            [EmmettAttributes.stream.append.message.count]: 3,
             [EmmettAttributes.stream.version.after]: 3,
-            [MessagingAttributes.operation.type]: 'send',
-            [MessagingAttributes.batch.messageCount]: 3,
-            [MessagingAttributes.destination.name]: streamName,
-            [MessagingAttributes.system.name]: MessagingSystemName,
           })
           .hasCreationLinks([appendLink]);
       });
@@ -385,12 +365,10 @@ describe('WorkflowHandler observability', () => {
         const workflowSpan = spans
           .hasSingleSpanNamed('emmett.workflow.handle InitiateGroupCheckout')
           .hasAttributes({
-            [EmmettAttributes.scope.type]: 'workflow',
             [EmmettAttributes.scope.main]: true,
             [EmmettAttributes.workflow.id]: groupCheckoutId,
             [EmmettAttributes.workflow.type]: 'GroupCheckoutWorkflow',
             [EmmettAttributes.workflow.input.type]: 'InitiateGroupCheckout',
-            [MessagingAttributes.system.name]: MessagingSystemName,
           });
 
         spans
@@ -401,25 +379,186 @@ describe('WorkflowHandler observability', () => {
             [EmmettAttributes.scope.main]: undefined,
             [EmmettAttributes.stream.operation]: 'aggregate',
             [EmmettAttributes.stream.name]: streamName,
-            [EmmettAttributes.stream.aggregate.status]: 'success',
             [EmmettAttributes.stream.version.after]: 0,
-            [MessagingAttributes.operation.type]: 'process',
-            [MessagingAttributes.destination.name]: streamName,
-            [MessagingAttributes.system.name]: MessagingSystemName,
           });
 
         workflowSpan.hasChildNamed('emmett.stream.append').hasAttributes({
           [EmmettAttributes.scope.main]: undefined,
           [EmmettAttributes.stream.operation]: 'append',
           [EmmettAttributes.stream.name]: streamName,
-          [EmmettAttributes.stream.append.batchSize]: 3,
-          [EmmettAttributes.stream.append.status]: 'success',
+          [EmmettAttributes.stream.append.message.count]: 3,
           [EmmettAttributes.stream.version.after]: 3,
-          [MessagingAttributes.operation.type]: 'send',
-          [MessagingAttributes.batch.messageCount]: 3,
-          [MessagingAttributes.destination.name]: streamName,
-          [MessagingAttributes.system.name]: MessagingSystemName,
         });
       });
+  });
+
+  it('records the stream versions on the workflow span with no messaging attributes', async () => {
+    const groupCheckoutId = 'group-checkout-versions';
+    const streamName = workflowStreamName({
+      workflowName: 'GroupCheckoutWorkflow',
+      workflowId: groupCheckoutId,
+    });
+    const store = getInMemoryEventStore();
+    const handle = WorkflowHandler(workflowOptions);
+    await handle(store, {
+      type: 'InitiateGroupCheckout',
+      kind: 'Command',
+      data: {
+        groupCheckoutId,
+        clerkId: 'clerk-1',
+        guestStayAccountIds: ['guest-1'],
+        now: new Date('2026-01-01T00:00:00.000Z'),
+      },
+    });
+
+    await ObservabilitySpec.for({ naming })((observability) =>
+      WorkflowHandler({ ...workflowOptions, observability }),
+    )
+      .when((handleObserved) =>
+        handleObserved(store, {
+          type: 'GuestCheckedOut',
+          data: {
+            guestStayAccountId: 'guest-1',
+            groupCheckoutId,
+            checkedOutAt: new Date('2026-01-01T00:00:00.000Z'),
+          },
+        }),
+      )
+      .then(({ spans }) =>
+        spans
+          .hasSingleSpanNamed('emmett.workflow.handle GuestCheckedOut')
+          .hasAttributes({
+            [EmmettAttributes.stream.name]: streamName,
+            [EmmettAttributes.stream.version.before]: 3,
+            [EmmettAttributes.stream.version.after]: 5,
+          })
+          .hasNoAttributeStartingWith('messaging.'),
+      );
+  });
+
+  it('logs a failure of a workflow handled directly once, at error', async () => {
+    const error = new Error('boom');
+    const groupCheckoutId = 'group-checkout-failure';
+
+    await ObservabilitySpec.for({ naming })((observability) =>
+      WorkflowHandler({
+        ...workflowOptions,
+        workflow: {
+          ...workflowOptions.workflow,
+          decide: () => {
+            throw error;
+          },
+        },
+        observability,
+      }),
+    )
+      .when((handle) =>
+        handle(getInMemoryEventStore(), {
+          type: 'InitiateGroupCheckout',
+          kind: 'Command',
+          data: {
+            groupCheckoutId,
+            clerkId: 'clerk-1',
+            guestStayAccountIds: ['guest-1'],
+            now: new Date('2026-01-01T00:00:00.000Z'),
+          },
+        }),
+      )
+      .thenThrows(({ spans }) =>
+        spans
+          .loggedCount(1)
+          .logged('error', 'emmett.workflow.handle.exception', {
+            error,
+            attributes: {
+              [EmmettAttributes.workflow.id]: groupCheckoutId,
+              [EmmettAttributes.workflow.type]: 'GroupCheckoutWorkflow',
+              [EmmettAttributes.stream.name]: workflowStreamName({
+                workflowName: 'GroupCheckoutWorkflow',
+                workflowId: groupCheckoutId,
+              }),
+            },
+          }),
+      );
+  });
+
+  it('logs a version conflict of a workflow handled directly once, at debug', async () => {
+    const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+
+    await ObservabilitySpec.for({ naming })((observability) => ({
+      store: WrapEventStore(getInMemoryEventStore({ observability }), {
+        behaviours: [conflicts],
+      }),
+      handle: WorkflowHandler({ ...workflowOptions, observability }),
+    }))
+      .when(({ handle, store }) => {
+        conflicts.times(1);
+        return handle(
+          store,
+          {
+            type: 'InitiateGroupCheckout',
+            kind: 'Command',
+            data: {
+              groupCheckoutId: 'group-checkout-conflict',
+              clerkId: 'clerk-1',
+              guestStayAccountIds: ['guest-1'],
+              now: new Date('2026-01-01T00:00:00.000Z'),
+            },
+          },
+          { retry: NoRetries },
+        );
+      })
+      .thenThrows(({ spans, error }) => {
+        expect(error).toBeInstanceOf(ExpectedVersionConflictError);
+        spans
+          .loggedCount(1)
+          .logged('debug', 'emmett.workflow.handle.exception');
+      });
+  });
+
+  it('records the stream version after on the workflow span for an input it already processed', async () => {
+    const groupCheckoutId = 'group-checkout-duplicate';
+    const store = getInMemoryEventStore();
+    const handle = WorkflowHandler(workflowOptions);
+    const checkedOut = {
+      type: 'GuestCheckedOut' as const,
+      data: {
+        guestStayAccountId: 'guest-1',
+        groupCheckoutId,
+        checkedOutAt: new Date('2026-01-01T00:00:00.000Z'),
+      },
+      metadata: { messageId: 'checked-out-1' },
+    };
+    await handle(store, {
+      type: 'InitiateGroupCheckout',
+      kind: 'Command',
+      data: {
+        groupCheckoutId,
+        clerkId: 'clerk-1',
+        guestStayAccountIds: ['guest-1', 'guest-2'],
+        now: new Date('2026-01-01T00:00:00.000Z'),
+      },
+    });
+    await handle(store, checkedOut);
+    const { currentStreamVersion } = await store.readStream(
+      workflowStreamName({
+        workflowName: 'GroupCheckoutWorkflow',
+        workflowId: groupCheckoutId,
+      }),
+    );
+
+    await ObservabilitySpec.for({ naming })((observability) =>
+      WorkflowHandler({ ...workflowOptions, observability }),
+    )
+      .when((handleObserved) => handleObserved(store, checkedOut))
+      .then(({ spans }) =>
+        spans
+          .hasSingleSpanNamed('emmett.workflow.handle GuestCheckedOut')
+          .hasAttributes({
+            [EmmettAttributes.stream.version.before]:
+              Number(currentStreamVersion),
+            [EmmettAttributes.stream.version.after]:
+              Number(currentStreamVersion),
+          }),
+      );
   });
 });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { LogEvent } from '../loggers/logger';
 import { collectingTracer } from '../testing';
 import { compositeTracer } from './compositeTracer';
 
@@ -51,6 +52,36 @@ describe('compositeTracer', () => {
 
     expect(t1.spans[0]!.startOptions.kind).toBe('producer');
     expect(t2.spans[0]!.startOptions.kind).toBe('producer');
+  });
+
+  it("tells the time from the first inner tracer's clock", () => {
+    const t1 = collectingTracer({ clock: { now: () => 100 } });
+    const t2 = collectingTracer({ clock: { now: () => 200 } });
+
+    expect(compositeTracer(t1, t2).now()).toBe(100);
+  });
+
+  it('gives each inner tracer the start on its own clock', async () => {
+    const t1 = collectingTracer({ clock: { now: () => 100 } });
+    const t2 = collectingTracer({ clock: { now: () => 5000 } });
+
+    await compositeTracer(t1, t2).startSpan('test', () => Promise.resolve(), {
+      startTime: 70,
+    });
+
+    expect(t1.spans[0]!.startOptions.startTime).toBe(70);
+    expect(t2.spans[0]!.startOptions.startTime).toBe(4970);
+  });
+
+  it('writes a log outside a span to every inner tracer', () => {
+    const t1 = collectingTracer();
+    const t2 = collectingTracer();
+    const event = LogEvent.info('test.logged', { body: 'hello' });
+
+    compositeTracer(t1, t2).log(event);
+
+    expect(t1.logs).toEqual([event]);
+    expect(t2.logs).toEqual([event]);
   });
 
   it('with zero tracers, behaves as noop', async () => {

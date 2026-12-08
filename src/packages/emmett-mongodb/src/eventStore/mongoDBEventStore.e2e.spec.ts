@@ -1,6 +1,5 @@
 import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
 import {
-  MessagingAttributes,
   ObservabilitySpec,
   testObservabilityContextGenerator,
   spanDefinition,
@@ -13,7 +12,6 @@ import {
   assertTrue,
   EmmettAttributes,
   EventStoreBehaviours,
-  MessagingSystemName,
   projections,
   STREAM_DOES_NOT_EXIST,
   WrapEventStore,
@@ -90,15 +88,13 @@ void describe('MongoDBEventStore', () => {
               [EmmettAttributes.projection.name]: `projection_${index}`,
               [EmmettAttributes.projection.version]: 2,
               [EmmettAttributes.projection.handlingType]: 'inline',
-              [EmmettAttributes.projection.eventCount]: 1,
+              [EmmettAttributes.projection.event.count]: 1,
             })
             .hasChildNamed('app.update')
             .hasNoError();
         }
       });
   });
-
-  const M = MessagingAttributes;
   const given = ObservabilitySpec.for({ naming });
   let database: SharedMongoDBDatabase;
   let eventStore: MongoDBEventStore;
@@ -255,13 +251,8 @@ void describe('MongoDBEventStore', () => {
         spans.hasSingleSpanNamed('emmett.stream.append').hasAttributes({
           [EmmettAttributes.stream.operation]: 'append',
           [EmmettAttributes.stream.name]: streamName,
-          [EmmettAttributes.stream.append.batchSize]: 1,
-          [EmmettAttributes.stream.append.status]: 'success',
+          [EmmettAttributes.stream.append.message.count]: 1,
           [EmmettAttributes.stream.version.after]: 1,
-          [M.operation.type]: 'send',
-          [M.batch.messageCount]: 1,
-          [M.destination.name]: streamName,
-          [M.system.name]: MessagingSystemName,
         });
       });
   });
@@ -394,12 +385,8 @@ void describe('MongoDBEventStore', () => {
         spans.hasSingleSpanNamed('emmett.stream.read').hasAttributes({
           [EmmettAttributes.stream.operation]: 'read',
           [EmmettAttributes.stream.name]: streamName,
-          [EmmettAttributes.stream.read.status]: 'success',
-          [EmmettAttributes.stream.read.event.count]: 1,
-          [EmmettAttributes.stream.read.event.types]: ['ProductItemAdded'],
-          [M.operation.type]: 'receive',
-          [M.destination.name]: streamName,
-          [M.system.name]: MessagingSystemName,
+          [EmmettAttributes.stream.read.message.count]: 1,
+          [EmmettAttributes.stream.read.message.types]: ['ProductItemAdded'],
         });
       });
   });
@@ -442,13 +429,8 @@ void describe('MongoDBEventStore', () => {
             [EmmettAttributes.scope.main]: true,
             [EmmettAttributes.stream.operation]: 'append',
             [EmmettAttributes.stream.name]: streamName,
-            [EmmettAttributes.stream.append.batchSize]: 1,
-            [EmmettAttributes.stream.append.status]: 'success',
+            [EmmettAttributes.stream.append.message.count]: 1,
             [EmmettAttributes.stream.version.after]: 1,
-            [M.operation.type]: 'send',
-            [M.batch.messageCount]: 1,
-            [M.destination.name]: streamName,
-            [M.system.name]: MessagingSystemName,
           });
 
         appendSpan
@@ -456,9 +438,6 @@ void describe('MongoDBEventStore', () => {
           .hasAttributes({
             [EmmettAttributes.scope.main]: undefined,
             [EmmettAttributes.stream.name]: streamName,
-            [M.operation.type]: 'process',
-            [M.destination.name]: streamName,
-            [M.system.name]: MessagingSystemName,
           });
       });
   });
@@ -503,10 +482,6 @@ void describe('MongoDBEventStore', () => {
             [EmmettAttributes.scope.main]: true,
             [EmmettAttributes.stream.operation]: 'aggregate',
             [EmmettAttributes.stream.name]: streamName,
-            [M.operation.type]: 'process',
-            [M.destination.name]: streamName,
-            [M.system.name]: MessagingSystemName,
-            [EmmettAttributes.stream.aggregate.status]: 'success',
             [EmmettAttributes.stream.version.after]: 1,
           });
 
@@ -514,12 +489,8 @@ void describe('MongoDBEventStore', () => {
           [EmmettAttributes.scope.main]: undefined,
           [EmmettAttributes.stream.operation]: 'read',
           [EmmettAttributes.stream.name]: streamName,
-          [EmmettAttributes.stream.read.status]: 'success',
-          [EmmettAttributes.stream.read.event.count]: 1,
-          [EmmettAttributes.stream.read.event.types]: ['ProductItemAdded'],
-          [M.operation.type]: 'receive',
-          [M.destination.name]: streamName,
-          [M.system.name]: MessagingSystemName,
+          [EmmettAttributes.stream.read.message.count]: 1,
+          [EmmettAttributes.stream.read.message.types]: ['ProductItemAdded'],
         });
       });
   });

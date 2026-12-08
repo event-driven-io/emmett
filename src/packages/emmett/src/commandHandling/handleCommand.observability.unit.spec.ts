@@ -1,7 +1,8 @@
 import { EmmettTelemetryNaming } from '../observability/attributes';
 import {
-  MessagingAttributes,
+  ObservabilityScope,
   ObservabilitySpec,
+  spanDefinition,
   testObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
 import { v4 as uuid } from 'uuid';
@@ -11,22 +12,19 @@ import {
   getInMemoryEventStore,
 } from '../eventStore';
 import { setupEmmettObservability } from '../observability';
-import {
-  EmmettAttributes,
-  EmmettMetrics,
-  MessagingSystemName,
-} from '../observability/attributes';
+import { EmmettAttributes, EmmettMetrics } from '../observability/attributes';
 import {
   assertDeepEqual,
   EventStoreBehaviours,
   WrapEventStore,
 } from '../testing';
 import type { Event } from '../typing';
+import { NoRetries } from '../utils';
 import { CommandHandler } from './handleCommand';
 
 const naming = {
   ...EmmettTelemetryNaming,
-  externalNames: ['test.append.option'],
+  externalNames: ['test.append.option', 'test.request'],
 };
 
 type ItemAdded = Event<'ItemAdded', { productId: string }>;
@@ -75,18 +73,13 @@ describe('handler observability', () => {
         const commandSpan = spans
           .hasSingleSpanNamed('emmett.command.handle')
           .hasAttributes({
-            [EmmettAttributes.scope.type]: 'command',
             [EmmettAttributes.scope.main]: true,
             [EmmettAttributes.stream.name]: streamId,
-            [EmmettAttributes.command.status]: 'success',
             [EmmettAttributes.command.event.types]: ['ItemAdded'],
             [EmmettAttributes.command.event.count]: 1,
             [EmmettAttributes.stream.version.before]: 0,
             [EmmettAttributes.stream.version.after]: 1,
             [EmmettAttributes.message.correlationId]: expectedCorrelationId,
-            [MessagingAttributes.batch.messageCount]: 1,
-            [MessagingAttributes.destination.name]: streamId,
-            [MessagingAttributes.system.name]: MessagingSystemName,
           });
 
         commandSpan.hasChildNamed('emmett.stream.append').hasAttributes({
@@ -302,13 +295,8 @@ describe('handler observability', () => {
               'test.append.option': 'kept',
               [EmmettAttributes.stream.operation]: 'append',
               [EmmettAttributes.stream.name]: streamId,
-              [EmmettAttributes.stream.append.batchSize]: 1,
-              [EmmettAttributes.stream.append.status]: 'success',
+              [EmmettAttributes.stream.append.message.count]: 1,
               [EmmettAttributes.stream.version.after]: 1,
-              [MessagingAttributes.operation.type]: 'send',
-              [MessagingAttributes.batch.messageCount]: 1,
-              [MessagingAttributes.destination.name]: streamId,
-              [MessagingAttributes.system.name]: MessagingSystemName,
             })
             .hasCreationLinks([appendLink]);
         });
@@ -494,17 +482,12 @@ describe('handler observability', () => {
           const commandSpan = spans
             .hasSingleSpanNamed('emmett.command.handle')
             .hasAttributes({
-              [EmmettAttributes.scope.type]: 'command',
               [EmmettAttributes.scope.main]: true,
               [EmmettAttributes.stream.name]: streamId,
-              [EmmettAttributes.command.status]: 'success',
               [EmmettAttributes.command.event.types]: ['ItemAdded'],
               [EmmettAttributes.command.event.count]: 1,
               [EmmettAttributes.stream.version.before]: 0,
               [EmmettAttributes.stream.version.after]: 1,
-              [MessagingAttributes.batch.messageCount]: 1,
-              [MessagingAttributes.destination.name]: streamId,
-              [MessagingAttributes.system.name]: MessagingSystemName,
             });
 
           const aggregateSpan = commandSpan
@@ -513,36 +496,23 @@ describe('handler observability', () => {
               [EmmettAttributes.scope.main]: undefined,
               [EmmettAttributes.stream.operation]: 'aggregate',
               [EmmettAttributes.stream.name]: streamId,
-              [EmmettAttributes.stream.aggregate.status]: 'success',
               [EmmettAttributes.stream.version.after]: 0,
-              [MessagingAttributes.operation.type]: 'process',
-              [MessagingAttributes.destination.name]: streamId,
-              [MessagingAttributes.system.name]: MessagingSystemName,
             });
 
           aggregateSpan.hasChildNamed('emmett.stream.read').hasAttributes({
             [EmmettAttributes.scope.main]: undefined,
             [EmmettAttributes.stream.operation]: 'read',
             [EmmettAttributes.stream.name]: streamId,
-            [EmmettAttributes.stream.read.status]: 'success',
-            [EmmettAttributes.stream.read.event.count]: 0,
-            [EmmettAttributes.stream.read.event.types]: [],
-            [MessagingAttributes.operation.type]: 'receive',
-            [MessagingAttributes.destination.name]: streamId,
-            [MessagingAttributes.system.name]: MessagingSystemName,
+            [EmmettAttributes.stream.read.message.count]: 0,
+            [EmmettAttributes.stream.read.message.types]: [],
           });
 
           commandSpan.hasChildNamed('emmett.stream.append').hasAttributes({
             [EmmettAttributes.scope.main]: undefined,
             [EmmettAttributes.stream.operation]: 'append',
             [EmmettAttributes.stream.name]: streamId,
-            [EmmettAttributes.stream.append.batchSize]: 1,
-            [EmmettAttributes.stream.append.status]: 'success',
+            [EmmettAttributes.stream.append.message.count]: 1,
             [EmmettAttributes.stream.version.after]: 1,
-            [MessagingAttributes.operation.type]: 'send',
-            [MessagingAttributes.batch.messageCount]: 1,
-            [MessagingAttributes.destination.name]: streamId,
-            [MessagingAttributes.system.name]: MessagingSystemName,
           });
         });
     });
@@ -565,7 +535,6 @@ describe('handler observability', () => {
         .then(({ spans }) => {
           spans.hasSingleSpanNamed('emmett.command.handle').hasAttributes({
             [EmmettAttributes.stream.name]: streamId,
-            [EmmettAttributes.command.status]: 'success',
             [EmmettAttributes.command.event.types]: ['ItemAdded'],
             [EmmettAttributes.command.event.count]: 1,
             [EmmettAttributes.stream.version.before]: 0,
@@ -602,17 +571,12 @@ describe('handler observability', () => {
           const commandSpan = spans
             .hasSingleSpanNamed('emmett.command.handle')
             .hasAttributes({
-              [EmmettAttributes.scope.type]: 'command',
               [EmmettAttributes.scope.main]: true,
               [EmmettAttributes.stream.name]: streamId,
-              [EmmettAttributes.command.status]: 'success',
               [EmmettAttributes.command.event.types]: ['ItemAdded'],
               [EmmettAttributes.command.event.count]: 1,
               [EmmettAttributes.stream.version.before]: 0,
               [EmmettAttributes.stream.version.after]: 1,
-              [MessagingAttributes.batch.messageCount]: 1,
-              [MessagingAttributes.destination.name]: streamId,
-              [MessagingAttributes.system.name]: MessagingSystemName,
             });
 
           spans
@@ -623,24 +587,15 @@ describe('handler observability', () => {
               [EmmettAttributes.scope.main]: undefined,
               [EmmettAttributes.stream.operation]: 'aggregate',
               [EmmettAttributes.stream.name]: streamId,
-              [EmmettAttributes.stream.aggregate.status]: 'success',
               [EmmettAttributes.stream.version.after]: 0,
-              [MessagingAttributes.operation.type]: 'process',
-              [MessagingAttributes.destination.name]: streamId,
-              [MessagingAttributes.system.name]: MessagingSystemName,
             });
 
           commandSpan.hasChildNamed('emmett.stream.append').hasAttributes({
             [EmmettAttributes.scope.main]: undefined,
             [EmmettAttributes.stream.operation]: 'append',
             [EmmettAttributes.stream.name]: streamId,
-            [EmmettAttributes.stream.append.batchSize]: 1,
-            [EmmettAttributes.stream.append.status]: 'success',
+            [EmmettAttributes.stream.append.message.count]: 1,
             [EmmettAttributes.stream.version.after]: 1,
-            [MessagingAttributes.operation.type]: 'send',
-            [MessagingAttributes.batch.messageCount]: 1,
-            [MessagingAttributes.destination.name]: streamId,
-            [MessagingAttributes.system.name]: MessagingSystemName,
           });
         });
     });
@@ -662,9 +617,9 @@ describe('handler observability', () => {
         )
         .then(({ metrics }) => {
           metrics
-            .haveHistogramNamed(EmmettMetrics.command.handlingDuration.name)
+            .haveHistogramNamed(EmmettMetrics.command.handle.duration.name)
             .hasValueAtLeast(0)
-            .hasAttribute(EmmettAttributes.command.status, 'success');
+            .hasAttribute('error.type', undefined);
         });
     });
 
@@ -684,7 +639,7 @@ describe('handler observability', () => {
         )
         .then(({ metrics }) => {
           metrics
-            .haveHistogramNamed(EmmettMetrics.command.handlingDuration.name)
+            .haveHistogramNamed(EmmettMetrics.command.handle.duration.name)
             .hasAttribute(EmmettAttributes.command.type, 'AddItem');
         });
     });
@@ -706,11 +661,11 @@ describe('handler observability', () => {
         )
         .then(({ metrics }) => {
           metrics
-            .haveCounterNamed(EmmettMetrics.event.appended.name)
+            .haveCounterNamed(EmmettMetrics.stream.append.messages.name)
             .hasValue(2)
             .recordedTimes(2)
-            .hasUnit('{event}')
-            .hasAttribute(EmmettAttributes.event.type, 'ItemAdded');
+            .hasUnit('{message}')
+            .hasAttribute(EmmettAttributes.message.type, 'ItemAdded');
         });
     });
 
@@ -735,8 +690,11 @@ describe('handler observability', () => {
         })
         .then(({ metrics }) => {
           metrics
-            .haveHistogramNamed(EmmettMetrics.command.handlingDuration.name)
-            .hasAttribute(EmmettAttributes.command.status, 'failure');
+            .haveHistogramNamed(EmmettMetrics.command.handle.duration.name)
+            .hasAttributes({
+              'error.type': 'Error',
+              'emmett.command.status': undefined,
+            });
         });
     });
   });
@@ -760,7 +718,6 @@ describe('handler observability', () => {
             .hasSingleSpanNamed('emmett.command.handle')
             .hasError(error)
             .hasAttributes({
-              [EmmettAttributes.command.status]: 'failure',
               error: undefined,
               'exception.message': undefined,
               'exception.type': undefined,
@@ -768,6 +725,41 @@ describe('handler observability', () => {
             .logged('error', 'emmett.command.handle.exception')
             .loggedCount(1);
           expect((error as Error).message).toBe('business rule violated');
+        });
+    });
+
+    void it("writes no exception log when the command runs in the caller's own scope", () => {
+      const failure = new Error('boom');
+
+      return given((observability) =>
+        CommandHandler<Cart, ItemAdded>({
+          evolve: (state) => state,
+          initialState: () => ({ count: 0 }),
+          observability,
+        }),
+      )
+        .when((handler, config) =>
+          ObservabilityScope({
+            ...config,
+            attributePrefix: 'emmett',
+          }).startScope(spanDefinition('test.request'), (request) =>
+            handler(
+              getInMemoryEventStore(),
+              uuid(),
+              () => {
+                throw failure;
+              },
+              { observability: { scope: request } },
+            ),
+          ),
+        )
+        .thenThrows(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.handle')
+            .hasParentSpanNamed('test.request')
+            .hasError(failure)
+            .noLogs();
+          spans.hasSingleSpanNamed('test.request').noLogs();
         });
     });
 
@@ -800,13 +792,45 @@ describe('handler observability', () => {
             .hasSingleSpanNamed('emmett.command.handle')
             .hasError(error)
             .hasAttributes({
-              [EmmettAttributes.command.status]: 'failure',
               error: undefined,
               'exception.type': undefined,
             })
             .logged('debug', 'emmett.command.handle.exception')
             .loggedCount(1);
+          spans.loggedCount(1);
           expect(error).toBeInstanceOf(ExpectedVersionConflictError);
+        });
+    });
+
+    void it('logs an append conflict once, on the command and not on the append', () => {
+      const eventStore = getInMemoryEventStore();
+      const streamId = uuid();
+
+      return given((observability) =>
+        CommandHandler<Cart, ItemAdded>({
+          evolve: (state) => state,
+          initialState: () => ({ count: 0 }),
+          retry: NoRetries,
+          observability,
+        }),
+      )
+        .when((handler) =>
+          handler(eventStore, streamId, async () => {
+            await eventStore.appendToStream<ItemAdded>(streamId, [
+              { type: 'ItemAdded', data: { productId: 'concurrent' } },
+            ]);
+            return [{ type: 'ItemAdded', data: { productId: 'p1' } }];
+          }),
+        )
+        .thenThrows(({ spans, error }) => {
+          expect(error).toBeInstanceOf(ExpectedVersionConflictError);
+          spans
+            .hasSingleSpanNamed('emmett.command.handle')
+            .hasChildNamed('emmett.stream.append')
+            .hasStatus('error');
+          spans
+            .loggedCount(1)
+            .logged('debug', 'emmett.command.handle.exception');
         });
     });
 
@@ -825,8 +849,11 @@ describe('handler observability', () => {
         )
         .thenThrows(({ metrics }) => {
           metrics
-            .haveHistogramNamed(EmmettMetrics.command.handlingDuration.name)
-            .hasAttribute(EmmettAttributes.command.status, 'failure');
+            .haveHistogramNamed(EmmettMetrics.command.handle.duration.name)
+            .hasAttributes({
+              'error.type': 'Error',
+              'emmett.command.status': undefined,
+            });
         });
     });
 
@@ -856,8 +883,8 @@ describe('handler observability', () => {
         })
         .thenThrows(({ metrics }) => {
           metrics
-            .haveHistogramNamed(EmmettMetrics.command.handlingDuration.name)
-            .hasAttribute(EmmettAttributes.command.status, 'failure');
+            .haveHistogramNamed(EmmettMetrics.command.handle.duration.name)
+            .hasAttribute('error.type', 'ExpectedVersionConflictError');
         });
     });
   });

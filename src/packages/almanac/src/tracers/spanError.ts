@@ -1,6 +1,6 @@
 import { scopeAttributes, type TelemetryAttributes } from '../attributes';
 
-const errorType = (error: unknown): string =>
+export const errorType = (error: unknown): string =>
   (error instanceof Error && error.constructor.name) || '_OTHER';
 
 const errorCode = (error: unknown): string | undefined => {

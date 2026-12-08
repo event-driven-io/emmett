@@ -90,13 +90,13 @@ void describe('ShoppingCart', () => {
         expect(
           metrics.some(
             (metric) =>
-              metric.descriptor.name === 'emmett.command.handling.duration',
+              metric.descriptor.name === 'emmett.command.handle.duration',
           ),
         ).toBe(true);
         expect(
           metrics.some(
             (metric) =>
-              metric.descriptor.name === 'emmett.events.appended',
+              metric.descriptor.name === 'emmett.stream.append.messages',
           ),
         ).toBe(true);
       }));

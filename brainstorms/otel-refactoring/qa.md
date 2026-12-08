@@ -925,3 +925,51 @@ Answer (2026-12-08): "ok"
 Answer (2026-12-08): "I mean, no, I don't think we should have otel-testing, if what people install cover that then just use regular otel"
 
 Status: decided. The helper stays in the regular `otel` entry with `otelAssertions`, and Almanac declares `@opentelemetry/context-async-hooks` as an optional peer dependency, because apps that set up OpenTelemetry install `@opentelemetry/sdk-node`, which brings `sdk-trace` and `context-async-hooks`.
+
+## Q98 (step 2) The poll span in `active` mode
+
+Context: the spec says the poll span covers one fetch, and a failed fetch ends it with status Error. `active` records no span for an empty fetch. Almanac can't drop a span after it starts, so the step 2 build recorded the `active` span after the fetch, not covering it, and a failed fetch got no span. OpenTelemetry's Java Kafka and SQS consumers time the call, skip empty results and record the receive span afterwards with the call's real start (`research/raw/otel/java_kafka_KafkaConsumerInstrumentation.java`, `java_awssdk2_SqsImpl.java`). Axon and Eventuous have no fetch span; Marten loads a page only when its high water mark shows new events (`research/raw/marten/`). Proposal: keep the same wrapping `startScope` usage as elsewhere and give Almanac's scope options a `recordIf` check on the result. With it, the scope takes a reading from Almanac's `Clock` at start, collects attributes and status without a span, and at the end records the span with that start time only if the check passes or the function threw. The start time stays inside Almanac. A scope with the check can't have child spans while it runs, so its child scopes become roots.
+
+Answer (2026-12-08): "Wha'ts solving the root cause? the recommended way sounds to me bolted hack, am I wrong?"
+
+Answer (2026-12-08): "how others are doing it?"
+
+Answer (2026-12-08): "What about axon, eventuos marten?"
+
+Answer (2026-12-08): "Ok, so your proposal, what would it look like in practice? The change?"
+
+Answer (2026-12-08): "are we still using new Date() and clock? didn't we agree to unify that? Also what will happen when we pass start time?"
+
+Answer (2026-12-08): "also startScope(EmmettSpans.consumer.poll, fn, { propagation: 'links', startTime }); Why we don't have the real scope wrapping usage like in other places?"
+
+Answer (2026-12-08): "1. ok 2. ok 3. ok"
+
+Status: decided. The start time is read from Almanac's `Clock` (`performance.now()`), which OpenTelemetry JS accepts as a start time; no `new Date()`. `tracePoll` wraps the fetch in `startScope` in `verbose` and `active` alike; in `active` it passes `recordIf: (result) => result.messages.length > 0`. Almanac records the span after the function ends, with the start reading, when the check passes or the function threw; otherwise no span. The OpenTelemetry tracer passes the reading as the span's start time, the Pino and console tracers compute the duration from it, and the collecting tracer records it. Child scopes of such a scope are roots. There is no public `startTime` option.
+
+## Q99 (step 2) Logs and links in a `recordIf` scope
+
+Context: in a scope with `recordIf` there is no span while the function runs. The step 2 build held the scope's logs until the function ended, then wrote them on the span or without it, so a crash during the fetch lost them and every log was delayed. OpenTelemetry's Java agent takes a log's `trace_id` and `span_id` from the span current when the log is written, and writes it at once (`research/raw/otel/java_logger-mdc-instrumentation.md`); during Kafka's `poll()` no span is current (`java_kafka_KafkaConsumerInstrumentation.java:52-56`), so those logs carry the caller's ids or none. No library found holds logs until the span decision, though the search was not exhaustive.
+
+Answer (2026-12-08): "I don't want to lose logs, but THAT'S WHY I ASKED YOU TO DO THE FNG research and stop bs me and swing like pendulum. Stop agreeing and start discussing with me, instead of making shit up"
+
+Answer (2026-12-08): "Then write logs straight away, and support links"
+
+Answer (2026-12-08): "didn't we settle and told you what to do?!"
+
+Answer (2026-12-08): "and why do we have exception here?"
+
+Answer (2026-12-08): "i don't understand, we discussed that hundreds of time"
+
+Answer (2026-12-08): "and it's stil unsettled"
+
+Status: decided. No log is lost. Every scope without a span, whether a `recordIf` scope, a scope the sampler skips or another no-trace scope, writes each log when it is written, without span ids: through the scope's `logger` if set, otherwise through its tracer's `log`. Almanac's `Tracer` gets `log`, which writes outside a span: the OpenTelemetry tracer through its `logger` option, the Pino tracer through Pino without `almanac.span.name`, the console tracer through its sink, the composite tracer through every inner tracer. Links added inside a `recordIf` function go on the span when it is recorded.
+
+## Q100 (step 2) One clock for the `recordIf` start reading
+
+Context: the step 2 build gave the scope its own `clock` option for the start reading, while the Pino, console and collecting tracers measure durations with their own clocks. With different clocks the span's duration comes out wrong.
+
+Answer (2026-12-08): "I don't understand, we should use the same clock"
+
+Answer (2026-12-08): "i gave you the answer already"
+
+Status: decided. Almanac's `Tracer` tells the time with `now()`, and a `recordIf` scope takes its start reading from its tracer, so the tracer's clock is the only one. The scope has no `clock` option. The OpenTelemetry tracer and the no-op tracer use the system clock; the Pino, console and collecting tracers use their `clock` option; the composite tracer tells the time from its first tracer's clock and gives each inner tracer the start reading on that tracer's own clock, so inner tracers with different clocks all get the right duration.

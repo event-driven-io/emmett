@@ -6,6 +6,7 @@ type SpanAssertions = {
   exists(): SpanAssertions;
   hasAttribute(key: string, value: unknown): SpanAssertions;
   hasAttributes(attrs: Record<string, unknown>): SpanAssertions;
+  hasNoAttributeStartingWith(prefix: string): SpanAssertions;
   hasTraceId(traceId: string): SpanAssertions;
   hasParent(ctx: { traceId: string; spanId: string }): SpanAssertions;
   hasParentSpanNamed(name: string): SpanAssertions;
@@ -131,6 +132,20 @@ export const assertThatSpan = (
       for (const [key, value] of Object.entries(attrs)) {
         self.hasAttribute(key, value);
       }
+      return self;
+    },
+    hasNoAttributeStartingWith(prefix) {
+      if (!span)
+        throw new Error(
+          `Expected span to have no attribute starting with "${prefix}" but span was not found`,
+        );
+      const found = Object.keys(span.attributes).filter((key) =>
+        key.startsWith(prefix),
+      );
+      if (found.length > 0)
+        throw new Error(
+          `Expected span "${span.name}" to have no attribute starting with "${prefix}", got ${JSON.stringify(found)}`,
+        );
       return self;
     },
     hasTraceId(traceId) {

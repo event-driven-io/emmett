@@ -9,7 +9,9 @@ export type WithObservabilityScope<Context> = Context & {
   observabilityScope: ObservabilityScope;
 };
 
-export type OperationObservabilityOptions = StartScopeOptions;
+export type OperationObservabilityOptions =
+  | Omit<Extract<StartScopeOptions, { scope?: never }>, 'recordIf'>
+  | Omit<Extract<StartScopeOptions, { scope: ObservabilityScope }>, 'recordIf'>;
 
 export const withOperationAttributes = (
   options: OperationObservabilityOptions | undefined,
