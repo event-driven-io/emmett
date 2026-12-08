@@ -90,6 +90,140 @@ describe('telemetryNameViolations', () => {
   );
 });
 
+describe('telemetryNameViolations inside an OpenTelemetry namespace', () => {
+  const emmettNaming: TelemetryNaming = { prefix: 'emmett' };
+
+  it('rejects messaging.message.correlation_id as undefined in the messaging namespace', () => {
+    expect(
+      telemetryNameViolations(
+        'attribute',
+        'messaging.message.correlation_id',
+        emmettNaming,
+      ),
+    ).toEqual([
+      'attribute "messaging.message.correlation_id" is not defined in the "messaging" namespace',
+    ]);
+  });
+
+  it('rejects the deprecated messaging.system', () => {
+    expect(
+      telemetryNameViolations('attribute', 'messaging.system', emmettNaming),
+    ).toEqual([
+      'attribute "messaging.system" is not defined in the "messaging" namespace',
+    ]);
+  });
+
+  it('rejects messaging.message.body.size, which nothing sets', () => {
+    expect(
+      telemetryNameViolations(
+        'attribute',
+        'messaging.message.body.size',
+        emmettNaming,
+      ),
+    ).toEqual([
+      'attribute "messaging.message.body.size" is not defined in the "messaging" namespace',
+    ]);
+  });
+
+  it.each([
+    'messaging.system.name',
+    'messaging.destination.partition.id',
+    'error.type',
+    'exception.message',
+  ])('accepts the registry name %s', (name) => {
+    expect(telemetryNameViolations('attribute', name, emmettNaming)).toEqual(
+      [],
+    );
+  });
+
+  it('accepts listed external names only', () => {
+    const withExternalNames: TelemetryNaming = {
+      ...emmettNaming,
+      externalNames: ['messaging.kafka.message.key'],
+    };
+
+    expect(
+      telemetryNameViolations(
+        'attribute',
+        'messaging.kafka.message.key',
+        withExternalNames,
+      ),
+    ).toEqual([]);
+    expect(
+      telemetryNameViolations(
+        'attribute',
+        'messaging.kafka.message.offset',
+        withExternalNames,
+      ),
+    ).toEqual([
+      'attribute "messaging.kafka.message.offset" is not defined in the "messaging" namespace',
+    ]);
+  });
+
+  it('keeps checking names outside any OpenTelemetry namespace as before', () => {
+    expect(
+      telemetryNameViolations('attribute', 'emmett.stream.name', emmettNaming),
+    ).toEqual([]);
+    expect(
+      telemetryNameViolations('attribute', 'shop.product.id', emmettNaming),
+    ).toEqual([
+      'attribute "shop.product.id" must start with "emmett." or a standard namespace: messaging, error, exception',
+    ]);
+  });
+});
+
+describe('telemetryNameViolations with a template prefix', () => {
+  const withTemplate: TelemetryNaming = {
+    prefix: 'emmett',
+    templatePrefixes: ['emmett.message.data.'],
+  };
+
+  it('accepts a key under a declared template prefix as written', () => {
+    expect(
+      telemetryNameViolations(
+        'attribute',
+        'emmett.message.data.productId',
+        withTemplate,
+      ),
+    ).toEqual([]);
+  });
+
+  it('treats a template prefix declared without its trailing dot the same way', () => {
+    const withoutDot: TelemetryNaming = {
+      prefix: 'emmett',
+      templatePrefixes: ['emmett.message.data'],
+    };
+
+    expect(
+      telemetryNameViolations('attribute', 'emmett.message.data', withoutDot),
+    ).toEqual([
+      'attribute "emmett.message.data" is a template prefix, not a name',
+    ]);
+    expect(
+      telemetryNameViolations(
+        'attribute',
+        'emmett.message.database',
+        withoutDot,
+      ),
+    ).toEqual([]);
+    expect(
+      telemetryNameViolations(
+        'attribute',
+        'emmett.message.data.productId',
+        withoutDot,
+      ),
+    ).toEqual([]);
+  });
+
+  it('rejects a template prefix used as a name', () => {
+    expect(
+      telemetryNameViolations('attribute', 'emmett.message.data', withTemplate),
+    ).toEqual([
+      'attribute "emmett.message.data" is a template prefix, not a name',
+    ]);
+  });
+});
+
 describe('telemetryNamespaceViolations', () => {
   it('accepts names that share a namespace without being one', () => {
     expect(

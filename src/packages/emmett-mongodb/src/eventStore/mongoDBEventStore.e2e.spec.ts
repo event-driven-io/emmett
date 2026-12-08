@@ -261,7 +261,7 @@ void describe('MongoDBEventStore', () => {
           [M.operation.type]: 'send',
           [M.batch.messageCount]: 1,
           [M.destination.name]: streamName,
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
         });
       });
   });
@@ -399,7 +399,7 @@ void describe('MongoDBEventStore', () => {
           [EmmettAttributes.stream.read.event.types]: ['ProductItemAdded'],
           [M.operation.type]: 'receive',
           [M.destination.name]: streamName,
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
         });
       });
   });
@@ -448,7 +448,7 @@ void describe('MongoDBEventStore', () => {
             [M.operation.type]: 'send',
             [M.batch.messageCount]: 1,
             [M.destination.name]: streamName,
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
           });
 
         appendSpan
@@ -458,7 +458,7 @@ void describe('MongoDBEventStore', () => {
             [EmmettAttributes.stream.name]: streamName,
             [M.operation.type]: 'process',
             [M.destination.name]: streamName,
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
           });
       });
   });
@@ -505,7 +505,7 @@ void describe('MongoDBEventStore', () => {
             [EmmettAttributes.stream.name]: streamName,
             [M.operation.type]: 'process',
             [M.destination.name]: streamName,
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
             [EmmettAttributes.stream.aggregate.status]: 'success',
             [EmmettAttributes.stream.version.after]: 1,
           });
@@ -519,7 +519,7 @@ void describe('MongoDBEventStore', () => {
           [EmmettAttributes.stream.read.event.types]: ['ProductItemAdded'],
           [M.operation.type]: 'receive',
           [M.destination.name]: streamName,
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
         });
       });
   });

@@ -27,6 +27,14 @@ describe('noopTracer', () => {
     ).rejects.toThrow('boom');
   });
 
+  it('supports setStatus without throwing', async () => {
+    const tracer = noopTracer();
+    await tracer.startSpan('test', (span) => {
+      span.setStatus({ code: 'error', error: new Error('boom') });
+      return Promise.resolve();
+    });
+  });
+
   it('supports addLink without throwing', async () => {
     const tracer = noopTracer();
     await tracer.startSpan('test', (span) => {

@@ -96,13 +96,65 @@ describe('consoleTracer', () => {
     );
   });
 
-  it('span summary has status OK on success', async () => {
+  it('span summary has status UNSET on success', async () => {
     const tracer = consoleTracer();
     await tracer.startSpan('my-span', async () => {});
 
     const [output] = consoleSpy.mock.calls[0] as [string];
     const parsed = JSON.parse(output) as OtlpSpan;
-    assert.strictEqual(parsed.status.code, 'OK');
+    assert.strictEqual(parsed.status.code, 'UNSET');
+  });
+
+  it('span summary has status ERROR and error.type after setStatus marks the span failed', async () => {
+    class EmmettError extends Error {}
+    const tracer = consoleTracer();
+    await tracer.startSpan('my-span', (span) => {
+      span.setStatus({ code: 'error', error: new EmmettError('boom') });
+      return Promise.resolve();
+    });
+
+    const [output] = consoleSpy.mock.calls[0] as [string];
+    const parsed = JSON.parse(output) as OtlpSpan;
+    expect(parsed.status).toEqual({ code: 'ERROR', message: 'boom' });
+    expect(parsed.attributes).toEqual({ 'error.type': 'EmmettError' });
+  });
+
+  it('span summary names the error code after the span prefix', async () => {
+    class EmmettError extends Error {
+      code = 'EMT_ERR_CONFLICT';
+    }
+    const tracer = consoleTracer();
+    await tracer.startSpan(
+      'my-span',
+      (span) => {
+        span.setStatus({ code: 'error', error: new EmmettError('boom') });
+        return Promise.resolve();
+      },
+      { attributePrefix: 'emmett' },
+    );
+
+    const [output] = consoleSpy.mock.calls[0] as [string];
+    const parsed = JSON.parse(output) as OtlpSpan;
+    expect(parsed.attributes).toEqual({
+      'error.type': 'EmmettError',
+      'emmett.error.code': 'EMT_ERR_CONFLICT',
+    });
+  });
+
+  it('span summary keeps structured attribute values', async () => {
+    const tracer = consoleTracer();
+    const cart = { id: 'cart-1', items: [{ sku: 'shoes', quantity: 2 }] };
+    await tracer.startSpan('my-span', (span) => {
+      span.setAttributes({ 'test.cart': cart, 'test.items': cart.items });
+      return Promise.resolve();
+    });
+
+    const [output] = consoleSpy.mock.calls[0] as [string];
+    const parsed = JSON.parse(output) as OtlpSpan;
+    expect(parsed.attributes).toEqual({
+      'test.cart': cart,
+      'test.items': cart.items,
+    });
   });
 
   it('span summary carries parentSpanId from the parent option', async () => {
@@ -302,7 +354,24 @@ describe('consoleTracer', () => {
       const [output] = consoleSpy.mock.calls[0] as [string];
       assert.strictEqual(
         output,
-        '[span] test.operation (0s) [failed] test.id=op-1',
+        '[span] test.operation (0s) [failed] test.id=op-1 error.type=Error',
+      );
+    });
+
+    it('prints structured attribute values as JSON', async () => {
+      const tracer = consoleTracer({
+        mode: 'simple',
+        clock: { now: () => 0 },
+      });
+      await tracer.startSpan('test.operation', (span) => {
+        span.setAttributes({ 'test.items': [{ sku: 'shoes', quantity: 2 }] });
+        return Promise.resolve();
+      });
+
+      const [output] = consoleSpy.mock.calls[0] as [string];
+      assert.strictEqual(
+        output,
+        '[span] test.operation (0s) test.items=[{"sku":"shoes","quantity":2}]',
       );
     });
   });

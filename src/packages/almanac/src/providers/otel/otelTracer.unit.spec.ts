@@ -13,6 +13,8 @@ import {
 } from '@opentelemetry/sdk-logs';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { LogEvent, logger } from '../../loggers';
+import { ObservabilityScope } from '../../scopes/scope';
+import { spanDefinition } from '../../scopes/spanDefinition';
 import { otelLogger } from './otelLogger';
 import { otelAssertions } from './otelTesting';
 import { otelTracer } from './otelTracer';
@@ -179,8 +181,31 @@ describe('otelTracer', () => {
 
     expect(logExporter.getFinishedLogRecords()[0]!.attributes).toEqual({
       orderId: 'o1',
-      'messaging.message.correlation_id': 'corr-1',
-      'messaging.message.causation_id': 'cause-1',
+      'almanac.message.correlation_id': 'corr-1',
+      'almanac.message.causation_id': 'cause-1',
+    });
+  });
+
+  it('OTel logger writes correlation ids of a scope log under the scope prefix', async () => {
+    const scope = ObservabilityScope({
+      tracer: otelTracer(),
+      logger: otelLogger(),
+      attributePrefix: 'emmett',
+    });
+
+    await scope.startScope(
+      spanDefinition('emmett.command.handle'),
+      (s) => {
+        s.log(LogEvent.info('emmett.command.handle.validated', {}));
+        return Promise.resolve();
+      },
+      { context: { correlationId: 'corr-1', causationId: 'cmd-1' } },
+    );
+
+    const attributes = logExporter.getFinishedLogRecords()[0]!.attributes;
+    expect(attributes).toEqual({
+      'emmett.message.correlation_id': 'corr-1',
+      'emmett.message.causation_id': 'cmd-1',
     });
   });
 
@@ -335,12 +360,12 @@ describe('otelTracer', () => {
     expect(span.attributes).toEqual({ 'error.type': '_OTHER' });
   });
 
-  it('a successful span has no error.type', async () => {
+  it('a successful span has no error.type and keeps status unset', async () => {
     const tracer = otelTracer();
     await tracer.startSpan('ok-span', () => Promise.resolve());
 
     const span = exporter.getFinishedSpans()[0]!;
-    expect(span.status).toEqual({ code: SpanStatusCode.OK });
+    expect(span.status).toEqual({ code: SpanStatusCode.UNSET });
     expect(span.attributes).toEqual({});
   });
 

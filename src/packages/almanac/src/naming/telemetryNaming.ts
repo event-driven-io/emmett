@@ -1,3 +1,5 @@
+import { MessagingAttributes } from '../attributes/attributes';
+
 export type TelemetryName = Lowercase<`${string}.${string}`>;
 
 export type TelemetryNameKind =
@@ -7,6 +9,7 @@ export type TelemetryNaming = {
   prefix: string;
   standardNamespaces?: readonly string[];
   externalNames?: readonly string[];
+  templatePrefixes?: readonly string[];
 };
 
 export const OpenTelemetryNamespaces = [
@@ -14,6 +17,19 @@ export const OpenTelemetryNamespaces = [
   'error',
   'exception',
 ] as const;
+
+const leafValues = (definitions: object): string[] =>
+  Object.values(definitions).flatMap((value) =>
+    typeof value === 'string' ? [value] : leafValues(value as object),
+  );
+
+const openTelemetryNames = new Set([
+  ...leafValues(MessagingAttributes),
+  'error.type',
+]);
+
+const isOpenTelemetryName = (name: string): boolean =>
+  openTelemetryNames.has(name) || name.startsWith('exception.');
 
 const dotSeparatedSnakeCase =
   /^[a-z][a-z0-9]*(_[a-z0-9]+)*(\.[a-z][a-z0-9]*(_[a-z0-9]+)*)*$/;
@@ -29,8 +45,13 @@ const prefixViolation = (
 
   if (kind !== 'attribute') return `must start with "${prefix}."`;
 
-  if (standardNamespaces.some((namespace) => name.startsWith(`${namespace}.`)))
-    return undefined;
+  const namespace = standardNamespaces.find((namespace) =>
+    name.startsWith(`${namespace}.`),
+  );
+  if (namespace !== undefined)
+    return isOpenTelemetryName(name)
+      ? undefined
+      : `is not defined in the "${namespace}" namespace`;
 
   return standardNamespaces.length > 0
     ? `must start with "${prefix}." or a standard namespace: ${standardNamespaces.join(', ')}`
@@ -46,6 +67,18 @@ export const telemetryNameViolations = (
     kind === 'span' ? splitSpanName(name) : [name, undefined];
 
   if (naming.externalNames?.includes(operation)) return [];
+
+  if (kind === 'attribute') {
+    const template = naming.templatePrefixes
+      ?.map((prefix) => (prefix.endsWith('.') ? prefix : `${prefix}.`))
+      .find(
+        (prefix) => name === prefix.slice(0, -1) || name.startsWith(prefix),
+      );
+    if (template !== undefined)
+      return name.startsWith(template)
+        ? []
+        : [`${kind} "${name}" is a template prefix, not a name`];
+  }
 
   const violations = [
     prefixViolation(kind, operation, naming),

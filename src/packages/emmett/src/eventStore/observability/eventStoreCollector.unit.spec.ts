@@ -63,6 +63,7 @@ describe('eventStoreCollector', () => {
           ObservabilityScope({
             tracer: config.tracer,
             meter: useSameMeter ? config.meter : parentMeter,
+            attributePrefix: 'emmett',
           }).startScope(spanDefinition('test.request'), (parent) =>
             collector.instrumentAppend(
               'orders-1',
@@ -211,7 +212,7 @@ describe('eventStoreCollector', () => {
           [A.stream.read.event.types]: ['OrderPlaced'],
           [M.operation.type]: 'receive',
           [M.destination.name]: 'orders-123',
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
         }),
       );
   });
@@ -238,7 +239,7 @@ describe('eventStoreCollector', () => {
           [M.operation.type]: 'send',
           [M.batch.messageCount]: 1,
           [M.destination.name]: 'orders-123',
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
         }),
       );
   });
@@ -281,7 +282,7 @@ describe('eventStoreCollector', () => {
           [A.stream.version.after]: 3,
           [M.operation.type]: 'process',
           [M.destination.name]: 'orders-123',
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
         });
         metrics
           .haveHistogramNamed(EmmettMetrics.stream.aggregatingDuration.name)
@@ -323,7 +324,7 @@ describe('eventStoreCollector', () => {
             [M.operation.type]: 'send',
             [M.batch.messageCount]: 1,
             [M.destination.name]: 'orders-123',
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
           });
 
         appendSpan
@@ -333,7 +334,7 @@ describe('eventStoreCollector', () => {
             [A.stream.name]: 'orders-123',
             [M.operation.type]: 'process',
             [M.destination.name]: 'orders-123',
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
           });
       });
   });
@@ -369,7 +370,7 @@ describe('eventStoreCollector', () => {
             [A.stream.name]: 'orders-123',
             [M.operation.type]: 'process',
             [M.destination.name]: 'orders-123',
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
             [A.stream.aggregate.status]: 'success',
             [A.stream.version.after]: 1,
           });
@@ -383,7 +384,7 @@ describe('eventStoreCollector', () => {
           [A.stream.read.event.types]: ['OrderPlaced'],
           [M.operation.type]: 'receive',
           [M.destination.name]: 'orders-123',
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
         });
       });
   });
@@ -548,7 +549,7 @@ describe('eventStoreObservability', () => {
           [A.stream.read.event.types]: [],
           [M.operation.type]: 'receive',
           [M.destination.name]: 'orders-1',
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
         });
         metrics
           .haveHistogramNamed(EmmettMetrics.stream.readingDuration.name)

@@ -1,4 +1,4 @@
-import type { TelemetryAttributes } from '../attributes';
+import type { MetricAttributes } from '../attributes';
 import {
   durationHistogram,
   systemClock,
@@ -9,31 +9,33 @@ import {
   type HistogramOptions,
   type Meter,
   type MetricUnit,
+  type ObservableCallback,
 } from '../meters';
 
 export type CollectedCounter = {
   name: string;
   value: number;
   unit: MetricUnit;
-  attributes?: TelemetryAttributes;
+  attributes?: MetricAttributes;
 };
 export type CollectedHistogram = {
   name: string;
   value: number;
   unit: MetricUnit;
-  attributes?: TelemetryAttributes;
+  attributes?: MetricAttributes;
 };
 export type CollectedGauge = {
   name: string;
   value: number;
   unit: MetricUnit;
-  attributes?: TelemetryAttributes;
+  attributes?: MetricAttributes;
 };
 
 export type CollectingMeter = Meter & {
   counters: CollectedCounter[];
   histograms: CollectedHistogram[];
   gauges: CollectedGauge[];
+  collect(): Promise<void>;
 };
 
 export const collectingMeter = (
@@ -42,6 +44,7 @@ export const collectingMeter = (
   const counters: CollectedCounter[] = [];
   const histograms: CollectedHistogram[] = [];
   const gauges: CollectedGauge[] = [];
+  const observers = new Set<() => Promise<void>>();
 
   const histogram = ({
     name,
@@ -66,5 +69,17 @@ export const collectingMeter = (
       record: (value, attributes) =>
         gauges.push({ name, value, unit, attributes }),
     }),
+    observableGauge: ({ name, unit }, callback: ObservableCallback) => {
+      const observe = async () =>
+        callback({
+          observe: (value, attributes) =>
+            gauges.push({ name, value, unit, attributes }),
+        });
+      observers.add(observe);
+      return { remove: () => observers.delete(observe) };
+    },
+    collect: async () => {
+      for (const observe of observers) await observe();
+    },
   };
 };

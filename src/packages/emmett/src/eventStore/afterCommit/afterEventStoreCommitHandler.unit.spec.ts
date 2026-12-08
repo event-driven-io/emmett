@@ -1,5 +1,11 @@
+import {
+  ObservabilityScope,
+  ObservabilitySpec,
+  spanDefinition,
+} from '@event-driven-io/almanac';
 import { v7 as uuid } from 'uuid';
 import { describe, it } from 'vitest';
+import { EmmettAttributes } from '../../observability/attributes';
 import { bigIntProcessorCheckpoint } from '../../processors';
 import { assertDeepEqual, assertEqual } from '../../testing';
 import type {
@@ -212,5 +218,45 @@ void describe('InMemoryEventStore onAfterCommit', () => {
     // Then
     assertEqual(2, appendedEvents.length);
     assertDeepEqual(appendedEvents, events);
+  });
+
+  void it("writes Emmett id names on the hook span under a caller's scope with the default prefix", async () => {
+    const events: TestReadEvent[] = [
+      {
+        kind: 'Event',
+        schemaVersion: 1,
+        type: 'test',
+        data: { counter: 1 },
+        metadata: {
+          some: true,
+          messageId: uuid(),
+          checkpoint: bigIntProcessorCheckpoint(1n),
+          globalPosition: bigIntProcessorCheckpoint(1n),
+          streamName: `test:${uuid()}`,
+          streamPosition: 1n,
+        },
+      },
+    ];
+
+    await ObservabilitySpec.for()((config) => ObservabilityScope(config))
+      .when((observability) =>
+        observability.startScope(
+          spanDefinition('test.append'),
+          (scope) =>
+            tryPublishMessagesAfterCommit<TestEventStore>(events, {
+              onAfterCommit: () => {},
+              observabilityScope: scope,
+            }),
+          { context: { correlationId: 'corr-1' } },
+        ),
+      )
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed('emmett.event_store.hooks.on_after_commit')
+          .hasAttributes({
+            [EmmettAttributes.message.correlationId]: 'corr-1',
+            'almanac.message.correlation_id': undefined,
+          });
+      });
   });
 });

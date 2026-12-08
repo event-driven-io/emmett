@@ -1468,7 +1468,7 @@ export const projector = <
             [EmmettAttributes.projection.handlingType]: 'async',
             [EmmettAttributes.projection.eventCount]: events.length,
             [MessagingAttributes.operation.type]: 'process',
-            [MessagingAttributes.system]: MessagingSystemName,
+            [MessagingAttributes.system.name]: MessagingSystemName,
           },
         },
       ),

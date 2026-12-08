@@ -100,7 +100,7 @@ export async function tryPublishMessagesAfterCommit<
           throw error;
         }
       },
-      { attributes },
+      { attributes, attributePrefix: 'emmett' },
     )
     .catch(() => false);
 }

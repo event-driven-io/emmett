@@ -27,6 +27,32 @@ describe('compositeTracer', () => {
     ).rejects.toThrow('boom');
   });
 
+  it('forwards setStatus to every inner tracer', async () => {
+    const t1 = collectingTracer();
+    const t2 = collectingTracer();
+    const error = new Error('boom');
+
+    await compositeTracer(t1, t2).startSpan('test', (span) => {
+      span.setStatus({ code: 'error', error });
+      return Promise.resolve();
+    });
+
+    expect(t1.spans[0]!.status).toEqual({ code: 'error', error });
+    expect(t2.spans[0]!.status).toEqual({ code: 'error', error });
+  });
+
+  it('forwards the kind to every inner tracer', async () => {
+    const t1 = collectingTracer();
+    const t2 = collectingTracer();
+
+    await compositeTracer(t1, t2).startSpan('test', () => Promise.resolve(), {
+      kind: 'producer',
+    });
+
+    expect(t1.spans[0]!.startOptions.kind).toBe('producer');
+    expect(t2.spans[0]!.startOptions.kind).toBe('producer');
+  });
+
   it('with zero tracers, behaves as noop', async () => {
     const result = await compositeTracer().startSpan('test', () =>
       Promise.resolve(42),

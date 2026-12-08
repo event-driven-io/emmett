@@ -1217,7 +1217,10 @@ void describe('tryAcquireProcessorLock', () => {
 
       await given(() => ({}))
         .when(async (_, config) => {
-          const observability = ObservabilityScope(config);
+          const observability = ObservabilityScope({
+            ...config,
+            attributePrefix: 'emmett',
+          });
           const lock = lockFor(processorId);
           for (let i = 0; i < 2; i++)
             await observability.startScope(S.acquire, (scope) =>
@@ -1252,7 +1255,10 @@ void describe('tryAcquireProcessorLock', () => {
         .when((_, config) =>
           pool.withTransaction(async (tx) => {
             await holder.tryAcquire({ execute: tx.execute });
-            await ObservabilityScope(config).startScope(S.acquire, (scope) =>
+            await ObservabilityScope({
+              ...config,
+              attributePrefix: 'emmett',
+            }).startScope(S.acquire, (scope) =>
               lockFor(processorId).tryAcquire({
                 execute: pool.execute,
                 observabilityScope: scope,
@@ -1277,7 +1283,10 @@ void describe('tryAcquireProcessorLock', () => {
 
       await given(() => ({}))
         .when(async (_, config) => {
-          const observability = ObservabilityScope(config);
+          const observability = ObservabilityScope({
+            ...config,
+            attributePrefix: 'emmett',
+          });
           const lock = lockFor(processorId);
           await lock.tryAcquire({ execute: pool.execute });
           for (let i = 0; i < 2; i++)
@@ -1314,7 +1323,10 @@ void describe('tryAcquireProcessorLock', () => {
           await pool.execute.command(
             SQL`UPDATE emt_processors SET processor_instance_id = 'instance_2' WHERE processor_id = ${processorId}`,
           );
-          await ObservabilityScope(config).startScope(S.release, (scope) =>
+          await ObservabilityScope({
+            ...config,
+            attributePrefix: 'emmett',
+          }).startScope(S.release, (scope) =>
             lock.release({
               execute: pool.execute,
               observabilityScope: scope,

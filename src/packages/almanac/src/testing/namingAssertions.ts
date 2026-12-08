@@ -29,16 +29,18 @@ export const assertTelemetryNames = (
       ...telemetryNameViolations(metric.kind, metric.name, naming),
       ...attributeViolations(metric.attributes, naming),
     ]),
-    ...telemetryNamespaceViolations([
-      ...spans.flatMap((span) => [
-        ...Object.keys(span.attributes),
-        ...span.logs.flatMap((log) => Object.keys(log.data.attributes ?? {})),
-      ]),
-      ...metrics.flatMap((metric) => [
-        metric.name,
-        ...Object.keys(metric.attributes ?? {}),
-      ]),
-    ]),
+    ...telemetryNamespaceViolations(
+      [
+        ...spans.flatMap((span) => [
+          ...Object.keys(span.attributes),
+          ...span.logs.flatMap((log) => Object.keys(log.data.attributes ?? {})),
+        ]),
+        ...metrics.flatMap((metric) => [
+          metric.name,
+          ...Object.keys(metric.attributes ?? {}),
+        ]),
+      ].filter((name) => !isTemplateKey(name, naming)),
+    ),
   ]);
 
   if (violations.size > 0)
@@ -48,6 +50,11 @@ export const assertTelemetryNames = (
       ),
     );
 };
+
+const isTemplateKey = (name: string, naming: TelemetryNaming): boolean =>
+  naming.templatePrefixes?.some((prefix) =>
+    name.startsWith(prefix.endsWith('.') ? prefix : `${prefix}.`),
+  ) ?? false;
 
 const attributeViolations = (
   attributes: Record<string, unknown> | undefined,

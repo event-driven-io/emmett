@@ -1,4 +1,4 @@
-import { MessagingAttributes } from '../../attributes/attributes';
+import { scopeAttributes } from '../../attributes/attributes';
 import type { LogRecord } from '@opentelemetry/api';
 import { logs, SeverityNumber } from '@opentelemetry/api';
 import {
@@ -29,12 +29,11 @@ export const otelLogger = (options?: OtelLoggerOptions): Logger => {
   const log = (e: LogEvent): void => {
     const { data, metadata } = e;
     const attributes = { ...(data.attributes ?? {}) };
+    const messageAttributes = scopeAttributes(metadata.attributePrefix).message;
     if (metadata.correlationId !== undefined)
-      attributes[MessagingAttributes.message.correlationId] =
-        metadata.correlationId;
+      attributes[messageAttributes.correlationId] = metadata.correlationId;
     if (metadata.causationId !== undefined)
-      attributes[MessagingAttributes.message.causationId] =
-        metadata.causationId;
+      attributes[messageAttributes.causationId] = metadata.causationId;
     if (data.error !== undefined) {
       attributes['exception.type'] = exceptionTypeFor(data.error);
       attributes['exception.message'] = data.error.message;

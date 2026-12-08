@@ -1,4 +1,7 @@
-import { metrics } from '@opentelemetry/api';
+import {
+  metrics,
+  type ObservableCallback as OtelObservableCallback,
+} from '@opentelemetry/api';
 import { systemClock, type Clock } from '../../meters/clock';
 import {
   durationHistogram,
@@ -38,6 +41,13 @@ export const otelMeter = (
       return {
         record: (value, attrs) => gauge.record(value, attrs),
       };
+    },
+    observableGauge: ({ name, unit }, callback) => {
+      const gauge = meter.createObservableGauge(name, { unit });
+      const otelCallback: OtelObservableCallback = (result) =>
+        callback({ observe: (value, attrs) => result.observe(value, attrs) });
+      gauge.addCallback(otelCallback);
+      return { remove: () => gauge.removeCallback(otelCallback) };
     },
   };
 };

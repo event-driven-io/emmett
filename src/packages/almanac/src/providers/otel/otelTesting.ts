@@ -1,9 +1,16 @@
 import { JSONSerializer } from '../../serialization/json';
 import { context, logs, metrics, propagation, trace } from '@opentelemetry/api';
-import type { SpanStatusCode } from '@opentelemetry/api';
+import type { SpanKind, SpanStatusCode } from '@opentelemetry/api';
 import type { SeverityNumber } from '@opentelemetry/api';
+import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import type { ReadableLogRecord } from '@opentelemetry/sdk-logs';
-import type { ReadableSpan } from '@opentelemetry/sdk-trace';
+import {
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+  TracerProvider,
+  type ReadableSpan,
+  type SpanProcessor,
+} from '@opentelemetry/sdk-trace';
 
 type OtelSpanAssertions = {
   exists(): OtelSpanAssertions;
@@ -14,6 +21,8 @@ type OtelSpanAssertions = {
   hasChildNamed(name: string): OtelSpanAssertions;
   hasNoParent(): OtelSpanAssertions;
   hasStatus(code: SpanStatusCode, message?: string): OtelSpanAssertions;
+  hasKind(kind: SpanKind): OtelSpanAssertions;
+  hasLinks(links: { traceId: string; spanId: string }[]): OtelSpanAssertions;
   hasCreationLinks(
     links: { traceId: string; spanId: string }[],
   ): OtelSpanAssertions;
@@ -143,6 +152,28 @@ const otelSpan = (
       if (message !== undefined && span.status.message !== message)
         throw new Error(
           `Expected span "${span.name}" status message to be "${message}", got "${span.status.message}"`,
+        );
+      return self;
+    },
+    hasKind(kind) {
+      if (!span)
+        throw new Error('Expected span to have kind but span was not found');
+      if (span.kind !== kind)
+        throw new Error(
+          `Expected span "${span.name}" kind to be ${kind}, got ${span.kind}`,
+        );
+      return self;
+    },
+    hasLinks(links) {
+      if (!span)
+        throw new Error('Expected span to have links but span was not found');
+      const actual = span.links.map(({ context: { traceId, spanId } }) => ({
+        traceId,
+        spanId,
+      }));
+      if (JSON.stringify(actual) !== JSON.stringify(links))
+        throw new Error(
+          `Expected span "${span.name}" to have links ${JSON.stringify(links)}, got ${JSON.stringify(actual)}`,
         );
       return self;
     },
@@ -369,6 +400,42 @@ export const resetOtelGlobals = (): void => {
   propagation.disable();
   metrics.disable();
   logs.disable();
+};
+
+export type InMemoryOtelTracing = {
+  provider: TracerProvider;
+  spanProcessor: SpanProcessor;
+  spans(): ReadableSpan[];
+  reset(): void;
+  shutdown(): Promise<void>;
+};
+
+export const inMemoryOtelTracing = (
+  options: { global?: boolean } = {},
+): InMemoryOtelTracing => {
+  const exporter = new InMemorySpanExporter();
+  const spanProcessor = new SimpleSpanProcessor({ exporter });
+  const provider = new TracerProvider({ spanProcessors: [spanProcessor] });
+
+  const registerGlobally = options.global ?? true;
+  if (registerGlobally) {
+    resetOtelGlobals();
+    context.setGlobalContextManager(
+      new AsyncLocalStorageContextManager().enable(),
+    );
+    trace.setGlobalTracerProvider(provider);
+  }
+
+  return {
+    provider,
+    spanProcessor,
+    spans: () => exporter.getFinishedSpans(),
+    reset: () => exporter.reset(),
+    shutdown: async () => {
+      await provider.shutdown();
+      if (registerGlobally) resetOtelGlobals();
+    },
+  };
 };
 
 export const otelAssertions = {

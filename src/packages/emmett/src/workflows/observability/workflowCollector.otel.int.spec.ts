@@ -1,14 +1,12 @@
-import { resetOtelGlobals } from '@event-driven-io/almanac/otel';
-import { context, ROOT_CONTEXT, trace } from '@opentelemetry/api';
-import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
+import { context, ROOT_CONTEXT } from '@opentelemetry/api';
 import {
-  TracerProvider,
-  InMemorySpanExporter,
-  SimpleSpanProcessor,
-} from '@opentelemetry/sdk-trace';
-import { otelAssertions, otelTracer } from '@event-driven-io/almanac/otel';
+  inMemoryOtelTracing,
+  otelAssertions,
+  otelTracer,
+  type InMemoryOtelTracing,
+} from '@event-driven-io/almanac/otel';
 import { MessagingAttributes } from '@event-driven-io/almanac';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { getInMemoryEventStore } from '../../eventStore';
 import {
   EmmettAttributes,
@@ -20,20 +18,15 @@ import { workflowCollector, workflowObservability } from './workflowCollector';
 
 describe('workflowCollector with OTel', () => {
   const M = MessagingAttributes;
-  const exporter = new InMemorySpanExporter();
-  const provider = new TracerProvider({
-    spanProcessors: [new SimpleSpanProcessor({ exporter: exporter })],
-  });
+  let tracing: InMemoryOtelTracing;
 
   beforeAll(() => {
-    resetOtelGlobals();
-    const contextManager = new AsyncLocalStorageContextManager();
-    contextManager.enable();
-    context.setGlobalContextManager(contextManager);
-    trace.setGlobalTracerProvider(provider);
+    tracing = inMemoryOtelTracing();
   });
 
-  beforeEach(() => exporter.reset());
+  beforeEach(() => tracing.reset());
+
+  afterAll(() => tracing.shutdown());
 
   it('exports workflow.handle span through the OTel provider', async () => {
     const collector = workflowCollector(
@@ -55,7 +48,7 @@ describe('workflowCollector with OTel', () => {
       },
     );
 
-    const spans = exporter.getFinishedSpans();
+    const spans = tracing.spans();
     expect(spans).toHaveLength(1);
 
     otelAssertions
@@ -69,7 +62,7 @@ describe('workflowCollector with OTel', () => {
         [EmmettAttributes.workflow.input.type]: 'GuestCheckedOut',
         [EmmettAttributes.workflow.stateRebuild.eventCount]: 2,
         [EmmettAttributes.workflow.output.count]: 1,
-        [M.system]: MessagingSystemName,
+        [M.system.name]: MessagingSystemName,
       });
     expect(
       spans[0]!.attributes[EmmettAttributes.workflow.output.types],
@@ -98,7 +91,7 @@ describe('workflowCollector with OTel', () => {
       });
     });
 
-    const spans = exporter.getFinishedSpans();
+    const spans = tracing.spans();
     expect(spans).toHaveLength(4);
 
     otelAssertions
@@ -114,7 +107,7 @@ describe('workflowCollector with OTel', () => {
         [M.operation.type]: 'send',
         [M.batch.messageCount]: 1,
         [M.destination.name]: 'orders-1',
-        [M.system]: MessagingSystemName,
+        [M.system.name]: MessagingSystemName,
       });
 
     otelAssertions
@@ -129,7 +122,7 @@ describe('workflowCollector with OTel', () => {
         [EmmettAttributes.stream.read.event.types]: ['OrderPlaced'],
         [M.operation.type]: 'receive',
         [M.destination.name]: 'orders-1',
-        [M.system]: MessagingSystemName,
+        [M.system.name]: MessagingSystemName,
       });
 
     otelAssertions
@@ -150,7 +143,7 @@ describe('workflowCollector with OTel', () => {
         [EmmettAttributes.stream.version.after]: 1,
         [M.operation.type]: 'process',
         [M.destination.name]: 'orders-1',
-        [M.system]: MessagingSystemName,
+        [M.system.name]: MessagingSystemName,
       });
 
     aggregateSpan.hasChildNamed('emmett.stream.read').hasAttributes({

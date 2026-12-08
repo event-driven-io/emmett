@@ -43,9 +43,37 @@ const events: ReadEvent<Event>[] = ['ItemAdded', 'CartOpened', 'ItemAdded'].map(
 );
 
 describe('inline projection observability', () => {
+  it("writes Emmett id names on a projection span under a caller's scope with the default prefix", async () => {
+    await ObservabilitySpec.for()((config) => ObservabilityScope(config))
+      .when((observability) =>
+        observability.startScope(
+          spanDefinition('test.append'),
+          (scope) =>
+            handleInlineProjections({
+              projections: [{ name: 'carts', canHandle: ['CartOpened'] }],
+              events,
+              streamName: 'cart-1',
+              observabilityScope: scope,
+              handle: () => undefined,
+            }),
+          { context: { correlationId: 'corr-1' } },
+        ),
+      )
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed('emmett.projection.handle carts')
+          .hasAttributes({
+            [EmmettAttributes.message.correlationId]: 'corr-1',
+            'almanac.message.correlation_id': undefined,
+          });
+      });
+  });
+
   it('creates no projection scope when no projections are registered', async () => {
     // Given
-    await given((config) => ObservabilityScope(config))
+    await given((config) =>
+      ObservabilityScope({ ...config, attributePrefix: 'emmett' }),
+    )
       .when((observability, { tracer }) =>
         observability
           .startScope(spanDefinition('test.append'), (scope) =>
@@ -73,7 +101,9 @@ describe('inline projection observability', () => {
       { name: 'unmatched', canHandle: ['CartClosed'] },
       { name: 'carts', canHandle: ['CartOpened'] },
     ];
-    await given((config) => ObservabilityScope(config))
+    await given((config) =>
+      ObservabilityScope({ ...config, attributePrefix: 'emmett' }),
+    )
       .when((observability) =>
         observability.startScope(spanDefinition('test.batch'), (scope) =>
           // When
@@ -112,7 +142,7 @@ describe('inline projection observability', () => {
               [A.stream.name]: 'cart-1',
               [MessagingAttributes.operation.type]: 'process',
               [MessagingAttributes.destination.name]: 'cart-1',
-              [MessagingAttributes.system]: MessagingSystemName,
+              [MessagingAttributes.system.name]: MessagingSystemName,
             })
             .hasChildNamed(`app.handle ${name}`)
             .hasNoError();
@@ -127,7 +157,9 @@ describe('inline projection observability', () => {
   for (const batch of [[], [events[1]!]]) {
     it(`does not create projection spans for ${batch.length === 0 ? 'an empty' : 'an unmatched'} batch`, async () => {
       // Given
-      await given((config) => ObservabilityScope(config))
+      await given((config) =>
+        ObservabilityScope({ ...config, attributePrefix: 'emmett' }),
+      )
         .when((observability) =>
           observability.startScope(spanDefinition('test.batch'), (scope) =>
             // When
@@ -150,7 +182,9 @@ describe('inline projection observability', () => {
   it('records handler failure on the projection and parent spans', async () => {
     // Given
     const failure = new Error('projection failed');
-    await given((config) => ObservabilityScope(config))
+    await given((config) =>
+      ObservabilityScope({ ...config, attributePrefix: 'emmett' }),
+    )
       .when((observability) =>
         observability.startScope(spanDefinition('test.batch'), (scope) =>
           // When
@@ -187,7 +221,9 @@ describe('inline projection observability', () => {
       { canHandle: ['ItemAdded'] },
       { name: 'next', canHandle: ['ItemAdded'] },
     ];
-    await given((config) => ObservabilityScope(config))
+    await given((config) =>
+      ObservabilityScope({ ...config, attributePrefix: 'emmett' }),
+    )
       .when((observability) =>
         observability.startScope(spanDefinition('test.batch'), (scope) =>
           // When

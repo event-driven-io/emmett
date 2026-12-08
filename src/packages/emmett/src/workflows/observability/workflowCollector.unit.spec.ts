@@ -36,7 +36,7 @@ const naming = {
 };
 
 const A = EmmettAttributes;
-const M = { system: 'messaging.system' };
+const M = { system: { name: 'messaging.system.name' } };
 
 const defaultContext = {
   workflowId: 'wf-1',
@@ -81,6 +81,7 @@ describe('workflowCollector', () => {
           return ObservabilityScope({
             ...config,
             meter: parentMeter,
+            attributePrefix: 'emmett',
           }).startScope(spanDefinition('test.request'), async (scope) => {
             await handle(scope);
             scope.meter
@@ -191,7 +192,7 @@ describe('workflowCollector', () => {
       );
   });
 
-  it('sets messaging.system', async () => {
+  it('sets messaging.system.name', async () => {
     await given((config) => workflowCollector(config))
       .when((collector) =>
         collector.startScope(defaultContext, () => Promise.resolve()),
@@ -199,7 +200,7 @@ describe('workflowCollector', () => {
       .then(({ spans }) =>
         spans
           .hasSingleSpanNamed('emmett.workflow.handle PlaceOrder')
-          .hasAttribute(M.system, MessagingSystemName),
+          .hasAttribute(M.system.name, MessagingSystemName),
       );
   });
 

@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { ObservabilityScope } from '../../scopes/scope';
+import { spanDefinition } from '../../scopes/spanDefinition';
+import { noopTracer } from '../../tracers/tracer';
 import { LogEvent } from '../logger';
 import {
   OtelLogFormatter,
@@ -47,9 +50,31 @@ describe('OtelLogFormatter', () => {
       body: 'order placed',
       attributes: {
         orderId: 'o1',
-        'messaging.message.correlation_id': 'corr-1',
-        'messaging.message.causation_id': 'cause-1',
+        'almanac.message.correlation_id': 'corr-1',
+        'almanac.message.causation_id': 'cause-1',
       },
+    });
+  });
+
+  it('writes correlation ids of a scope log under the scope prefix', async () => {
+    const logged: LogEvent[] = [];
+    const scope = ObservabilityScope({
+      tracer: noopTracer(),
+      logger: (event) => logged.push(event),
+    });
+
+    await scope.startScope(
+      spanDefinition('almanac.test.run'),
+      (s) => {
+        s.log(LogEvent.info('almanac.test.run.started', {}));
+        return Promise.resolve();
+      },
+      { context: { correlationId: 'corr-1', causationId: 'cause-1' } },
+    );
+
+    expect(OtelLogFormatter.toOtelLog(logged[0]!).attributes).toEqual({
+      'almanac.message.correlation_id': 'corr-1',
+      'almanac.message.causation_id': 'cause-1',
     });
   });
 

@@ -1,5 +1,5 @@
 import type { TelemetryName } from '../naming';
-import type { TracePropagation } from '../tracers';
+import type { SpanKind, TracePropagation } from '../tracers';
 import type { CollectedSpan, LoggedEvent } from './collectedSpan';
 
 type SpanAssertions = {
@@ -12,6 +12,8 @@ type SpanAssertions = {
   hasChildNamed(name: string): SpanAssertions;
   hasNoParent(): SpanAssertions;
   hasPropagation(p: TracePropagation): SpanAssertions;
+  hasKind(kind: SpanKind | 'internal'): SpanAssertions;
+  hasStatus(code: 'unset' | 'error'): SpanAssertions;
   hasCreationLinks(
     links: { traceId: string; spanId: string }[],
   ): SpanAssertions;
@@ -206,6 +208,30 @@ export const assertThatSpan = (
       if (span.startOptions.propagation !== p)
         throw new Error(
           `Expected span "${span.name}" propagation to be "${p}", got "${span.startOptions.propagation}"`,
+        );
+      return self;
+    },
+    hasKind(kind) {
+      if (!span)
+        throw new Error(
+          `Expected span to have kind "${kind}" but span was not found`,
+        );
+      const actual = span.startOptions.kind ?? 'internal';
+      if (actual !== kind)
+        throw new Error(
+          `Expected span "${span.name}" kind to be "${kind}", got "${actual}"`,
+        );
+      return self;
+    },
+    hasStatus(code) {
+      if (!span)
+        throw new Error(
+          `Expected span to have status "${code}" but span was not found`,
+        );
+      const actual = span.status?.code ?? 'unset';
+      if (actual !== code)
+        throw new Error(
+          `Expected span "${span.name}" status to be "${code}", got "${actual}"`,
         );
       return self;
     },

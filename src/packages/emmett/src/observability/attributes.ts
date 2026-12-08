@@ -46,6 +46,13 @@ export const EmmettAttributes = {
       status: 'emmett.stream.aggregate.status',
     },
   },
+  error: {
+    code: 'emmett.error.code',
+  },
+  message: {
+    correlationId: 'emmett.message.correlation_id',
+    causationId: 'emmett.message.causation_id',
+  },
   event: {
     type: 'emmett.event.type',
   },

@@ -38,7 +38,7 @@ const naming = {
 
 const A = EmmettAttributes;
 const M = {
-  system: 'messaging.system',
+  system: { name: 'messaging.system.name' },
   batchMessageCount: 'messaging.batch.message_count',
   operationType: 'messaging.operation.type',
 };
@@ -94,7 +94,7 @@ describe('processors observability wiring', () => {
             [A.projection.handlingType]: 'async',
             [A.projection.eventCount]: 2,
             [M.operationType]: 'process',
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
           });
       });
   });
@@ -129,7 +129,7 @@ describe('processors observability wiring', () => {
           [A.processor.batch.size]: 1,
           [A.processor.eventTypes]: ['OrderPlaced'],
           [A.processor.status]: 'ack',
-          [M.system]: MessagingSystemName,
+          [M.system.name]: MessagingSystemName,
           [M.batchMessageCount]: 1,
         });
 
@@ -540,7 +540,7 @@ describe('processor start observability', () => {
       }),
     )
       .when((reactor, config) =>
-        ObservabilityScope(config).startScope(
+        ObservabilityScope({ ...config, attributePrefix: 'emmett' }).startScope(
           spanDefinition('test.caller'),
           (scope) => reactor.start({ observabilityScope: scope }),
         ),
@@ -847,9 +847,11 @@ describe('processor close observability', () => {
     )
       .when(async (reactor, config) => {
         await reactor.start({});
-        await ObservabilityScope(config).startScope(
-          spanDefinition('test.caller'),
-          (scope) => reactor.close({ observabilityScope: scope }),
+        await ObservabilityScope({
+          ...config,
+          attributePrefix: 'emmett',
+        }).startScope(spanDefinition('test.caller'), (scope) =>
+          reactor.close({ observabilityScope: scope }),
         );
       })
       .then(({ spans }) =>
@@ -1055,7 +1057,7 @@ describe('processor failure observability', () => {
             [A.processor.batch.size]: 1,
             [A.processor.eventTypes]: ['OrderPlaced'],
             [A.processor.status]: 'ack',
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
             [M.batchMessageCount]: 1,
           });
         spans
@@ -1270,7 +1272,7 @@ describe('processor failure observability', () => {
             [A.processor.type]: 'reactor',
             [A.processor.batch.size]: 1,
             [A.processor.eventTypes]: ['OrderPlaced'],
-            [M.system]: MessagingSystemName,
+            [M.system.name]: MessagingSystemName,
             [M.batchMessageCount]: 1,
           });
         metrics
