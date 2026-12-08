@@ -79,7 +79,9 @@ void describe('ShoppingCart', () => {
         const spans = spanExporter.getFinishedSpans();
         otelAssertions
           .spans(spans)
-          .hasSingleSpanNamed('emmett.command.handle AddProductItemToShoppingCart')
+          .hasSingleSpanNamed(
+            'emmett.command.handle AddProductItemToShoppingCart',
+          )
           .hasChildNamed('emmett.stream.append');
 
         await metricReader.forceFlush();

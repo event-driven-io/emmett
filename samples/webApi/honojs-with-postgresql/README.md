@@ -108,15 +108,15 @@ HTTP POST /clients/dummy/shopping-carts/current/product-items
 
 Key attributes on the `emmett.command.handle` span:
 
-| Attribute                          | Example value                        |
-| ---------------------------------- | ------------------------------------ |
-| `emmett.command.type`              | `AddProductItemToShoppingCart`       |
-| `emmett.stream.name`               | `shopping_cart-dummy`                |
-| `emmett.command.event.count`       | `1`                                  |
-| `emmett.command.event.types`       | `["ProductItemAddedToShoppingCart"]` |
-| `emmett.stream.version.before`     | `0`                                  |
-| `emmett.stream.version.after`      | `1`                                  |
-| `emmett.message.correlation_id`    | (propagated if present)              |
+| Attribute                       | Example value                        |
+| ------------------------------- | ------------------------------------ |
+| `emmett.command.type`           | `AddProductItemToShoppingCart`       |
+| `emmett.stream.name`            | `shopping_cart-dummy`                |
+| `emmett.command.event.count`    | `1`                                  |
+| `emmett.command.event.types`    | `["ProductItemAddedToShoppingCart"]` |
+| `emmett.stream.version.before`  | `0`                                  |
+| `emmett.stream.version.after`   | `1`                                  |
+| `emmett.message.correlation_id` | (propagated if present)              |
 
 ### Logs — Loki
 
@@ -144,14 +144,14 @@ Open Grafana → Dashboards → **Emmett** folder → **Emmett** dashboard. It h
 
 #### Metric reference
 
-| Metric                                     | Type          | Labels                                                         | Description                                           |
-| ------------------------------------------ | ------------- | -------------------------------------------------------------- | ----------------------------------------------------- |
-| `emmett_command_handle_duration_seconds`   | histogram (s) | `emmett_command_type`, `error_type`                            | Command handler execution time                        |
-| `emmett_stream_append_messages_total`      | counter       | `emmett_message_type`                                          | Messages appended per type                            |
-| `emmett_stream_read_duration_seconds`      | histogram (s) | `error_type`                                                   | Stream read time (requires `eventStoreCollector`)     |
-| `emmett_stream_append_duration_seconds`    | histogram (s) | `error_type`                                                   | Stream append time (requires `eventStoreCollector`)   |
-| `emmett_processor_handle_duration_seconds` | histogram (s) | `emmett_processor_id`, `emmett_processor_type`, `error_type`   | Processor batch time (requires consumer framework)    |
-| `emmett_processor_lag`                     | gauge         | `emmett_processor_id`                                          | Messages behind tail (requires consumer framework)    |
+| Metric                                     | Type          | Labels                                                       | Description                                         |
+| ------------------------------------------ | ------------- | ------------------------------------------------------------ | --------------------------------------------------- |
+| `emmett_command_handle_duration_seconds`   | histogram (s) | `emmett_command_type`, `error_type`                          | Command handler execution time                      |
+| `emmett_stream_append_messages_total`      | counter       | `emmett_message_type`                                        | Messages appended per type                          |
+| `emmett_stream_read_duration_seconds`      | histogram (s) | `error_type`                                                 | Stream read time (requires `eventStoreCollector`)   |
+| `emmett_stream_append_duration_seconds`    | histogram (s) | `error_type`                                                 | Stream append time (requires `eventStoreCollector`) |
+| `emmett_processor_handle_duration_seconds` | histogram (s) | `emmett_processor_id`, `emmett_processor_type`, `error_type` | Processor batch time (requires consumer framework)  |
+| `emmett_processor_lag`                     | gauge         | `emmett_processor_id`                                        | Messages behind tail (requires consumer framework)  |
 
 `error_type` is set only when the operation failed. It holds the error class name, such as `ConcurrencyError`.
 
@@ -159,13 +159,13 @@ Open Grafana → Dashboards → **Emmett** folder → **Emmett** dashboard. It h
 
 Only `commandHandlerCollector` is wired here. The others exist in Emmett but need to be enabled:
 
-| Collector                 | Status                                | Metrics prefix                               | Span names                                   |
-| ------------------------- | ------------------------------------- | -------------------------------------------- | -------------------------------------------- |
-| `commandHandlerCollector` | **active**                            | `emmett.command.*`                           | `emmett.command.handle`                      |
-| `eventStoreCollector`     | not wired in this sample              | `emmett.stream.*`                            | `emmett.stream.read`, `emmett.stream.append` |
-| `processorCollector`      | not wired (uses in-memory MessageBus) | `emmett.processor.*`                         | `emmett.processor.handle`                    |
-| `consumerCollector`       | not wired                             | `emmett.consumer.*`                          | `emmett.consumer.poll`                       |
-| `workflowCollector`       | not wired                             | `emmett.workflow.*`                          | `emmett.workflow.handle`                     |
+| Collector                 | Status                                | Metrics prefix       | Span names                                   |
+| ------------------------- | ------------------------------------- | -------------------- | -------------------------------------------- |
+| `commandHandlerCollector` | **active**                            | `emmett.command.*`   | `emmett.command.handle`                      |
+| `eventStoreCollector`     | not wired in this sample              | `emmett.stream.*`    | `emmett.stream.read`, `emmett.stream.append` |
+| `processorCollector`      | not wired (uses in-memory MessageBus) | `emmett.processor.*` | `emmett.processor.handle`                    |
+| `consumerCollector`       | not wired                             | `emmett.consumer.*`  | `emmett.consumer.poll`                       |
+| `workflowCollector`       | not wired                             | `emmett.workflow.*`  | `emmett.workflow.handle`                     |
 
 ### Customising
 
