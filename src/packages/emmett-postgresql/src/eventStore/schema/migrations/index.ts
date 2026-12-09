@@ -8,6 +8,7 @@ import { migrations_0_38_7 } from './0_38_7';
 import { migrations_0_42_0 } from './0_42_0';
 import { migrations_0_43_0 } from './0_43_0';
 import {
+  migration_0_43_0_addMessageTimestampsAppendFor,
   migration_0_43_0_addNumericSchemaVersionAppendFor,
   migration_0_43_0_enforceStreamExistenceFor,
 } from './0_43_0/0_43_0.migration';
@@ -49,6 +50,7 @@ export const eventStoreSchemaMigrationsFor = (
     : [
         migration_0_43_0_enforceStreamExistenceFor(options),
         migration_0_43_0_addNumericSchemaVersionAppendFor(options),
+        migration_0_43_0_addMessageTimestampsAppendFor(options),
         schemaMigrationFor(options),
       ];
 };

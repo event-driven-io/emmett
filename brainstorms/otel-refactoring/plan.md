@@ -1,6 +1,6 @@
 # Plan: Telemetry names and messaging conventions for Emmett and Almanac
 
-Revision: 11. Built from spec r29.
+Revision: 15. Built from spec r33.
 
 Spec: `spec.md`. Q&A: `qa.md`.
 
@@ -278,7 +278,7 @@ Acceptance criteria
 - 3.9. (was 8.3) GIVEN a message span WHEN it ends THEN `messaging.batch.message_count` is not on it, because it covers one message. This protects existing behaviour.
 - 3.10. (was 9.1) GIVEN a reactor WHEN it handles a batch of the messages `msg-1` and `msg-2` THEN the batch span has none of `emmett.message.id`, `emmett.message.type`, `emmett.stream.name`, `emmett.stream.position`, `messaging.message.id` and `messaging.message.conversation_id`. This protects existing behaviour.
 - 3.11. (was 9.2) GIVEN a reactor whose `eachMessage` calls `context.observabilityScope.setAttributes({ 'shop.product.id': 'p-1' })` without a target WHEN it handles 2 messages THEN each message span has `shop.product.id` and the batch span doesn't. This protects existing behaviour after the trace fix. (Q81)
-- 3.12. (was 11.8) GIVEN the in-memory event store WHEN a processor handles a batch THEN its spans have neither `messaging.destination.name` nor `messaging.destination.partition.id`.
+- 3.12. (was 11.8) GIVEN the in-memory event store WHEN a processor handles a batch THEN its spans have neither `messaging.destination.name` nor `messaging.destination.partition.id`. Changed by Q108: step 7 gives them `emt:in_memory` and `emt:default`.
 - 3.13. (was 12.2) GIVEN a message `msg-1` with the correlation id `corr-1` WHEN a reactor handles it THEN the message span has `emmett.message.correlation_id = corr-1` and `emmett.message.causation_id = msg-1`, and `messaging.message.conversation_id = corr-1`.
 - 3.14. Changed in step 4 (Q101).
 - 3.15. Changed in step 4 (Q101).
@@ -292,7 +292,7 @@ Acceptance criteria
 - 3.23. Changed in step 4 (Q101).
 - 3.24. (was 18.23) GIVEN a reactor whose `eachMessage` calls `context.observabilityScope.setAttributes({ 'shop.product.id': 'p-1' }, { target: 'currentSpan' })` WHEN it handles 2 messages THEN each message span has `shop.product.id` and the batch span doesn't. (Q56) Criterion 3.11 covers the call without a target. This protects existing behaviour.
 - 3.25. (was 19.6.2 in-memory part) GIVEN an in-memory processor that handled up to global position 2 of 6 WHEN metrics are collected THEN the gauge is 4. (Q80)
-- 3.26. (was 19.6.4) GIVEN the sample Grafana dashboards and READMEs WHEN they are read THEN the lag panel and row show `emmett_processor_lag` in messages. (Q14, Q38)
+- 3.26. (was 19.6.4) GIVEN the sample Grafana dashboards and READMEs WHEN they are read THEN the lag panel and row show `emmett_processor_lag_count` in messages. (Q14, Q38, Q110)
 - 3.27. (was 19.6.5) GIVEN a processor started from the beginning and a processor started from the end, in a store at global position 14, neither of which has handled a message WHEN metrics are collected THEN both gauges are 14, as Eventuous counts a missing position as 0. (Q80)
 - 3.28. (was 20.1) GIVEN `consoleTracer({ mode: 'simple' })` WHEN a reactor handles a message THEN the line for the message span shows its attributes, including `emmett.message.id` and `emmett.message.correlation_id`. This protects existing behaviour with the new names.
 
@@ -322,7 +322,7 @@ Tests
 - 3.23: changed in step 4 (Q101).
 - 3.24: targeted setAttributes stays on the message span - asserts shop.product.id on each message span and not on the batch span
 - 3.25: in-memory processor lag - setup: append 2 messages and wait until the handler has handled position 2; then make the handler await a promise, append 4 more, collect metrics inside when while it waits, and release the promise; asserts gauge 4
-- 3.26: dashboards and READMEs show lag in messages - asserts the lag panel and row query emmett_processor_lag with unit messages
+- 3.26: dashboards and READMEs show lag in messages - asserts the lag panel and row query emmett_processor_lag_count with unit messages
 - 3.27: new processors show the whole store - setup: 14 messages, one processor from BEGINNING and one from END, each handler awaiting a promise before its first message; asserts both gauges 14
 - 3.28: console simple mode shows message span attributes - asserts the line has emmett.message.id and emmett.message.correlation_id
 - extra: lag of a processor whose checkpoint store fails to store - covers the gauge following the handled position
@@ -479,7 +479,7 @@ Step 5.
 
 Acceptance criteria
 5. An operator sees where each message was created, and, when opted in, the message's data on the spans that describe one message.
-- 5.1. (was 5.6 in-memory part) GIVEN an append of 2 messages to the in-memory store WHEN it succeeds THEN the store records 2 create spans, with no `messaging.destination.name`.
+- 5.1. (was 5.6 in-memory part) GIVEN an append of 2 messages to the in-memory store WHEN it succeeds THEN the store records 2 create spans, with no `messaging.destination.name`. Changed by Q108: step 7 gives them `emt:in_memory` and `emt:default`.
 - 5.2. (was 18.10) GIVEN `includeMessagePayloads` on WHEN the message `msg-1` of type `ProductItemAdded` with the data `{"productId":"p-1","quantity":2,"price":{"amount":10,"currency":"EUR"}}` is appended and a reactor handles it THEN its create span and its processor message span have `emmett.message.data.productId = "p-1"`, `emmett.message.data.quantity = 2` and `emmett.message.data.price` as in 5.6, and no `messaging.message.body.size`, because Emmett never holds the serialised bytes. (Q44, Q47, Q78)
 - 5.3. (was 18.11) GIVEN `includeMessagePayloads` on WHEN the command `AddProductItem` with the data `{"productId":"p-1","quantity":2}` is handled through `DeciderCommandHandler`, and a workflow handles an input with the same data THEN the `emmett.command.decide AddProductItem` span and the workflow span have `emmett.message.data.productId = "p-1"` and `emmett.message.data.quantity = 2`, and no `messaging.message.body.size`. (Q44, Q47, Q58, Q63, Q78)
 - 5.4. (was 18.12) GIVEN `includeMessagePayloads` on WHEN a processor handles a batch of 2 messages THEN the batch span has no attribute starting with `emmett.message.data.`, because it covers many messages. (Q47) It limits the new payload attributes and is checked together with 5.2, which fails today. It passes today because nothing reads the option, so it guards against the feature over-reaching once 5.2 and 5.14 pass.
@@ -536,9 +536,15 @@ Use the `implement-step` skill.
 What to build
 PostgreSQL uses the create spans and message payloads from step 6 when it builds each message's metadata, and accepts `includeMessagePayloads`, `messageAttributes` and `spanPerAppendedMessage` in its setup. Its consumer, processor and create spans carry the destination the spec gives for PostgreSQL. Its message source provides the count of messages between two global positions, so its consumers record lag (Q92). The PostgreSQL message source passes its partition to `readBatch`, so a source with a partition reads only that partition.
 
+Table and partition (Q108): `MessageSource` gets two optional fields, `name` and `partition`. The PostgreSQL source sets them from its own setup: `emt_messages` with the schema prefix when one is set, and its partition or the default. The in-memory source sets `emt:in_memory` and `emt:default`. The consumer reads both from its source and puts them into the processor context it passes to `handle`; the processor's batch and message spans read them from that context, and the poll span from the source. The processor's own `partition` option goes into no span attribute. Create spans get the table and the partition the append uses, the one passed in or the default; the PostgreSQL schema function `appendToStream` passes its `partition` on to `appentToStreamRaw`. The in-memory store's create spans get `emt:in_memory` and `emt:default`. This changes criteria 3.12 and 5.1 from steps 3 and 6, now 6.22 and 6.23. Handlers find both values under one context key, `messageSource: { name, partition }`, typed inline as `Pick<MessageSource, 'name' | 'partition'>`, with no separate type name such as `MessageSourceOrigin`.
+
+Lag and clock (Q109): the PostgreSQL source's count function counts rows with a query instead of subtracting positions, because one global position sequence serves every partition. The query has the poll's conditions (`readMessagesBatch.ts:100-117`): the source's partition, `is_archived = FALSE`, `(transaction_id, global_position)` above the processor's position and up to the checkpoint, and `transaction_id < pg_snapshot_xmin(pg_current_snapshot())`, so it uses the existing `(transaction_id, global_position)` index and needs no migration. The in-memory source keeps subtracting positions. A second gauge, `emmett.processor.lag.duration`, unit `s`, records the clock's now minus the `timestamp` of the last message the processor handled, or 0 when the count is 0; the processor keeps that timestamp next to its last handled position and records nothing when the message has none. The gauge `emmett.processor.lag` is renamed `emmett.processor.lag.count`, because Q4 forbids a name that is also a namespace (Q110); the sample dashboards, READMEs and the step 3 lag tests (3.25, 3.26) use the new name. Recorded metadata gets an optional `timestamp: Date`. On append, the PostgreSQL store takes the metadata `timestamp` the caller set, or its clock's time otherwise, and passes it to the append procedure, which writes it into `created`; a null value keeps the database's `now()` (Q111). The read takes `timestamp` from `created`. The procedure change goes into the 0.43.0 procedure (`emt_append_to_stream_v_0_43_0`) and a 0.43.0 migration, because 0.43.0 isn't released; never 0.44.0. The in-memory store keeps the caller's or its clock's time. Emmett's clock becomes a copy of Almanac's: a `Clock` type `{ now(): number }` and `systemClock`, both returning milliseconds since 1970 from the calculation in `emmett/src/taskProcessing/clock.ts:2-5`; Almanac's `systemClock` switches to the same calculation. The PostgreSQL and in-memory stores, the processors and the task processor take a `clock?` option, defaulting to `systemClock`; `unrefTimer` stays a helper next to Emmett's clock.
+
 Context
 - `src/packages/emmett-postgresql/src/eventStore/schema/appendToStream.ts:61,250-270` (metadata with trace ids, default partition), `consumers/messageSource/postgreSQLMessageSource.ts:55-59` (`readBatch` doesn't pass the partition), `schema/readMessagesBatch.ts:111,146`, `consumers/postgreSQLEventStoreConsumer.ts`, `consumers/postgreSQLProcessor.ts`.
 - The destination is the `emt_messages` table, with the schema when one is configured, and the partition goes into `messaging.destination.partition.id`. The processor's `partition` only places the checkpoint.
+- Lag and clock: `schema/tables.ts:45-65` (shared sequence, `created DEFAULT now()`, the `(transaction_id, global_position)` index, partitions split by `is_archived` at `:133-134`), `schema/readMessagesBatch.ts:100-117` (poll conditions), `emmett/src/typing/message.ts:96-105` (recorded metadata), `emmett/src/taskProcessing/clock.ts` and `taskProcessor.ts:295,309,322` (Emmett clock), `almanac/src/meters/clock.ts` (Almanac clock).
+- Others: Eventuous `gap.seconds` (`research/raw/eventuous/SubscriptionMetrics.cs:51-56,74`), Axon `EventProcessorLatencyMonitor` (`research/raw/axon/axon5_metrics.html:464`).
 
 Similar code
 - `postgreSQLEventStoreConsumer.handling.int.spec.ts` and `postgreSQLEventStore.e2e.spec.ts` (ObservabilitySpec), `postgreSQLProjection.lock.int.spec.ts`.
@@ -564,11 +570,22 @@ Acceptance criteria
 - 6.14. (was 11.9 PostgreSQL part) GIVEN an append to PostgreSQL with the schema `orders` and the partition `tenant-a` WHEN it succeeds THEN its create spans have `messaging.destination.name = orders.emt_messages` and `messaging.destination.partition.id = tenant-a`.
 - 6.15. (was 11.10) GIVEN any store WHEN spans and metrics are recorded THEN the destination is never part of a span name and never a metric attribute.
 - 6.16. (was 18.2.2) GIVEN a PostgreSQL consumer with `pollTracing: 'active'`, the default propagation and a reactor WHEN a read is open and a poll delivers a batch THEN the poll span and the batch span have no parent, and neither is a child of the `emmett.consumer.read` span. (Q72)
-- 6.17. (was 19.6) GIVEN a PostgreSQL processor `cart-summary` whose last handled message has the global position 10, in a store whose last message has the global position 14 WHEN metrics are collected THEN the gauge `emmett.processor.lag` is 4, with the unit `{message}` and `emmett.processor.id = cart-summary`. (Q38, Q44, Q80)
+- 6.17. (was 19.6) GIVEN a PostgreSQL processor `cart-summary` whose last handled message has the global position 10, in a store whose last message has the global position 14 WHEN metrics are collected THEN the gauge `emmett.processor.lag.count` is 4, with the unit `{message}` and `emmett.processor.id = cart-summary`. (Q38, Q44, Q80, Q110)
 - 6.18. (was 19.6.1) GIVEN the same processor WHEN it handles the messages up to position 14, and metrics are collected again THEN the gauge is 0. (Q80)
 - 6.19. (was 19.6.6) GIVEN a PostgreSQL reactor created without `checkpoints` that handled up to global position 10, in a store at 14 WHEN metrics are collected THEN the gauge is 4. (Q85)
 - 6.20. (was 19.6.7) GIVEN a PostgreSQL processor that handled up to global position 10 and whose next batch fails WHEN metrics are collected THEN the gauge still counts from position 10. (Q85)
 - 6.21. (was 19.6.8) GIVEN a processor restarted with a stored checkpoint at global position 10, in a store at 14 WHEN metrics are collected before it handles a message THEN the gauge is 4. (Q88)
+- 6.22. (was 3.12, Q108) GIVEN the in-memory event store WHEN a processor handles a batch THEN its spans have `messaging.destination.name = emt:in_memory` and `messaging.destination.partition.id = emt:default`.
+- 6.23. (was 5.1, Q108) GIVEN an append of 2 messages to the in-memory store WHEN it succeeds THEN the store records 2 create spans, with `messaging.destination.name = emt:in_memory` and `messaging.destination.partition.id = emt:default`.
+- 6.24. GIVEN a PostgreSQL processor reading the partition `tenant-a` that handled the first 2 messages of `tenant-a`, after which 3 more messages are appended to `tenant-a` and 5 to the default partition WHEN metrics are collected THEN `emmett.processor.lag.count` is 3. (Q109, Q110)
+- 6.25. GIVEN a PostgreSQL store whose clock is fixed at 2026-12-09T10:00:00Z WHEN a message is appended and read back THEN its metadata has `timestamp` 2026-12-09T10:00:00Z. (Q109, Q110)
+- 6.26. GIVEN a PostgreSQL processor `cart-summary` whose last handled message has the `timestamp` 10:00:00, with messages after it, and a clock at 10:00:30 WHEN metrics are collected THEN the gauge `emmett.processor.lag.duration` is 30, with the unit `s` and `emmett.processor.id = cart-summary`. (Q109)
+- 6.27. GIVEN the same processor once it has handled every message WHEN metrics are collected THEN `emmett.processor.lag.duration` is 0. (Q109)
+- 6.28. GIVEN the in-memory store with a clock fixed at 2026-12-09T10:00:00Z WHEN a message is appended and read back THEN its metadata has `timestamp` 2026-12-09T10:00:00Z, and a processor that handled it with messages after it, at a clock of 10:00:30, has `emmett.processor.lag.duration` 30. (Q109)
+- 6.29. GIVEN Almanac's and Emmett's `systemClock` WHEN `now()` is read THEN both return milliseconds since 1970, and a stopwatch started on Almanac's still measures elapsed seconds. (Q109)
+- 6.30. GIVEN a task processor with a clock and `maxTaskIdleTime` WHEN a queued task has waited longer than that by the clock THEN it expires. (Q109)
+- 6.31. GIVEN a PostgreSQL store whose clock is fixed at 2026-12-09T10:00:00Z WHEN a message with the metadata `timestamp` 2026-12-01T08:00:00Z is appended THEN its `created` column and its read-back `timestamp` are 2026-12-01T08:00:00Z. (Q110, Q111)
+- 6.32. GIVEN a call to the append procedure with no timestamp for a message WHEN the message is read THEN `created` holds the database time and the read-back `timestamp` equals it. (Q111)
 
 Tests
 - 6.1: PostgreSQL append records one create span per message - asserts names, kind producer and the attributes the criterion lists
@@ -592,6 +609,20 @@ Tests
 - 6.19: lag without a checkpoint store - setup as 19.6 with no checkpoints option; asserts 4
 - 6.20: lag keeps the last handled position after a failed batch - setup: two reactors on one consumer; positions 1 to 10 handled in an earlier batch, then one reactor with no retries throws for position 11 while the other keeps the consumer running; asserts the failed reactor's gauge counts from 10
 - 6.21: restarted processor counts from its stored checkpoint - setup: stored checkpoint 10, store at 14, handler awaiting a promise before its first message; asserts 4
+- 6.22: in-memory processor spans carry `emt:in_memory` and `emt:default` - asserts both attributes on the batch and message spans; replaces the step 3 test that asserted them absent
+- 6.23: in-memory create spans carry `emt:in_memory` and `emt:default` - asserts both attributes on the 2 create spans; replaces the step 6 assertion of no destination
+- 6.24: PostgreSQL lag counts only the source's partition - setup: handler awaiting a promise after the 2nd `tenant-a` message, then 3 appends to `tenant-a` and 5 to the default partition; asserts 3
+- 6.25: PostgreSQL timestamp comes from the store's clock - asserts the read-back `timestamp` equals the fixed time
+- 6.26: PostgreSQL time lag - setup: store clock at 10:00:00 for the handled message, then the processor's clock at 10:00:30 with messages after it; asserts 30 with unit s and processor id
+- 6.27: time lag is zero when caught up - asserts 0
+- 6.28: in-memory timestamp and time lag - asserts the read-back `timestamp` and a gauge of 30
+- 6.29: both system clocks return milliseconds since 1970 - asserts each `now()` is within a second of `Date.now()`, and a stopwatch on a fixed clock measures the difference
+- 6.30: task processor expiry follows its clock - asserts a task expires once the clock passes `maxTaskIdleTime`
+- 6.31: a passed-in timestamp is kept - asserts `created` and the read-back `timestamp` are the passed-in one, not the store clock's
+- 6.32: no timestamp falls back to the database time - setup: call the append procedure with a null timestamp; asserts `created` is set and the read-back `timestamp` equals it
+- extra: a processor whose last handled message has no `timestamp` - covers no `emmett.processor.lag.duration` value
+- extra: lag counting does not count messages of a transaction that hasn't committed - covers the `pg_snapshot_xmin` condition
+- extra: a custom message source without `name` and `partition` - covers processor and poll spans with neither attribute
 - extra: PostgreSQL append with no schema - covers emt_messages without a prefix
 - extra: poll tracing off - covers no poll span and lag still recorded
 - extra: version conflict with create spans off - covers the append span marked Error
@@ -599,7 +630,7 @@ Tests
 - extra: spanPerAppendedMessage false in the PostgreSQL store's setup - covers no create spans
 
 Existing tests this step breaks
-PostgreSQL tests that expect messages to hold the append span's ids: update them to the create span's ids.
+PostgreSQL tests that expect messages to hold the append span's ids: update them to the create span's ids. In-memory tests that assert no destination on processor or create spans (3.12, 5.1): update them to 6.22 and 6.23. Tests that read back recorded metadata with exact equality: add `timestamp`. Tests that use Emmett's `Clock.now()` from task processing: switch to the copied clock.
 ```
 
 ---
@@ -610,7 +641,7 @@ PostgreSQL tests that expect messages to hold the append span's ids: update them
 Use the `implement-step` skill.
 
 What to build
-SQLite, MongoDB and EventStoreDB each use the create spans and message payloads from step 6 when they build each message's metadata, and accept `includeMessagePayloads`, `messageAttributes` and `spanPerAppendedMessage` in their setup. Their consumer, processor and create spans carry the destination the spec gives for each store. The SQLite message source provides the count of messages between two global positions, and an EventStoreDB source reading one stream provides it between two revisions, so they record lag; EventStoreDB sources reading `$all` and MongoDB sources don't, so they record none (Q92). Once the three stores are done, `src/packages/almanac/TELEMETRY_NAMING.md` is rewritten from the spec: the contract (Emmett names plus the stable OpenTelemetry parts), the naming rules, the messaging layer with semantic conventions v1.45.0, the span kind of each Emmett span, span status rules, how forwarders are instrumented, and which consumers record no lag. Each rule is an instruction with an example, a reason of one or two sentences and a permalink to its source; no history of the names, no comparison of options, no claim without a source (Q27). It describes what steps 1 to 8 built, so it is written at the end of this step. This step covers three stores and the document together at Oskar's request to merge as many steps as possible (Q90); the stores follow one pattern, and the document needs all of them.
+SQLite, MongoDB and EventStoreDB each use the create spans and message payloads from step 6 when they build each message's metadata, and accept `includeMessagePayloads`, `messageAttributes` and `spanPerAppendedMessage` in their setup. Their consumer, processor and create spans carry the destination the spec gives for each store. The SQLite message source counts the messages between two global positions with a query, as PostgreSQL does in step 7 (Q109), and an EventStoreDB source reading one stream subtracts two revisions, so they record lag; SQLite writes the caller's metadata `timestamp`, or its clock's time, into its `created` column and reads `timestamp` from it, as PostgreSQL does in step 7 (Q111); MongoDB and EventStoreDB write it into the message's metadata, unless it is already there, and EventStoreDB falls back to the recorded event's `created` when the metadata has no valid `timestamp` (Q110); SQLite and EventStoreDB record `emmett.processor.lag.duration`; EventStoreDB sources reading `$all` and MongoDB sources don't, so they record none (Q92). Once the three stores are done, `src/packages/almanac/TELEMETRY_NAMING.md` is rewritten from the spec: the contract (Emmett names plus the stable OpenTelemetry parts), the naming rules, the messaging layer with semantic conventions v1.45.0, the span kind of each Emmett span, span status rules, how forwarders are instrumented, and which consumers record no lag. Each rule is an instruction with an example, a reason of one or two sentences and a permalink to its source; no history of the names, no comparison of options, no claim without a source (Q27). It describes what steps 1 to 8 built, so it is written at the end of this step. This step covers three stores and the document together at Oskar's request to merge as many steps as possible (Q90); the stores follow one pattern, and the document needs all of them.
 
 Context
 - `src/packages/emmett-sqlite/src/eventStore/schema/appendToStream.ts:90-100` (metadata with trace ids), `eventStore/consumers/messageSource/sqliteMessageSource.ts` (no partition option), `eventStore/consumers/sqliteEventStoreConsumer.ts`.
@@ -640,16 +671,16 @@ Acceptance criteria
 8. An operator using MongoDB sees each message's create span and the collection its consumers read.
 - 8.1. (was 5.6 MongoDB part) GIVEN an append of 2 messages to MongoDB WHEN it succeeds THEN the store records 2 create spans, with the destination as in 8.4.
 - 8.2. (was 11.4) GIVEN a MongoDB store with one collection for all streams WHEN a processor handles a batch THEN its spans have `messaging.destination.name = emt:streams`.
-- 8.3. (was 11.5) GIVEN a MongoDB store with one collection per stream type WHEN a processor handles a batch with messages from `emt:shopping_cart` and `emt:orders` THEN the batch span has no `messaging.destination.name`, and each message span has the collection of its own message.
+- 8.3. (was 11.5) GIVEN a MongoDB store with one collection per stream type WHEN a processor handles a batch with messages from `emt:shopping_cart` and `emt:orders` THEN neither the batch span nor the message spans have `messaging.destination.name`, because the source reads several collections and leaves its `name` empty. (Q108)
 - 8.4. (was 11.9 MongoDB part) GIVEN an append to a MongoDB collection `emt:shopping_cart` WHEN it succeeds THEN its create spans have `messaging.destination.name = emt:shopping_cart`.
-- 8.5. (was 19.6.3 MongoDB part) GIVEN a MongoDB consumer WHEN metrics are collected THEN it records no `emmett.processor.lag`. (Q38, Q44)
+- 8.5. (was 19.6.3 MongoDB part) GIVEN a MongoDB consumer WHEN metrics are collected THEN it records neither `emmett.processor.lag.count` nor `emmett.processor.lag.duration`. (Q38, Q44, Q110)
 9. An operator using EventStoreDB sees each message's create span, the stream its consumers read, and the processor lag where it is a message count.
 - 9.1. (was 5.6 EventStoreDB part) GIVEN an append of 2 messages to EventStoreDB WHEN it succeeds THEN the store records 2 create spans, with the destination as in 9.4.
 - 9.2. (was 11.6) GIVEN an EventStoreDB consumer subscribed to `$all` WHEN a processor handles a batch THEN its spans have `messaging.destination.name = $all`.
 - 9.3. (was 11.7) GIVEN an EventStoreDB consumer subscribed to the stream `shopping_cart-123` WHEN a processor handles a batch THEN its spans have `messaging.destination.name = shopping_cart-123`.
 - 9.4. (was 11.9 EventStoreDB part) GIVEN an append to EventStoreDB WHEN it succeeds THEN its create spans have `messaging.destination.name = $all`.
 - 9.5. (was 19.6.2 EventStoreDB part) GIVEN an EventStoreDB consumer of the stream `shopping_cart-123` that handled up to revision 1 of 4 WHEN metrics are collected THEN the gauge is 3. (Q80)
-- 9.6. (was 19.6.3 EventStoreDB part) GIVEN an EventStoreDB consumer of `$all` WHEN metrics are collected THEN it records no `emmett.processor.lag`. (Q38, Q44)
+- 9.6. (was 19.6.3 EventStoreDB part) GIVEN an EventStoreDB consumer of `$all` WHEN metrics are collected THEN it records neither `emmett.processor.lag.count` nor `emmett.processor.lag.duration`. (Q38, Q44, Q110)
 10. A developer who adds telemetry finds every rule with its reason and its source, short enough to use as an agent skill.
 - 10.1. (was 21.1) GIVEN the telemetry naming document WHEN a developer reads it THEN it states the contract, the naming rules, the messaging layer with the semantic conventions version it follows, and the span kind of each Emmett span, and each rule has a one- or two-sentence reason and a permalink to the source it relies on.
 - 10.2. (was 21.2) GIVEN the telemetry naming document WHEN it is read THEN each rule is an instruction with an example, and it has no history of the names, no comparison of options and no claims without a source (Q27).
@@ -665,9 +696,9 @@ Tests
 - extra: spanPerAppendedMessage false in the SQLite store's setup - covers no create spans
 - 8.1: MongoDB append records create spans with destination - asserts 2 create spans and the collection
 - 8.2: single-collection store destination - asserts emt:streams
-- 8.3: per-stream-type collections - asserts no destination on the batch span and each message span's own collection
+- 8.3: per-stream-type collections - asserts no destination name on the batch span and on the message spans
 - 8.4: MongoDB create spans carry the collection - asserts emt:shopping_cart
-- 8.5: MongoDB records no lag - asserts no emmett.processor.lag. This protects step 3's behaviour for MongoDB
+- 8.5: MongoDB records no lag - asserts no emmett.processor.lag.count and no emmett.processor.lag.duration. This protects step 3's behaviour for MongoDB
 - extra: MongoDB batch from a single collection - covers the destination on the batch span
 - extra: includeMessagePayloads and messageAttributes in the MongoDB store's setup with the instrumentation's off - covers the fields and attributes on its create spans
 - extra: spanPerAppendedMessage false in the MongoDB store's setup - covers no create spans
@@ -676,7 +707,7 @@ Tests
 - 9.3: stream consumer destination - asserts shopping_cart-123
 - 9.4: EventStoreDB create spans carry $all - asserts $all
 - 9.5: EventStoreDB stream consumer lag - setup: append revisions 0 and 1 to shopping_cart-123 and wait until revision 1 is handled; then make the handler await a promise, append revisions 2 to 4 and collect inside when; asserts 3
-- 9.6: $all consumer records no lag - asserts no emmett.processor.lag
+- 9.6: $all consumer records no lag - asserts no emmett.processor.lag.count and no emmett.processor.lag.duration
 - extra: stream consumer that hasn't handled a message, on a stream with revisions 0 to 4 - covers the gauge showing 5
 - extra: includeMessagePayloads and messageAttributes in the EventStoreDB store's setup with the instrumentation's off - covers the fields and attributes on its create spans
 - extra: spanPerAppendedMessage false in the EventStoreDB store's setup - covers no create spans

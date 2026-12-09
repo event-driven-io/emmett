@@ -588,6 +588,7 @@ void describe('PostgreSQL event store started consumer', () => {
             causationId: stored.metadata.causationId,
             traceId: stored.metadata.traceId,
             spanId: stored.metadata.spanId,
+            timestamp: stored.metadata.timestamp,
           },
         },
       ]);

@@ -1090,3 +1090,117 @@ Answer (2026-12-09): "so, commit and push what you have, then try to implement i
 Answer (2026-12-09), after the review: "sounds good, move on"
 
 Status: decided and approved after review. Step functions of both handlers get a context that sets attributes on their decide span: `(state, context)` for `CommandHandler`, `(command, state, context)` for `DeciderCommandHandler`'s `decide`. `CommandHandler`'s handle function gets an overload that takes one command or a list and a function `(command, state, context)` run once per command; each decide span takes its type from `command.type`, `includeMessagePayloads` and `messageAttributes` apply to the command, and the overload takes no `commandType`. `CommandHandler` takes an optional command type parameter that types `commandType`. `DeciderCommandHandler` calls the overload. Everything that compiles and runs on main keeps compiling and running the same, except `commandType` on `DeciderCommandHandler`, which Q104 removed.
+
+## Q108 (step 7) Where processor spans get the table and partition, and which partition create spans report
+
+Context: step 7 stopped before any code. The processor's batch and message spans start inside the processor, which never sees the message source: the consumer's `p.handle(messages, context)` (`consumers.ts:550`) is the only call into it. So the spans can't get the table and partition the spec says the source supplies. Separately, the schema function `appendToStream` accepts `partition` but doesn't pass it to `appentToStreamRaw` (`appendToStream.ts:275-284`). Options discussed: an optional field on the source plus a third argument to `handle`, a key in the handler context, a partition in each read message's metadata, setting the values in the consumer's setup, and keeping them on the consumer spans only. Other libraries take the partition from the receive, never from the stored message: the OpenTelemetry KafkaJS instrumentation from `payload.partition` (`research/raw/otel/js_kafkajs_instrumentation.ts:415-425`), Eventuous from its consume context's `PartitionId` (`research/raw/eventuous/TracingFilter.cs:41`), Wolverine by setting `Envelope.Destination` to the listener's address on receive (`research/raw/wolverine/Envelope.Internals.cs:326-333`).
+
+Answer (2026-12-09): "destination is vague, also partitionid is not something we have in Emmett, we just use partition. Is destination partition so important? I think that what you suggest would be the hacking instead of fixing the root cause."
+
+Answer (2026-12-09): "PostgresEventStore.appendToStream has no partition option. - stop telling that. I told you that it's using partition always, if it's not provided then default"
+
+Answer (2026-12-09): "What would partition for processor mean? Partition it got messages or storing to?"
+
+Answer (2026-12-09): "ok, then message metadata could get optional partition right? But then this would be useful for event store partitions, if we republish them in kafka, and we have kafka consumer with processors, then we shouldn't use it but kafka partition, right? Then shouldn't this be part only of consumers spans? THoughs? How other do it?"
+
+Answer (2026-12-09): ": a processor span alone wouldn't show where its messages came from. - I think that currently they don't know it and it's by design, right? … wouldn't it be better pass it through processor context?"
+
+Answer (2026-12-09): "I mean, we can ensure the partition in setup uses proper values depending on the source, right or not?"
+
+Answer (2026-12-09): "Imho the source exposes them;, but I don't know consequences … so what do you suggest?"
+
+Answer (2026-12-09): "in memory should also have default names as agreed, right? I think that what you wrote is sounds, thoughts?"
+
+Answer (2026-12-09): "source leaves both fields empty. - why? We wrote the in memory source should have explicit name and partition emt:default"
+
+Answer (2026-12-09): "Then it should be written, and yes, makes sense emt:in_memory sounds better to me"
+
+Answer (2026-12-09), on giving the in-memory create spans the same `emt:in_memory` and `emt:default`: "yes, fine"
+
+Answer (2026-12-09): "as long is how industry standard does it"
+
+Answer (2026-12-09), asked "Wouldn't it be better to have source: {name, partition} or messageSource: {name, partiton} or similar?", then, on the proposal of one `messageSource` key typed inline as `Pick<MessageSource, 'name' | 'partition'>` with no separate type name: "ok"
+
+Checked: OpenTelemetry defines `messaging.destination.partition.id` as the partition messages are "sent to or received from", and the KafkaJS instrumentation sets the topic and the known partition on both send and process (`research/raw/otel/js_kafkajs_instrumentation.ts:422`, `:703-707`, `:835`). Wolverine names in-process queues `local://{handler type}` (`research/raw/wolverine/migration.md:729`) and sets the destination from the listener address on every receive (`research/raw/wolverine/Envelope.Internals.cs:326-333`).
+
+Status: decided.
+- A create span reports the partition the append uses: the one passed in, or the default. The schema function `appendToStream` passes its `partition` on to `appentToStreamRaw`.
+- `MessageSource` gets two optional fields, `name` (what it reads) and `partition`. PostgreSQL and SQLite: the `emt_messages` table with the schema when one is set, and the partition the source reads or the default. MongoDB with one collection: the collection. EventStoreDB: `$all` or the subscribed stream. In-memory: `emt:in_memory` and `emt:default`. A MongoDB source reading one collection per stream type leaves `name` empty.
+- The consumer reads both fields from its source and puts them into the processor context it already passes to `handle`; the processor spans read them from there, and the poll span takes them from the source. Processors stay unaware of the source; handlers see both values in their context.
+- The in-memory store's create spans get `emt:in_memory` and `emt:default` too.
+- A processor's own `partition` option only places its checkpoint and goes into no span attribute (Q70).
+- Both fields are optional, so custom sources written for main still compile and record no table or partition.
+- Handlers find both values under one context key, `messageSource: { name, partition }`, typed inline as `Pick<MessageSource, 'name' | 'partition'>`.
+
+## Q109 (step 7) Processor lag when a PostgreSQL store has several partitions
+
+Context: `global_position` comes from one sequence shared by all partitions (`emmett-postgresql/src/eventStore/schema/tables.ts:45-49`), so subtracting a processor's checkpoint from the newest position counts other partitions' messages too. Marten (`research/raw/marten/marten_daemon.md:1257`) and Eventuous (`research/raw/eventuous/SubscriptionMetrics.cs:24-81`) report the same kind of position difference; Eventuous also reports lag in seconds and reads the store's end position at each metric collection; Kafka is exact because offsets are numbered within each partition. No store puts a message's creation time into recorded metadata (`emmett/src/typing/message.ts:96-105`); PostgreSQL and SQLite keep it in the `created` column but don't read it.
+
+Answer (2026-12-09): "not acceptable, as eventually we'll have more partitions and we need to be prepared. What options do we have?"
+
+Answer (2026-12-09): "how others are doing it?"
+
+Answer (2026-12-09), asked whether lag should be a count of messages, a time in seconds, or both: "probably both"
+
+Answer (2026-12-09): "so we don't  have timestamp in metadata already?"
+
+Answer (2026-12-09), on the count query with an index and an optional creation time in recorded metadata: "ok, ensure that's assigned using clock so it's deterministic in tests"
+
+Answer (2026-12-09): "Why do we need the migration? are you sure it's needed?"
+
+Answer (2026-12-09): "the count gets slower - how much? Shouldn't partition be filtering exact table, why would we need it?"
+
+Answer (2026-12-09): "i don't understand which index do you mean?"
+
+Answer (2026-12-09), on a wall clock for the creation time: "We should have in emmett copy of almanac clock"
+
+Answer (2026-12-09): "ok, so there's no issu, right?"
+
+Answer (2026-12-09): "Then we should make task processor be like almana's, right?"
+
+Answer (2026-12-09): "Dude, I just want to unify that, and not then have refactoring follow up. Can we get clock that's the same in alamanac and emmett?"
+
+Answer (2026-12-09), on the proposal that Emmett drop its own clock and use Almanac's: "Dude, are you fng kidding me with Emmett droping down own clock? What did I tell you about having a copy and unified way?"
+
+Answer (2026-12-09), on `emmett.processor.lag.time` (unit `s`) and `createdAt` in recorded metadata: "1. ok as long as it follows otel standards 2. why not timestamp? Check how other event stores name it"
+
+Checked: OpenTelemetry reserves `.time` for passage of time summed across states, such as `system.cpu.time` (`research/raw/otel/naming.md:386-396`), and uses `.duration` on the gauge `vcs.change.duration`, unit `s`, for how long a change has been in a state ([CI/CD metrics](https://opentelemetry.io/docs/specs/semconv/cicd/cicd-metrics/)). Marten names the creation time `Timestamp` (`timestamp` column), Axon the event's timestamp (`research/raw/axon/axon5_metrics.html:464`), Eventuous `Timestamp` (`research/raw/eventuous/CheckpointCommitHandler.cs:165`), KurrentDB `created`, Message DB `time`.
+
+Answer (2026-12-09), on `emmett.processor.lag.duration` and `timestamp`: "1. ok 2. yes, timestamp"
+
+Status: decided.
+- `emmett.processor.lag` stays a gauge in `{message}`. PostgreSQL and SQLite count it with a query when metrics are collected: the rows of the source's partition after the processor's last handled position, with the poll's conditions, `(transaction_id, global_position)` above that position and `transaction_id < pg_snapshot_xmin(pg_current_snapshot())` (for PostgreSQL), so it uses the existing `(transaction_id, global_position)` index and needs no migration. This reverses Q92's "without reading the store" for those two stores. The in-memory store and EventStoreDB single-stream sources keep subtracting positions, because their positions have no gaps.
+- A second gauge, `emmett.processor.lag.duration`, unit `s`, attribute `emmett.processor.id`: the clock's now minus the `timestamp` of the last message the processor handled, or 0 when the count is 0.
+- Recorded metadata gets an optional `timestamp: Date`, the message's creation time. PostgreSQL and SQLite read it from their `created` column; the stores set that column from their clock instead of the database default.
+- Emmett keeps its own clock as a copy of Almanac's: a `Clock` type `{ now(): number }` and a `systemClock` default. Both packages' `systemClock.now()` return milliseconds since 1970, from Emmett's existing calculation (`emmett/src/taskProcessing/clock.ts`). The task processor, the PostgreSQL and SQLite stores and the processors take a `clock?` option, defaulting to `systemClock`. `unrefTimer` stays in Emmett as a helper next to the clock.
+
+## Q110 (step 7) Lag gauge names under Q4, and where PostgreSQL gets the message timestamp
+
+Context: `emmett.processor.lag` with `emmett.processor.lag.duration` breaks Q4 (a name is never also a namespace), enforced by `telemetryNamespaceViolations` (`almanac/src/naming/telemetryNaming.ts:110-115`). OpenTelemetry says names of values that go up and down use `.count`, not plurals (`research/raw/otel/naming.md:333-336`). Setting PostgreSQL's `created` from the store's clock needs a new append function version and a migration (`emmett-postgresql/src/eventStore/schema/appendToStream.ts:138-141`, `createFunctionIfDoesNotExist.ts`). Options: the time in message metadata; a new function version with a migration; keep the database `now()`; fake `now()` in tests.
+
+Answer (2026-12-09), on `emmett.processor.lag.count` (`{message}`) and `emmett.processor.lag.duration` (`s`): "ok"
+
+Answer (2026-12-09), on putting the time in the message metadata: "I think that we can pass timestamp in metadata, right defaulting to now? Is it safe? How others are doing it?"
+
+Checked: Emmett's docs show users putting their own `timestamp: Date` in metadata (`src/docs/api-reference/event.md:120-136`, `src/docs/event-stores/mongodb.md:243`). Marten sets its `timestamp` column in the database by default, or from the application's `TimeProvider` in `QuickWithServerTimestamps`, and keeps an explicit `IEvent.Timestamp`; Message DB and KurrentDB set the time in the store.
+
+Answer (2026-12-09), on "the store's clock by default, a passed-in `timestamp` kept, and `created` as the fallback on read": "yes"
+
+Status: decided.
+
+- Names: `emmett.processor.lag.count` (`{message}`) and `emmett.processor.lag.duration` (`s`). This replaces Q38's "keeps its name" for the lag gauge.
+- On append, the store sets `timestamp` in each message's metadata from its clock, unless the message already has one; a passed-in value is kept, as 6.3 keeps a passed-in trace id. No append function change and no migration.
+- On read, `timestamp` is the metadata value parsed into a `Date`; when it's missing or not a valid date, the `created` column is used.
+
+## Q111 (step 7) Store the message time in `created`, as Marten and Axon do
+
+Context: Q110 put the time in metadata with no migration. Marten (`QuickWithServerTimestamps`, its default since Marten 9) and Axon both write the application's time into a dedicated `timestamp` column, not into metadata. The package is `0.43.0-rc.3`, so 0.43.0 isn't released, and `emt_append_to_stream_v_0_43_0` belongs to it (`appendToStream.ts:35`, `migrations/0_43_0/index.ts`).
+
+Answer (2026-12-09): "Then do it and do still fallback as created. And wtf did you bring 0.44.0 again?!"
+
+Status: decided.
+
+- The append procedure takes one timestamp per message and writes it to `created`; when a message's value is null, `created` keeps the database default `now()`.
+- The store passes the metadata `timestamp` when the caller set one, or its clock's time otherwise.
+- The read takes `timestamp` from `created`.
+- The change goes into the 0.43.0 procedure and the 0.43.0 migrations, never 0.44.0. This replaces Q110's "no append function change and no migration".

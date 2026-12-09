@@ -42,6 +42,7 @@ import { migrations_0_42_0 } from '../0_42_0';
 import { migrations_0_43_0 } from '../0_43_0';
 import { pgEventStoreDriver } from '../../../../pg';
 import {
+  migration_0_43_0_addMessageTimestampsAppendFor,
   migration_0_43_0_addNumericSchemaVersionAppendFor,
   migration_0_43_0_enforceStreamExistenceFor,
 } from '../0_43_0/0_43_0.migration';
@@ -149,6 +150,7 @@ void describe('Schema migrations tests', () => {
     assertDeepEqual(applied, [
       migration_0_43_0_enforceStreamExistenceFor(schemaOptions),
       migration_0_43_0_addNumericSchemaVersionAppendFor(schemaOptions),
+      migration_0_43_0_addMessageTimestampsAppendFor(schemaOptions),
       schemaMigrationFor(schemaOptions),
     ]);
     assertThatArray(skipped).isEmpty();

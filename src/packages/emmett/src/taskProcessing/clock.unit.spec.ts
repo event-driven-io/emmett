@@ -1,8 +1,8 @@
 import assert from 'node:assert';
 import { afterEach, describe, it } from 'vitest';
-import { Clock } from './clock';
+import { systemClock } from './clock';
 
-describe('Clock', () => {
+describe('systemClock', () => {
   const originalTemporal = globalThis.Temporal;
   const originalPerformance = globalThis.performance;
 
@@ -23,10 +23,10 @@ describe('Clock', () => {
       now: () => elapsedMs,
     };
 
-    assert.strictEqual(Clock.now(), 1_234);
+    assert.strictEqual(systemClock.now(), 1_234);
 
     elapsedMs = 15;
-    assert.strictEqual(Clock.now(), 1_239);
+    assert.strictEqual(systemClock.now(), 1_239);
   });
 
   it('uses monotonic performance time when Temporal is unavailable', () => {
@@ -37,6 +37,10 @@ describe('Clock', () => {
       timeOrigin: 1_200,
     };
 
-    assert.strictEqual(Clock.now(), 1_234);
+    assert.strictEqual(systemClock.now(), 1_234);
+  });
+
+  it('returns milliseconds since 1970', () => {
+    assert.ok(Math.abs(systemClock.now() - Date.now()) < 1_000);
   });
 });

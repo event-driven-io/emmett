@@ -8,7 +8,7 @@ import { EmmettError } from '../errors';
 import { EmmettAttributes } from '../observability/attributes';
 import { Abort } from './abort';
 import type { AbortOptions } from './abort';
-import { Clock, type TimerHandle } from './clock';
+import { systemClock, unrefTimer, type Clock, type TimerHandle } from './clock';
 import { taskScheduler } from './taskScheduler';
 
 export type TaskQueueItem = {
@@ -25,6 +25,7 @@ export type TaskProcessorOptions = {
   maxQueueSize: number;
   maxTaskIdleTime?: number;
   observability?: Partial<Observability>;
+  clock?: Clock;
 };
 
 export type Task<T> = (context: TaskContext) => Promise<T>;
@@ -58,6 +59,7 @@ export const taskProcessor = (processorOptions: TaskProcessorOptions) => {
       ?.logger ?? noopLogger;
   const queuedTasks = taskScheduler();
   let expirationTimer: TimerHandle | null = null;
+  const clock = processorOptions.clock ?? systemClock;
 
   const enqueue = <T>(
     task: Task<T>,
@@ -292,7 +294,7 @@ export const taskProcessor = (processorOptions: TaskProcessorOptions) => {
   const deadlineForNewTask = (): number | undefined =>
     processorOptions.maxTaskIdleTime === undefined
       ? undefined
-      : Clock.now() + processorOptions.maxTaskIdleTime;
+      : clock.now() + processorOptions.maxTaskIdleTime;
 
   const scheduleExpiration = (): void => {
     if (expirationTimer !== null) return;
@@ -306,9 +308,9 @@ export const taskProcessor = (processorOptions: TaskProcessorOptions) => {
         rejectExpiredQueuedTasks();
         scheduleExpiration();
       },
-      Math.max(0, nextExpirationMs - Clock.now()),
+      Math.max(0, nextExpirationMs - clock.now()),
     );
-    Clock.unrefTimer(expirationTimer);
+    unrefTimer(expirationTimer);
   };
 
   const cancelExpirationTimer = (): void => {
@@ -319,7 +321,7 @@ export const taskProcessor = (processorOptions: TaskProcessorOptions) => {
   };
 
   const rejectExpiredQueuedTasks = (): void => {
-    const expiredItems = queuedTasks.expire(Clock.now());
+    const expiredItems = queuedTasks.expire(clock.now());
     if (expiredItems.length === 0) return;
 
     for (const item of expiredItems) {
@@ -363,7 +365,7 @@ const waitForProcessingOrDeadline = async (
       processing.then(() => true),
       new Promise<boolean>((resolve) => {
         timeoutId = setTimeout(() => resolve(false), closeDeadline);
-        Clock.unrefTimer(timeoutId);
+        unrefTimer(timeoutId);
       }),
     ]);
   } finally {

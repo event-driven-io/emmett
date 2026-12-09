@@ -192,7 +192,12 @@ export const EmmettMetrics = {
     handle: {
       duration: durationDefinition('emmett.processor.handle.duration'),
     },
-    lag: gaugeDefinition('emmett.processor.lag', { unit: '{message}' }),
+    lag: {
+      count: gaugeDefinition('emmett.processor.lag.count', {
+        unit: '{message}',
+      }),
+      duration: gaugeDefinition('emmett.processor.lag.duration', { unit: 's' }),
+    },
   },
   workflow: {
     handle: {

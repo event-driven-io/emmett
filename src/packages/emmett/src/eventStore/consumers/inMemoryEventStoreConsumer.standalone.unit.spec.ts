@@ -341,6 +341,7 @@ void describe('In-memory event store consumer with injected message source', () 
     const correlationId = uuid();
     const traceId = uuid();
     const spanId = uuid();
+    const appendedAt = new Date('2026-12-09T10:00:00Z');
     const messageStore = getInMemoryEventStore({
       observability: {
         tracer: noopTracer(),
@@ -350,6 +351,7 @@ void describe('In-memory event store consumer with injected message source', () 
           messageIds: forwardedMessageIds,
         }),
       },
+      clock: { now: () => appendedAt.getTime() },
     });
     const processorId = uuid();
     const forwardedStreamName = `forwarded-${uuid()}`;
@@ -407,6 +409,7 @@ void describe('In-memory event store consumer with injected message source', () 
               causationId: messages[index]!.metadata.messageId,
               traceId,
               spanId,
+              timestamp: appendedAt,
             },
           };
         }),
@@ -480,6 +483,7 @@ void describe('In-memory event store consumer with injected message source', () 
       const correlationId = uuid();
       const traceId = uuid();
       const spanId = uuid();
+      const appendedAt = new Date('2026-12-09T10:00:00Z');
       const messageStore = getInMemoryEventStore({
         observability: {
           tracer: noopTracer(),
@@ -489,6 +493,7 @@ void describe('In-memory event store consumer with injected message source', () 
             messageIds: outputMessageIds,
           }),
         },
+        clock: { now: () => appendedAt.getTime() },
       });
       const input = workflowInput();
       const consumer = inMemoryEventStoreConsumer({
@@ -547,6 +552,7 @@ void describe('In-memory event store consumer with injected message source', () 
               causationId: input.metadata.messageId,
               traceId,
               spanId,
+              timestamp: appendedAt,
             },
           };
         };

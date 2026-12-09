@@ -24,7 +24,7 @@ describe('in-memory event store create spans with OTel', () => {
 
   afterAll(() => tracing.shutdown());
 
-  it('exports a PRODUCER create span for each appended message as a child of the append span, with no destination', async () => {
+  it('exports a PRODUCER create span for each appended message as a child of the append span, with the in-memory table and partition', async () => {
     const eventStore = getInMemoryEventStore({
       observability: { tracer: otelTracer('emmett-event-store-test') },
     });
@@ -53,7 +53,8 @@ describe('in-memory event store create spans with OTel', () => {
           [EmmettAttributes.message.type]: type,
           [EmmettAttributes.stream.name]: 'shopping_cart-123',
           [MessagingAttributes.operation.type]: 'create',
-          [MessagingAttributes.destination.name]: undefined,
+          [MessagingAttributes.destination.name]: 'emt:in_memory',
+          [MessagingAttributes.destination.partition.id]: 'emt:default',
         });
 
       const createSpan = spans.find((span) => span.name === name)!;

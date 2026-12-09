@@ -5,11 +5,13 @@ import {
   ProcessorCheckpoint,
   type CurrentMessageProcessorPosition,
 } from '../processors';
-import type {
-  AnyMessage,
-  AnyReadEventMetadata,
-  Message,
-  RecordedMessage,
+import {
+  defaultTag,
+  emmettPrefix,
+  type AnyMessage,
+  type AnyReadEventMetadata,
+  type Message,
+  type RecordedMessage,
 } from '../typing';
 import { Aborted, orAborted } from '../utils/promises';
 import type { MessageSource } from './messageSources/messageSource';
@@ -32,6 +34,11 @@ export type InMemoryMessageSourceOptions<
       close?: () => Promise<void>;
     }
 );
+
+const inMemoryOrigin = {
+  name: `${emmettPrefix}:in_memory`,
+  partition: defaultTag,
+} satisfies Pick<MessageSource, 'name' | 'partition'>;
 
 export const inMemoryMessageSource = <
   MessageType extends Message = AnyMessage,
@@ -98,7 +105,7 @@ export const inMemoryMessageSource = <
       batchSize: options.batchSize,
     });
 
-    return { ...source, countMessagesBetween };
+    return { ...source, ...inMemoryOrigin, countMessagesBetween };
   }
 
   const { readLastMessageCheckpoint } = options;
@@ -133,5 +140,5 @@ export const inMemoryMessageSource = <
     close: options.close,
   });
 
-  return { ...source, countMessagesBetween };
+  return { ...source, ...inMemoryOrigin, countMessagesBetween };
 };

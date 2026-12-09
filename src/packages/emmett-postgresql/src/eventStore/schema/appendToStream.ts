@@ -48,13 +48,19 @@ const appendToStreamFunctionSQLFor = (
   databaseSchemaName: string | undefined,
   functionName: string,
   schemaVersionsType: 'text' | 'int',
+  messageTimestamps: boolean,
 ) => SQL`CREATE OR REPLACE FUNCTION ${postgreSQLFunctionName(databaseSchemaName, functionName)}(
       v_message_ids text[],
       v_messages_data jsonb[],
       v_messages_metadata jsonb[],
       v_message_schema_versions ${SQL.plain(schemaVersionsType)}[],
       v_message_types text[],
-      v_message_kinds text[],
+      v_message_kinds text[],${
+        messageTimestamps
+          ? SQL`
+      v_message_timestamps timestamptz[],`
+          : SQL``
+      }
       v_stream_id text,
       v_stream_type text,
       v_expected_stream_position bigint DEFAULT NULL,
@@ -126,19 +132,24 @@ const appendToStreamFunctionSQLFor = (
                 schema_version, 
                 message_id, 
                 message_type,
-                message_kind
+                message_kind${
+                  messageTimestamps
+                    ? SQL`,
+                message_timestamp`
+                    : SQL``
+                }
           FROM (
               SELECT *
               FROM 
-                unnest(v_message_ids, v_messages_data, v_messages_metadata, v_message_schema_versions, v_message_types, v_message_kinds) 
-              AS message(message_id, message_data, message_metadata, schema_version, message_type, message_kind)
+                unnest(v_message_ids, v_messages_data, v_messages_metadata, v_message_schema_versions, v_message_types, v_message_kinds${messageTimestamps ? SQL`, v_message_timestamps` : SQL``}) 
+              AS message(message_id, message_data, message_metadata, schema_version, message_type, message_kind${messageTimestamps ? SQL`, message_timestamp` : SQL``})
           ) AS message
       ),
       all_messages_insert AS (
           INSERT INTO ${tableReference(databaseSchemaName, messagesTable.name)}
-              (stream_id, stream_position, partition, message_data, message_metadata, message_schema_version, message_type, message_kind, message_id, transaction_id)
+              (stream_id, stream_position, partition, message_data, message_metadata, message_schema_version, message_type, message_kind, message_id, transaction_id${messageTimestamps ? SQL`, created` : SQL``})
           SELECT 
-              v_stream_id, ev.stream_position, v_partition, ev.message_data, ev.message_metadata, ev.schema_version${SQL.plain(schemaVersionsType === 'text' ? '::int' : '')}, ev.message_type, ev.message_kind, ev.message_id, v_transaction_id
+              v_stream_id, ev.stream_position, v_partition, ev.message_data, ev.message_metadata, ev.schema_version${SQL.plain(schemaVersionsType === 'text' ? '::int' : '')}, ev.message_type, ev.message_kind, ev.message_id, v_transaction_id${messageTimestamps ? SQL`, COALESCE(ev.message_timestamp, now())` : SQL``}
           FROM ev
           RETURNING global_position
       )
@@ -159,6 +170,7 @@ export const appendToStreamSQLFor = (databaseSchemaName?: string) =>
       databaseSchemaName,
       appendToStreamFunctionName,
       'text',
+      false,
     ),
     databaseSchemaName,
   );
@@ -174,6 +186,7 @@ export const appendToStreamWithNumericSchemaVersionSQLFor = (
       databaseSchemaName,
       appendToStreamWithNumericSchemaVersionFunctionName,
       'int',
+      true,
     ),
     databaseSchemaName,
   );
@@ -186,6 +199,7 @@ type CallAppendToStreamParams = {
   schemaVersions: number[];
   messageTypes: string[];
   messageKinds: string[];
+  timestamps: (Date | null)[];
   streamId: string;
   streamType: string;
   expectedStreamPosition: bigint | null;
@@ -201,6 +215,7 @@ export const callAppendToStream = (params: CallAppendToStreamParams) =>
       ${params.schemaVersions}::int[],
       ${params.messageTypes}::text[],
       ${params.messageKinds}::text[],
+      ${params.timestamps.map((timestamp) => timestamp?.toISOString() ?? null)}::timestamptz[],
       ${params.streamId}::text,
       ${params.streamType}::text,
       ${params.expectedStreamPosition}::bigint,
@@ -279,6 +294,7 @@ export const appendToStream = (
         messagesToAppend,
         {
           expectedStreamVersion,
+          partition: options?.partition,
           databaseSchemaName: options?.databaseSchemaName,
         },
       );
@@ -389,7 +405,11 @@ export const appentToStreamRaw = (
         messageIds: messages.map((e) => e.metadata.messageId),
         messagesData: messages.map((e) => e.data),
         messagesMetadata: messages.map((e) => {
-          const { messageId: _messageId, ...rawMetadata } = e.metadata;
+          const {
+            messageId: _messageId,
+            timestamp: _timestamp,
+            ...rawMetadata
+          } = e.metadata;
           return {
             ...rawMetadata,
             schemaVersion: String(
@@ -402,6 +422,7 @@ export const appentToStreamRaw = (
         ),
         messageTypes: messages.map((e) => e.type),
         messageKinds: messages.map((e) => (e.kind === 'Event' ? 'E' : 'C')),
+        timestamps: messages.map((e) => e.metadata.timestamp ?? null),
         streamId,
         streamType,
         expectedStreamPosition: options?.expectedStreamVersion ?? null,

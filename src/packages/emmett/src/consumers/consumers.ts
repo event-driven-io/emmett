@@ -248,6 +248,11 @@ export const consumer = <
   const scope: MessageConsumerScope<HandlerContext> =
     options.scope ?? ((handler) => handler({}));
 
+  const messageSource: Pick<MessageSource, 'name' | 'partition'> | undefined =
+    source.name !== undefined || source.partition !== undefined
+      ? { name: source.name, partition: source.partition }
+      : undefined;
+
   const consumerId = options.consumerId ?? uuid();
   const collector = consumerCollector(consumerObservability(options));
   const lifecycleContext = () => ({
@@ -367,23 +372,27 @@ export const consumer = <
       },
     });
 
-  const observeLag = (): ObservableGauge | undefined => {
+  const observeLag = (): ObservableGauge[] => {
     const { countMessagesBetween } = source;
-    if (!countMessagesBetween) return undefined;
+    if (!countMessagesBetween) return [];
 
     return collector.observeLag(async () => {
       const handled = processors.map((processor) => ({
         processorId: processor.id,
         checkpoint: processor.lastHandledCheckpoint,
+        lagDuration: processor.lastHandledMessageAge?.(),
       }));
       const lastCheckpoint = await source.readLastMessageCheckpoint();
-      return handled.map(({ processorId, checkpoint }) => ({
-        processorId,
-        lag:
-          lastCheckpoint === null
-            ? 0
-            : countMessagesBetween(checkpoint, lastCheckpoint),
-      }));
+      return Promise.all(
+        handled.map(async ({ processorId, checkpoint, lagDuration }) => ({
+          processorId,
+          lag:
+            lastCheckpoint === null
+              ? 0
+              : await countMessagesBetween(checkpoint, lastCheckpoint),
+          lagDuration,
+        })),
+      );
     });
   };
 
@@ -471,7 +480,7 @@ export const consumer = <
       failedProcessorId = undefined;
 
       start = (async () => {
-        let lag: ObservableGauge | undefined;
+        let lagGauges: ObservableGauge[] = [];
         let startLink: SpanLink | undefined;
         let failure: unknown;
         try {
@@ -549,7 +558,7 @@ export const consumer = <
                     async () =>
                       p.handle(
                         startPositions.afterStartPosition(p.id, messages),
-                        context,
+                        messageSource ? { ...context, messageSource } : context,
                       ),
                   ),
                 ),
@@ -574,7 +583,7 @@ export const consumer = <
               return allSucceeded ? 'CONTINUE' : 'STOP';
             });
 
-          lag = observeLag();
+          lagGauges = observeLag();
           startedAwaiter.resolve();
 
           let readTrace: ConsumerReadTrace | undefined;
@@ -588,6 +597,7 @@ export const consumer = <
                 collector.tracePoll(
                   {
                     consumerId,
+                    messageSource,
                     processorCount: () =>
                       processors.filter((p) => p.isActive).length,
                   },
@@ -653,7 +663,7 @@ export const consumer = <
           throw error;
         } finally {
           isRunning = false;
-          lag?.remove();
+          for (const gauge of lagGauges) gauge.remove();
           await collector.lifecycleScope(
             EmmettSpans.consumer.stop,
             lifecycleContext(),

@@ -37,6 +37,13 @@ export const messagesTable = {
   },
 };
 
+export const qualifiedMessagesTableName = (
+  databaseSchemaName: string | undefined,
+) =>
+  databaseSchemaName
+    ? `${databaseSchemaName}.${messagesTable.name}`
+    : messagesTable.name;
+
 export const processorsTable = {
   name: `${emmettPrefix}_processors`,
 };

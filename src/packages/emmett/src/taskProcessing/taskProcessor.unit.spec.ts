@@ -7,7 +7,7 @@ import {
   heapUsedAfterCollecting,
   retainedIndexes,
 } from '../testing/garbageCollection.testHelpers';
-import { Clock } from './clock';
+import { systemClock } from './clock';
 import { taskProcessor, type TaskProcessor, type Task } from './taskProcessor';
 
 describe('TaskProcessor', () => {
@@ -594,6 +594,43 @@ describe('TaskProcessor', () => {
     assert.strictEqual(queuedTaskRan, false);
   });
 
+  it('expires waiting work once its clock passes the maximum waiting time', async () => {
+    let now = 0;
+    const singleTaskProcessor = taskProcessor({
+      maxActiveTasks: 1,
+      maxQueueSize: 10,
+      maxTaskIdleTime: 60_000,
+      clock: { now: () => now },
+    });
+
+    let releaseActiveTask: () => void = () => {};
+    const activeTaskCanFinish = new Promise<void>((resolve) => {
+      releaseActiveTask = resolve;
+    });
+    const activeTask = singleTaskProcessor.enqueue(async ({ release }) => {
+      await activeTaskCanFinish;
+      release();
+      return 'active';
+    });
+
+    let queuedTaskRan = false;
+    const queuedTask = singleTaskProcessor.enqueue(({ release }) => {
+      queuedTaskRan = true;
+      release();
+      return Promise.resolve('queued');
+    });
+
+    now = 60_001;
+    releaseActiveTask();
+
+    assert.strictEqual(await activeTask, 'active');
+    await assert.rejects(
+      queuedTask,
+      /Task was not started within the maximum waiting time/,
+    );
+    assert.strictEqual(queuedTaskRan, false);
+  });
+
   it('continues with the next waiting task after a timed out task is skipped', async () => {
     const singleTaskProcessor = taskProcessor({
       maxActiveTasks: 1,
@@ -1013,9 +1050,9 @@ describe('TaskProcessor', () => {
     };
     const handled = enqueueNeverSettlingTask();
 
-    const startedAt = Clock.now();
+    const startedAt = systemClock.now();
     await closingProcessor.stop({ closeDeadline });
-    const stopDuration = Clock.now() - startedAt;
+    const stopDuration = systemClock.now() - startedAt;
 
     await collectGarbage();
 
@@ -1072,8 +1109,8 @@ describe('TaskProcessor', () => {
 });
 
 const blockEventLoopFor = (timeoutMs: number): void => {
-  const startedAt = Clock.now();
-  while (Clock.now() - startedAt < timeoutMs) {
+  const startedAt = systemClock.now();
+  while (systemClock.now() - startedAt < timeoutMs) {
     // Keep the event loop busy so pending timers cannot run first.
   }
 };

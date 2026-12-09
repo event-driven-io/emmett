@@ -583,7 +583,7 @@
             "legend": { "calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "right", "showLegend": true }
           },
           "targets": [
-            { "expr": "max(emmett_processor_lag{service_name=\"$service\"}) by (emmett_processor_id)", "legendFormat": "{{emmett_processor_id}}", "refId": "A" }
+            { "expr": "max(emmett_processor_lag_count{service_name=\"$service\"}) by (emmett_processor_id)", "legendFormat": "{{emmett_processor_id}}", "refId": "A" }
           ]
         }
       ]

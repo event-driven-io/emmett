@@ -40,6 +40,8 @@ import {
   type ResolvedMessageSpanObservability,
 } from '../../observability/messagePayloads';
 import { traceContextOf } from '../../observability/messageTraceContext';
+import { messageSourceAttributes } from '../../observability/messageSourceAttributes';
+import type { MessageSource } from '../../consumers/messageSources/messageSource';
 import type {
   AnyReadEventMetadata,
   Event,
@@ -246,6 +248,7 @@ export const eventStoreCollector = (
       streamName: string,
       messageId: string,
       message: Message & { metadata?: unknown },
+      writtenTo?: Pick<MessageSource, 'name' | 'partition'>,
     ): Promise<MessageCreationContext> => {
       const existing = traceContextOf(message);
       if (existing) return Promise.resolve(existing);
@@ -278,6 +281,7 @@ export const eventStoreCollector = (
             [MessagingAttributes.operation.name]: 'append',
             [MessagingAttributes.operation.type]: 'create',
             [MessagingAttributes.message.id]: messageId,
+            ...messageSourceAttributes(writtenTo),
           },
         },
       );

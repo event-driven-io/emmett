@@ -44,11 +44,11 @@ export {
   shouldLog,
   spanDefinition,
   startStopwatch,
-  systemClock,
   telemetryNameViolations,
   telemetryNamespaceViolations,
   testObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
+export { systemClock, type Clock } from '../taskProcessing/clock';
 export * from './attributes';
 export {
   currentDefaultObservability,

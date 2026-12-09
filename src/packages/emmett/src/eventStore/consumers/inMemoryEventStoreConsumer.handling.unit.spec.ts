@@ -1,6 +1,7 @@
 import { EmmettTelemetryNaming } from '../../observability/attributes';
 import {
   collectingTracer,
+  MessagingAttributes,
   ObservabilitySpec,
   type CollectingMeter,
   type LogEvent,
@@ -400,7 +401,76 @@ void describe('In-memory event store started consumer', () => {
     );
 
     void it(
-      'records processor spans with no destination for the in-memory store',
+      'never puts the in-memory table or partition into a span name or a metric attribute',
+      withDeadline,
+      async () => {
+        await given((observability) => getInMemoryEventStore({ observability }))
+          .when(async (store, { tracer, meter }) => {
+            const { lastEventGlobalPosition } =
+              await store.appendToStream<GuestStayEvent>(
+                `guestStay-${uuid()}`,
+                [
+                  { type: 'GuestCheckedIn', data: { guestId: uuid() } },
+                  { type: 'GuestCheckedIn', data: { guestId: uuid() } },
+                ],
+              );
+            const consumer = store.consumer({
+              observability: { pollTracing: 'verbose' },
+            });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'cart-summary',
+              stopAfter: (event) =>
+                event.metadata.globalPosition === lastEventGlobalPosition,
+              eachMessage: () => {},
+            });
+            await consumer.start();
+            await meter.collect();
+            await consumer.close();
+            return {
+              spanNames: tracer.spans.map(({ name }) => name),
+              metricAttributeKeys: [
+                ...meter.counters,
+                ...meter.histograms,
+                ...meter.gauges,
+              ].flatMap(({ attributes }) => Object.keys(attributes ?? {})),
+            };
+          })
+          .then(({ result: { spanNames, metricAttributeKeys }, spans }) => {
+            spans
+              .hasSingleSpanNamed(
+                `${EmmettSpans.processor.handle.operation} cart-summary`,
+              )
+              .hasAttribute(
+                MessagingAttributes.destination.name,
+                'emt:in_memory',
+              );
+            spans
+              .haveSpansNamed('emmett.stream.message.append GuestCheckedIn')
+              .hasCount(2)
+              .haveAttribute(
+                MessagingAttributes.destination.name,
+                'emt:in_memory',
+              );
+            assertDeepEqual(
+              spanNames.filter(
+                (name) =>
+                  name.includes('emt:in_memory') ||
+                  name.includes('emt:default'),
+              ),
+              [],
+            );
+            assertDeepEqual(
+              metricAttributeKeys.filter((key) =>
+                key.startsWith('messaging.destination.'),
+              ),
+              [],
+            );
+          });
+      },
+    );
+
+    void it(
+      'records processor spans with the in-memory table and partition',
       withDeadline,
       async () => {
         const processorId = uuid();
@@ -422,18 +492,25 @@ void describe('In-memory event store started consumer', () => {
               .hasSingleSpanNamed(
                 `${EmmettSpans.processor.handle.operation} ${processorId}`,
               )
-              .hasNoAttributeStartingWith('messaging.destination.');
+              .hasAttributes({
+                [MessagingAttributes.destination.name]: 'emt:in_memory',
+                [MessagingAttributes.destination.partition.id]: 'emt:default',
+              });
             spans
               .hasSingleSpanNamed(
                 `${EmmettSpans.processor.message.handle.operation} GuestCheckedIn`,
               )
-              .hasNoAttributeStartingWith('messaging.destination.');
+              .hasAttributes({
+                [MessagingAttributes.destination.name]: 'emt:in_memory',
+                [MessagingAttributes.destination.partition.id]: 'emt:default',
+              });
           });
       },
     );
 
     void describe('processor lag', () => {
-      const lag = EmmettMetrics.processor.lag.name;
+      const lag = EmmettMetrics.processor.lag.count.name;
+      const lagDuration = EmmettMetrics.processor.lag.duration.name;
 
       const appendGuests = async (count: number) => {
         let last = bigIntProcessorCheckpoint(0n);
@@ -503,6 +580,76 @@ void describe('In-memory event store started consumer', () => {
             );
         },
       );
+
+      void it(
+        'reads the append time from the store clock and records how long ago the last handled message was appended',
+        withDeadline,
+        async () => {
+          const appendedAt = new Date('2026-12-09T10:00:00Z');
+          const store = getInMemoryEventStore({
+            clock: { now: () => appendedAt.getTime() },
+          });
+          const guestId = uuid();
+          const appendGuest = () =>
+            store.appendToStream(`guestStay-${guestId}`, [
+              { type: 'GuestCheckedIn', data: { guestId } },
+            ]);
+          const handling = pausedAt(2n);
+          const { lastEventGlobalPosition: handledUpTo } = await appendGuest();
+
+          await given((observability) => {
+            const consumer = store.consumer({ observability });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'guests',
+              clock: { now: () => appendedAt.getTime() + 30_000 },
+              eachMessage: handling.eachMessage,
+            });
+            return consumer;
+          })
+            .when(async (consumer, { meter }) => {
+              const running = consumer.start();
+              await consumer.whenProcessed(handledUpTo);
+              await appendGuest();
+              await handling.reached;
+              await meter.collect();
+              handling.release();
+              await consumer.close();
+              await running;
+              const { events } = await store.readStream(`guestStay-${guestId}`);
+              return events.map((event) => event.metadata.timestamp);
+            })
+            .then(({ result, metrics }) => {
+              assertDeepEqual(result, [appendedAt, appendedAt]);
+              metrics
+                .haveGaugeNamed(lagDuration)
+                .recordedValues([30])
+                .hasAttributes({ [EmmettAttributes.processor.id]: 'guests' })
+                .hasUnit('s');
+            });
+        },
+      );
+
+      void it('keeps the timestamp passed in the message metadata', async () => {
+        const passedIn = new Date('2026-12-01T08:00:00Z');
+        const store = getInMemoryEventStore({
+          clock: { now: () => new Date('2026-12-09T10:00:00Z').getTime() },
+        });
+        const guestId = uuid();
+        await store.appendToStream(`guestStay-${guestId}`, [
+          {
+            type: 'GuestCheckedIn',
+            data: { guestId },
+            metadata: { timestamp: passedIn },
+          },
+        ]);
+
+        const { events } = await store.readStream(`guestStay-${guestId}`);
+
+        assertDeepEqual(
+          events.map((event) => event.metadata.timestamp),
+          [passedIn],
+        );
+      });
 
       void it(
         'counts the whole store for processors started from the beginning and from the end that have handled nothing',

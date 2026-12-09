@@ -1,5 +1,6 @@
 import type { ObservabilityScope } from '@event-driven-io/almanac';
 import type { DefaultRecord } from '.';
+import type { MessageSource } from '../consumers/messageSources/messageSource';
 import { isTransientError, type EmmettError } from '../errors';
 import type { WithObservabilityScope } from '../observability';
 import type { AsyncRetryOptions } from '../utils/retry';
@@ -12,12 +13,14 @@ import type {
 } from './message';
 
 /**
- * What a context carries on its own. The session and the observability scope
- * are added by `MessageHandlerContext`, so a root may not declare either.
+ * What a context carries on its own. The session, the observability scope and
+ * the message source are added by `MessageHandlerContext`, so a root may not
+ * declare them.
  */
 export type HandlerContextRoot = DefaultRecord & {
   session?: never;
   observabilityScope?: never;
+  messageSource?: never;
 };
 
 /**
@@ -30,17 +33,24 @@ export type HandlerContextRoot = DefaultRecord & {
 export type MessageHandlerContext<
   HandlerContext extends HandlerContextRoot = Record<never, never>,
   Session extends DefaultRecord = DefaultRecord,
-> = WithObservabilityScope<HandlerContext & { session: Session }>;
+> = WithObservabilityScope<
+  HandlerContext & {
+    session: Session;
+    messageSource?: Pick<MessageSource, 'name' | 'partition'>;
+  }
+>;
 
 export type AnyMessageHandlerContext = {
   session: DefaultRecord;
   observabilityScope: ObservabilityScope;
+  messageSource?: Pick<MessageSource, 'name' | 'partition'>;
 };
 
 export type PartialHandlerContext<Ctx extends AnyMessageHandlerContext> =
-  Partial<Omit<Ctx, 'session' | 'observabilityScope'>> & {
+  Partial<Omit<Ctx, 'session' | 'observabilityScope' | 'messageSource'>> & {
     session?: Partial<Ctx['session']>;
     observabilityScope?: ObservabilityScope;
+    messageSource?: Pick<MessageSource, 'name' | 'partition'>;
   };
 
 export type SingleRawMessageHandlerWithoutContext<

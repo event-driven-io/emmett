@@ -9,10 +9,12 @@ import {
   type RecordedMessageMetadataWithGlobalPosition,
 } from '@event-driven-io/emmett';
 import {
+  countMessagesBetween,
   PostgreSQLEventStoreCheckpoint,
   readLastCommittedMessageCheckpoint,
   readMessagesBatch,
 } from '../../schema';
+import { defaultTag, qualifiedMessagesTableName } from '../../schema/typing';
 
 export const DefaultPostgreSQLEventStoreProcessorBatchSize = 100;
 export const DefaultPostgreSQLEventStoreProcessorPullingFrequencyInMs = 50;
@@ -46,7 +48,7 @@ export const postgreSQLMessageSource = <
       ? PostgreSQLEventStoreCheckpoint.toProcessorCheckpoint(checkpoint)
       : null;
 
-  return pollingMessageSource<
+  const source = pollingMessageSource<
     MessageType,
     RecordedMessageMetadataWithGlobalPosition
   >({
@@ -55,6 +57,7 @@ export const postgreSQLMessageSource = <
         await readMessagesBatch<MessageType>(pool.execute, {
           after: PostgreSQLEventStoreCheckpoint.parse(after),
           batchSize: requestedBatchSize,
+          partition,
           databaseSchemaName,
         });
 
@@ -78,4 +81,20 @@ export const postgreSQLMessageSource = <
       DefaultPostgreSQLEventStoreProcessorPullingFrequencyInMs,
     backoff,
   });
+
+  return {
+    ...source,
+    name: qualifiedMessagesTableName(databaseSchemaName),
+    partition: partition ?? defaultTag,
+    countMessagesBetween: (after, upTo) =>
+      pool.withConnection((connection) =>
+        countMessagesBetween(connection.execute, {
+          after:
+            after !== null ? PostgreSQLEventStoreCheckpoint.parse(after) : null,
+          upTo: PostgreSQLEventStoreCheckpoint.parse(upTo),
+          partition,
+          databaseSchemaName,
+        }),
+      ),
+  };
 };

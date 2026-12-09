@@ -45,6 +45,7 @@ import {
   type SingleMessageHandlerResult,
   type SingleRecordedMessageHandlerWithContext,
 } from '../typing';
+import { systemClock, type Clock } from '../taskProcessing/clock';
 import { onShutdown } from '../utils/lifecycle';
 import { asyncAwaiter } from '../utils/promises';
 import { asyncRetry, type AsyncRetryOptions } from '../utils/retry';
@@ -190,6 +191,12 @@ export type MessageProcessor<
   ) => Promise<void>;
   isActive: boolean;
   lastHandledCheckpoint: ProcessorCheckpoint | null;
+  /**
+   * Seconds between the `timestamp` of the last message the processor handled
+   * and now, by the processor's clock. `undefined` when that message has no
+   * `timestamp`.
+   */
+  lastHandledMessageAge?: () => number | undefined;
   /**
    * Resolves once the processor has stored a checkpoint at or past the given
    * one. Resolves immediately when that point was already reached, so it never
@@ -371,6 +378,7 @@ export type BaseMessageProcessorOptions<
   lock?: ProcessorLockOptions<HandlerContext>;
   retry?: AsyncRetryOptions;
   behaviours?: EventStoreBehaviour[];
+  clock?: Clock;
 } & JSONSerializationOptions & {
     observability?: ProcessorObservabilityConfig;
   };
@@ -622,6 +630,7 @@ export const reactor = <
     stopAfter,
     retry,
     behaviours,
+    clock = systemClock,
   } = options;
 
   const retryOptions = retry ?? DefaultMessageHandlerRetryOptions;
@@ -788,6 +797,7 @@ export const reactor = <
                 processorId,
                 type,
                 checkpoint: lastCheckpoint,
+                messageSource: context.messageSource,
               },
               message,
               context.observabilityScope,
@@ -864,6 +874,7 @@ export const reactor = <
   let lastCheckpoint: ProcessorCheckpoint | null = null;
   let lastStoredCheckpoint: ProcessorCheckpoint | null = null;
   let lastHandledCheckpoint: ProcessorCheckpoint | null = null;
+  let lastHandledTimestamp: Date | undefined = undefined;
   let closeSignal: (() => void) | null = null;
 
   const checkpointWaiters = new Set<{
@@ -1034,6 +1045,9 @@ export const reactor = <
           try {
             batchResult = await eachBatch(unhandledMessages, {
               ...withSessionStoreBehaviours(context, behaviours),
+              ...(partialContext.messageSource
+                ? { messageSource: partialContext.messageSource }
+                : {}),
               observabilityScope: scope,
             });
           } catch (err) {
@@ -1060,7 +1074,7 @@ export const reactor = <
               ? messageProcessingResult.lastSuccessfulMessage
               : messagesAboveCheckpoint[messagesAboveCheckpoint.length - 1];
 
-          if (checkpointMessage)
+          if (checkpointMessage) {
             lastHandledCheckpoint =
               getCheckpoint(
                 checkpointMessage as RecordedMessage<
@@ -1068,6 +1082,13 @@ export const reactor = <
                   MessageMetadataType
                 >,
               ) ?? lastHandledCheckpoint;
+            lastHandledTimestamp = (
+              checkpointMessage as RecordedMessage<
+                MessageType,
+                MessageMetadataType
+              >
+            ).metadata.timestamp;
+          }
 
           if (checkpointMessage && checkpointer) {
             const storeCheckpointResult: StoreProcessorCheckpointResult =
@@ -1216,7 +1237,12 @@ export const reactor = <
   ): Promise<BatchMessageHandlerResult> =>
     collector
       .startScope(
-        { processorId, type, checkpoint: lastCheckpoint },
+        {
+          processorId,
+          type,
+          checkpoint: lastCheckpoint,
+          messageSource: partialContext.messageSource,
+        },
         messages,
         (scope) =>
           retries > 0
@@ -1376,6 +1402,7 @@ export const reactor = <
 
             lastCheckpoint = lastStoredCheckpoint;
             lastHandledCheckpoint = lastStoredCheckpoint;
+            lastHandledTimestamp = undefined;
 
             if (lastCheckpoint !== null) {
               started('checkpoint', lastCheckpoint);
@@ -1414,6 +1441,10 @@ export const reactor = <
     get lastHandledCheckpoint() {
       return lastHandledCheckpoint;
     },
+    lastHandledMessageAge: () =>
+      lastHandledTimestamp !== undefined
+        ? (clock.now() - lastHandledTimestamp.getTime()) / 1000
+        : undefined,
     whenProcessed,
     handle: async (
       messages: RecordedMessage<MessageType, MessageMetadataType>[],

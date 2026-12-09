@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { startStopwatch } from './clock';
+import { startStopwatch, systemClock } from './clock';
 
 describe('startStopwatch', () => {
   it('tells the elapsed time in seconds from its clock', () => {
@@ -15,5 +15,11 @@ describe('startStopwatch', () => {
     const stopwatch = startStopwatch();
 
     expect(stopwatch.elapsedSeconds()).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('systemClock', () => {
+  it('returns milliseconds since 1970', () => {
+    expect(Math.abs(systemClock.now() - Date.now())).toBeLessThan(1_000);
   });
 });
