@@ -838,7 +838,12 @@ void describe('Workflow Processor', () => {
       // Given
       const contextGenerator = testObservabilityContextGenerator({
         traceIds: ['processor-trace', 'message-trace', 'append-trace'],
-        spanIds: ['processor-span', 'message-span', 'append-span'],
+        spanIds: [
+          'processor-span',
+          'message-span',
+          'append-span',
+          'create-span',
+        ],
         messageIds: 'appended-message',
         correlationIds: 'unused-correlation',
       });
@@ -891,13 +896,13 @@ void describe('Workflow Processor', () => {
       // Then
       const { events } = await eventStore.readStream(streamName);
 
-      // trace/span come from the append span, not the output message scope
+      // trace/span come from the message's create span, not the output message scope
       assertMatches(events.at(-1)?.metadata, {
         messageId: 'appended-message',
         correlationId: 'checkout-correlation',
         causationId: 'checkout-message',
         traceId: 'append-trace',
-        spanId: 'append-span',
+        spanId: 'create-span',
       });
     });
 

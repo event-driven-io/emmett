@@ -1048,3 +1048,31 @@ Answer (2026-12-08): "then drop it, and we discuss sinks later."
 
 Status: decided. A message with nothing to propagate starts a fresh trace with no parent and a link to the batch span, in every mode. Almanac exports `rootContext`, a parent that means "start a new trace"; the processor passes `traceContextOf(message) ?? rootContext`. `compositeTracer` and `compositeMeter` are removed; nothing used them. Sending spans to several places with one set of ids (sinks) is discussed in a brainstorm after this plan.
 
+
+## Q104 (step 5) A per-call `commandType` on a `DeciderCommandHandler` call
+
+Context: the second step 5 review found that `DeciderCommandHandler` spreads the call's options after its own command types (`handleCommandWithDecider.ts:99-100`), so `{ commandType: 'Cart' }` named both decide spans and both decide duration labels `Cart` instead of each command's type, and replaced the types on the command span too. The setup `commandType` was already ignored, because the decider always passes its own per call.
+
+Answer (2026-12-08): "I think that decidercommandhandler shouldn't allow passing command type"
+
+Answer (2026-12-08): "What's the value if we're passing commands"
+
+Status: decided. `DeciderCommandHandler` takes no `commandType`, neither in its setup nor per call; the types always come from the commands. A call that passes one does not compile, and the decider's own types win at runtime.
+
+## Q105 (step 6) Message data that cannot be serialised for payload attributes
+
+Context: with `includeMessagePayloads` on, Emmett turns the data into span attributes through `JSONSerializer.serialize`, which throws on data it cannot serialise, such as circular data. The spec decided catch-and-warn only for a throwing `messageAttributes`. The in-memory store stores such data with payloads off; PostgreSQL sends the data as `jsonb[]`, so there the append fails on write anyway.
+
+Answer (2026-12-09): "We shouldn't fail when we can't records span"
+
+Status: decided. The operation goes on, the span gets no `emmett.message.data.*` attributes, and a warning is logged under `{span}.attributes.exception`.
+
+## Q106 (step 6) How `DeciderCommandHandler` puts command fields on its decide spans
+
+Context: step 6 added a public `HandleOptions.commands` so the decider could hand its commands to `CommandHandler`, which starts the decide span but sees only `(state) => events` functions. That let any `CommandHandler` caller pass commands unrelated to what its functions decide, against Q58. Options: give each step function the decide span through the unused decision context (`CommandMiddlewareContext` is `undefined`, called as `decision(state, undefined)`), so the decider sets the command's fields itself; a non-exported path that takes the commands; or no command fields on the decider's decide spans.
+
+Answer (2026-12-09): "I don't see a reason why we should have commands and why would decider be passing such"
+
+Answer (2026-12-09): "For DeciderCommandHandler 1st is the way we should go."
+
+Status: decided for `DeciderCommandHandler`: each step function gets a context that sets attributes on its decide span, and the decider sets its command's fields there. `HandleOptions.commands` is removed. How `CommandHandler` itself gets command types is open.

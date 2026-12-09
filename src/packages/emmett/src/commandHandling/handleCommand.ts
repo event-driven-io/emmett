@@ -10,7 +10,7 @@ import {
   type ExpectedStreamVersion,
 } from '../eventStore';
 import type { JSONSerializationOptions } from '../serialization';
-import type { Event } from '../typing';
+import type { Command, Event } from '../typing';
 import { asyncRetry, type AsyncRetryOptions } from '../utils';
 import { DefaultMessageHandlerRetryOptions } from '../typing';
 import {
@@ -102,6 +102,7 @@ export type HandleOptions<Store extends EventStore> = Parameters<
       }
   ) & {
     commandType?: string | string[];
+    commands?: Command[];
     observability?: OperationObservabilityOptions;
   };
 
@@ -219,6 +220,7 @@ export const CommandHandler =
                   scope,
                   stepCommandTypes[step]!,
                   () => decision(state, undefined),
+                  handleOptions?.commands?.[step],
                 );
                 events = [...events, ...result.outputs];
 

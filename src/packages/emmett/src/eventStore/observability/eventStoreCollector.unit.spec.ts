@@ -845,6 +845,128 @@ describe('eventStoreObservability', () => {
     expect('pollTracing' in resolved).toBe(false);
     expect('propagation' in resolved).toBe(false);
   });
+
+  it('records create spans and no message data by default', () => {
+    const resolved = eventStoreObservability(undefined);
+
+    expect({
+      spanPerAppendedMessage: resolved.spanPerAppendedMessage,
+      includeMessagePayloads: resolved.includeMessagePayloads,
+      messageAttributes: resolved.messageAttributes,
+    }).toEqual({
+      spanPerAppendedMessage: true,
+      includeMessagePayloads: false,
+      messageAttributes: undefined,
+    });
+  });
+
+  it('takes the create span and payload options from the store setup over the broader one', () => {
+    const storeAttributes = () => ({ 'shop.message.kind': 'store' });
+    const resolved = eventStoreObservability(
+      {
+        observability: {
+          spanPerAppendedMessage: false,
+          includeMessagePayloads: { ProductItemAdded: ['productId'] },
+          messageAttributes: storeAttributes,
+        },
+      },
+      {
+        spanPerAppendedMessage: true,
+        includeMessagePayloads: true,
+        messageAttributes: () => ({ 'shop.message.kind': 'instrumentation' }),
+      },
+    );
+
+    expect({
+      spanPerAppendedMessage: resolved.spanPerAppendedMessage,
+      includeMessagePayloads: resolved.includeMessagePayloads,
+      messageAttributes: resolved.messageAttributes,
+    }).toEqual({
+      spanPerAppendedMessage: false,
+      includeMessagePayloads: { ProductItemAdded: ['productId'] },
+      messageAttributes: storeAttributes,
+    });
+  });
+});
+
+describe('eventStoreCollector message creation context', () => {
+  const appendWith = (
+    collector: EventStoreCollector,
+    message: {
+      type: string;
+      data: Record<string, unknown>;
+      metadata?: unknown;
+    },
+  ) =>
+    collector.instrumentAppend('shopping_cart-123', [], async (scope) => ({
+      nextExpectedStreamVersion: 1n,
+      createdNewStream: true,
+      creation: await collector.messageCreationContext(
+        scope,
+        'shopping_cart-123',
+        'msg-1',
+        message,
+      ),
+      append: { traceId: scope.context.traceId, spanId: scope.context.spanId },
+    }));
+
+  it('records a create span under the append span and returns its context', () =>
+    given((config) => eventStoreCollector(config))
+      .when(async (collector, { tracer }) => ({
+        appended: await appendWith(collector, {
+          type: 'ProductItemAdded',
+          data: { productId: 'p-1' },
+        }),
+        spans: tracer.spans,
+      }))
+      .then(({ spans, result: { appended, spans: collected } }) => {
+        spans
+          .hasSingleSpanNamed('emmett.stream.message.append ProductItemAdded')
+          .hasParentSpanNamed('emmett.stream.append')
+          .hasKind('producer');
+        expect(appended.creation).toEqual(
+          collected.find(
+            (span) =>
+              span.name === 'emmett.stream.message.append ProductItemAdded',
+          )!.ownContext,
+        );
+      }));
+
+  it('returns the append span context and records no create span when create spans are off', () =>
+    given((config) =>
+      eventStoreCollector({ ...config, spanPerAppendedMessage: false }),
+    )
+      .when((collector) =>
+        appendWith(collector, {
+          type: 'ProductItemAdded',
+          data: { productId: 'p-1' },
+        }),
+      )
+      .then(({ spans, result }) => {
+        spans
+          .haveSpansNamed('emmett.stream.message.append ProductItemAdded')
+          .hasCount(0);
+        expect(result.creation).toEqual(result.append);
+      }));
+
+  it('returns the trace context the message already holds and records no create span', () =>
+    given((config) => eventStoreCollector(config))
+      .when((collector) =>
+        appendWith(collector, {
+          type: 'ProductItemAdded',
+          data: { productId: 'p-1' },
+          metadata: { traceId: 'user-trace', spanId: 'user-span' },
+        }),
+      )
+      .then(({ spans, result }) => {
+        spans
+          .haveSpansNamed('emmett.stream.message.append ProductItemAdded')
+          .hasCount(0);
+        expect(result.creation).toEqual({
+          traceId: 'user-trace',
+          spanId: 'user-span',
+        });
+      }));
 });
 
 describe('store operation observability options', () => {

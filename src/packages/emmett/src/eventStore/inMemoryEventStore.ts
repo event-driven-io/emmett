@@ -261,29 +261,46 @@ export const getInMemoryEventStore = (
       events: EventType[],
       options?: AppendToStreamOptions<EventType, EventPayloadType>,
     ): Promise<AppendToStreamResultWithGlobalPosition> => {
-      const currentStreamVersion = BigInt(streamEvents(streamName).length);
-
       return collector.instrumentAppend(
         streamName,
         events,
         async (scope) => {
+          const context = scope.context;
+          const appendedMessages: {
+            messageId: string;
+            traceId: string;
+            spanId: string;
+          }[] = [];
+          for (const event of events) {
+            const messageId = observability.contextGenerator.generateMessageId({
+              streamName,
+              message: event,
+            });
+            appendedMessages.push({
+              messageId,
+              ...(await collector.messageCreationContext(
+                scope,
+                streamName,
+                messageId,
+                event,
+              )),
+            });
+          }
+
+          const currentStreamVersion = BigInt(streamEvents(streamName).length);
           assertExpectedVersionMatchesCurrent(
             currentStreamVersion,
             options?.expectedStreamVersion,
             InMemoryEventStoreDefaultStreamVersion,
           );
 
-          const context = scope.context;
           const allEventsCount = allEvents.length;
           const newEvents: ReadEvent<
             EventType,
             ReadEventMetadataWithGlobalPosition
           >[] = events.map((event, index) => {
             const globalPosition = BigInt(allEventsCount + index + 1);
-            const messageId = observability.contextGenerator.generateMessageId({
-              streamName,
-              message: event,
-            });
+            const { messageId, traceId, spanId } = appendedMessages[index]!;
             const metadata: ReadEventMetadataWithGlobalPosition = {
               streamName,
               messageId,
@@ -292,8 +309,8 @@ export const getInMemoryEventStore = (
               checkpoint: bigIntProcessorCheckpoint(globalPosition),
               correlationId: context.correlationId,
               causationId: context.causationId,
-              traceId: context.traceId,
-              spanId: context.spanId,
+              traceId,
+              spanId,
             };
             return {
               ...event,

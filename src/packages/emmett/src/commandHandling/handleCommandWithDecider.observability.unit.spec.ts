@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { describe, it } from 'vitest';
 import { getInMemoryEventStore } from '../eventStore';
 import { EmmettAttributes, EmmettMetrics } from '../observability/attributes';
+import { assertDeepEqual } from '../testing';
 import type { Event } from '../typing';
 import { DeciderCommandHandler } from './handleCommandWithDecider';
 import { rejectOn } from './middleware';
@@ -29,10 +30,10 @@ const evolve = (state: Cart, event: CartEvent): Cart =>
 const initialState = (): Cart => ({ items: [], confirmed: false });
 
 type ShoppingCartCommand =
-  | { type: 'AddProductItem'; data: { productId: string } }
+  | { type: 'AddProductItem'; data: { productId: string; quantity?: number } }
   | { type: 'ConfirmCart'; data: { reject: boolean } };
 type ShoppingCartEvent =
-  | Event<'ProductItemAdded', { productId: string }>
+  | Event<'ProductItemAdded', { productId: string; quantity?: number }>
   | Event<'ShoppingCartConfirmed', { reject: boolean }>
   | Event<'ShoppingCartTotalsCalculated', { itemCount: number }>;
 type ShoppingCart = { itemCount: number };
@@ -72,7 +73,9 @@ type DeciderCommandHandlerObservability = Parameters<
 >[0]['observability'];
 
 describe('DeciderCommandHandler observability', () => {
-  const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
+  const given = ObservabilitySpec.for({
+    naming: { ...EmmettTelemetryNaming, externalNames: ['shop.message.kind'] },
+  });
 
   void it('forwards command.type to the span attribute for a single command', () => {
     const streamId = randomUUID();
@@ -224,6 +227,142 @@ describe('DeciderCommandHandler observability', () => {
           .recordedTimes(1)
           .hasValueAtLeast(0);
       }));
+
+  void it('puts the command fields on its decide span when payloads are on', () =>
+    given((observability) =>
+      shoppingCartHandler({ ...observability, includeMessagePayloads: true }),
+    )
+      .when((handler) =>
+        handler(getInMemoryEventStore(), randomUUID(), {
+          type: 'AddProductItem',
+          data: { productId: 'p-1', quantity: 2 },
+        }),
+      )
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed('emmett.command.decide AddProductItem')
+          .hasAttributes({
+            'emmett.message.data.productId': 'p-1',
+            'emmett.message.data.quantity': 2,
+            'messaging.message.body.size': undefined,
+          });
+        spans
+          .hasSingleSpanNamed('emmett.command.handle AddProductItem')
+          .hasNoAttributeStartingWith('emmett.message.data.');
+      }));
+
+  void it('keeps each command payload on its own decide span and off the command span', () =>
+    given((observability) =>
+      shoppingCartHandler({ ...observability, includeMessagePayloads: true }),
+    )
+      .when((handler) =>
+        handler(getInMemoryEventStore(), randomUUID(), [
+          { type: 'AddProductItem', data: { productId: 'p-1', quantity: 2 } },
+          { type: 'ConfirmCart', data: { reject: false } },
+        ]),
+      )
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed('emmett.command.decide AddProductItem')
+          .hasAttributes({
+            'emmett.message.data.productId': 'p-1',
+            'emmett.message.data.reject': undefined,
+          });
+        spans
+          .hasSingleSpanNamed('emmett.command.decide ConfirmCart')
+          .hasAttributes({
+            'emmett.message.data.reject': false,
+            'emmett.message.data.productId': undefined,
+          });
+        spans
+          .hasSingleSpanNamed('emmett.command.handle')
+          .hasNoAttributeStartingWith('emmett.message.data.');
+      }));
+
+  void it('records the command fields on the decide span and none on the create span when only the handler setup turns payloads on', () =>
+    given((observability) => ({
+      handler: shoppingCartHandler({
+        ...observability,
+        includeMessagePayloads: true,
+      }),
+      eventStore: getInMemoryEventStore({
+        observability: { ...observability, includeMessagePayloads: false },
+      }),
+    }))
+      .when(({ handler, eventStore }) =>
+        handler(eventStore, randomUUID(), {
+          type: 'AddProductItem',
+          data: { productId: 'p-1', quantity: 2 },
+        }),
+      )
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed('emmett.command.decide AddProductItem')
+          .hasAttribute('emmett.message.data.productId', 'p-1');
+        spans
+          .hasSingleSpanNamed('emmett.stream.message.append ProductItemAdded')
+          .hasNoAttributeStartingWith('emmett.message.data.');
+      }));
+
+  void it('puts the messageAttributes output for the command on its decide span', () =>
+    given((observability) =>
+      shoppingCartHandler({
+        ...observability,
+        messageAttributes: (message) => ({
+          'shop.message.kind': message.type,
+        }),
+      }),
+    )
+      .when((handler) =>
+        handler(getInMemoryEventStore(), randomUUID(), {
+          type: 'AddProductItem',
+          data: { productId: 'p-1', quantity: 2 },
+        }),
+      )
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed('emmett.command.decide AddProductItem')
+          .hasAttribute('shop.message.kind', 'AddProductItem');
+        spans
+          .hasSingleSpanNamed('emmett.command.handle AddProductItem')
+          .hasNoAttributeStartingWith('shop.');
+      }));
+
+  void it('appends the decided events, keeps the command payload fields and logs a warning when messageAttributes throws', () => {
+    const failure = new Error('attributes failed');
+    return given((observability) =>
+      shoppingCartHandler({
+        ...observability,
+        includeMessagePayloads: true,
+        messageAttributes: () => {
+          throw failure;
+        },
+      }),
+    )
+      .when((handler) =>
+        handler(getInMemoryEventStore(), randomUUID(), {
+          type: 'AddProductItem',
+          data: { productId: 'p-1', quantity: 2 },
+        }),
+      )
+      .then(({ spans, result }) => {
+        assertDeepEqual(
+          result.appendedEvents.map((event) => event.type),
+          ['ProductItemAdded'],
+        );
+        spans
+          .hasSingleSpanNamed('emmett.command.decide AddProductItem')
+          .hasNoAttributeStartingWith('shop.')
+          .hasAttribute('emmett.message.data.productId', 'p-1')
+          .hasNoError()
+          .logged('warn', 'emmett.command.decide.attributes.exception', {
+            attributes: {
+              [EmmettAttributes.message.type]: 'AddProductItem',
+            },
+            error: failure,
+          });
+      });
+  });
 
   void it('forwards command.type as an array for multiple commands', () => {
     const streamId = randomUUID();

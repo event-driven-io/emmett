@@ -330,7 +330,7 @@ export const WorkflowHandler =
     });
 
     const result = await collector.startScope(
-      { workflowId, workflowType, inputType, streamName },
+      { workflowId, workflowType, inputType, streamName, input: message },
       async (scope) =>
         asyncRetry(
           () =>

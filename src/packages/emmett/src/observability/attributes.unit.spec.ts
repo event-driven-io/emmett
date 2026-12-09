@@ -11,6 +11,7 @@ import {
 } from '@event-driven-io/almanac';
 import {
   EmmettAttributes,
+  EmmettAttributeTemplates,
   EmmettMetrics,
   EmmettSpans,
   EmmettTelemetryNaming,
@@ -199,6 +200,13 @@ describe('EmmettSpans', () => {
         aggregate: {
           operation: 'emmett.stream.aggregate',
           requiresTarget: false,
+        },
+        message: {
+          append: {
+            operation: 'emmett.stream.message.append',
+            requiresTarget: true,
+            kind: 'producer',
+          },
         },
       },
       projection: {
@@ -394,6 +402,23 @@ describe('EmmettTelemetryNaming', () => {
         ),
       ),
     ).toEqual([]);
+  });
+
+  it('accepts a message data attribute under its template prefix and rejects the bare prefix', () => {
+    expect(
+      telemetryNameViolations(
+        'attribute',
+        `${EmmettAttributeTemplates.message.data}productId`,
+        EmmettTelemetryNaming,
+      ),
+    ).toEqual([]);
+    expect(
+      telemetryNameViolations(
+        'attribute',
+        'emmett.message.data',
+        EmmettTelemetryNaming,
+      ),
+    ).not.toEqual([]);
   });
 
   it('keeps every attribute and metric name in the namespace of its object', () => {

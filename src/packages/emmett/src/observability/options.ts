@@ -4,6 +4,7 @@ import type {
   StartScopeOptions,
   TelemetryAttributes,
 } from '@event-driven-io/almanac';
+import type { Message } from '../typing';
 
 export type WithObservabilityScope<Context> = Context & {
   observabilityScope: ObservabilityScope;
@@ -52,7 +53,16 @@ export const withOperationScope = (
 
 export type PollTracing = 'off' | 'active' | 'verbose';
 
+export type IncludeMessagePayloads =
+  boolean | Readonly<Record<string, readonly string[]>>;
+
+export type MessageAttributesFunction = (
+  message: Message,
+) => TelemetryAttributes;
+
 export type EmmettObservabilityConfig = Partial<Observability<'emmett'>> & {
   pollTracing?: PollTracing;
-  includeMessagePayloads?: boolean;
+  includeMessagePayloads?: IncludeMessagePayloads;
+  messageAttributes?: MessageAttributesFunction;
+  spanPerAppendedMessage?: boolean;
 };
