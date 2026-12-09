@@ -298,7 +298,10 @@ describe('DeciderCommandHandler observability', () => {
       .then(({ spans }) => {
         spans
           .hasSingleSpanNamed('emmett.command.decide AddProductItem')
-          .hasAttribute('emmett.message.data.productId', 'p-1');
+          .hasAttributes({
+            'emmett.message.data.productId': 'p-1',
+            'emmett.message.data.quantity': 2,
+          });
         spans
           .hasSingleSpanNamed('emmett.stream.message.append ProductItemAdded')
           .hasNoAttributeStartingWith('emmett.message.data.');
@@ -353,7 +356,10 @@ describe('DeciderCommandHandler observability', () => {
         spans
           .hasSingleSpanNamed('emmett.command.decide AddProductItem')
           .hasNoAttributeStartingWith('shop.')
-          .hasAttribute('emmett.message.data.productId', 'p-1')
+          .hasAttributes({
+            'emmett.message.data.productId': 'p-1',
+            'emmett.message.data.quantity': 2,
+          })
           .hasNoError()
           .logged('warn', 'emmett.command.decide.attributes.exception', {
             attributes: {
