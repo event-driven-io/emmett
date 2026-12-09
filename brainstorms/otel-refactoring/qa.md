@@ -1076,3 +1076,17 @@ Answer (2026-12-09): "I don't see a reason why we should have commands and why w
 Answer (2026-12-09): "For DeciderCommandHandler 1st is the way we should go."
 
 Status: decided for `DeciderCommandHandler`: each step function gets a context that sets attributes on its decide span, and the decider sets its command's fields there. `HandleOptions.commands` is removed. How `CommandHandler` itself gets command types is open.
+
+## Q107 (step 6) Context and a command overload for both command handlers
+
+Context: `CommandHandler` names each decide span from `commandType` strings paired by position, the handler's `name`, the function's name or `unnamed`, which works but breaks silently when the array length differs. Setting the type from inside the step would need a span rename, because the name is fixed at span start. Options discussed: a step object with its type, a context that sets the type, typed `commandType`, a tuple-typed array, failing on a wrong length, dropping the array, the type as an attribute only, recording the span afterwards, and an overload that takes the command.
+
+Answer (2026-12-09): "c) could we have this as an overload?"
+
+Answer (2026-12-09): "Ok, so what about adding context to both command handlers (decider and regular) Then adding overload from C and typing of command type (optional) Then DecideCommandHandler calls the new overload? Context could be still useful to set attributes by user, thoughts?"
+
+Answer (2026-12-09): "so, commit and push what you have, then try to implement it and give me for a review, changes need to be backward compatible to main"
+
+Answer (2026-12-09), after the review: "sounds good, move on"
+
+Status: decided and approved after review. Step functions of both handlers get a context that sets attributes on their decide span: `(state, context)` for `CommandHandler`, `(command, state, context)` for `DeciderCommandHandler`'s `decide`. `CommandHandler`'s handle function gets an overload that takes one command or a list and a function `(command, state, context)` run once per command; each decide span takes its type from `command.type`, `includeMessagePayloads` and `messageAttributes` apply to the command, and the overload takes no `commandType`. `CommandHandler` takes an optional command type parameter that types `commandType`. `DeciderCommandHandler` calls the overload. Everything that compiles and runs on main keeps compiling and running the same, except `commandType` on `DeciderCommandHandler`, which Q104 removed.

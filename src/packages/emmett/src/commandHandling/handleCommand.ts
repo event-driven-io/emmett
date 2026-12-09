@@ -20,6 +20,7 @@ import {
 import {
   commandHandlerCollector,
   commandObservability,
+  type CommandDecisionContext,
   type CommandObservabilityConfig,
 } from './observability';
 import {
@@ -72,6 +73,7 @@ export type CommandHandlerOptions<
   State,
   StreamEvent extends Event,
   EventPayloadType extends Event = StreamEvent,
+  CommandType extends Command = Command,
 > = {
   evolve: (state: State, event: StreamEvent) => State;
   initialState: () => State;
@@ -84,7 +86,7 @@ export type CommandHandlerOptions<
     };
   };
   name?: string;
-  commandType?: string | string[];
+  commandType?: CommandType['type'] | CommandType['type'][];
   middleware?: CommandHandlerMiddlewareOptions<State, StreamEvent>;
 } & JSONSerializationOptions & {
     observability?: CommandObservabilityConfig;
@@ -102,30 +104,83 @@ export type HandleOptions<Store extends EventStore> = Parameters<
       }
   ) & {
     commandType?: string | string[];
-    commands?: Command[];
     observability?: OperationObservabilityOptions;
   };
 
+export type { CommandDecisionContext };
+
 export type CommandHandlerFunction<State, StreamEvent extends Event> = (
   state: State,
+  context: CommandDecisionContext,
 ) => StreamEvent | StreamEvent[] | Promise<StreamEvent | StreamEvent[]>;
+
+export type CommandDecideFunction<
+  State,
+  CommandType extends Command,
+  StreamEvent extends Event,
+> = (
+  command: CommandType,
+  state: State,
+  context: CommandDecisionContext,
+) => StreamEvent | StreamEvent[] | Promise<StreamEvent | StreamEvent[]>;
+
+export type CommandHandle<
+  State,
+  StreamEvent extends Event,
+  CommandType extends Command = Command,
+> = {
+  <Store extends EventStore>(
+    store: Store,
+    id: string,
+    handle:
+      | CommandHandlerFunction<State, StreamEvent>
+      | CommandHandlerFunction<State, StreamEvent>[],
+    handleOptions?: HandleOptions<Store> & {
+      commandType?: CommandType['type'] | CommandType['type'][];
+    },
+  ): Promise<CommandHandlerResult<State, StreamEvent, Store>>;
+  <Store extends EventStore>(
+    store: Store,
+    id: string,
+    command: CommandType | CommandType[],
+    decide: CommandDecideFunction<State, CommandType, StreamEvent>,
+    handleOptions?: HandleOptions<Store> & { commandType?: never },
+  ): Promise<CommandHandlerResult<State, StreamEvent, Store>>;
+};
 
 export const CommandHandler =
   <
     State,
     StreamEvent extends Event,
     EventPayloadType extends Event = StreamEvent,
+    CommandType extends Command = Command,
   >(
-    options: CommandHandlerOptions<State, StreamEvent, EventPayloadType>,
-  ) =>
+    options: CommandHandlerOptions<
+      State,
+      StreamEvent,
+      EventPayloadType,
+      CommandType
+    >,
+  ): CommandHandle<State, StreamEvent, CommandType> =>
   async <Store extends EventStore>(
     store: Store,
     id: string,
-    handle:
+    handleOrCommands:
       | CommandHandlerFunction<State, StreamEvent>
-      | CommandHandlerFunction<State, StreamEvent>[],
-    handleOptions?: HandleOptions<Store>,
+      | CommandHandlerFunction<State, StreamEvent>[]
+      | CommandType
+      | CommandType[],
+    decideOrOptions?:
+      | CommandDecideFunction<State, CommandType, StreamEvent>
+      | HandleOptions<Store>,
+    commandOptions?: HandleOptions<Store>,
   ): Promise<CommandHandlerResult<State, StreamEvent, Store>> => {
+    const { handle, commands, commandTypes, handleOptions } = resolveHandle<
+      State,
+      StreamEvent,
+      CommandType,
+      Store
+    >(handleOrCommands, decideOrOptions, commandOptions);
     const observability = commandObservability(options);
     const collector = commandHandlerCollector(observability);
     const streamName = (options.mapToStreamId ?? ((id: string) => id))(id);
@@ -139,16 +194,19 @@ export const CommandHandler =
     await beforeAll?.(handle, { streamName, handleOptions });
 
     const commandType: string | string[] | undefined =
+      commandTypes ??
       handleOptions?.commandType ??
       options.commandType ??
       options.name ??
       handlerNames(handle);
     const handlers = Array.isArray(handle) ? handle : [handle];
-    const stepCommandTypes = decideCommandTypes(
-      handleOptions?.commandType ?? options.commandType,
-      options.name,
-      handlers,
-    );
+    const stepCommandTypes = commands
+      ? commands.map((command) => command.type)
+      : decideCommandTypes(
+          handleOptions?.commandType ?? options.commandType,
+          options.name,
+          handlers,
+        );
     const commandScopeOptions = handleOptions?.observability;
     const appendOptionsFromHandle = toAppendOptions<
       Store,
@@ -206,21 +264,24 @@ export const CommandHandler =
 
               // 3. Run business logic
               for (const [step, handler] of handlers.entries()) {
-                const decision = composeMiddleware<
-                  State,
-                  CommandMiddlewareContext,
-                  StreamEvent
-                >(async (decisionState) => {
-                  const result = await handler(decisionState);
-                  return isDecisionHandlingResult<StreamEvent>(result)
-                    ? result
-                    : append(Array.isArray(result) ? result : [result]);
-                }, decisionMiddleware);
                 const result = await collector.decide(
                   scope,
                   stepCommandTypes[step]!,
-                  () => decision(state, undefined),
-                  handleOptions?.commands?.[step],
+                  (decisionContext) =>
+                    composeMiddleware<
+                      State,
+                      CommandMiddlewareContext,
+                      StreamEvent
+                    >(async (decisionState) => {
+                      const result = await handler(
+                        decisionState,
+                        decisionContext,
+                      );
+                      return isDecisionHandlingResult<StreamEvent>(result)
+                        ? result
+                        : append(Array.isArray(result) ? result : [result]);
+                    }, decisionMiddleware)(state, undefined),
+                  commands?.[step],
                 );
                 events = [...events, ...result.outputs];
 
@@ -328,6 +389,58 @@ export const CommandHandler =
     await afterAll?.(result, { streamName, handleOptions });
     return result;
   };
+
+const resolveHandle = <
+  State,
+  StreamEvent extends Event,
+  CommandType extends Command,
+  Store extends EventStore,
+>(
+  handleOrCommands:
+    | CommandHandlerFunction<State, StreamEvent>
+    | CommandHandlerFunction<State, StreamEvent>[]
+    | CommandType
+    | CommandType[],
+  decideOrOptions:
+    | CommandDecideFunction<State, CommandType, StreamEvent>
+    | HandleOptions<Store>
+    | undefined,
+  commandOptions: HandleOptions<Store> | undefined,
+): {
+  handle:
+    | CommandHandlerFunction<State, StreamEvent>
+    | CommandHandlerFunction<State, StreamEvent>[];
+  commands: CommandType[] | undefined;
+  commandTypes: string | string[] | undefined;
+  handleOptions: HandleOptions<Store> | undefined;
+} => {
+  if (typeof decideOrOptions !== 'function')
+    return {
+      handle: handleOrCommands as
+        | CommandHandlerFunction<State, StreamEvent>
+        | CommandHandlerFunction<State, StreamEvent>[],
+      commands: undefined,
+      commandTypes: undefined,
+      handleOptions: decideOrOptions,
+    };
+
+  const decide = decideOrOptions;
+  const commands = (
+    Array.isArray(handleOrCommands) ? handleOrCommands : [handleOrCommands]
+  ) as CommandType[];
+  return {
+    handle: commands.map(
+      (command): CommandHandlerFunction<State, StreamEvent> =>
+        (state, context) =>
+          decide(command, state, context),
+    ),
+    commands,
+    commandTypes: Array.isArray(handleOrCommands)
+      ? commands.map((command) => command.type)
+      : commands[0]!.type,
+    handleOptions: commandOptions,
+  };
+};
 
 const toAppendOptions = <
   Store extends EventStore,

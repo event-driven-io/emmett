@@ -10,6 +10,7 @@ import {
   type Meter,
   type MetricAttributes,
   type ObservabilityContextGenerator,
+  type TelemetryAttributes,
   type Tracer,
 } from '@event-driven-io/almanac';
 import {
@@ -78,6 +79,10 @@ export const commandObservability = (
 export type CommandHandlerCollectorContext = {
   streamName: string;
   commandType?: string | string[];
+};
+
+export type CommandDecisionContext = {
+  setAttributes: (attributes: TelemetryAttributes) => void;
 };
 
 export const commandHandlerCollector = (
@@ -154,7 +159,9 @@ export const commandHandlerCollector = (
     decide: async <Output extends Event>(
       scope: ObservabilityScope,
       commandType: string,
-      decision: () => Promise<DecisionHandlingResult<Output>>,
+      decision: (
+        context: CommandDecisionContext,
+      ) => Promise<DecisionHandlingResult<Output>>,
       command?: Message,
     ): Promise<DecisionHandlingResult<Output>> => {
       const timer = commandDecideDuration.startTimer();
@@ -167,7 +174,12 @@ export const commandHandlerCollector = (
           EmmettSpans.command.decide,
           async (decideScope) => {
             logFailure?.(decideScope, EmmettSpans.command.decide);
-            const result = await decision();
+            const result = await decision({
+              setAttributes: (attributes) =>
+                decideScope.setAttributes(attributes, {
+                  target: 'currentSpan',
+                }),
+            });
             const commandResult = result.type.toLowerCase();
             outcome = { [A.command.result]: commandResult };
             decideScope.setAttributes(
