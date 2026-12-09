@@ -2035,7 +2035,11 @@ describe('processor message payloads', () => {
             'emmett.processor.message.handle ProductItemAdded',
           )
           .hasNoAttributeStartingWith('shop.')
-          .hasAttribute('emmett.message.data.productId', 'p-1')
+          .hasAttributes({
+            'emmett.message.data.productId': 'p-1',
+            'emmett.message.data.quantity': 2,
+            'emmett.message.data.price': { amount: 10, currency: 'EUR' },
+          })
           .hasNoError()
           .logged(
             'warn',

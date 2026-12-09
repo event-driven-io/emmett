@@ -703,7 +703,13 @@ describe('WorkflowHandler observability', () => {
         expect(result.appendedMessages.length).toBeGreaterThan(0);
         spans
           .hasSingleSpanNamed('emmett.workflow.handle InitiateGroupCheckout')
-          .hasAttribute('emmett.message.data.clerkId', 'clerk-1')
+          .hasAttributes({
+            'emmett.message.data.groupCheckoutId':
+              'group-checkout-attributes-failure',
+            'emmett.message.data.clerkId': 'clerk-1',
+            'emmett.message.data.guestStayAccountIds': ['guest-1'],
+            'emmett.message.data.now': '2026-01-01T00:00:00.000Z',
+          })
           .hasNoError()
           .logged('warn', 'emmett.workflow.handle.attributes.exception', {
             attributes: {

@@ -677,6 +677,45 @@ describe('inMemoryEventStore message payloads', () => {
       });
   });
 
+  it('appends the message, records no payload fields and logs a warning when its data cannot be serialised', () => {
+    const data: { productId: string; quantity: number; self?: unknown } = {
+      productId: 'p-1',
+      quantity: 2,
+    };
+    data.self = data;
+    return given((observability) =>
+      getInMemoryEventStore({
+        observability: {
+          ...observability,
+          includeMessagePayloads: true,
+          messageAttributes: (message) => ({
+            'shop.message.kind': message.type,
+          }),
+        },
+      }),
+    )
+      .when(async (store) => {
+        await store.appendToStream<ProductItemAdded>('shopping_cart-123', [
+          { type: 'ProductItemAdded', data },
+        ]);
+        return store.readStream('shopping_cart-123');
+      })
+      .then(({ spans, result }) => {
+        expect(result.events.map((event) => event.type)).toEqual([
+          'ProductItemAdded',
+        ]);
+        spans
+          .hasSingleSpanNamed('emmett.stream.message.append ProductItemAdded')
+          .hasNoAttributeStartingWith('emmett.message.data.')
+          .hasAttribute('shop.message.kind', 'ProductItemAdded')
+          .logged('warn', 'emmett.stream.message.append.attributes.exception', {
+            body: 'Message payload could not be recorded',
+            attributes: { [A.message.type]: 'ProductItemAdded' },
+          });
+        spans.loggedCount(1);
+      });
+  });
+
   it('fails the naming check when messageAttributes returns a name inside an OpenTelemetry namespace', async () => {
     await expect(
       given((observability) =>
