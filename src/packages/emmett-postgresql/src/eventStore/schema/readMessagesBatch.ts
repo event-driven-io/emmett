@@ -106,7 +106,7 @@ export const readMessagesBatchSQL = (
     'batchSize' in options ? SQL`LIMIT ${options.batchSize}` : SQL.EMPTY;
 
   return SQL`
-    SELECT stream_id, stream_position, global_position, message_data, message_metadata, message_schema_version::text AS message_schema_version, message_kind, message_type, message_id, transaction_id
+    SELECT stream_id, stream_position, global_position, message_data, message_metadata, message_schema_version::text AS message_schema_version, message_kind, message_type, message_id, transaction_id, created
     FROM ${tableReference(options.databaseSchemaName, messagesTable.name)}
     WHERE partition = ${options?.partition ?? defaultTag}
       AND is_archived = FALSE
@@ -160,6 +160,7 @@ export const readMessagesBatch = async <
           streamPosition: BigInt(row.stream_position),
           globalPosition,
           checkpoint: globalPosition,
+          timestamp: new Date(row.created),
         };
 
         return {

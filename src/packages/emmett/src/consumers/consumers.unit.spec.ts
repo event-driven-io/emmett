@@ -1285,6 +1285,78 @@ void describe('consumer observability', () => {
       );
   });
 
+  void it("records the source's name and partition on the poll, batch and message spans, and hands them to the handler", async () => {
+    const handlerContexts: unknown[] = [];
+
+    await given((config) =>
+      testConsumer({
+        source: {
+          ...pollingSource([() => [messageAt('1')]]),
+          name: 'orders.emt_messages',
+          partition: 'tenant-a',
+        },
+        processors: [
+          reactor({
+            processorId: 'cart-summary',
+            eachMessage: (_, context: MessageHandlerContext) => {
+              handlerContexts.push(context.messageSource);
+            },
+            observability: config,
+          }),
+        ],
+        until: { noMessagesLeft: true },
+        observability: { ...config, pollTracing: 'verbose' },
+      }),
+    )
+      .when((consumer) => consumer.start())
+      .then(({ spans }) => {
+        const tableAndPartition = {
+          [MessagingAttributes.destination.name]: 'orders.emt_messages',
+          [MessagingAttributes.destination.partition.id]: 'tenant-a',
+        };
+        spans
+          .hasSingleSpanNamed(S.consumer.poll.operation, {
+            attributes: { [A.consumer.poll.message.count]: 1 },
+          })
+          .hasAttributes(tableAndPartition);
+        spans
+          .hasSingleSpanNamed(`${S.processor.handle.operation} cart-summary`)
+          .hasAttributes(tableAndPartition);
+        spans
+          .hasSingleSpanNamed(`${S.processor.message.handle.operation} Tested`)
+          .hasAttributes(tableAndPartition);
+        assertDeepEqual(handlerContexts, [
+          { name: 'orders.emt_messages', partition: 'tenant-a' },
+        ]);
+      });
+  });
+
+  void it('records processor spans with neither table nor partition for a source without them', async () => {
+    await given((config) =>
+      testConsumer({
+        source: testSource([messageAt('1'), caughtUpAt('1')]).source,
+        processors: [
+          reactor({
+            processorId: 'cart-summary',
+            eachMessage: () => {},
+            observability: config,
+          }),
+        ],
+        until: { noMessagesLeft: true },
+        observability: config,
+      }),
+    )
+      .when((consumer) => consumer.start())
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed(`${S.processor.handle.operation} cart-summary`)
+          .hasNoAttributeStartingWith('messaging.destination.');
+        spans
+          .hasSingleSpanNamed(`${S.processor.message.handle.operation} Tested`)
+          .hasNoAttributeStartingWith('messaging.destination.');
+      });
+  });
+
   void it('records no processor lag for a source that cannot count its messages', async () => {
     await given((config) =>
       testConsumer({
@@ -1302,7 +1374,41 @@ void describe('consumer observability', () => {
         return meter.gauges.map(({ name }) => name);
       })
       .then(({ result: gauges }) =>
-        assertFalse(gauges.includes(EmmettMetrics.processor.lag.name)),
+        assertFalse(gauges.includes(EmmettMetrics.processor.lag.count.name)),
+      );
+  });
+
+  void it('records no lag duration when the last handled message has no timestamp', async () => {
+    await given((config) =>
+      testConsumer({
+        source: {
+          ...testSource([messageAt('1')], { lastCheckpoint: '2' }).source,
+          countMessagesBetween: () => 1,
+        },
+        processors: [
+          reactor({
+            processorId: 'cart-summary',
+            checkpoints: 'DISABLED',
+            eachMessage: () => {},
+            clock: { now: () => 30_000 },
+            observability: config,
+          }),
+        ],
+        observability: config,
+      }),
+    )
+      .when(async (consumer, { meter }) => {
+        const running = consumer.start();
+        await consumer.whenProcessed(ProcessorCheckpoint('1'));
+        await meter.collect();
+        await consumer.stop();
+        await running;
+        return meter.gauges.map(({ name, value }) => ({ name, value }));
+      })
+      .then(({ result }) =>
+        assertDeepEqual(result, [
+          { name: EmmettMetrics.processor.lag.count.name, value: 1 },
+        ]),
       );
   });
 

@@ -30,6 +30,8 @@ import {
 } from '../../observability/failures';
 import { asyncAwaiter } from '../../utils';
 import type { ConsumerReadEnd } from '../consumerReadRetry';
+import type { MessageSource } from '../messageSources/messageSource';
+import { messageSourceAttributes } from '../../observability/messageSourceAttributes';
 import { mergeWithDefaultObservability } from '../../observability/defaultObservability';
 
 export type ConsumerObservabilityConfig = Pick<
@@ -71,6 +73,12 @@ export const consumerObservability = (
   };
 };
 
+export type ProcessorLag = {
+  processorId: string;
+  lag: number;
+  lagDuration: number | undefined;
+};
+
 export type ConsumerReadTrace = {
   end: (read: {
     end: ConsumerReadEnd;
@@ -96,12 +104,16 @@ export const consumerCollector = (
   );
   const isTracingDeliveries = observability.pollTracing !== 'off';
 
-  const pollAttributes = (consumerId: string) => ({
+  const pollAttributes = (
+    consumerId: string,
+    messageSource: Pick<MessageSource, 'name' | 'partition'> | undefined,
+  ) => ({
     [A.consumer.id]: consumerId,
     [M.system.name]: MessagingSystemName,
     [M.operation.name]: 'poll',
     [M.operation.type]: 'receive',
     [M.client.id]: consumerId,
+    ...messageSourceAttributes(messageSource),
   });
 
   const recordPoll = (
@@ -118,7 +130,11 @@ export const consumerCollector = (
 
   return {
     tracePoll: async <Result extends { messages: readonly unknown[] }>(
-      context: { consumerId: string; processorCount: () => number },
+      context: {
+        consumerId: string;
+        messageSource?: Pick<MessageSource, 'name' | 'partition'> | undefined;
+        processorCount: () => number;
+      },
       fetch: () => Promise<Result>,
     ): Promise<Result> => {
       const timer = pollDuration.startTimer();
@@ -136,7 +152,10 @@ export const consumerCollector = (
           },
           {
             propagation: 'links',
-            attributes: pollAttributes(context.consumerId),
+            attributes: pollAttributes(
+              context.consumerId,
+              context.messageSource,
+            ),
             recordIf:
               observability.pollTracing === 'active'
                 ? (result) => result.messages.length > 0
@@ -151,16 +170,31 @@ export const consumerCollector = (
       }
     },
 
-    observeLag: (
-      lagOf: () => Promise<{ processorId: string; lag: number }[]>,
-    ): ObservableGauge =>
-      observability.meter.observableGauge(
-        EmmettMetrics.processor.lag,
-        async (result) => {
-          for (const { processorId, lag } of await lagOf())
-            result.observe(lag, { [A.processor.id]: processorId });
-        },
-      ),
+    observeLag: (lagOf: () => Promise<ProcessorLag[]>): ObservableGauge[] => {
+      // Meters call callbacks in registration order, so the duration gauge
+      // reuses the lag read started by the gauge above in the same collection.
+      let collected: Promise<ProcessorLag[]> = Promise.resolve([]);
+      return [
+        observability.meter.observableGauge(
+          EmmettMetrics.processor.lag.count,
+          async (result) => {
+            collected = lagOf();
+            for (const { processorId, lag } of await collected)
+              result.observe(lag, { [A.processor.id]: processorId });
+          },
+        ),
+        observability.meter.observableGauge(
+          EmmettMetrics.processor.lag.duration,
+          async (result) => {
+            for (const { processorId, lag, lagDuration } of await collected) {
+              const value = lag === 0 ? 0 : lagDuration;
+              if (value !== undefined)
+                result.observe(value, { [A.processor.id]: processorId });
+            }
+          },
+        ),
+      ];
+    },
 
     lifecycleScope: <T>(
       span: SpanDefinitionWithoutTarget,

@@ -102,6 +102,7 @@ export type CommonRecordedMessageMetadata = Readonly<{
   causationId?: string;
   traceId?: string;
   spanId?: string;
+  timestamp?: Date;
 }>;
 
 export type WithGlobalPosition = Readonly<{

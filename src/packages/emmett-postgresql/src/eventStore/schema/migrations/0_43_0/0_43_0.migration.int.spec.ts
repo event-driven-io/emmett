@@ -47,6 +47,7 @@ import {
 import { appendToStream as appendToStreamToCurrentSchema } from '../../appendToStream';
 import { readStream } from '../../readStream';
 import { eventStoreSchemaMigrationsFor, schemaMigrationFor } from '..';
+import { migration_0_43_0_addMessageTimestampsAppend } from './0_43_0.migration';
 import { readProcessorCheckpoint } from '../../readProcessorCheckpoint';
 import { storeProcessorCheckpoint } from '../../storeProcessorCheckpoint';
 import { defaultTag } from '../../typing';
@@ -480,8 +481,9 @@ void describe('Schema migrations tests', () => {
       pool.execute.query<{
         message_id: string;
         message_schema_version: string;
+        created: Date;
       }>(
-        SQL`SELECT message_id, message_schema_version FROM emt_messages WHERE stream_id = ${streamId}`,
+        SQL`SELECT message_id, message_schema_version, created FROM emt_messages WHERE stream_id = ${streamId}`,
       ),
     );
 
@@ -588,6 +590,7 @@ void describe('Schema migrations tests', () => {
           streamPosition: 1n,
           globalPosition,
           checkpoint: globalPosition,
+          timestamp: new Date(stored.created),
         },
       },
     ]);
@@ -601,10 +604,8 @@ void describe('Schema migrations tests', () => {
       streamId,
       messageId,
     );
-    assertEqual(
-      '2',
-      (await readStoredMessage(streamId)).message_schema_version,
-    );
+    const stored = await readStoredMessage(streamId);
+    assertEqual('2', stored.message_schema_version);
 
     // When
     await runSQLMigrations(pool, eventStoreSchemaMigrationsFor());
@@ -623,6 +624,7 @@ void describe('Schema migrations tests', () => {
           streamPosition: 1n,
           globalPosition,
           checkpoint: globalPosition,
+          timestamp: new Date(stored.created),
         },
       },
     ]);
@@ -789,6 +791,16 @@ void describe('Schema migrations tests', () => {
         )
       ).rows;
 
+    const readTimestamps = async (
+      streamId: string,
+      databaseSchemaName = 'public',
+    ) =>
+      (
+        await pool.execute.query<{ created: Date }>(
+          SQL`SELECT created FROM ${SQL.identifier(databaseSchemaName)}.emt_messages WHERE stream_id = ${streamId} ORDER BY stream_position`,
+        )
+      ).rows.map(({ created }) => new Date(created));
+
     const recordedMetadata = (
       streamId: string,
       messageId: string,
@@ -808,17 +820,67 @@ void describe('Schema migrations tests', () => {
       messageId: string,
       streamPosition: bigint,
       globalPosition: ProcessorCheckpoint,
+      timestamp: Date,
     ) => ({
       type: 'ProductItemAdded',
       kind: 'Event' as const,
       data: productItemData(streamId),
       schemaVersion,
-      metadata: recordedMetadata(
-        streamId,
-        messageId,
-        streamPosition,
-        globalPosition,
-      ),
+      metadata: {
+        ...recordedMetadata(
+          streamId,
+          messageId,
+          streamPosition,
+          globalPosition,
+        ),
+        timestamp,
+      },
+    });
+
+    const appendWithTimestamp = async (streamId: string, timestamp: Date) => {
+      const event: Event<
+        'ProductItemAdded',
+        ProductItemAdded['data'],
+        { timestamp: Date }
+      > = {
+        type: 'ProductItemAdded',
+        data: productItemData(streamId),
+        metadata: { timestamp },
+      };
+      const appended = await pool.withConnection((connection) =>
+        appendToStreamToCurrentSchema(connection, streamId, 'shopping_cart', [
+          event,
+        ]),
+      );
+      assertTrue(appended.success);
+    };
+
+    void it('0.43.0 append stores the passed timestamp as the created time, after migrating from 0.43.0-rc.2', async () => {
+      await upgradeFrom_0_43_0_rc_2();
+      const streamId = `shopping_cart-${crypto.randomUUID()}`;
+      const timestamp = new Date('2026-12-01T08:00:00Z');
+
+      await appendWithTimestamp(streamId, timestamp);
+
+      assertDeepEqual(await readTimestamps(streamId), [timestamp]);
+    });
+
+    void it('0.43.0 append stores the passed timestamp as the created time, after migrating a store whose 0.43.0 append takes no timestamps', async () => {
+      await build_0_43_0_rc_2_store();
+      await runSQLMigrations(
+        pool,
+        migrations_0_43_0.filter(
+          ({ name }) =>
+            name !== migration_0_43_0_addMessageTimestampsAppend.name,
+        ),
+      );
+      await runSQLMigrations(pool, eventStoreSchemaMigrationsFor());
+      const streamId = `shopping_cart-${crypto.randomUUID()}`;
+      const timestamp = new Date('2026-12-01T08:00:00Z');
+
+      await appendWithTimestamp(streamId, timestamp);
+
+      assertDeepEqual(await readTimestamps(streamId), [timestamp]);
     });
 
     void it('0.43.0 append fails for version -1, after migrating from 0.43.0-rc.2', async () => {
@@ -879,6 +941,7 @@ void describe('Schema migrations tests', () => {
       ];
 
       const { events } = await readStream(pool.execute, streamId);
+      const timestamps = await readTimestamps(streamId);
 
       assertDeepEqual(
         events,
@@ -889,6 +952,7 @@ void describe('Schema migrations tests', () => {
             messageIds[index]!,
             BigInt(index + 1),
             globalPositions[index]!,
+            timestamps[index]!,
           ),
         ),
       );
@@ -921,6 +985,7 @@ void describe('Schema migrations tests', () => {
       ];
 
       const { events } = await readStream(pool.execute, streamId);
+      const timestamps = await readTimestamps(streamId);
       assertDeepEqual(
         events,
         [2, 3, 1, 1].map((schemaVersion, index) =>
@@ -930,6 +995,7 @@ void describe('Schema migrations tests', () => {
             messageIds[index]!,
             BigInt(index + 1),
             globalPositions[index]!,
+            timestamps[index]!,
           ),
         ),
       );
@@ -1011,7 +1077,14 @@ void describe('Schema migrations tests', () => {
 
       const { events } = await readStream(pool.execute, streamId);
       assertDeepEqual(events, [
-        recordedEvent(streamId, 2, messageId, 1n, globalPosition!),
+        recordedEvent(
+          streamId,
+          2,
+          messageId,
+          1n,
+          globalPosition!,
+          (await readTimestamps(streamId))[0]!,
+        ),
       ]);
     });
 
@@ -1031,7 +1104,14 @@ void describe('Schema migrations tests', () => {
 
       const { events } = await readStream(pool.execute, streamId);
       assertDeepEqual(events, [
-        recordedEvent(streamId, 2, messageId, 1n, globalPosition!),
+        recordedEvent(
+          streamId,
+          2,
+          messageId,
+          1n,
+          globalPosition!,
+          (await readTimestamps(streamId))[0]!,
+        ),
       ]);
     });
 
@@ -1054,7 +1134,14 @@ void describe('Schema migrations tests', () => {
         },
       ]);
       assertDeepEqual(events, [
-        recordedEvent(streamId, 3, messageId, 1n, globalPosition!),
+        recordedEvent(
+          streamId,
+          3,
+          messageId,
+          1n,
+          globalPosition!,
+          (await readTimestamps(streamId))[0]!,
+        ),
       ]);
     });
 
@@ -1243,6 +1330,7 @@ void describe('Schema migrations tests', () => {
           position_0_42_0.messageId,
           1n,
           position_0_42_0.globalPosition,
+          (await readTimestamps(streamId_0_42_0, databaseSchemaName))[0]!,
         ),
       ]);
       assertDeepEqual(events_0_43_0_rc_2.events, [
@@ -1252,6 +1340,7 @@ void describe('Schema migrations tests', () => {
           messageId_0_43_0_rc_2,
           1n,
           position_0_43_0_rc_2.globalPosition,
+          (await readTimestamps(streamId_0_43_0_rc_2, databaseSchemaName))[0]!,
         ),
       ]);
 
@@ -1269,6 +1358,10 @@ void describe('Schema migrations tests', () => {
       const current = await readStream(pool.execute, currentStreamId, {
         databaseSchemaName,
       });
+      const currentTimestamps = await readTimestamps(
+        currentStreamId,
+        databaseSchemaName,
+      );
       assertDeepEqual(
         current.events,
         [2, 3].map((schemaVersion, index) =>
@@ -1278,6 +1371,7 @@ void describe('Schema migrations tests', () => {
             currentMessageIds[index]!,
             BigInt(index + 1),
             currentGlobalPositions[index]!,
+            currentTimestamps[index]!,
           ),
         ),
       );

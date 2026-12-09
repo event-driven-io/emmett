@@ -249,7 +249,7 @@ describe('inMemoryEventStore create spans', () => {
 
   afterEach(() => setupEmmettObservability(undefined));
 
-  it('records a PRODUCER create span for each appended message, with no destination and, by default, no payload', () =>
+  it('records a PRODUCER create span for each appended message, with the in-memory table and partition and, by default, no payload', () =>
     given(({ includeMessagePayloads: _, ...observability }) =>
       getInMemoryEventStore({
         observability: {
@@ -290,8 +290,8 @@ describe('inMemoryEventStore create spans', () => {
               [M.operation.name]: 'append',
               [M.operation.type]: 'create',
               [M.message.id]: messageId,
-              [M.destination.name]: undefined,
-              [M.destination.partition.id]: undefined,
+              [M.destination.name]: 'emt:in_memory',
+              [M.destination.partition.id]: 'emt:default',
             })
             .hasNoAttributeStartingWith('emmett.message.data.');
       }));

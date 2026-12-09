@@ -18,16 +18,19 @@ import type {
   ProjectionHandlingType,
   ProjectionRegistration,
 } from '../projections';
-import type {
-  AnyEvent,
-  AnyMessage,
-  CombinedReadEventMetadata,
-  Event,
-  Message,
-  MessageHandlerContext,
-  ReadEvent,
-  ReadEventMetadataWithGlobalPosition,
+import {
+  defaultTag,
+  emmettPrefix,
+  type AnyEvent,
+  type AnyMessage,
+  type CombinedReadEventMetadata,
+  type Event,
+  type Message,
+  type MessageHandlerContext,
+  type ReadEvent,
+  type ReadEventMetadataWithGlobalPosition,
 } from '../typing';
+import { systemClock, type Clock } from '../taskProcessing/clock';
 import { tryPublishMessagesAfterCommit } from './afterCommit';
 import {
   inMemoryEventStoreConsumer,
@@ -85,6 +88,16 @@ export type InMemoryProjectionHandlerContext = MessageHandlerContext<{
   database?: InMemoryDatabase;
 }>;
 
+const passedInTimestamp = (event: Event): Date | undefined =>
+  'metadata' in event
+    ? (event.metadata as { timestamp?: Date } | undefined)?.timestamp
+    : undefined;
+
+const inMemoryOrigin = {
+  name: `${emmettPrefix}:in_memory`,
+  partition: defaultTag,
+};
+
 export type InMemoryEventStoreOptions =
   DefaultEventStoreOptions<InMemoryEventStore> & {
     projections?: ProjectionRegistration<
@@ -94,6 +107,7 @@ export type InMemoryEventStoreOptions =
     >[];
     database?: InMemoryDatabase;
     observability?: EventStoreObservabilityConfig;
+    clock?: Clock;
   };
 
 export type InMemoryReadEvent<EventType extends Event = Event> = ReadEvent<
@@ -144,6 +158,7 @@ export const getInMemoryEventStore = (
     .map(({ projection }) => projection);
 
   const observability = eventStoreObservability(eventStoreOptions);
+  const clock = eventStoreOptions?.clock ?? systemClock;
   const collector = eventStoreCollector(observability);
   const readStreamFromMemory = <
     EventType extends Event,
@@ -283,6 +298,7 @@ export const getInMemoryEventStore = (
                 streamName,
                 messageId,
                 event,
+                inMemoryOrigin,
               )),
             });
           }
@@ -295,6 +311,7 @@ export const getInMemoryEventStore = (
           );
 
           const allEventsCount = allEvents.length;
+          const timestamp = new Date(clock.now());
           const newEvents: ReadEvent<
             EventType,
             ReadEventMetadataWithGlobalPosition
@@ -311,6 +328,7 @@ export const getInMemoryEventStore = (
               causationId: context.causationId,
               traceId,
               spanId,
+              timestamp: passedInTimestamp(event) ?? timestamp,
             };
             return {
               ...event,

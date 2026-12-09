@@ -607,6 +607,11 @@ void describe('reading messages in batches', () => {
       }),
     );
     assertTrue(appended.success);
+    const timestamps = (
+      await pool.execute.query<{ created: Date }>(
+        SQL`SELECT created FROM emt_messages WHERE stream_id = ${streamId} ORDER BY stream_position`,
+      )
+    ).rows.map(({ created }) => new Date(created));
 
     const { messages: read } = await readMessagesBatch(pool.execute, {
       after: PostgreSQLEventStoreCheckpoint.default,
@@ -624,6 +629,7 @@ void describe('reading messages in batches', () => {
         streamPosition: BigInt(index + 1),
         globalPosition,
         checkpoint: globalPosition,
+        timestamp: timestamps[index],
       };
     };
     assertDeepEqual<unknown[]>(read, [
@@ -665,12 +671,13 @@ void describe('reading messages in batches', () => {
         await pool_0_43_0_rc_2.execute.command<{
           global_position: string;
           transaction_id: string;
+          created: Date;
         }>(
           SQL`INSERT INTO "emt_messages"
             (stream_id, stream_position, partition, message_data, message_metadata, message_schema_version, message_type, message_kind, message_id, transaction_id)
           VALUES
             (${streamId}, 1, ${defaultTag}, ${JSON.stringify({ meta: 'evt1' })}::jsonb, ${JSON.stringify(metadata)}::jsonb, ${schemaVersion}, 'TestEvent', 'E', ${messageId}, pg_current_xact_id())
-          RETURNING global_position, transaction_id`,
+          RETURNING global_position, transaction_id, created`,
         )
       ).rows;
       const globalPosition = checkpointOf(inserted!);
@@ -686,6 +693,7 @@ void describe('reading messages in batches', () => {
           streamPosition: 1n,
           globalPosition,
           checkpoint: globalPosition,
+          timestamp: new Date(inserted!.created),
         },
       } as const;
     };

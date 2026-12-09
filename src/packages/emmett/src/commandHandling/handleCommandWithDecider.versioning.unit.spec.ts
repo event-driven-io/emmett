@@ -201,6 +201,7 @@ void describe('DeciderCommandHandler schema versioning', () => {
           correlationId: expect.any(String) as unknown,
           spanId: expect.any(String) as unknown,
           traceId: expect.any(String) as unknown,
+          timestamp: expect.any(Date) as unknown,
         },
       },
     ]);

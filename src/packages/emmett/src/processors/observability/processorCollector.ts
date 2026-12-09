@@ -34,6 +34,8 @@ import {
   type ResolvedMessageSpanObservability,
 } from '../../observability/messagePayloads';
 import { traceContextOf } from '../../observability/messageTraceContext';
+import { messageSourceAttributes } from '../../observability/messageSourceAttributes';
+import type { MessageSource } from '../../consumers/messageSources/messageSource';
 import type { EmmettObservabilityConfig } from '../../observability/options';
 import type {
   AnyReadEventMetadata,
@@ -88,6 +90,7 @@ export type ProcessorCollectorContext = {
   processorId: string;
   type: string;
   checkpoint: ProcessorCheckpoint | null;
+  messageSource?: Pick<MessageSource, 'name' | 'partition'> | undefined;
 };
 
 export type ProcessorLifecycleContext = {
@@ -96,11 +99,12 @@ export type ProcessorLifecycleContext = {
   type: string;
 };
 
-const consumerAttributes = (processorId: string) => ({
+const consumerAttributes = (context: ProcessorCollectorContext) => ({
   [MessagingAttributes.system.name]: MessagingSystemName,
   [MessagingAttributes.operation.name]: 'handle',
   [MessagingAttributes.operation.type]: 'process',
-  [MessagingAttributes.consumer.group.name]: processorId,
+  [MessagingAttributes.consumer.group.name]: context.processorId,
+  ...messageSourceAttributes(context.messageSource),
 });
 
 const markReturnedFailure = (scope: ObservabilityScope, result: unknown) => {
@@ -182,7 +186,7 @@ export const processorCollector = (
             [A.processor.id]: context.processorId,
             [A.processor.type]: context.type,
             [A.processor.batch.message.count]: messages.length,
-            ...consumerAttributes(context.processorId),
+            ...consumerAttributes(context),
             [M.batch.messageCount]: messages.length,
           },
         },
@@ -244,7 +248,7 @@ export const processorCollector = (
             ...(meta?.streamPosition !== undefined
               ? { [A.stream.position]: Number(meta.streamPosition) }
               : {}),
-            ...consumerAttributes(context.processorId),
+            ...consumerAttributes(context),
           },
           // whatever the handler appends is caused by the message it handles
           context: {

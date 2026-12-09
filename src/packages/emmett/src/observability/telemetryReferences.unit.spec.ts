@@ -148,7 +148,7 @@ describe('telemetry names used outside the code', () => {
     ).panels.flatMap((row) => row.panels ?? []);
     const lagPanels = panels.filter((panel) =>
       panel.targets?.some((target) =>
-        target.expr.includes('emmett_processor_lag'),
+        target.expr.includes('emmett_processor_lag_count'),
       ),
     );
 
@@ -160,7 +160,7 @@ describe('telemetry names used outside the code', () => {
   it.each(readmes)('lists the processor lag in messages in %s', (path) => {
     const lagRows = read(path)
       .split('\n')
-      .filter((line) => line.includes('`emmett_processor_lag`'));
+      .filter((line) => line.includes('`emmett_processor_lag_count`'));
 
     expect(lagRows).toHaveLength(1);
     expect(lagRows[0]).toMatch(/\| gauge +\|.*\| Messages /);

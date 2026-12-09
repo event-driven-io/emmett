@@ -144,7 +144,7 @@ Open Grafana → Dashboards → **Emmett** folder → **Emmett** dashboard. It h
 | `emmett_stream_read_duration_seconds`      | histogram (s) | `error_type`                                                 | Stream read time (requires `eventStoreCollector`)   |
 | `emmett_stream_append_duration_seconds`    | histogram (s) | `error_type`                                                 | Stream append time (requires `eventStoreCollector`) |
 | `emmett_processor_handle_duration_seconds` | histogram (s) | `emmett_processor_id`, `emmett_processor_type`, `error_type` | Processor batch time (requires consumer framework)  |
-| `emmett_processor_lag`                     | gauge         | `emmett_processor_id`                                        | Messages behind tail (requires consumer framework)  |
+| `emmett_processor_lag_count`               | gauge         | `emmett_processor_id`                                        | Messages behind tail (requires consumer framework)  |
 
 `error_type` is set only when the operation failed. It holds the error class name, such as `ConcurrencyError`.
 

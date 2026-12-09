@@ -153,3 +153,76 @@ Built. Not ticked in `todo.md`.
 
 - Review `reviews/20261208T222328_step6_review.md`. Fixed: Step-1 (the in-memory append records the create spans first, then reads the stream version, checks it and writes with no await in between; a concurrent-append test guards this), Step-2 (default tests run without `includeMessagePayloads` in the setup or the instrumentation), Step-3 (a throwing `messageAttributes` drops only its own output; a payload serialisation error gets its own warning body), Step-5 (tests for null fields and missing data), Standards-1 (warning tests assert attributes and error), Standards-2 (collector-level tests for `messageCreationContext` and the `eventStoreObservability` defaults).
 - Left for Oskar: Step-4 / Standards-3, the public `HandleOptions.commands`.
+
+## Step 7. PostgreSQL: create spans, destination and lag (2026-12-09)
+
+Not started: stopped before writing code, because two decisions are open. No files outside this one were changed.
+
+What I checked:
+
+- Processor spans have no way to get the source's destination. Only the consumer calls `processor.handle(messages, context)` (`consumers.ts:550`), and the batch and message spans start inside the processor (`processorCollector.startScope` and `startMessageScope`). The source never reaches the processor. Any route changes a public type: the `MessageSource` type, `MessageProcessor.handle`, the handler context, or the recorded message metadata. The poll span has no such problem, because the consumer holds the source.
+- Appends never use a partition. `PostgresEventStore.appendToStream` has no partition option. The exported schema function `appendToStream` accepts `partition`, but its call to `appentToStreamRaw` passes only `expectedStreamVersion` and `databaseSchemaName` (`schema/appendToStream.ts`), so every message goes to `emt:default`. Criterion 6.14 ("an append with the schema `orders` and the partition `tenant-a`") has no public path to test.
+- Not blocked, for the next attempt: the PostgreSQL consumer builds its source without a partition, so 6.12 needs a source built with `postgreSQLMessageSource({ pool, partition: 'tenant-a' })` and passed as `source`. Seeding `tenant-a` needs `emt_add_partition('tenant-a')` and `appentToStreamRaw` with `partition`. `countMessagesBetween` can subtract the `globalPosition` of the two parsed PostgreSQL checkpoints. `eventStoreCollector.messageCreationContext` takes no destination yet, so it needs one more parameter.
+
+Decisions needed from Oskar:
+
+1. How do processor batch and message spans get the destination that the source supplies? Recommendation: the source declares it as an optional `destination` field, next to `countMessagesBetween`. The consumer passes it to `processor.handle` as an optional third argument, and the processor collector puts it on both spans. Why: the spec says the source supplies the destination, only the consumer calls `handle`, and handler contexts stay unchanged. Cost: one optional field on `MessageSource` and one optional parameter on `MessageProcessor.handle`. For MongoDB in step 8, the field could also be a function of the message. Other routes: a context key, which every handler would then see, or a metadata field on each read message, which changes the shape of recorded messages.
+2. What partition do PostgreSQL create spans report, and how is 6.14 tested? Recommendation: create spans report `emt:default`, the partition the store actually writes to. 6.14 then checks `orders.emt_messages` with `emt:default`. Why: the span reports what was written, and no new append API is needed. Once appends take a partition, the span reads it from the same value. The dropped `partition` in the schema function `appendToStream` would go into a separate issue. Other routes: fix the schema function and record create spans there (appending to a new partition first needs `emt_add_partition`), or add a partition option to the store's append (new public API, outside this work).
+
+Decided by Oskar in Q108 (spec r30, plan r12), which replaces both recommendations above:
+
+1. `MessageSource` gets two optional fields, `name` and `partition`. The consumer reads them from its source and puts them into the processor context it already passes to `handle`; the processor spans read them from there, and the poll span from the source. `handle` gets no new parameter and read message metadata doesn't change. The in-memory source sets `emt:in_memory` and `emt:default`, and so do the in-memory create spans.
+2. A create span reports the partition the append uses: the one passed in, or the default. The schema function `appendToStream` passes its `partition` on to `appentToStreamRaw`, so 6.14 is tested through it.
+
+### Step 7 attempt after Q108 (2026-12-09)
+
+Built and green, with three decisions open from the review (below). Not ticked in `todo.md`.
+
+- Core: `MessageSource` has optional `name` and `partition`; `MessageSourceOrigin` is `Pick<MessageSource, 'name' | 'partition'>`. The consumer puts them into the processor context as `context.messageSource` (only when the source sets one) and passes them to the poll span. The processor reads `partialContext.messageSource` for the batch span and hands it to `eachBatch`, so the message span and handlers get it under any processing scope. `HandlerContextRoot` forbids the key; `MessageHandlerContext`, `AnyMessageHandlerContext` and `PartialHandlerContext` declare it. `observability/destinationAttributes.ts` (internal) maps it to `messaging.destination.name` and `partition.id`. The in-memory source sets `InMemoryMessageSourceOrigin` (`emt:in_memory`, `emt:default`), and the in-memory store passes it to `messageCreationContext`, which takes an optional `writtenTo: MessageSourceOrigin`.
+- PostgreSQL: the source sets `name` (`emt_messages`, schema-prefixed when set), `partition` (or `emt:default`), passes the partition to `readMessagesBatch`, and provides `countMessagesBetween` from global positions. The schema function `appendToStream` passes `partition` to `appentToStreamRaw` and takes an optional `messageCreationContext(messageId, message, writtenTo)`; the store passes one that records the create span through the collector. The store's setup already accepted the three options through `eventStoreObservability`.
+- Tests: in-memory 6.22 and 6.23 replace the "no destination" assertions (collecting and real SDK); consumer spec covers a source with name and partition (poll, batch, message spans and the handler context) and a source without them. PostgreSQL e2e covers 6.1 to 6.6, 6.14 (through the schema function, schema `orders_<uuid>`) and the extras; the PostgreSQL consumer spec covers 6.7 to 6.13, 6.15 to 6.21 and poll tracing off. 6.10 uses `retry: NoRetries`, because default retries add `emmett.processor.retry.attempt = 1`; the span also carries `emmett.scope.main = true`. The lag tests call `consumer.stop()`, not `close()`, because `ObservabilitySpec` closes the consumer again and a second `close()` ends the shared pool of the connection string (existing behaviour, not changed).
+- Reviews: `reviews/20261209T091129_step7_review.md` and `reviews/20261209T092008_step7_review.md`. Fixed: Step-3, Step-4 (PostgreSQL), Standards-2, Standards-3. Open, implementation: Step-6 (no in-memory test for 6.15).
+
+Decisions needed from Oskar:
+
+1. Step-1 (spec): a PostgreSQL source with a partition counts lag from global positions, which are shared by all partitions, so messages in other partitions are counted too (for example 9 instead of 1). Accept and document it, or record no lag for a source with a non-default partition?
+2. Step-2 / Standards-1 (spec): the context key `messageSource` (shape `{ name, partition }`) and the public names `MessageSourceOrigin` and `InMemoryMessageSourceOrigin`. The key can't be top-level `partition`, because the PostgreSQL processor context already has `partition` (its checkpoint partition). A user context that already declares `messageSource` stops compiling.
+3. Step-5 (plan): the schema function `appendToStream` gets a public `messageCreationContext` option and `AppendToStreamMessageCreationContext` type, which is how 6.14 records create spans through it. Keep it public, or another route?
+
+### Step 7 follow-up (2026-12-09)
+
+- Oskar said "then try it" to moving create spans into the store: `getPostgreSQLEventStore().appendToStream` now records each create span (table with schema, partition `emt:default`) before it calls the schema function and puts `messageId`, `traceId` and `spanId` into the message metadata, which the schema function spreads last. A message that already holds a trace context keeps it and gets no create span (6.3 passes). `messageCreationContext` and `AppendToStreamMessageCreationContext` are gone; the schema function still passes `partition` to `appentToStreamRaw`.
+- 6.14 is tested through the store with schema `orders_<uuid>` and `emt:default`. The store's `AppendToStreamOptions` (`emmett/src/eventStore/eventStore.ts:248-256`) has no partition, so a create span for `tenant-a` is not reachable through the store; the store reports `emt:default`, which is the partition it writes to. The pass-through is covered by the 6.12 test.
+- In-memory 6.15 test added (review Step-6).
+- `observability/destinationAttributes.ts` renamed to `messageSourceAttributes.ts`, function `messageSourceAttributes`.
+- Still for Oskar: the lag over-count, the `messageSource` context key and the `MessageSourceOrigin` / `InMemoryMessageSourceOrigin` names.
+
+### Step 7 after Q109 (2026-12-09)
+
+Built test-first. Not ticked in `todo.md`: two decisions are open (below).
+
+- Context key: `messageSource` typed inline as `Pick<MessageSource, 'name' | 'partition'>`; `MessageSourceOrigin` and `InMemoryMessageSourceOrigin` removed, the in-memory values are a non-exported `inMemoryOrigin` in the source and in the store.
+- Clock: Emmett's `taskProcessing/clock.ts` has `Clock`, `systemClock` (milliseconds since 1970, the existing calculation) and the `unrefTimer` helper. Almanac's `systemClock` uses a copy of the same calculation; Emmett does not import it. Emmett exports its own `systemClock` and `Clock` from `observability/index.ts`, where the Almanac `systemClock` re-export was. The task processor, the processors (`BaseMessageProcessorOptions`) and the in-memory store take `clock?`.
+- `timestamp?: Date` is in `CommonRecordedMessageMetadata`. The in-memory store sets it from its clock. PostgreSQL `readStream` and `readMessagesBatch` select `created` into it.
+- Lag: `countMessagesBetween` may return a promise. The PostgreSQL source counts with a query (`schema/countMessagesBetween.ts`) with the poll's conditions. The processor keeps the last handled message's `timestamp` and exposes the optional `lastHandledMessageAge()`; the consumer registers a second gauge, `EmmettMetrics.processor.lagDuration`, that reads the snapshot the lag gauge started in the same collection, so the last checkpoint is still read once per collection.
+- Tests: 6.24, 6.26, 6.27 and the uncommitted-transaction extra (PostgreSQL consumer spec), 6.28 (in-memory), 6.29 (both clocks), 6.30 (task processor), the no-timestamp extra (consumer spec), and a PostgreSQL read test that `timestamp` equals `created`. Existing tests that compare whole metadata now include `timestamp`.
+
+Decisions needed from Oskar:
+
+1. The name `emmett.processor.lag.duration` breaks the rule "a name is never also a namespace" (spec, Naming rules, Q4), because `emmett.processor.lag` exists. Almanac's naming check fails every test that records both gauges: "name \"emmett.processor.lag\" must not also be the namespace of \"emmett.processor.lag.duration\"". Almanac's own spec uses `emmett.processor.lag` with `emmett.processor.lag.max` as its example violation. With a temporary name the full unit suite and the PostgreSQL package pass; with the decided name, 8 unit tests fail on this check alone.
+2. PostgreSQL setting `created` from the store's clock (6.25, and the store-clock part of 6.26) needs a new append function: `emt_append_to_stream_v_0_43_0` inserts without `created`, and functions are created only when missing, so existing databases need a new function version and a migration. Plan and spec say no migration only for the count. Not built; the store has no `clock` option yet, and 6.26 uses the `created` value the database set.
+
+
+### Step 7 after Q110 (2026-12-09)
+
+- Both decisions above are settled by Q110. The gauge is now `emmett.processor.lag.count` (`EmmettMetrics.processor.lag.count`), next to `emmett.processor.lag.duration` (`EmmettMetrics.processor.lag.duration`). The sample dashboards and READMEs use `emmett_processor_lag_count`. The Q4 naming failures are gone.
+- On append, the PostgreSQL store (new `clock?` option) and the in-memory store set `timestamp` in each message's metadata from their clock. A passed-in `timestamp` is kept. The SQL append function, the tables and the migrations are unchanged. On read, PostgreSQL parses the metadata string into a `Date` and falls back to `created` when the value is missing or not a valid date (`recordedTimestamp` in `schema/typing.ts`).
+- Tests: 6.25 and 6.31 (e2e spec), 6.32 (`readStream` and `readMessagesBatch` specs, rows inserted with SQL), a copy of 6.31 for the in-memory store, and 6.26 and 6.27 now take the handled message's time from a store clock. The before-commit hook now receives `timestamp`, so the e2e comparison no longer drops it.
+- Still open: the callback-order comment in `consumerCollector.ts` (left as it is). `almanac/TELEMETRY_NAMING.md:52` still mentions `emmett.processor.lag` (with the unit `{event}`); step 8 rewrites that document.
+
+### Step 7 after Q111 (2026-12-09)
+
+- `emt_append_to_stream_v_0_43_0` takes `v_message_timestamps timestamptz[]` after `v_message_kinds` and writes `COALESCE(timestamp, now())` into `created`. The legacy text-schema `emt_append_to_stream` is unchanged: `callAppendToStream` never calls it; it exists only for rc.2 app versions.
+- New 0.43.0 migration `emt:postgresql:eventstore:0.43.0:add-message-timestamps-append`. When the function exists, the migration drops the old `emt_append_to_stream_v_0_43_0` overload and creates the new one. It is listed in `migrations_0_43_0` and in the named-schema list of `eventStoreSchemaMigrationsFor`. Nothing changed in 0_44_0.
+- `appentToStreamRaw` passes `metadata.timestamp ?? null` and leaves `timestamp` out of `message_metadata`. The store still fills it from its clock or keeps a passed-in value. Reads take `timestamp` from `created`; `recordedTimestamp` is gone.
+- Open: `0_44_0.snapshot.int.spec.ts` "0.44.0 schema is the latest one" now fails, because it snapshots the current schema migration. The hard rule says not to touch 0_44_0, so it is left for Oskar.
