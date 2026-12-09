@@ -22,6 +22,8 @@ import {
   EmmettAttributes,
   EmmettMetrics,
   EmmettSpans,
+  MessagingAttributes,
+  MessagingSystemName,
   type EmmettObservabilityConfig,
   type OperationObservabilityOptions,
   withOperationAttributes,
@@ -32,20 +34,45 @@ import {
   failureAttributes,
 } from '../../observability/failures';
 import { mergeWithDefaultObservability } from '../../observability/defaultObservability';
-import type { AnyReadEventMetadata, Event, ReadEvent } from '../../typing';
+import {
+  messageSpanAttributes,
+  messageSpanObservability,
+  type ResolvedMessageSpanObservability,
+} from '../../observability/messagePayloads';
+import { traceContextOf } from '../../observability/messageTraceContext';
+import type {
+  AnyReadEventMetadata,
+  Event,
+  Message,
+  ReadEvent,
+} from '../../typing';
 
 export type EventStoreObservabilityConfig = Pick<
   EmmettObservabilityConfig,
-  'tracer' | 'meter' | 'logger' | 'contextGenerator' | 'attributeTarget'
+  | 'tracer'
+  | 'meter'
+  | 'logger'
+  | 'contextGenerator'
+  | 'attributeTarget'
+  | 'includeMessagePayloads'
+  | 'messageAttributes'
+  | 'spanPerAppendedMessage'
 >;
 
-export type ResolvedEventStoreObservability = {
-  tracer: Tracer;
-  meter: Meter;
-  logger: Logger;
-  contextGenerator: ObservabilityContextGenerator;
-  attributeTarget: AttributeTarget;
-  attributePrefix?: 'emmett';
+export type ResolvedEventStoreObservability =
+  ResolvedMessageSpanObservability & {
+    tracer: Tracer;
+    meter: Meter;
+    logger: Logger;
+    contextGenerator: ObservabilityContextGenerator;
+    attributeTarget: AttributeTarget;
+    attributePrefix?: 'emmett';
+    spanPerAppendedMessage?: boolean;
+  };
+
+export type MessageCreationContext = {
+  traceId: string;
+  spanId: string;
 };
 
 export const eventStoreObservability = (
@@ -65,6 +92,8 @@ export const eventStoreObservability = (
       observability?.contextGenerator ?? defaultObservabilityContextGenerator,
     attributeTarget: observability?.attributeTarget ?? 'both',
     attributePrefix: 'emmett',
+    spanPerAppendedMessage: observability?.spanPerAppendedMessage ?? true,
+    ...messageSpanObservability(observability),
   };
 };
 
@@ -210,6 +239,48 @@ export const eventStoreCollector = (
       } finally {
         timer.stop(failureAttributes(failure));
       }
+    },
+
+    messageCreationContext: (
+      scope: ObservabilityScope,
+      streamName: string,
+      messageId: string,
+      message: Message & { metadata?: unknown },
+    ): Promise<MessageCreationContext> => {
+      const existing = traceContextOf(message);
+      if (existing) return Promise.resolve(existing);
+
+      if (observability.spanPerAppendedMessage === false) {
+        const { traceId, spanId } = scope.context;
+        return Promise.resolve({ traceId, spanId });
+      }
+
+      const span = EmmettSpans.stream.message.append;
+      const { attributes, logFailure } = messageSpanAttributes(
+        observability,
+        message,
+      );
+      return scope.scope(
+        span,
+        (createScope) => {
+          logFailure(createScope, span);
+          const { traceId, spanId } = createScope.context;
+          return Promise.resolve({ traceId, spanId });
+        },
+        {
+          target: message.type,
+          attributes: {
+            ...attributes,
+            [A.message.id]: messageId,
+            [A.message.type]: message.type,
+            [A.stream.name]: streamName,
+            [MessagingAttributes.system.name]: MessagingSystemName,
+            [MessagingAttributes.operation.name]: 'append',
+            [MessagingAttributes.operation.type]: 'create',
+            [MessagingAttributes.message.id]: messageId,
+          },
+        },
+      );
     },
 
     instrumentAggregate: async <Result extends AggregateStreamResult<unknown>>(

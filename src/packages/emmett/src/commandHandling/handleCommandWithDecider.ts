@@ -72,20 +72,19 @@ export const DeciderCommandHandler =
       afterAll,
     } = resolveMiddleware(middleware);
 
-    const deciders = (Array.isArray(commands) ? commands : [commands]).map(
-      (command) => async (state: State) => {
-        const handler = composeMiddleware<CommandType, State, StreamEvent>(
-          (input, decisionState) => {
-            const result = decide(input, decisionState);
-            return Promise.resolve(
-              append(Array.isArray(result) ? result : [result]),
-            );
-          },
-          decisionMiddleware,
-        );
-        return (await handler(command, state)) as unknown as StreamEvent[];
-      },
-    );
+    const stepCommands = Array.isArray(commands) ? commands : [commands];
+    const deciders = stepCommands.map((command) => async (state: State) => {
+      const handler = composeMiddleware<CommandType, State, StreamEvent>(
+        (input, decisionState) => {
+          const result = decide(input, decisionState);
+          return Promise.resolve(
+            append(Array.isArray(result) ? result : [result]),
+          );
+        },
+        decisionMiddleware,
+      );
+      return (await handler(command, state)) as unknown as StreamEvent[];
+    });
 
     const result = await CommandHandler<State, StreamEvent, EventPayloadType>({
       ...rest,
@@ -98,6 +97,7 @@ export const DeciderCommandHandler =
     })(eventStore, id, deciders, {
       commandType: commandTypesOf(commands),
       ...handleOptions,
+      commands: stepCommands,
     });
 
     await afterAll?.(result, {

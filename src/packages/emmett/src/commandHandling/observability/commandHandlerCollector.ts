@@ -28,7 +28,12 @@ import type {
   OperationObservabilityOptions,
 } from '../../observability/options';
 import { withOperationAttributes } from '../../observability/options';
-import type { Event } from '../../typing';
+import {
+  messageSpanAttributes,
+  messageSpanObservability,
+  type ResolvedMessageSpanObservability,
+} from '../../observability/messagePayloads';
+import type { Event, Message } from '../../typing';
 import type { DecisionHandlingResult } from '../middleware';
 
 export type CommandObservabilityConfig = Pick<
@@ -38,15 +43,15 @@ export type CommandObservabilityConfig = Pick<
   | 'logger'
   | 'attributeTarget'
   | 'includeMessagePayloads'
+  | 'messageAttributes'
   | 'contextGenerator'
 >;
 
-export type ResolvedCommandObservability = {
+export type ResolvedCommandObservability = ResolvedMessageSpanObservability & {
   tracer: Tracer;
   meter: Meter;
   logger: Logger;
   attributeTarget: AttributeTarget;
-  includeMessagePayloads: boolean;
   contextGenerator: ObservabilityContextGenerator;
 };
 
@@ -64,9 +69,9 @@ export const commandObservability = (
     meter: observability?.meter ?? noopMeter(),
     logger: observability?.logger ?? noopLogger,
     attributeTarget: observability?.attributeTarget ?? 'both',
-    includeMessagePayloads: observability?.includeMessagePayloads ?? false,
     contextGenerator:
       observability?.contextGenerator ?? defaultObservabilityContextGenerator,
+    ...messageSpanObservability(observability),
   };
 };
 
@@ -150,13 +155,18 @@ export const commandHandlerCollector = (
       scope: ObservabilityScope,
       commandType: string,
       decision: () => Promise<DecisionHandlingResult<Output>>,
+      command?: Message,
     ): Promise<DecisionHandlingResult<Output>> => {
       const timer = commandDecideDuration.startTimer();
       let outcome: MetricAttributes = {};
+      const { attributes, logFailure } = command
+        ? messageSpanAttributes(observability, command)
+        : { attributes: {}, logFailure: undefined };
       try {
         return await scope.scope(
           EmmettSpans.command.decide,
           async (decideScope) => {
+            logFailure?.(decideScope, EmmettSpans.command.decide);
             const result = await decision();
             const commandResult = result.type.toLowerCase();
             outcome = { [A.command.result]: commandResult };
@@ -174,7 +184,7 @@ export const commandHandlerCollector = (
           },
           {
             target: commandType,
-            attributes: { [A.command.type]: commandType },
+            attributes: { ...attributes, [A.command.type]: commandType },
           },
         );
       } catch (error) {

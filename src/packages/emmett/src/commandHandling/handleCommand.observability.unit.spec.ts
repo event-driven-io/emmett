@@ -25,7 +25,7 @@ import { rejectOn, skipOn, stopAfter } from './middleware';
 
 const naming = {
   ...EmmettTelemetryNaming,
-  externalNames: ['test.append.option', 'test.request'],
+  externalNames: ['shop.product.id', 'test.append.option', 'test.request'],
 };
 
 type ItemAdded = Event<'ItemAdded', { productId: string }>;
@@ -1278,5 +1278,64 @@ describe('handler observability', () => {
             .hasAttribute('error.type', 'ExpectedVersionConflictError');
         });
     });
+  });
+
+  void describe('message payloads', () => {
+    void it('records no command fields when payloads are on in the instrumentation, and puts the event fields on its create span', () =>
+      given((observability) => {
+        setupEmmettObservability({ includeMessagePayloads: true });
+        const { includeMessagePayloads: _, ...withoutPayloadSetting } =
+          observability;
+        return {
+          eventStore: getInMemoryEventStore({
+            observability: withoutPayloadSetting,
+          }),
+          handler: CommandHandler<Cart, ItemAdded>({
+            evolve: (state) => state,
+            initialState: () => ({ count: 0 }),
+            commandType: 'AddItem',
+            observability: withoutPayloadSetting,
+          }),
+        };
+      })
+        .when(({ eventStore, handler }) =>
+          handler(eventStore, uuid(), () => [
+            { type: 'ItemAdded', data: { productId: 'p1' } },
+          ]),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.handle AddItem')
+            .hasNoAttributeStartingWith('emmett.message.data.');
+          spans
+            .hasSingleSpanNamed('emmett.command.decide AddItem')
+            .hasNoAttributeStartingWith('emmett.message.data.');
+          spans
+            .hasSingleSpanNamed('emmett.stream.message.append ItemAdded')
+            .hasAttribute('emmett.message.data.productId', 'p1');
+        }));
+
+    void it('puts the per-call attributes on the command span', () =>
+      given((observability) =>
+        CommandHandler<Cart, ItemAdded>({
+          evolve: (state) => state,
+          initialState: () => ({ count: 0 }),
+          commandType: 'AddItem',
+          observability,
+        }),
+      )
+        .when((handler) =>
+          handler(
+            getInMemoryEventStore(),
+            uuid(),
+            () => [{ type: 'ItemAdded', data: { productId: 'p1' } }],
+            { observability: { attributes: { 'shop.product.id': 'p-1' } } },
+          ),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.handle AddItem')
+            .hasAttribute('shop.product.id', 'p-1');
+        }));
   });
 });

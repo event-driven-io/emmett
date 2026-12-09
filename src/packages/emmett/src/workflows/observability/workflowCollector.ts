@@ -26,6 +26,12 @@ import {
   failureAttributes,
 } from '../../observability/failures';
 import { mergeWithDefaultObservability } from '../../observability/defaultObservability';
+import {
+  messageSpanAttributes,
+  messageSpanObservability,
+  type ResolvedMessageSpanObservability,
+} from '../../observability/messagePayloads';
+import type { Message } from '../../typing';
 
 export type WorkflowObservabilityConfig = Pick<
   EmmettObservabilityConfig,
@@ -36,16 +42,16 @@ export type WorkflowObservabilityConfig = Pick<
   | 'contextGenerator'
   | 'attributeTarget'
   | 'includeMessagePayloads'
+  | 'messageAttributes'
 >;
 
-export type ResolvedWorkflowObservability = {
+export type ResolvedWorkflowObservability = ResolvedMessageSpanObservability & {
   tracer: Tracer;
   meter: Meter;
   logger: Logger;
   propagation: TracePropagation | undefined;
   contextGenerator: ObservabilityContextGenerator;
   attributeTarget: AttributeTarget;
-  includeMessagePayloads: boolean;
 };
 
 export const workflowObservability = (
@@ -65,7 +71,7 @@ export const workflowObservability = (
     contextGenerator:
       observability?.contextGenerator ?? defaultObservabilityContextGenerator,
     attributeTarget: observability?.attributeTarget ?? 'both',
-    includeMessagePayloads: observability?.includeMessagePayloads ?? false,
+    ...messageSpanObservability(observability),
   };
 };
 
@@ -74,6 +80,7 @@ export type WorkflowCollectorContext = {
   workflowType: string;
   inputType: string;
   streamName: string;
+  input?: Message;
 };
 
 export const workflowCollector = (
@@ -100,9 +107,14 @@ export const workflowCollector = (
         [A.workflow.type]: context.workflowType,
         [A.stream.name]: context.streamName,
       };
+      const span = EmmettSpans.workflow.handle;
+      const { attributes, logFailure } = context.input
+        ? messageSpanAttributes(observability, context.input)
+        : { attributes: {}, logFailure: undefined };
       return startScope(
-        EmmettSpans.workflow.handle,
+        span,
         async (scope) => {
+          logFailure?.(scope, span);
           let failure: { error: unknown } | undefined;
           try {
             return await fn(scope);
@@ -130,6 +142,7 @@ export const workflowCollector = (
         },
         {
           ...withOperationAttributes(options, {
+            ...attributes,
             ...workflowIds,
             [A.workflow.input.type]: context.inputType,
           }),

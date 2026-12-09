@@ -85,7 +85,7 @@ describe('workflowCollector with OTel', () => {
     });
 
     const spans = tracing.spans();
-    expect(spans).toHaveLength(4);
+    expect(spans).toHaveLength(5);
 
     otelAssertions
       .spans(spans)
@@ -96,7 +96,8 @@ describe('workflowCollector with OTel', () => {
         [EmmettAttributes.stream.name]: 'orders-1',
         [EmmettAttributes.stream.append.message.count]: 1,
         [EmmettAttributes.stream.version.after]: 1,
-      });
+      })
+      .hasChildNamed('emmett.stream.message.append OrderPlaced');
 
     otelAssertions
       .spans(spans)

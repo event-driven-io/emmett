@@ -221,6 +221,12 @@ export const EmmettSpans = {
     read: spanDefinition('emmett.stream.read'),
     append: spanDefinition('emmett.stream.append'),
     aggregate: spanDefinition('emmett.stream.aggregate'),
+    message: {
+      append: spanDefinition('emmett.stream.message.append', {
+        requiresTarget: true,
+        kind: 'producer',
+      }),
+    },
   },
   projection: {
     handle: spanDefinition('emmett.projection.handle', {
@@ -275,9 +281,16 @@ export const EmmettSpans = {
   },
 };
 
+export const EmmettAttributeTemplates = {
+  message: {
+    data: 'emmett.message.data.',
+  },
+} as const;
+
 export const EmmettTelemetryNaming: TelemetryNaming = {
   prefix: 'emmett',
   standardNamespaces: OpenTelemetryNamespaces,
+  templatePrefixes: [EmmettAttributeTemplates.message.data],
 };
 
 export const MessagingSystemName = 'emmett' as const;

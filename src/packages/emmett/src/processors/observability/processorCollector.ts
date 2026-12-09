@@ -11,7 +11,6 @@ import {
   type AttributeTarget,
   type Logger,
   type Meter,
-  type SpanContext,
   type ObservabilityContextGenerator,
   type TracePropagation,
   type Tracer,
@@ -29,6 +28,12 @@ import {
   returnedFailure,
 } from '../../observability/failures';
 import { mergeWithDefaultObservability } from '../../observability/defaultObservability';
+import {
+  messageSpanAttributes,
+  messageSpanObservability,
+  type ResolvedMessageSpanObservability,
+} from '../../observability/messagePayloads';
+import { traceContextOf } from '../../observability/messageTraceContext';
 import type { EmmettObservabilityConfig } from '../../observability/options';
 import type {
   AnyReadEventMetadata,
@@ -45,17 +50,18 @@ export type ProcessorObservabilityConfig = Pick<
   | 'contextGenerator'
   | 'attributeTarget'
   | 'includeMessagePayloads'
+  | 'messageAttributes'
 >;
 
-export type ResolvedProcessorObservability = {
-  tracer: Tracer;
-  meter: Meter;
-  logger: Logger;
-  propagation: TracePropagation;
-  contextGenerator: ObservabilityContextGenerator;
-  attributeTarget: AttributeTarget;
-  includeMessagePayloads: boolean;
-};
+export type ResolvedProcessorObservability =
+  ResolvedMessageSpanObservability & {
+    tracer: Tracer;
+    meter: Meter;
+    logger: Logger;
+    propagation: TracePropagation;
+    contextGenerator: ObservabilityContextGenerator;
+    attributeTarget: AttributeTarget;
+  };
 
 export const processorObservability = (
   options: { observability?: ProcessorObservabilityConfig } | undefined,
@@ -74,7 +80,7 @@ export const processorObservability = (
     contextGenerator:
       observability?.contextGenerator ?? defaultObservabilityContextGenerator,
     attributeTarget: observability?.attributeTarget ?? 'both',
-    includeMessagePayloads: observability?.includeMessagePayloads ?? false,
+    ...messageSpanObservability(observability),
   };
 };
 
@@ -88,15 +94,6 @@ export type ProcessorLifecycleContext = {
   processorId: string;
   instanceId: string;
   type: string;
-};
-
-const traceContextOf = (message: {
-  metadata?: unknown;
-}): SpanContext | undefined => {
-  const meta = message.metadata as Record<string, unknown> | undefined;
-  return meta?.traceId && meta?.spanId
-    ? { traceId: meta.traceId as string, spanId: meta.spanId as string }
-    : undefined;
 };
 
 const consumerAttributes = (processorId: string) => ({
@@ -207,10 +204,16 @@ export const processorCollector = (
         traceId: batchScope.context.traceId,
         spanId: batchScope.context.spanId,
       };
+      const span = EmmettSpans.processor.message.handle;
+      const { attributes, logFailure } = messageSpanAttributes(
+        observability,
+        message,
+      );
 
       return startScope(
-        EmmettSpans.processor.message.handle,
+        span,
         async (scope) => {
+          logFailure(scope, span);
           // TODO: use Emmett's own conversation id once it exists
           scope.setAttributes(
             { [M.message.conversationId]: scope.context.correlationId },
@@ -225,6 +228,7 @@ export const processorCollector = (
           links: [batch],
           target: message.type,
           attributes: {
+            ...attributes,
             [A.processor.id]: context.processorId,
             [A.processor.type]: context.type,
             [A.message.type]: message.type,

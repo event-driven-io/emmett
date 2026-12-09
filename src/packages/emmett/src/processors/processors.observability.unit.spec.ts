@@ -9,7 +9,7 @@ import {
   type ObservabilityTestConfig,
   spanDefinition,
 } from '@event-driven-io/almanac';
-import { describe, it, vi } from 'vitest';
+import { afterEach, describe, it, vi } from 'vitest';
 import { EmmettError, TransientError } from '../errors';
 import { getInMemoryEventStore, type EventStore } from '../eventStore';
 import {
@@ -17,6 +17,7 @@ import {
   EmmettMetrics,
   EmmettSpans,
 } from '../observability/attributes';
+import { setupEmmettObservability } from '../observability/defaultObservability';
 import { withOperationScope } from '../observability/options';
 import { assertDeepEqual, assertThatArray } from '../testing';
 import type {
@@ -34,6 +35,7 @@ const naming = {
   ...EmmettTelemetryNaming,
   externalNames: [
     'almanac.scope.main',
+    'shop.message.kind',
     'shop.product.id',
     'shop.summary.update',
     'test.caller',
@@ -1897,5 +1899,153 @@ describe('processor result and failure status', () => {
           .hasSingleSpanNamed('emmett.processor.handle cart-summary')
           .hasAttribute(A.processor.checkpoint.after, undefined),
       );
+  });
+});
+
+describe('processor message payloads', () => {
+  const payloadMessage = (messageId: string) => ({
+    type: 'ProductItemAdded',
+    data: {
+      productId: 'p-1',
+      quantity: 2,
+      price: { amount: 10, currency: 'EUR' },
+    },
+    kind: 'Event' as const,
+    schemaVersion: 1 as const,
+    metadata: {
+      messageId,
+      streamName: 'shopping_cart-123',
+      streamPosition: 1n,
+    } as unknown as AnyRecordedMessageMetadata,
+  });
+
+  const run = async (
+    processor: MessageProcessor<
+      AnyMessage,
+      AnyRecordedMessageMetadata,
+      AnyMessageHandlerContext
+    >,
+    messages: RecordedMessage<AnyMessage, AnyRecordedMessageMetadata>[],
+  ) => {
+    await processor.start({});
+    const result = await processor.handle(messages, {});
+    await processor.close({});
+    return result;
+  };
+
+  afterEach(() => setupEmmettObservability(undefined));
+
+  it('puts the message fields on each message span and none on the batch span', async () => {
+    await given((config) =>
+      reactor({
+        processorId: 'cart-summary',
+        eachMessage: () => Promise.resolve(),
+        observability: { ...config, includeMessagePayloads: true },
+      }),
+    )
+      .when((reactor) =>
+        run(reactor, [payloadMessage('msg-1'), payloadMessage('msg-2')]),
+      )
+      .then(({ spans }) => {
+        spans
+          .haveSpansNamed('emmett.processor.message.handle ProductItemAdded')
+          .hasCount(2)
+          .haveAttributes({
+            'emmett.message.data.productId': 'p-1',
+            'emmett.message.data.quantity': 2,
+            'emmett.message.data.price': { amount: 10, currency: 'EUR' },
+            'messaging.message.body.size': undefined,
+          });
+        spans
+          .hasSingleSpanNamed('emmett.processor.handle cart-summary')
+          .hasNoAttributeStartingWith('emmett.message.data.');
+      });
+  });
+
+  it('records no message fields when the processor setup turns payloads off and the instrumentation turns them on', async () => {
+    await given((config) => {
+      setupEmmettObservability({ includeMessagePayloads: true });
+      return reactor({
+        processorId: 'cart-summary',
+        eachMessage: () => Promise.resolve(),
+        observability: { ...config, includeMessagePayloads: false },
+      });
+    })
+      .when((reactor) => run(reactor, [payloadMessage('msg-1')]))
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed(
+            'emmett.processor.message.handle ProductItemAdded',
+          )
+          .hasNoAttributeStartingWith('emmett.message.data.');
+      });
+  });
+
+  it('puts the messageAttributes output on the message span only', async () => {
+    await given((config) =>
+      reactor({
+        processorId: 'cart-summary',
+        eachMessage: () => Promise.resolve(),
+        observability: {
+          ...config,
+          messageAttributes: (message) => ({
+            'shop.message.kind': message.type,
+          }),
+        },
+      }),
+    )
+      .when((reactor) => run(reactor, [payloadMessage('msg-1')]))
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed(
+            'emmett.processor.message.handle ProductItemAdded',
+          )
+          .hasAttribute('shop.message.kind', 'ProductItemAdded');
+        spans
+          .hasSingleSpanNamed('emmett.processor.handle cart-summary')
+          .hasNoAttributeStartingWith('shop.');
+      });
+  });
+
+  it('handles the message, keeps its payload fields and logs a warning when messageAttributes throws', async () => {
+    const handled: unknown[] = [];
+    const failure = new Error('attributes failed');
+
+    await given((config) =>
+      reactor({
+        processorId: 'cart-summary',
+        eachMessage: (message) => {
+          handled.push(message);
+          return Promise.resolve();
+        },
+        observability: {
+          ...config,
+          includeMessagePayloads: true,
+          messageAttributes: () => {
+            throw failure;
+          },
+        },
+      }),
+    )
+      .when((reactor) => run(reactor, [payloadMessage('msg-1')]))
+      .then(({ spans }) => {
+        assertDeepEqual(handled.length, 1);
+        spans
+          .hasSingleSpanNamed(
+            'emmett.processor.message.handle ProductItemAdded',
+          )
+          .hasNoAttributeStartingWith('shop.')
+          .hasAttribute('emmett.message.data.productId', 'p-1')
+          .hasNoError()
+          .logged(
+            'warn',
+            'emmett.processor.message.handle.attributes.exception',
+            {
+              attributes: { [A.message.type]: 'ProductItemAdded' },
+              error: failure,
+            },
+          );
+        spans.loggedCount(1, 'warn');
+      });
   });
 });

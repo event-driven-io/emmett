@@ -81,7 +81,14 @@ describe('WorkflowHandler observability', () => {
     });
     const workflowContext = testObservabilityContextGenerator({
       traceIds: ['workflow-trace', 'event-store-trace'],
-      spanIds: ['workflow-span', 'event-store-span'],
+      spanIds: [
+        'workflow-span',
+        'aggregate-span',
+        'read-span',
+        'append-span',
+        'input-create-span',
+        'output-create-span',
+      ],
       messageIds: 'workflow-input-message',
       correlationIds: 'workflow-correlation',
       causationIds: 'unused-causation',
@@ -120,22 +127,23 @@ describe('WorkflowHandler observability', () => {
         metadata = events.map((event) => event.metadata);
       })
       .then(() => {
-        // trace/span come from the append span (a child of workflow.handle),
-        // not the workflow span: everyone who appends is instrumented uniformly.
+        // trace/span come from each message's create span (a child of the
+        // append span), not the workflow span: everyone who appends is
+        // instrumented uniformly.
         expect(metadata[0]).toMatchObject({
           messageId: 'stored-input-message',
           originalMessageId: 'workflow-input-message',
           correlationId: 'workflow-correlation',
           causationId: 'workflow-input-message',
           traceId: 'workflow-trace',
-          spanId: 'event-store-span',
+          spanId: 'input-create-span',
         });
         expect(metadata[1]).toMatchObject({
           messageId: 'stored-output-message',
           correlationId: 'workflow-correlation',
           causationId: 'workflow-input-message',
           traceId: 'workflow-trace',
-          spanId: 'event-store-span',
+          spanId: 'output-create-span',
         });
       });
   });
@@ -148,7 +156,14 @@ describe('WorkflowHandler observability', () => {
     });
     const workflowContext = testObservabilityContextGenerator({
       traceIds: ['workflow-trace', 'event-store-trace'],
-      spanIds: ['workflow-span', 'event-store-span'],
+      spanIds: [
+        'workflow-span',
+        'aggregate-span',
+        'read-span',
+        'append-span',
+        'input-create-span',
+        'output-create-span',
+      ],
       messageIds: 'generated-input-message',
       correlationIds: 'generated-correlation',
     });
@@ -190,22 +205,23 @@ describe('WorkflowHandler observability', () => {
         metadata = events.map((event) => event.metadata);
       })
       .then(() => {
-        // trace/span come from the append span (a child of workflow.handle),
-        // not the workflow span: everyone who appends is instrumented uniformly.
+        // trace/span come from each message's create span (a child of the
+        // append span), not the workflow span: everyone who appends is
+        // instrumented uniformly.
         expect(metadata[0]).toMatchObject({
           messageId: 'stored-input-message',
           originalMessageId: 'generated-input-message',
           correlationId: 'source-correlation',
           causationId: 'generated-input-message',
           traceId: 'workflow-trace',
-          spanId: 'event-store-span',
+          spanId: 'input-create-span',
         });
         expect(metadata[1]).toMatchObject({
           messageId: 'stored-output-message',
           correlationId: 'source-correlation',
           causationId: 'generated-input-message',
           traceId: 'workflow-trace',
-          spanId: 'event-store-span',
+          spanId: 'output-create-span',
         });
       });
   });
@@ -561,5 +577,140 @@ describe('WorkflowHandler observability', () => {
               Number(currentStreamVersion),
           }),
       );
+  });
+
+  it('puts the input fields on the workflow span when payloads are on', async () => {
+    const groupCheckoutId = 'group-checkout-payload';
+
+    await ObservabilitySpec.for({ naming })((observability) =>
+      WorkflowHandler({
+        ...workflowOptions,
+        observability: { ...observability, includeMessagePayloads: true },
+      }),
+    )
+      .when((handle) =>
+        handle(getInMemoryEventStore(), {
+          type: 'InitiateGroupCheckout',
+          kind: 'Command',
+          data: {
+            groupCheckoutId,
+            clerkId: 'clerk-1',
+            guestStayAccountIds: ['guest-1'],
+            now: new Date('2026-01-01T00:00:00.000Z'),
+          },
+        }),
+      )
+      .then(({ spans }) =>
+        spans
+          .hasSingleSpanNamed('emmett.workflow.handle InitiateGroupCheckout')
+          .hasAttributes({
+            'emmett.message.data.groupCheckoutId': groupCheckoutId,
+            'emmett.message.data.clerkId': 'clerk-1',
+            'emmett.message.data.guestStayAccountIds': ['guest-1'],
+            'emmett.message.data.now': '2026-01-01T00:00:00.000Z',
+            'messaging.message.body.size': undefined,
+          }),
+      );
+  });
+
+  it('records no input fields on the workflow span by default', async () => {
+    await ObservabilitySpec.for({ naming })(
+      ({ includeMessagePayloads: _, ...observability }) =>
+        WorkflowHandler({ ...workflowOptions, observability }),
+    )
+      .when((handle) =>
+        handle(getInMemoryEventStore(), {
+          type: 'InitiateGroupCheckout',
+          kind: 'Command',
+          data: {
+            groupCheckoutId: 'group-checkout-no-payload',
+            clerkId: 'clerk-1',
+            guestStayAccountIds: ['guest-1'],
+            now: new Date('2026-01-01T00:00:00.000Z'),
+          },
+        }),
+      )
+      .then(({ spans }) =>
+        spans
+          .hasSingleSpanNamed('emmett.workflow.handle InitiateGroupCheckout')
+          .hasNoAttributeStartingWith('emmett.message.data.'),
+      );
+  });
+
+  it('puts the messageAttributes output for the input on the workflow span', async () => {
+    await ObservabilitySpec.for({
+      naming: {
+        ...naming,
+        externalNames: [...naming.externalNames, 'shop.message.kind'],
+      },
+    })((observability) =>
+      WorkflowHandler({
+        ...workflowOptions,
+        observability: {
+          ...observability,
+          messageAttributes: (message) => ({
+            'shop.message.kind': message.type,
+          }),
+        },
+      }),
+    )
+      .when((handle) =>
+        handle(getInMemoryEventStore(), {
+          type: 'InitiateGroupCheckout',
+          kind: 'Command',
+          data: {
+            groupCheckoutId: 'group-checkout-attributes',
+            clerkId: 'clerk-1',
+            guestStayAccountIds: ['guest-1'],
+            now: new Date('2026-01-01T00:00:00.000Z'),
+          },
+        }),
+      )
+      .then(({ spans }) =>
+        spans
+          .hasSingleSpanNamed('emmett.workflow.handle InitiateGroupCheckout')
+          .hasAttribute('shop.message.kind', 'InitiateGroupCheckout'),
+      );
+  });
+
+  it('handles the input, keeps its payload fields and logs a warning when messageAttributes throws', async () => {
+    const failure = new Error('attributes failed');
+    await ObservabilitySpec.for({ naming })((observability) =>
+      WorkflowHandler({
+        ...workflowOptions,
+        observability: {
+          ...observability,
+          includeMessagePayloads: true,
+          messageAttributes: () => {
+            throw failure;
+          },
+        },
+      }),
+    )
+      .when((handle) =>
+        handle(getInMemoryEventStore(), {
+          type: 'InitiateGroupCheckout',
+          kind: 'Command',
+          data: {
+            groupCheckoutId: 'group-checkout-attributes-failure',
+            clerkId: 'clerk-1',
+            guestStayAccountIds: ['guest-1'],
+            now: new Date('2026-01-01T00:00:00.000Z'),
+          },
+        }),
+      )
+      .then(({ spans, result }) => {
+        expect(result.appendedMessages.length).toBeGreaterThan(0);
+        spans
+          .hasSingleSpanNamed('emmett.workflow.handle InitiateGroupCheckout')
+          .hasAttribute('emmett.message.data.clerkId', 'clerk-1')
+          .hasNoError()
+          .logged('warn', 'emmett.workflow.handle.attributes.exception', {
+            attributes: {
+              [EmmettAttributes.message.type]: 'InitiateGroupCheckout',
+            },
+            error: failure,
+          });
+      });
   });
 });
