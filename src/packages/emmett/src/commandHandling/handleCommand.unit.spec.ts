@@ -24,7 +24,11 @@ import {
   EventStoreBehaviours,
   WrapEventStore,
 } from '../testing';
-import { DefaultMessageHandlerRetryOptions, type Event } from '../typing';
+import {
+  DefaultMessageHandlerRetryOptions,
+  type Command,
+  type Event,
+} from '../typing';
 import { NoRetries } from '../utils';
 import { CommandHandler } from './handleCommand';
 
@@ -454,6 +458,87 @@ void describe('Command Handler', () => {
       status: 'Confirmed',
     });
     assertEqual(nextExpectedStreamVersion, 2n);
+  });
+
+  void it('runs the decision once per command, in order, and appends their events together', async () => {
+    // Given
+    type AddItem = Command<'AddItem', { productItem: PricedProductItem }>;
+    type Confirm = Command<'Confirm', { now: Date }>;
+    const handle = CommandHandler<
+      ShoppingCart,
+      ShoppingCartEvent,
+      ShoppingCartEvent,
+      AddItem | Confirm
+    >({ evolve, initialState });
+    const productItem: PricedProductItem = {
+      productId: '123',
+      quantity: 10,
+      price: 3,
+    };
+    const now = new Date();
+
+    // When
+    const { newState, newEvents, nextExpectedStreamVersion } = await handle(
+      eventStore,
+      randomUUID(),
+      [
+        { type: 'AddItem', data: { productItem } },
+        { type: 'Confirm', data: { now } },
+      ],
+      (command): ShoppingCartEvent =>
+        command.type === 'AddItem'
+          ? { type: 'ProductItemAdded', data: command.data }
+          : {
+              type: 'ShoppingCartConfirmed',
+              data: { confirmedAt: command.data.now },
+            },
+    );
+
+    // Then
+    assertDeepEqual(newEvents, [
+      { type: 'ProductItemAdded', data: { productItem } },
+      { type: 'ShoppingCartConfirmed', data: { confirmedAt: now } },
+    ]);
+    assertDeepEqual(newState, {
+      productItems: [productItem],
+      totalAmount: productItem.price * productItem.quantity,
+      status: 'Confirmed',
+    });
+    assertEqual(nextExpectedStreamVersion, 2n);
+  });
+
+  void it('decides on the state left by the previous command', async () => {
+    // Given
+    type AddItem = Command<'AddItem', { productItem: PricedProductItem }>;
+    const handle = CommandHandler<
+      ShoppingCart,
+      ShoppingCartEvent,
+      ShoppingCartEvent,
+      AddItem
+    >({ evolve, initialState });
+    const productItem: PricedProductItem = {
+      productId: '123',
+      quantity: 1,
+      price: 3,
+    };
+    const seenItemCounts: number[] = [];
+
+    // When
+    await handle(
+      eventStore,
+      randomUUID(),
+      [
+        { type: 'AddItem', data: { productItem } },
+        { type: 'AddItem', data: { productItem } },
+      ],
+      (command, state): ShoppingCartEvent => {
+        seenItemCounts.push(state.productItems.length);
+        return { type: 'ProductItemAdded', data: command.data };
+      },
+    );
+
+    // Then
+    assertDeepEqual(seenItemCounts, [0, 1]);
   });
 
   void it('Does not create a new stream if no events are produced on first command', async () => {

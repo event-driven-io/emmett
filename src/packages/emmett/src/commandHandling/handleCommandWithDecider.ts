@@ -4,6 +4,7 @@ import type { Decider } from '../typing/decider';
 import {
   CommandHandler,
   type BeforeAllContext,
+  type CommandDecisionContext,
   type CommandHandlerOptions,
   type CommandHandlerResult,
   type HandleOptions,
@@ -15,9 +16,6 @@ import {
   type MiddlewareOptions,
 } from './middleware';
 
-const commandTypesOf = (commands: Command | Command[]): string | string[] =>
-  Array.isArray(commands) ? commands.map((c) => c.type) : commands.type;
-
 // #region command-handler
 
 export type DeciderCommandHandlerOptions<
@@ -27,9 +25,14 @@ export type DeciderCommandHandlerOptions<
   EventPayloadType extends Event = StreamEvent,
 > = Omit<
   CommandHandlerOptions<State, StreamEvent, EventPayloadType>,
-  'middleware'
+  'middleware' | 'commandType'
 > &
-  Decider<State, CommandType, StreamEvent> & {
+  Omit<Decider<State, CommandType, StreamEvent>, 'decide'> & {
+    decide: (
+      command: CommandType,
+      state: State,
+      context: CommandDecisionContext,
+    ) => StreamEvent | StreamEvent[];
     middleware?: MiddlewareOptions<
       CommandType,
       State,
@@ -63,7 +66,7 @@ export const DeciderCommandHandler =
     eventStore: Store,
     id: string,
     commands: CommandType | CommandType[],
-    handleOptions?: HandleOptions<Store>,
+    handleOptions?: HandleOptions<Store> & { commandType?: never },
   ) => {
     const { decide, middleware, ...rest } = options;
     const {
@@ -72,21 +75,12 @@ export const DeciderCommandHandler =
       afterAll,
     } = resolveMiddleware(middleware);
 
-    const stepCommands = Array.isArray(commands) ? commands : [commands];
-    const deciders = stepCommands.map((command) => async (state: State) => {
-      const handler = composeMiddleware<CommandType, State, StreamEvent>(
-        (input, decisionState) => {
-          const result = decide(input, decisionState);
-          return Promise.resolve(
-            append(Array.isArray(result) ? result : [result]),
-          );
-        },
-        decisionMiddleware,
-      );
-      return (await handler(command, state)) as unknown as StreamEvent[];
-    });
-
-    const result = await CommandHandler<State, StreamEvent, EventPayloadType>({
+    const result = await CommandHandler<
+      State,
+      StreamEvent,
+      EventPayloadType,
+      CommandType
+    >({
       ...rest,
       middleware: beforeAll
         ? {
@@ -94,11 +88,22 @@ export const DeciderCommandHandler =
               beforeAll(commands, { ...context, handleOptions }),
           }
         : undefined,
-    })(eventStore, id, deciders, {
-      commandType: commandTypesOf(commands),
-      ...handleOptions,
-      commands: stepCommands,
-    });
+    })(
+      eventStore,
+      id,
+      commands,
+      async (command, state, context) =>
+        (await composeMiddleware<CommandType, State, StreamEvent>(
+          (input, decisionState) => {
+            const result = decide(input, decisionState, context);
+            return Promise.resolve(
+              append(Array.isArray(result) ? result : [result]),
+            );
+          },
+          decisionMiddleware,
+        )(command, state)) as unknown as StreamEvent[],
+      handleOptions,
+    );
 
     await afterAll?.(result, {
       streamName: (rest.mapToStreamId ?? ((streamId: string) => streamId))(id),

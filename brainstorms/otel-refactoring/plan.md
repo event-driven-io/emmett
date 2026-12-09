@@ -1,6 +1,6 @@
 # Plan: Telemetry names and messaging conventions for Emmett and Almanac
 
-Revision: 10. Built from spec r28.
+Revision: 11. Built from spec r29.
 
 Spec: `spec.md`. Q&A: `qa.md`.
 
@@ -460,6 +460,7 @@ Command observability tests that expect the command's attributes directly on the
 Use the `implement-step` skill.
 
 What to build
+Command context and overload (Q106, Q107): both command handlers give each step a context that sets attributes on its decide span; `CommandHandler`'s handle function gets the command overload `handle(store, id, command | command[], (command, state, context) => events, options)`, with no `commandType`, decide span types from `command.type` and payloads applied to the command; `CommandHandler` takes an optional command type parameter for `commandType`; `DeciderCommandHandler` calls the overload and `HandleOptions` has no `commands` field. Everything that works on main keeps working.
 Inside the INTERNAL append, each message gets a PRODUCER span `emmett.stream.message.append {message type}` with `messaging.operation.type = create` and the attributes in the spec's create span example; the store writes that span's trace and span id into the message's metadata instead of the append span's, and the span ends right after. A message whose metadata already holds a trace context keeps it and gets no create span. `spanPerAppendedMessage: boolean` (default `true`) is accepted by `EmmettInstrumentation` and the event store's setup; the store's setup wins. This step builds the shared part in the event store collector and uses it in the in-memory store. `includeMessagePayloads` (`true` or a per-type field list) and `messageAttributes` are accepted by `EmmettInstrumentation` and by the setup of the event store, command handlers, processors and workflows; the closest setup wins, and for create spans recorded while a handler appends, the store's setup applies. Payload fields become `emmett.message.data.<field>` on the create span, the processor message span, the workflow span and `DeciderCommandHandler`'s decide span, taken from the JSON form (objects and arrays stay structured, dates become ISO strings), serialised only when the option is on, never on batch spans or metrics, and no `messaging.message.body.size`. For `DeciderCommandHandler`, the command's fields and its `messageAttributes` output are passed at decide span start, handed down per step on the same path as the type. A throwing `messageAttributes` is caught and logged as `{span definition}.attributes.exception` at warning. Per-call `observability.attributes` on `handle` and `appendToStream` keep working.
 
 Context

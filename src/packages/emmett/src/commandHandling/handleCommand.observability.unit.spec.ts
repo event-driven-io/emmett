@@ -18,7 +18,7 @@ import {
   EventStoreBehaviours,
   WrapEventStore,
 } from '../testing';
-import type { Event } from '../typing';
+import type { Command, Event } from '../typing';
 import { NoRetries } from '../utils';
 import { CommandHandler, type CommandHandlerFunction } from './handleCommand';
 import { rejectOn, skipOn, stopAfter } from './middleware';
@@ -1336,6 +1336,194 @@ describe('handler observability', () => {
           spans
             .hasSingleSpanNamed('emmett.command.handle AddItem')
             .hasAttribute('shop.product.id', 'p-1');
+        }));
+  });
+
+  void describe('commands', () => {
+    type AddItem = Command<'AddItem', { productId: string }>;
+    type Confirm = Command<'Confirm', { reason: string }>;
+    type CartCommand = AddItem | Confirm;
+
+    const decide = (command: CartCommand): ItemAdded[] =>
+      command.type === 'AddItem'
+        ? [{ type: 'ItemAdded', data: { productId: command.data.productId } }]
+        : [];
+
+    const cartHandler = (
+      observability: Parameters<typeof CommandHandler>[0]['observability'],
+    ) =>
+      CommandHandler<Cart, ItemAdded, ItemAdded, CartCommand>({
+        evolve: (state) => ({ count: state.count + 1 }),
+        initialState: () => ({ count: 0 }),
+        observability,
+      });
+
+    void it('names each decide span after its command and the command span after all of them', () =>
+      given((observability) => cartHandler(observability))
+        .when((handler) =>
+          handler(
+            getInMemoryEventStore(),
+            uuid(),
+            [
+              { type: 'AddItem', data: { productId: 'p1' } },
+              { type: 'Confirm', data: { reason: 'done' } },
+            ],
+            (command) => decide(command),
+          ),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.handle')
+            .hasAttribute(EmmettAttributes.command.type, [
+              'AddItem',
+              'Confirm',
+            ]);
+          spans
+            .hasSingleSpanNamed('emmett.command.decide AddItem')
+            .hasParentSpanNamed('emmett.command.handle')
+            .hasAttribute(EmmettAttributes.command.type, 'AddItem');
+          spans
+            .hasSingleSpanNamed('emmett.command.decide Confirm')
+            .hasParentSpanNamed('emmett.command.handle')
+            .hasAttribute(EmmettAttributes.command.type, 'Confirm');
+        }));
+
+    void it('names the command span and its decide span after a single command', () =>
+      given((observability) => cartHandler(observability))
+        .when((handler) =>
+          handler(
+            getInMemoryEventStore(),
+            uuid(),
+            { type: 'AddItem', data: { productId: 'p1' } },
+            (command) => decide(command),
+          ),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.handle AddItem')
+            .hasAttribute(EmmettAttributes.command.type, 'AddItem');
+          spans
+            .hasSingleSpanNamed('emmett.command.decide AddItem')
+            .hasAttribute(EmmettAttributes.command.type, 'AddItem');
+        }));
+
+    void it('puts the command fields on its decide span and off the command span when payloads are on', () =>
+      given((observability) =>
+        cartHandler({ ...observability, includeMessagePayloads: true }),
+      )
+        .when((handler) =>
+          handler(
+            getInMemoryEventStore(),
+            uuid(),
+            { type: 'AddItem', data: { productId: 'p1' } },
+            (command) => decide(command),
+          ),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.decide AddItem')
+            .hasAttributes({ 'emmett.message.data.productId': 'p1' });
+          spans
+            .hasSingleSpanNamed('emmett.command.handle AddItem')
+            .hasNoAttributeStartingWith('emmett.message.data.');
+        }));
+
+    void it('takes the decide span types only from the commands, never from a per-call commandType', () =>
+      given((observability) => cartHandler(observability))
+        .when((handler) =>
+          handler(
+            getInMemoryEventStore(),
+            uuid(),
+            { type: 'AddItem', data: { productId: 'p1' } },
+            (command) => decide(command),
+            // @ts-expect-error the command overload takes the type from the command
+            { commandType: 'Cart' },
+          ),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.handle AddItem')
+            .hasAttribute(EmmettAttributes.command.type, 'AddItem');
+          spans
+            .hasSingleSpanNamed('emmett.command.decide AddItem')
+            .hasAttribute(EmmettAttributes.command.type, 'AddItem');
+        }));
+
+    void it('accepts only the command types of the handler in commandType', () =>
+      given((observability) =>
+        CommandHandler<Cart, ItemAdded, ItemAdded, CartCommand>({
+          evolve: (state) => state,
+          initialState: () => ({ count: 0 }),
+          // @ts-expect-error 'AddItm' is not a command type of this handler
+          commandType: 'AddItm',
+          observability,
+        }),
+      )
+        .when((handler) =>
+          handler(getInMemoryEventStore(), uuid(), () => [
+            { type: 'ItemAdded', data: { productId: 'p1' } },
+          ]),
+        )
+        .then(({ spans }) => {
+          spans.hasSingleSpanNamed('emmett.command.decide AddItm');
+        }));
+  });
+
+  void describe('decision context', () => {
+    void it('adds the attributes a step sets through its context to its decide span only', () =>
+      given((observability) =>
+        CommandHandler<Cart, ItemAdded>({
+          evolve: (state) => state,
+          initialState: () => ({ count: 0 }),
+          commandType: 'AddItem',
+          observability,
+        }),
+      )
+        .when((handler) =>
+          handler(getInMemoryEventStore(), uuid(), (_state, context) => {
+            context.setAttributes({ 'shop.product.id': 'p1' });
+            return [{ type: 'ItemAdded', data: { productId: 'p1' } }];
+          }),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.decide AddItem')
+            .hasAttribute('shop.product.id', 'p1');
+          spans
+            .hasSingleSpanNamed('emmett.command.handle AddItem')
+            .hasAttribute('shop.product.id', undefined);
+        }));
+
+    void it('adds the attributes a command step sets through its context to its decide span', () =>
+      given((observability) =>
+        CommandHandler<
+          Cart,
+          ItemAdded,
+          ItemAdded,
+          Command<'AddItem', { productId: string }>
+        >({
+          evolve: (state) => state,
+          initialState: () => ({ count: 0 }),
+          observability,
+        }),
+      )
+        .when((handler) =>
+          handler(
+            getInMemoryEventStore(),
+            uuid(),
+            { type: 'AddItem', data: { productId: 'p1' } },
+            (command, _state, context) => {
+              context.setAttributes({
+                'shop.product.id': command.data.productId,
+              });
+              return [{ type: 'ItemAdded', data: command.data }];
+            },
+          ),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.decide AddItem')
+            .hasAttribute('shop.product.id', 'p1');
         }));
   });
 });

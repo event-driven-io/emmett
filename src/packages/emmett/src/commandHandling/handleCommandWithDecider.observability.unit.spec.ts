@@ -387,4 +387,93 @@ describe('DeciderCommandHandler observability', () => {
           .hasAttribute(EmmettAttributes.command.type, ['AddItem', 'Confirm']);
       });
   });
+
+  void it('takes the command types only from the commands, never from a per-call commandType', () =>
+    given((observability) =>
+      DeciderCommandHandler<Cart, CartCommand, CartEvent>({
+        evolve,
+        initialState,
+        decide,
+        observability,
+      }),
+    )
+      .when((handler) =>
+        handler(
+          getInMemoryEventStore(),
+          randomUUID(),
+          [
+            { type: 'AddItem', data: { productId: 'p1' } },
+            { type: 'Confirm', data: { confirmedAt: new Date() } },
+          ],
+          // @ts-expect-error a decider takes the command types from the commands
+          { commandType: 'Cart' },
+        ),
+      )
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed('emmett.command.handle')
+          .hasAttribute(EmmettAttributes.command.type, ['AddItem', 'Confirm']);
+        spans
+          .hasSingleSpanNamed('emmett.command.decide AddItem')
+          .hasAttribute(EmmettAttributes.command.type, 'AddItem');
+        spans
+          .hasSingleSpanNamed('emmett.command.decide Confirm')
+          .hasAttribute(EmmettAttributes.command.type, 'Confirm');
+      }));
+
+  void it('takes no commandType in its setup', () =>
+    given((observability) =>
+      DeciderCommandHandler<Cart, CartCommand, CartEvent>({
+        evolve,
+        initialState,
+        decide,
+        // @ts-expect-error a decider takes the command types from the commands
+        commandType: 'Cart',
+        observability,
+      }),
+    )
+      .when((handler) =>
+        handler(getInMemoryEventStore(), randomUUID(), {
+          type: 'AddItem',
+          data: { productId: 'p1' },
+        }),
+      )
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed('emmett.command.handle AddItem')
+          .hasAttribute(EmmettAttributes.command.type, 'AddItem');
+        spans
+          .hasSingleSpanNamed('emmett.command.decide AddItem')
+          .hasAttribute(EmmettAttributes.command.type, 'AddItem');
+      }));
+
+  void it('adds the attributes decide sets through its context to its decide span', () =>
+    given((observability) =>
+      DeciderCommandHandler<Cart, CartCommand, CartEvent>({
+        evolve,
+        initialState,
+        decide: (command, _state, context) => {
+          context.setAttributes({ 'shop.message.kind': command.type });
+          return decide(command);
+        },
+        observability,
+      }),
+    )
+      .when((handler) =>
+        handler(getInMemoryEventStore(), randomUUID(), [
+          { type: 'AddItem', data: { productId: 'p1' } },
+          { type: 'Confirm', data: { confirmedAt: new Date() } },
+        ]),
+      )
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed('emmett.command.decide AddItem')
+          .hasAttribute('shop.message.kind', 'AddItem');
+        spans
+          .hasSingleSpanNamed('emmett.command.decide Confirm')
+          .hasAttribute('shop.message.kind', 'Confirm');
+        spans
+          .hasSingleSpanNamed('emmett.command.handle')
+          .hasAttribute('shop.message.kind', undefined);
+      }));
 });
