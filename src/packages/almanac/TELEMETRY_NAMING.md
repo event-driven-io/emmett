@@ -52,7 +52,7 @@ Why: each Emmett operation runs on one side only, and OpenTelemetry leaves the s
 
 Name a counter `emmett.stream.append.messages` or `emmett.projection.handle.refusals`, and a gauge of a number of things `emmett.processor.lag.count`. Never end a name with `_total`.
 
-Why: counters "SHOULD prefer pluralization", up-down values use `.count`, and neither uses `_total`, which the Prometheus exporter adds itself ([naming.md:340-358](https://github.com/open-telemetry/semantic-conventions/blob/c5d086c70a51511cc290d562e1fb884a4cad9696/docs/general/naming.md#L340-L358)).
+Why: counters "SHOULD prefer pluralization", up-down values use `.count`, and neither appends `_total` because up-down counters would look like monotonic sums and counters would be confusing in delta backends ([naming.md:340-358](https://github.com/open-telemetry/semantic-conventions/blob/c5d086c70a51511cc290d562e1fb884a4cad9696/docs/general/naming.md#L340-L358)).
 
 ### Name a duration `{operation}.duration` and record it in seconds
 

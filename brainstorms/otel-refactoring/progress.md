@@ -237,7 +237,7 @@ Decisions needed from Oskar:
 
 ## Step 8. SQLite, MongoDB, EventStoreDB and the telemetry naming document (2026-12-10)
 
-In progress. Not ticked in `todo.md`; the coordinator ticks it after the review.
+Done. Ticked in `todo.md`.
 
 ### SQLite (7.1 to 7.3)
 
@@ -277,4 +277,12 @@ In progress. Not ticked in `todo.md`; the coordinator ticks it after the review.
 ### Shared test changes
 
 - The emmett-tests e2e specs for SQLite, MongoDB and EventStoreDB, and the driver specs that compare whole metadata, now expect `timestamp`.
+
+### Fixes from the second review (`reviews/20261210T122823_step8_review.md`) and Q115
+
+- Q115: Oskar decided that create spans describe the stored (downcast) message across every store. `inMemoryEventStore` now downcasts once before `messageCreationContext` and uses post-downcast `messageId` and `timestamp`, with a new unit test covering in-place downcast.
+- SQLite: `SQLiteEventStore.ts` now pushes the already-downcast `storedEvent` with `toTimestamp(storedMetadata?.timestamp) ?? timestamp` and passes `schema: undefined` to `schema/appendToStream.ts`, so `downcast` runs once per appended message instead of twice. Covered by an in-place downcast test.
+- MongoDB: `mongoDBEventStore.ts` now reads `messageId` and `timestamp` from `storedEvent.metadata` after `downcastRecordedMessage`. Covered by an e2e test.
+- `TELEMETRY_NAMING.md:55`: replaced the unsourced Prometheus `_total` claim with the actual reasons in `naming.md:340-358` (monotonic sums and delta backends).
+- SQLite `readMessagesBatch`: the stored-metadata `timestamp` test now also asserts `readAllMessages()`.
 

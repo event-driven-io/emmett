@@ -737,4 +737,69 @@ describe('inMemoryEventStore message payloads', () => {
         .then(() => {}),
     ).rejects.toThrow(/messaging\.shop\.kind/);
   });
+
+  it('records the stored form of a downcast message on its create span, running downcast once', () => {
+    const downcastMessageId = 'downcast-msg-1';
+    const downcastTimestamp = new Date('2026-12-01T08:00:00Z');
+    let calls = 0;
+
+    return given((observability) =>
+      getInMemoryEventStore({
+        clock: { now: () => new Date('2026-12-09T10:00:00Z').getTime() },
+        observability: { ...observability, includeMessagePayloads: true },
+      }),
+    )
+      .when(async (store) => {
+        await store.appendToStream<ProductItemAdded>(
+          'shopping_cart-123',
+          [
+            {
+              type: 'ProductItemAdded',
+              data: { productId: 'p-1', quantity: 2 },
+            },
+          ],
+          {
+            schema: {
+              versioning: {
+                downcast: (event) => {
+                  calls += 1;
+                  event.data.productId = `stored-${event.data.productId}`;
+                  return {
+                    ...event,
+                    metadata: {
+                      messageId: downcastMessageId,
+                      timestamp: downcastTimestamp,
+                    },
+                  };
+                },
+              },
+            },
+          },
+        );
+        return store.readStream<ProductItemAdded>('shopping_cart-123');
+      })
+      .then(({ spans, result: { events } }) => {
+        expect(calls).toBe(1);
+        expect(
+          events.map((event) => ({
+            productId: event.data.productId,
+            messageId: event.metadata.messageId,
+            timestamp: event.metadata.timestamp,
+          })),
+        ).toEqual([
+          {
+            productId: 'stored-p-1',
+            messageId: downcastMessageId,
+            timestamp: downcastTimestamp,
+          },
+        ]);
+        spans
+          .hasSingleSpanNamed('emmett.stream.message.append ProductItemAdded')
+          .hasAttributes({
+            [A.message.id]: downcastMessageId,
+            [M.message.id]: downcastMessageId,
+            'emmett.message.data.productId': 'stored-p-1',
+          });
+      });
+  });
 });

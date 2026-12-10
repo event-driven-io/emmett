@@ -57,7 +57,7 @@ import {
 } from './observability';
 import { handleInlineProjections } from './projections/handleInlineProjections';
 import {
-  downcastRecordedMessages,
+  downcastRecordedMessage,
   resolveSchemaVersion,
   upcastRecordedMessages,
   schemaVersionToAppend,
@@ -285,22 +285,32 @@ export const getInMemoryEventStore = (
         async (scope) => {
           const context = scope.context;
           const appendedMessages: {
+            storedEvent: EventPayloadType;
             messageId: string;
             traceId: string;
             spanId: string;
           }[] = [];
           for (const event of events) {
-            const messageId = observability.contextGenerator.generateMessageId({
-              streamName,
-              message: event,
-            });
+            const generatedMessageId =
+              observability.contextGenerator.generateMessageId({
+                streamName,
+                message: event,
+              });
+            const storedEvent = downcastRecordedMessage(
+              event,
+              options?.schema?.versioning,
+            );
+            const storedMetadata = storedEvent.metadata as
+              { messageId?: string } | undefined;
+            const messageId = storedMetadata?.messageId ?? generatedMessageId;
             appendedMessages.push({
+              storedEvent,
               messageId,
               ...(await collector.messageCreationContext(
                 scope,
                 streamName,
                 messageId,
-                event,
+                storedEvent,
                 inMemoryOrigin,
               )),
             });
@@ -315,55 +325,51 @@ export const getInMemoryEventStore = (
 
           const allEventsCount = allEvents.length;
           const timestamp = new Date(clock.now());
-          const newEvents: ReadEvent<
-            EventType,
+          const storedEvents: ReadEvent<
+            EventPayloadType,
             ReadEventMetadataWithGlobalPosition
-          >[] = events.map((event, index) => {
-            const globalPosition = BigInt(allEventsCount + index + 1);
-            const { messageId, traceId, spanId } = appendedMessages[index]!;
-            const metadata: ReadEventMetadataWithGlobalPosition = {
-              streamName,
-              messageId,
-              streamPosition: currentStreamVersion + BigInt(index + 1),
-              globalPosition: bigIntProcessorCheckpoint(globalPosition),
-              checkpoint: bigIntProcessorCheckpoint(globalPosition),
-              correlationId: context.correlationId,
-              causationId: context.causationId,
-              traceId,
-              spanId,
-              timestamp: passedInTimestamp(event) ?? timestamp,
-            };
-            return {
-              ...event,
-              kind: event.kind ?? 'Event',
-              schemaVersion: schemaVersionToAppend(
-                event.schemaVersion,
-                'metadata' in event ? event.metadata : undefined,
-              ),
-              metadata: {
-                ...('metadata' in event
-                  ? withoutSchemaVersion(event.metadata ?? {})
-                  : {}),
-                ...metadata,
-              } as CombinedReadEventMetadata<
-                EventType,
-                ReadEventMetadataWithGlobalPosition
-              >,
-            };
-          });
-
-          const positionOfLastEventInTheStream = BigInt(
-            newEvents.slice(-1)[0]!.metadata.streamPosition,
+          >[] = appendedMessages.map(
+            ({ storedEvent, messageId, traceId, spanId }, index) => {
+              const globalPosition = BigInt(allEventsCount + index + 1);
+              const metadata: ReadEventMetadataWithGlobalPosition = {
+                streamName,
+                messageId,
+                streamPosition: currentStreamVersion + BigInt(index + 1),
+                globalPosition: bigIntProcessorCheckpoint(globalPosition),
+                checkpoint: bigIntProcessorCheckpoint(globalPosition),
+                correlationId: context.correlationId,
+                causationId: context.causationId,
+                traceId,
+                spanId,
+                timestamp: passedInTimestamp(storedEvent) ?? timestamp,
+              };
+              return {
+                ...storedEvent,
+                kind: storedEvent.kind ?? 'Event',
+                schemaVersion: resolveSchemaVersion(
+                  schemaVersionToAppend(
+                    storedEvent.schemaVersion,
+                    'metadata' in storedEvent
+                      ? storedEvent.metadata
+                      : undefined,
+                  ),
+                ),
+                metadata: {
+                  ...('metadata' in storedEvent
+                    ? withoutSchemaVersion(storedEvent.metadata ?? {})
+                    : {}),
+                  ...metadata,
+                } as CombinedReadEventMetadata<
+                  EventPayloadType,
+                  ReadEventMetadataWithGlobalPosition
+                >,
+              };
+            },
           );
 
-          const storedEvents = downcastRecordedMessages(
-            newEvents,
-            options?.schema?.versioning,
-          ).map((recorded) => ({
-            ...recorded,
-            schemaVersion: resolveSchemaVersion(recorded.schemaVersion),
-            metadata: withoutSchemaVersion(recorded.metadata),
-          }));
+          const positionOfLastEventInTheStream = BigInt(
+            storedEvents.slice(-1)[0]!.metadata.streamPosition,
+          );
 
           allEvents.push(...storedEvents);
           for (const subscription of subscriptions)
@@ -374,7 +380,7 @@ export const getInMemoryEventStore = (
 
           await handleInlineProjections({
             projections: inlineProjections,
-            events: newEvents,
+            events: storedEvents,
             streamName,
             observabilityScope: scope,
             handle: (projection, matchingEvents, observabilityScope) =>
@@ -392,10 +398,13 @@ export const getInMemoryEventStore = (
               currentStreamVersion === InMemoryEventStoreDefaultStreamVersion,
           };
 
-          await tryPublishMessagesAfterCommit<InMemoryEventStore>(newEvents, {
-            ...eventStoreOptions?.hooks,
-            observabilityScope: scope,
-          });
+          await tryPublishMessagesAfterCommit<InMemoryEventStore>(
+            storedEvents,
+            {
+              ...eventStoreOptions?.hooks,
+              observabilityScope: scope,
+            },
+          );
 
           return result;
         },

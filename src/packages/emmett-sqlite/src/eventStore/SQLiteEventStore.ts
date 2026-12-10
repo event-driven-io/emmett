@@ -507,10 +507,7 @@ export const getSQLiteEventStore = <
               appendOptions?.schema?.versioning,
             );
             const storedMetadata = storedEvent.metadata as
-              { messageId?: string } | undefined;
-            const { metadata } = event as {
-              metadata?: { timestamp?: unknown };
-            };
+              { messageId?: string; timestamp?: unknown } | undefined;
             const messageId = storedMetadata?.messageId ?? generatedMessageId;
             const { traceId, spanId } = await collector.messageCreationContext(
               scope,
@@ -520,13 +517,13 @@ export const getSQLiteEventStore = <
               writtenTo,
             );
             eventsToAppend.push({
-              ...event,
+              ...storedEvent,
               metadata: {
-                ...metadata,
+                ...storedEvent.metadata,
                 messageId,
                 traceId,
                 spanId,
-                timestamp: toTimestamp(metadata?.timestamp) ?? timestamp,
+                timestamp: toTimestamp(storedMetadata?.timestamp) ?? timestamp,
               },
             });
           }
@@ -540,6 +537,7 @@ export const getSQLiteEventStore = <
                 eventsToAppend,
                 {
                   ...(appendOptions as AppendToStreamOptions),
+                  schema: undefined,
                   databaseSchemaName: databaseSchema.databaseSchemaName,
                   context: scope.context,
                   onBeforeCommit: async (messages, context) => {

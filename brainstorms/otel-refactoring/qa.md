@@ -1235,3 +1235,13 @@ Answers (2026-12-09 and 2026-12-10), in order: "I don't think that we should acc
 Status: decided.
 
 - `toTimestamp` keeps a valid `Date`, or a string equal to its own `new Date(value).toISOString()`, the exact `YYYY-MM-DDTHH:mm:ss.sssZ` form. Everything else, including numbers, date-only strings, strings with no zone or with an offset, other fraction lengths and days that don't exist, gives the store's clock time on append and `created` on read. No error is thrown. This replaces Q113's "an ISO 8601 string or epoch milliseconds".
+
+## Q115 (step 8) Stored (downcast) vs domain form on create spans
+
+Context: the step 8 reviews (`reviews/20261210T115434_step8_review.md` Step-3, `reviews/20261210T122823_step8_review.md` Step-2). With `schema.versioning.downcast` and `includeMessagePayloads` or `messageAttributes`, PostgreSQL, SQLite, MongoDB and EventStoreDB built the create span from the stored (downcast) message, while `inMemoryEventStore` still built it from the domain (pre-downcast) message. Neither `spec.md` nor `qa.md` stated which form create spans describe.
+
+Answers (2026-12-10): "i think that it should be the downcasted one, thoughts?"; "ok"
+
+Status: decided.
+
+- Create spans (`emmett.stream.message.append`) describe the stored (downcast) message across every store, including `inMemoryEventStore`, so the span name target, `emmett.message.id`, `messaging.message.id`, `emmett.message.data.*` and `messageAttributes` match what is persisted and what consumers read. Each store runs `downcast` once per appended message before recording the create span.
