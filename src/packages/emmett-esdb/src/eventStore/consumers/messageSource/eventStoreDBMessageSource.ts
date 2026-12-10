@@ -1,6 +1,7 @@
 import {
   getCheckpoint,
   MessageSourceCaughtUp,
+  parseBigIntProcessorCheckpoint,
   ProcessorCheckpoint,
   subscriptionMessageSource,
   type AnyMessage,
@@ -14,7 +15,10 @@ import {
   mapFromESDBEvent,
   type EventStoreDBReadEventMetadata,
 } from '../../eventstoreDBEventStore';
-import type { EventStoreDBEventStoreConsumerType } from '../eventStoreDBEventStoreConsumer';
+import {
+  $all,
+  type EventStoreDBEventStoreConsumerType,
+} from '../eventStoreDBEventStoreConsumer';
 import { observeSubscriptionEvents as observeSubscriptionNotifications } from './esdbSubscriptiEvents';
 import {
   DefaultEventStoreDBEventStoreProcessorBatchSize,
@@ -39,7 +43,10 @@ export const eventStoreDBMessageSource = <
   MessageType,
   EventStoreDBReadEventMetadata
 > => {
-  return subscriptionMessageSource<MessageType, EventStoreDBReadEventMetadata>({
+  const source = subscriptionMessageSource<
+    MessageType,
+    EventStoreDBReadEventMetadata
+  >({
     subscribe: async function* (options) {
       try {
         yield* readSubscription(options);
@@ -53,6 +60,20 @@ export const eventStoreDBMessageSource = <
 
     batchSize: batchSize ?? DefaultEventStoreDBEventStoreProcessorBatchSize,
   });
+
+  const stream = from?.stream ?? $all;
+
+  return stream === $all
+    ? { ...source, name: stream }
+    : {
+        ...source,
+        name: stream,
+        countMessagesBetween: (after, upTo) =>
+          Number(
+            parseBigIntProcessorCheckpoint(upTo) -
+              (after !== null ? parseBigIntProcessorCheckpoint(after) : -1n),
+          ),
+      };
 
   async function* readSubscription({
     from: startFrom,

@@ -124,6 +124,7 @@ void describe('EventStoreDBEventStore schema version', () => {
           causationId: expect.any(String) as unknown,
           traceId: expect.any(String) as unknown,
           spanId: expect.any(String) as unknown,
+          timestamp: expect.any(String) as unknown,
           kind: 'Event',
           schemaVersion: 2,
         },
@@ -163,6 +164,7 @@ void describe('EventStoreDBEventStore schema version', () => {
               streamPosition: 0n,
               globalPosition: expect.any(String) as unknown,
               checkpoint: expect.any(String) as unknown,
+              timestamp: expect.any(Date) as unknown,
             },
           },
         ]);
@@ -191,6 +193,7 @@ void describe('EventStoreDBEventStore schema version', () => {
               streamPosition: 0n,
               globalPosition: expect.any(String) as unknown,
               checkpoint: expect.any(String) as unknown,
+              timestamp: expect.any(Date) as unknown,
             },
           },
         ]);

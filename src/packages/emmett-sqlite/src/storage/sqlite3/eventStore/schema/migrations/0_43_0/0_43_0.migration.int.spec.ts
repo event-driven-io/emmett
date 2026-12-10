@@ -323,6 +323,9 @@ void describe('Schema migrations tests', () => {
     );
     assertTrue(appended.success);
     await runSQLMigrations(pool, migrations_0_43_0);
+    await pool.execute.command(
+      SQL`UPDATE emt_messages SET created = '2026-12-09 10:00:00' WHERE stream_id = ${streamId}`,
+    );
     const globalPosition = bigIntProcessorCheckpoint(
       appended.lastGlobalPosition,
     );
@@ -345,6 +348,7 @@ void describe('Schema migrations tests', () => {
           streamPosition: 1n,
           globalPosition,
           checkpoint: globalPosition,
+          timestamp: new Date('2026-12-09T10:00:00Z'),
         },
       },
     ]);

@@ -226,3 +226,55 @@ Decisions needed from Oskar:
 - New 0.43.0 migration `emt:postgresql:eventstore:0.43.0:add-message-timestamps-append`. When the function exists, the migration drops the old `emt_append_to_stream_v_0_43_0` overload and creates the new one. It is listed in `migrations_0_43_0` and in the named-schema list of `eventStoreSchemaMigrationsFor`. Nothing changed in 0_44_0.
 - `appentToStreamRaw` passes `metadata.timestamp ?? null` and leaves `timestamp` out of `message_metadata`. The store still fills it from its clock or keeps a passed-in value. Reads take `timestamp` from `created`; `recordedTimestamp` is gone.
 - Open: `0_44_0.snapshot.int.spec.ts` "0.44.0 schema is the latest one" now fails, because it snapshots the current schema migration. The hard rule says not to touch 0_44_0, so it is left for Oskar.
+- Resolved: Oskar approved regenerating the 0.44.0 snapshot; it was regenerated and committed in d6e22fc0. Nothing else changed in 0_44_0.
+
+### Step 7 after Q113 and Q114 (2026-12-09 to 2026-12-10)
+
+- `toTimestamp` in `emmett/src/validation/dates.ts` keeps a valid `Date`, or a string equal to its own `toISOString()`; anything else gives undefined, and the store uses its clock. It never throws. The PostgreSQL store, `appentToStreamRaw` and the in-memory store use it, so a string or bad value no longer breaks the append or the in-memory lag gauges.
+- PostgreSQL reads take `timestamp` from the stored metadata when `toTimestamp` accepts it, otherwise from `created`, so rows stored before the upgrade keep the caller's time.
+- Tests: 6.33, 6.34 (PostgreSQL and in-memory), 6.35 (`readStream` and `readMessagesBatch`), `toTimestamp` unit tests, PostgreSQL lag for a processor with no stored checkpoint, and Almanac clock branch and re-anchor tests.
+- Reviews: 20261209T165423 (two spec findings, decided as Q113; two test gaps, fixed) and 20261209T173239 (one finding, decided as Q114, fixed). Committed as 7e306363 and pushed. Step 7 ticked.
+
+## Step 8. SQLite, MongoDB, EventStoreDB and the telemetry naming document (2026-12-10)
+
+In progress. Not ticked in `todo.md`; the coordinator ticks it after the review.
+
+### SQLite (7.1 to 7.3)
+
+- The store (new `clock?` option) records a PRODUCER create span for each appended message with `messaging.destination.name` = `emt_messages` (schema-prefixed when a schema is set) and `messaging.destination.partition.id` = `emt:default`, and puts `messageId`, `traceId`, `spanId` and `timestamp` into the metadata. A message that already holds a trace context keeps it and gets no create span. As in PostgreSQL, the span is built from the stored (downcast) form of the message. The three setup options come through `eventStoreObservability`, as in PostgreSQL.
+- Timestamps: the append writes the metadata `timestamp` (or the store clock) into `created`, as `YYYY-MM-DD HH:MM:SS.SSS` in UTC, and leaves it out of the stored metadata. Reads take a valid metadata `timestamp` first, then `created` (`schema/messageRows.ts`).
+- The message source sets `name` and `partition` and provides `countMessagesBetween` (`schema/countMessagesBetween.ts`), a `COUNT(*)` with the poll's conditions. The count and `readLastMessageGlobalPosition` run on the reader connection (`{ readonly: true }`). Without it, collecting the gauge waited for the writer connection that the processor holds during a batch. This changes the connection the existing last-checkpoint read uses.
+- `qualifiedMessagesTableName` lives in `schema/typing.ts`, next to the table names, as in PostgreSQL.
+- Tests: sqlite3 e2e "create spans" (7 tests, including the downcast form) and "timestamp" (6 tests); one create span and clock test each for D1 and Durable Object; consumer "messaging destination" (2 tests) and "processor lag" (count, count with no handled message, duration 30); `readMessagesBatch` and 0.43.0 migration tests read `created`. All pass.
+
+### MongoDB (8.1 to 8.5)
+
+- The store (new `clock?` option) records create spans with the collection name as `messaging.destination.name`; there is no partition. It writes `timestamp` into the metadata.
+- The consumer passes the collection name to its source only for single-collection storage, through the new exported `singleCollectionName(storage)`; a store with a collection per stream type sets no destination. MongoDB records no lag, because its checkpoint is a change stream resume token.
+- Tests: e2e "create spans" (6 tests, including `emt:streams`) and "timestamp" (4 tests); consumer "messaging destination and lag" (single collection, per stream type, no lag collected while a handler is paused); `singleCollectionName` unit tests (string form, object with and without a collection name, other storage). All pass.
+
+### EventStoreDB (9.1 to 9.6)
+
+- The store (new `clock?` option) records create spans with `$all` as the destination and writes `timestamp` into the metadata. Reads fall back to the recorded event's `created` when the metadata has no valid `timestamp`. The message id is generated from the original message before the downcast.
+- The source sets `name` to the subscribed stream or `$all`. A stream consumer provides `countMessagesBetween` as a difference of revisions (no position counts from -1). A `$all` consumer provides none, so it records no lag.
+- Tests: observability "create spans" (5 tests) and "timestamp" (5 tests, including the raw event fallback to `created`); consumer "messaging destination and lag" ($all, stream, lag 3, lag 5 with no handled message, duration 30, no lag for `$all` collected while a handler is paused). The test event types are `CatalogItemAdded` and `CatalogItemRemoved`, so they don't reach the projection tests that share `$all`. Each lag test uses its own `processorId`, so a stored checkpoint isn't reused. All pass.
+
+### Telemetry naming document (10.1 to 10.3)
+
+- `almanac/TELEMETRY_NAMING.md` is rewritten from the spec: naming rules, the messaging layer, span status, processor lag (including which consumers record none), forwarders, logs, how Almanac helps and how Emmett applies the rules. Each rule is an instruction with an example, a short reason and a permalink.
+
+### Fixes from the first review (`reviews/20261210T115434_step8_review.md`)
+
+- The MongoDB and EventStoreDB `$all` no-lag tests collect metrics while a handler is paused, so a lag source would make them fail (checked by adding one; both went red).
+- SQLite lag test for a processor that has not handled a message yet (count 5).
+- SQLite builds the create span from the stored (downcast) form, as PostgreSQL does; a new test fails with the old order. The in-memory store still uses the domain form.
+- `qualifiedMessagesTableName` moved to SQLite `schema/typing.ts`.
+- EventStoreDB builds `writtenTo` inside the append, so the package entry no longer reads `$all` during a circular import.
+- `singleCollectionName` unit tests.
+- `TELEMETRY_NAMING.md`: removed the claims without a source (Prometheus underscores, nested-object backends, the exporter adding units); the batch destination line now quotes `messaging-spans.md:447`; the log rule now relies on `events.md:74-80`. Two `events.md` links pointed at the wrong lines and were fixed (`:81-83`, `:43-46` and `:58`), and the Set Status link is now a line permalink. Every quoted line link was checked against the pinned upstream files.
+- Checks: `npm run agent:check` passed; `npm run test:unit` passed (2754 tests); targeted specs pass.
+
+### Shared test changes
+
+- The emmett-tests e2e specs for SQLite, MongoDB and EventStoreDB, and the driver specs that compare whole metadata, now expect `timestamp`.
+

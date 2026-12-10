@@ -3,11 +3,14 @@ import { ObservabilitySpec } from '@event-driven-io/almanac';
 import {
   assertDeepEqual,
   assertEqual,
+  asyncAwaiter,
   assertOk,
   delay,
   EmmettAttributes,
+  EmmettMetrics,
   EmmettSpans,
   inMemoryReactor,
+  MessagingAttributes,
   type Closeable,
   type Event,
   type ProcessorCheckpoint,
@@ -27,6 +30,7 @@ import {
   type MongoDBEventStore,
   type MongoDBEventStoreConnectionOptions,
 } from '../mongoDBEventStore';
+import type { MongoDBEventStoreStorageOptions } from '../storage';
 import {
   mongoDBEventStoreConsumer,
   type MongoDBChangeStreamMessageMetadata,
@@ -2167,6 +2171,163 @@ void describe('MongoDB event store started consumer', () => {
         }
 
         assertEqual(calls, 0);
+      },
+    );
+  });
+
+  void describe('messaging destination and lag', () => {
+    const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
+    const M = MessagingAttributes;
+    const S = EmmettSpans;
+
+    const storeWith = (storage: MongoDBEventStoreStorageOptions) =>
+      getMongoDBEventStore({
+        connectionString,
+        clientOptions: { directConnection: true },
+        storage,
+      });
+
+    const handleAppended = async (
+      storage: MongoDBEventStoreStorageOptions,
+      streamNames: string[],
+    ) => {
+      const store = storeWith(storage);
+      const appended = new Map<string, bigint>();
+      for (const streamName of streamNames) {
+        const { nextExpectedStreamVersion } = await store.appendToStream(
+          streamName,
+          [{ type: 'GuestCheckedIn', data: { guestId: uuid() } }],
+        );
+        appended.set(streamName, nextExpectedStreamVersion);
+      }
+      await store.close();
+
+      const handled = new Set<string>();
+      return given((observability) => {
+        const consumer = mongoDBEventStoreConsumer({
+          connectionString,
+          clientOptions: { directConnection: true },
+          storage,
+          observability,
+        });
+        consumer.reactor<GuestStayEvent>({
+          processorId: 'guest-summary',
+          stopAfter: (event) => {
+            if (
+              appended.get(event.metadata.streamName) ===
+              event.metadata.streamPosition
+            )
+              handled.add(event.metadata.streamName);
+            return handled.size === appended.size;
+          },
+          eachMessage: () => {},
+        });
+        return consumer;
+      });
+    };
+
+    void it(
+      'records the collection on the batch and message spans of a store that keeps all streams in one collection',
+      withDeadline,
+      async () => {
+        const databaseName = `emmett_${uuid().replaceAll('-', '')}`;
+
+        await (
+          await handleAppended({ type: 'SINGLE_COLLECTION', databaseName }, [
+            `shopping_cart:${uuid()}`,
+          ])
+        )
+          .when((consumer) => consumer.start())
+          .then(({ spans }) => {
+            spans
+              .haveSpansNamed(`${S.processor.handle.operation} guest-summary`)
+              .haveAttributes({ [M.destination.name]: 'emt:streams' });
+            spans
+              .haveSpansNamed(
+                `${S.processor.message.handle.operation} GuestCheckedIn`,
+              )
+              .haveAttributes({ [M.destination.name]: 'emt:streams' });
+          });
+      },
+    );
+
+    void it(
+      'records no destination on the batch and message spans of a store with a collection per stream type',
+      withDeadline,
+      async () => {
+        const databaseName = `emmett_${uuid().replaceAll('-', '')}`;
+
+        await (
+          await handleAppended(
+            { type: 'COLLECTION_PER_STREAM_TYPE', databaseName },
+            [`shopping_cart:${uuid()}`, `orders:${uuid()}`],
+          )
+        )
+          .when((consumer) => consumer.start())
+          .then(({ spans }) => {
+            spans
+              .haveSpansNamed(`${S.processor.handle.operation} guest-summary`)
+              .haveAttributes({ [M.destination.name]: undefined });
+            spans
+              .haveSpansNamed(
+                `${S.processor.message.handle.operation} GuestCheckedIn`,
+              )
+              .hasCount(2)
+              .haveAttributes({ [M.destination.name]: undefined });
+          });
+      },
+    );
+
+    void it(
+      'records no processor lag, because its checkpoint is a change stream resume token',
+      withDeadline,
+      async () => {
+        const databaseName = `emmett_${uuid().replaceAll('-', '')}`;
+
+        const store = storeWith({ type: 'SINGLE_COLLECTION', databaseName });
+        await store.appendToStream(`shopping_cart:${uuid()}`, [
+          { type: 'GuestCheckedIn', data: { guestId: uuid() } },
+        ]);
+        await store.close();
+        const reached = asyncAwaiter();
+        const release = asyncAwaiter();
+
+        await given((observability) => {
+          const consumer = mongoDBEventStoreConsumer({
+            connectionString,
+            clientOptions: { directConnection: true },
+            storage: { type: 'SINGLE_COLLECTION', databaseName },
+            observability,
+          });
+          consumer.reactor<GuestStayEvent>({
+            processorId: 'guest-summary',
+            stopAfter: () => true,
+            eachMessage: async () => {
+              reached.resolve();
+              await release.wait;
+            },
+          });
+          return consumer;
+        })
+          .when(async (consumer, { meter }) => {
+            const running = consumer.start();
+            await reached.wait;
+            await meter.collect();
+            const gauges = meter.gauges.map((gauge) => gauge.name);
+            release.resolve();
+            await running;
+            return gauges;
+          })
+          .then(({ result }) =>
+            assertDeepEqual(
+              result.filter(
+                (name) =>
+                  name === EmmettMetrics.processor.lag.count.name ||
+                  name === EmmettMetrics.processor.lag.duration.name,
+              ),
+              [],
+            ),
+          );
       },
     );
   });

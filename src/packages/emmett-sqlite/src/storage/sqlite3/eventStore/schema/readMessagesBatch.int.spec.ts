@@ -89,8 +89,8 @@ void describe('reading messages in batches', () => {
     const messageId = uuid();
     await connection.execute.command(
       SQL`INSERT INTO emt_messages
-        (stream_id, stream_position, partition, message_kind, message_data, message_metadata, message_schema_version, message_type, message_id)
-        VALUES (${streamId}, 1, ${defaultTag}, 'C', '{"meta":"cmd1"}', '{}', 3, 'TestCommand', ${messageId})`,
+        (stream_id, stream_position, partition, message_kind, message_data, message_metadata, message_schema_version, message_type, message_id, created)
+        VALUES (${streamId}, 1, ${defaultTag}, 'C', '{"meta":"cmd1"}', '{}', 3, 'TestCommand', ${messageId}, '2026-12-09 10:00:00')`,
     );
 
     const poll = await readMessagesBatch<TestCommandV3>(connection.execute, {
@@ -119,6 +119,7 @@ void describe('reading messages in batches', () => {
             streamPosition: 1n,
             globalPosition,
             checkpoint: globalPosition,
+            timestamp: new Date('2026-12-09T10:00:00Z'),
           },
         },
       ],

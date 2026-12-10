@@ -24,6 +24,7 @@ import {
 import { eventStoreSchemaMigrationsFor } from './migrations';
 
 export * from './appendToStream';
+export * from './countMessagesBetween';
 export * from './eventStoreDatabaseSchema';
 export * from './eventStoreSchemaSQL';
 export * from './migrations';

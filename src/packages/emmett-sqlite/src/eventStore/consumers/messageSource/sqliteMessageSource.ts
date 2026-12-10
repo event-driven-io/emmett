@@ -11,7 +11,15 @@ import {
   type MessageSource,
   type ReadEventMetadataWithGlobalPosition,
 } from '@event-driven-io/emmett';
-import { readLastMessageGlobalPosition, readMessagesBatch } from '../../schema';
+import {
+  countMessagesBetween,
+  defaultTag,
+  qualifiedMessagesTableName,
+  readLastMessageGlobalPosition,
+  readMessagesBatch,
+} from '../../schema';
+
+const readOnly = { readonly: true };
 
 export const DefaultSQLiteEventStoreProcessorBatchSize = 100;
 export const DefaultSQLiteEventStoreProcessorPullingFrequencyInMs = 50;
@@ -46,31 +54,49 @@ export const sqliteMessageSource = <MessageType extends Message = AnyMessage>({
       return currentGlobalPosition !== null
         ? bigIntProcessorCheckpoint(currentGlobalPosition)
         : null;
-    });
+    }, readOnly);
 
-  return pollingMessageSource<MessageType, ReadEventMetadataWithGlobalPosition>(
-    {
-      readBatch: async ({ after, batchSize: requestedBatchSize }) => {
-        const { messages, currentGlobalPosition, areMessagesLeft } =
-          await readMessagesBatch<MessageType>(pool.execute, {
-            after: after !== null ? parseBigIntProcessorCheckpoint(after) : 0n,
-            batchSize: requestedBatchSize,
-            serializer,
-            databaseSchemaName,
-          });
+  const source = pollingMessageSource<
+    MessageType,
+    ReadEventMetadataWithGlobalPosition
+  >({
+    readBatch: async ({ after, batchSize: requestedBatchSize }) => {
+      const { messages, currentGlobalPosition, areMessagesLeft } =
+        await readMessagesBatch<MessageType>(pool.execute, {
+          after: after !== null ? parseBigIntProcessorCheckpoint(after) : 0n,
+          batchSize: requestedBatchSize,
+          serializer,
+          databaseSchemaName,
+        });
 
-        return {
-          messages,
-          currentCheckpoint: bigIntProcessorCheckpoint(currentGlobalPosition),
-          areMessagesLeft,
-        };
-      },
-      readLastMessageCheckpoint,
-      batchSize: batchSize ?? DefaultSQLiteEventStoreProcessorBatchSize,
-      pullingFrequencyInMs:
-        pullingFrequencyInMs ??
-        DefaultSQLiteEventStoreProcessorPullingFrequencyInMs,
-      backoff,
+      return {
+        messages,
+        currentCheckpoint: bigIntProcessorCheckpoint(currentGlobalPosition),
+        areMessagesLeft,
+      };
     },
-  );
+    readLastMessageCheckpoint,
+    batchSize: batchSize ?? DefaultSQLiteEventStoreProcessorBatchSize,
+    pullingFrequencyInMs:
+      pullingFrequencyInMs ??
+      DefaultSQLiteEventStoreProcessorPullingFrequencyInMs,
+    backoff,
+  });
+
+  return {
+    ...source,
+    name: qualifiedMessagesTableName(databaseSchemaName),
+    partition: defaultTag,
+    countMessagesBetween: (after, upTo) =>
+      pool.withConnection(
+        (connection) =>
+          countMessagesBetween(connection.execute, {
+            after:
+              after !== null ? parseBigIntProcessorCheckpoint(after) : null,
+            upTo: parseBigIntProcessorCheckpoint(upTo),
+            databaseSchemaName,
+          }),
+        readOnly,
+      ),
+  };
 };

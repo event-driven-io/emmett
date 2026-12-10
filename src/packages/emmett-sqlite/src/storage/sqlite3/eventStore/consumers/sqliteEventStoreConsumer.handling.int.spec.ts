@@ -12,9 +12,14 @@ import {
   assertNotEqual,
   assertThatArray,
   assertThrowsAsync,
+  asyncAwaiter,
+  bigIntProcessorCheckpoint,
   EmmettAttributes,
+  EmmettMetrics,
   EmmettSpans,
+  MessagingAttributes,
   type Event,
+  type RecordedMessage,
 } from '@event-driven-io/emmett';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -29,6 +34,7 @@ import { createEventStoreSchema } from '../../../../eventStore/schema';
 import {
   getSQLiteEventStore,
   type SQLiteEventStore,
+  type SQLiteReadEventMetadata,
 } from '../../../../eventStore/SQLiteEventStore';
 import {
   sqlite3EventStoreDriver,
@@ -438,6 +444,274 @@ void describe('SQLite event store started consumer', () => {
         }
 
         assertEqual(calls, 0);
+      },
+    );
+  });
+
+  void describe('messaging destination', () => {
+    const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
+    const A = EmmettAttributes;
+    const M = MessagingAttributes;
+    const S = EmmettSpans;
+
+    const appendGuests = (store: SQLiteEventStore, count: number) =>
+      store.appendToStream<GuestStayEvent>(
+        `guestStay-${uuid()}`,
+        Array.from({ length: count }, () => ({
+          type: 'GuestCheckedIn' as const,
+          data: { guestId: uuid() },
+        })),
+      );
+
+    void it(
+      'records the messages table and the partition on the batch and message spans of a processor',
+      withDeadline,
+      async () => {
+        const { lastEventGlobalPosition } = await appendGuests(eventStore, 2);
+
+        await given((observability) => {
+          const consumer = sqliteEventStoreConsumer({
+            driver: sqlite3EventStoreDriver,
+            fileName,
+            observability: { ...observability, pollTracing: 'verbose' },
+          });
+          consumer.reactor<GuestStayEvent>({
+            processorId: 'guest-summary',
+            stopAfter: (event) =>
+              event.metadata.globalPosition === lastEventGlobalPosition,
+            eachMessage: () => {},
+          });
+          return consumer;
+        })
+          .when((consumer) => consumer.start())
+          .then(({ spans }) => {
+            const destination = {
+              [M.destination.name]: 'emt_messages',
+              [M.destination.partition.id]: 'emt:default',
+            };
+            spans
+              .hasSingleSpanNamed(
+                `${S.processor.handle.operation} guest-summary`,
+              )
+              .hasAttributes(destination);
+            spans
+              .haveSpansNamed(
+                `${S.processor.message.handle.operation} GuestCheckedIn`,
+              )
+              .hasCount(2)
+              .haveAttributes(destination);
+            spans
+              .hasSingleSpanNamed(S.consumer.poll.operation, {
+                attributes: { [A.consumer.poll.message.count]: 2 },
+              })
+              .hasAttributes(destination);
+          });
+      },
+    );
+
+    void it(
+      'records the schema-prefixed messages table on the processor spans of a store with a schema',
+      withDeadline,
+      async () => {
+        const store = getSQLiteEventStore({
+          driver: sqlite3EventStoreDriver,
+          fileName,
+          schema: {
+            autoMigration: 'CreateOrUpdate',
+            databaseSchemaName: 'events',
+          },
+        });
+        try {
+          const { lastEventGlobalPosition } = await appendGuests(store, 1);
+
+          await given((observability) => {
+            const consumer = store.consumer({ observability });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'guest-summary',
+              stopAfter: (event) =>
+                event.metadata.globalPosition === lastEventGlobalPosition,
+              eachMessage: () => {},
+            });
+            return consumer;
+          })
+            .when((consumer) => consumer.start())
+            .then(({ spans }) =>
+              spans
+                .hasSingleSpanNamed(
+                  `${S.processor.handle.operation} guest-summary`,
+                )
+                .hasAttributes({
+                  [M.destination.name]: 'events.emt_messages',
+                  [M.destination.partition.id]: 'emt:default',
+                }),
+            );
+        } finally {
+          await store.close();
+        }
+      },
+    );
+  });
+
+  void describe('processor lag', () => {
+    const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
+    const lag = EmmettMetrics.processor.lag.count.name;
+    const lagDuration = EmmettMetrics.processor.lag.duration.name;
+    const appendedAt = new Date('2026-12-09T10:00:00Z');
+
+    const appendGuests = async (count: number, store = eventStore) => {
+      let last = bigIntProcessorCheckpoint(0n);
+      for (let i = 0; i < count; i++) {
+        const guestId = uuid();
+        ({ lastEventGlobalPosition: last } = await store.appendToStream(
+          `guestStay-${guestId}`,
+          [{ type: 'GuestCheckedIn', data: { guestId } }],
+        ));
+      }
+      return last;
+    };
+
+    const appendGuestAt = async (time: Date) => {
+      const clockedStore = getSQLiteEventStore({
+        ...config,
+        pool,
+        clock: { now: () => time.getTime() },
+      });
+      return appendGuests(1, clockedStore);
+    };
+
+    const pausedAt = (position: bigint) => {
+      const reached = asyncAwaiter();
+      const release = asyncAwaiter();
+      return {
+        reached: reached.wait,
+        release: () => release.resolve(),
+        eachMessage: async (
+          event: RecordedMessage<GuestStayEvent, SQLiteReadEventMetadata>,
+        ) => {
+          if (
+            event.metadata.globalPosition ===
+            bigIntProcessorCheckpoint(position)
+          ) {
+            reached.resolve();
+            await release.wait;
+          }
+        },
+      };
+    };
+
+    void it(
+      'counts the messages a processor still has to handle when metrics are collected',
+      withDeadline,
+      async () => {
+        const handling = pausedAt(4n);
+        const handledUpTo = await appendGuests(3);
+
+        await given((observability) => {
+          const consumer = sqliteEventStoreConsumer({
+            driver: sqlite3EventStoreDriver,
+            fileName,
+            observability,
+          });
+          consumer.reactor<GuestStayEvent>({
+            processorId: 'guest-summary',
+            eachMessage: handling.eachMessage,
+          });
+          return consumer;
+        })
+          .when(async (consumer, { meter }) => {
+            const running = consumer.start();
+            await consumer.whenProcessed(handledUpTo);
+            await appendGuests(2);
+            await handling.reached;
+            await meter.collect();
+            handling.release();
+            await consumer.stop();
+            await running;
+          })
+          .then(({ metrics }) =>
+            metrics
+              .haveGaugeNamed(lag)
+              .recordedValues([2])
+              .hasAttributes({
+                [EmmettAttributes.processor.id]: 'guest-summary',
+              })
+              .hasUnit('{message}'),
+          );
+      },
+    );
+
+    void it(
+      'counts every message for a processor that has not handled a message yet',
+      withDeadline,
+      async () => {
+        const handling = pausedAt(1n);
+        await appendGuests(5);
+
+        await given((observability) => {
+          const consumer = sqliteEventStoreConsumer({
+            driver: sqlite3EventStoreDriver,
+            fileName,
+            observability,
+          });
+          consumer.reactor<GuestStayEvent>({
+            processorId: 'guest-summary',
+            eachMessage: handling.eachMessage,
+          });
+          return consumer;
+        })
+          .when(async (consumer, { meter }) => {
+            const running = consumer.start();
+            await handling.reached;
+            await meter.collect();
+            handling.release();
+            await consumer.stop();
+            await running;
+          })
+          .then(({ metrics }) =>
+            metrics.haveGaugeNamed(lag).recordedValues([5]),
+          );
+      },
+    );
+
+    void it(
+      'records how long ago the last handled message was appended, by the processor clock',
+      withDeadline,
+      async () => {
+        const handling = pausedAt(2n);
+        const handledUpTo = await appendGuestAt(appendedAt);
+
+        await given((observability) => {
+          const consumer = sqliteEventStoreConsumer({
+            driver: sqlite3EventStoreDriver,
+            fileName,
+            observability,
+          });
+          consumer.reactor<GuestStayEvent>({
+            processorId: 'guest-summary',
+            clock: { now: () => appendedAt.getTime() + 30_000 },
+            eachMessage: handling.eachMessage,
+          });
+          return consumer;
+        })
+          .when(async (consumer, { meter }) => {
+            const running = consumer.start();
+            await consumer.whenProcessed(handledUpTo);
+            await appendGuests(2);
+            await handling.reached;
+            await meter.collect();
+            handling.release();
+            await consumer.stop();
+            await running;
+          })
+          .then(({ metrics }) =>
+            metrics
+              .haveGaugeNamed(lagDuration)
+              .recordedValues([30])
+              .hasAttributes({
+                [EmmettAttributes.processor.id]: 'guest-summary',
+              })
+              .hasUnit('s'),
+          );
       },
     );
   });

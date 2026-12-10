@@ -55,6 +55,16 @@ export const storageDatabaseName = (
 ): string | undefined =>
   typeof storage === 'object' ? storage.databaseName : undefined;
 
+export const singleCollectionName = (
+  storage: MongoDBEventStoreStorageOptions | undefined,
+): string | undefined => {
+  if (storage === 'SINGLE_COLLECTION')
+    return DefaultMongoDBEventStoreCollectionName;
+  if (typeof storage === 'object' && storage.type === 'SINGLE_COLLECTION')
+    return storage.collectionName ?? DefaultMongoDBEventStoreCollectionName;
+  return undefined;
+};
+
 export const DefaultMongoDBEventStoreStorageOptions =
   'COLLECTION_PER_STREAM_TYPE';
 

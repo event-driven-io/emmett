@@ -29,6 +29,7 @@ export const DefaultMongoDBEventStoreProcessorPullingFrequencyInMs = 50;
 export type MongoDBMessageSourceOptions = {
   client: MongoClient;
   dbName?: string;
+  collectionName?: string;
   batchSize?: number;
   pullingFrequencyInMs?: number;
 };
@@ -36,6 +37,7 @@ export type MongoDBMessageSourceOptions = {
 export const mongoDBMessageSource = <MessageType extends Message = AnyMessage>({
   client,
   dbName,
+  collectionName,
   batchSize,
   pullingFrequencyInMs,
 }: MongoDBMessageSourceOptions): MessageSource<
@@ -48,7 +50,7 @@ export const mongoDBMessageSource = <MessageType extends Message = AnyMessage>({
     pullingFrequencyInMs ??
     DefaultMongoDBEventStoreProcessorPullingFrequencyInMs;
 
-  return subscriptionMessageSource<
+  const source = subscriptionMessageSource<
     MessageType,
     MongoDBChangeStreamMessageMetadata
   >({
@@ -63,6 +65,8 @@ export const mongoDBMessageSource = <MessageType extends Message = AnyMessage>({
       (await readLastCommittedMessageCheckpoint(db())) ?? null,
     batchSize: batchSize ?? DefaultMongoDBEventStoreProcessorBatchSize,
   });
+
+  return { ...source, name: collectionName };
 
   async function* readChangeStream({ from, signal }: SubscribeOptions) {
     await client.connect();

@@ -3,6 +3,7 @@ import type { JSONSerializer } from '@event-driven-io/emmett';
 import {
   bigIntProcessorCheckpoint,
   resolveSchemaVersion,
+  toTimestamp,
   withoutSchemaVersion,
   type CombinedMessageMetadata,
   type Message,
@@ -11,6 +12,7 @@ import {
   type RecordedMessageMetadataWithGlobalPosition,
 } from '@event-driven-io/emmett';
 import { defaultTag, messagesTable, tableReference } from './typing';
+import { fromCreatedColumn } from './messageRows';
 
 type ReadMessagesBatchSqlResult = {
   stream_position: string;
@@ -85,7 +87,7 @@ export const readMessagesBatch = async <
   const messages: RecordedMessage<MessageType, RecordedMessageMetadataType>[] =
     await mapRows(
       execute.query<ReadMessagesBatchSqlResult>(
-        SQL`SELECT stream_id, stream_position, global_position, message_data, message_metadata, message_schema_version, message_kind, message_type, message_id
+        SQL`SELECT stream_id, stream_position, global_position, message_data, message_metadata, message_schema_version, message_kind, message_type, message_id, created
            FROM ${tableReference(options?.databaseSchemaName, messagesTable.name)}
            WHERE partition = ${options?.partition ?? defaultTag} AND is_archived = FALSE ${fromCondition} ${toCondition}
            ORDER BY global_position
@@ -111,6 +113,11 @@ export const readMessagesBatch = async <
           streamPosition: BigInt(row.stream_position),
           globalPosition,
           checkpoint: globalPosition,
+          timestamp:
+            toTimestamp(
+              (rawEvent as { metadata?: { timestamp?: unknown } }).metadata
+                ?.timestamp,
+            ) ?? fromCreatedColumn(row.created),
         };
 
         return {

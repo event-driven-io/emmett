@@ -3,6 +3,7 @@ import type { JSONSerializer } from '@event-driven-io/emmett';
 import {
   bigIntProcessorCheckpoint,
   resolveSchemaVersion,
+  toTimestamp,
   upcastRecordedMessage,
   withoutSchemaVersion,
   type CombinedReadEventMetadata,
@@ -19,6 +20,7 @@ import {
   streamsTable,
   tableReference,
 } from './typing';
+import { fromCreatedColumn } from './messageRows';
 
 type ReadStreamSqlResult = {
   stream_position: string;
@@ -61,7 +63,7 @@ export const readStream = async <
     : SQL.EMPTY;
 
   const { rows: results } = await execute.query<ReadStreamSqlResult>(
-    SQL`SELECT stream_id, stream_position, global_position, message_data, message_metadata, message_schema_version, message_kind, message_type, message_id
+    SQL`SELECT stream_id, stream_position, global_position, message_data, message_metadata, message_schema_version, message_kind, message_type, message_id, created
         FROM ${tableReference(options?.databaseSchemaName, messagesTable.name)}
         WHERE stream_id = ${streamId} AND partition = ${options?.partition ?? defaultTag} AND is_archived = FALSE ${fromCondition} ${toCondition}
         ORDER BY stream_position ASC`,
@@ -84,6 +86,11 @@ export const readStream = async <
         streamPosition: BigInt(row.stream_position),
         globalPosition: bigIntProcessorCheckpoint(BigInt(row.global_position)),
         checkpoint: bigIntProcessorCheckpoint(BigInt(row.global_position)),
+        timestamp:
+          toTimestamp(
+            (rawEvent as { metadata?: { timestamp?: unknown } }).metadata
+              ?.timestamp,
+          ) ?? fromCreatedColumn(row.created),
       };
 
       const event = {
