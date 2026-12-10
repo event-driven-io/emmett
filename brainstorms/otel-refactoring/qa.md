@@ -1204,3 +1204,34 @@ Status: decided.
 - The store passes the metadata `timestamp` when the caller set one, or its clock's time otherwise.
 - The read takes `timestamp` from `created`.
 - The change goes into the 0.43.0 procedure and the 0.43.0 migrations, never 0.44.0. This replaces Q110's "no append function change and no migration".
+
+## Q112 (step 7) The duration gauge reusing the count gauge's lag read
+
+Context: in `consumerCollector.ts` `observeLag`, the count gauge's callback reads lag and saves it; the duration gauge's callback reuses that read, so it relies on meters calling callbacks in registration order, which a comment says. Eventuous does the same: its gap-count gauge saves each end of stream into a shared `streams` dictionary and its time gauge only reads that dictionary (`research/raw/eventuous/SubscriptionMetrics.cs:39-121`), with no comment or guard. Recommendation: keep the code, as Eventuous does, and keep the comment, because the order isn't visible in the code.
+
+Answer (2026-12-09): "ok"
+
+Status: decided. The code and its comment stay as they are.
+
+## Q113 (step 7) A caller's `timestamp` that isn't a valid date, and rows that already have one in metadata
+
+Context: the step 7 review (`reviews/20261209T165423_step7_review.md`, Step-1 and Step-2). Metadata is the caller's own record type, so a `timestamp` can be an ISO string (a message parsed from JSON) or garbage; the PostgreSQL append then throws `TypeError` from `toISOString()`, and the in-memory store keeps the string and breaks both lag gauges. Rows appended before the upgrade with a user `timestamp` in their jsonb metadata read back with `created`, because the read took `timestamp` from `created` only. Marten's `IEvent.Timestamp` is a `DateTimeOffset`, so its compiler rejects a bad value. Letting PostgreSQL cast the value doesn't fit: a bad cast aborts the append with Dumbo's `DataError`, PostgreSQL accepts words such as `'tomorrow'` and `'infinity'`, and the other stores have no such cast.
+
+Answer (2026-12-09), on the read: "I read it as: the read takes the timestamp stored in metadata when there is one, and otherwise uses created. - correct."
+
+Answer (2026-12-09), on the append, after first agreeing to throw `ValidationError` for a value that doesn't convert ("fine, but how would store throw that?") and asking why a caller would set it: "I mean, ok, validate it and fallback to clock"
+
+Status: decided.
+
+- On append, a caller's metadata `timestamp` is converted with one helper in Emmett core: a `Date`, an ISO 8601 string or epoch milliseconds that gives a valid date is kept; anything else, or no value, is replaced by the store's clock time. No error is thrown. Every store uses the same helper, in TypeScript, before any SQL runs, so PostgreSQL only gets a valid time.
+- On read, `timestamp` is the metadata value when it converts to a valid date, otherwise `created`. This replaces Q111's "the read takes `timestamp` from `created`".
+
+## Q114 (step 7) Which strings count as a timestamp
+
+Context: the second step 7 review (`reviews/20261209T173239_step7_review.md`, Step-1). `toTimestamp` accepted any ISO-like string: one with no zone (`'2026-12-01T08:00:00'`) is read as the server's local time, so `created` depends on the machine's time zone; a date-only string is read as UTC midnight; a day that doesn't exist (`'2026-02-30T08:00:00Z'`) rolls over to 2 March instead of falling back. A number doesn't say whether it is seconds or milliseconds. `JSON.stringify` of a `Date` gives the exact `toISOString()` form, `2026-12-01T08:00:00.000Z`.
+
+Answers (2026-12-09 and 2026-12-10), in order: "I don't think that we should accept strings without timezone, thoughts?"; "I think that either date or iso string"; "I'm not sure what does it mean? I'm saying that we should allow only standard tz format or date. Is it too restrictive?"; "2026-12-01T09:00:00+01:00 - i didn't say i want this"; "I'd say exact form, thoughts?"; "ok"
+
+Status: decided.
+
+- `toTimestamp` keeps a valid `Date`, or a string equal to its own `new Date(value).toISOString()`, the exact `YYYY-MM-DDTHH:mm:ss.sssZ` form. Everything else, including numbers, date-only strings, strings with no zone or with an offset, other fraction lengths and days that don't exist, gives the store's clock time on append and `created` on read. No error is thrown. This replaces Q113's "an ISO 8601 string or epoch milliseconds".

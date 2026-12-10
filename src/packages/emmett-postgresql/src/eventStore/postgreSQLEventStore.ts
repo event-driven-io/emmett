@@ -46,6 +46,7 @@ import {
   type EventStoreSessionFactory,
   type JSONSerializationOptions,
   systemClock,
+  toTimestamp,
   type Clock,
   type Message,
   type ObservabilityScope,
@@ -743,7 +744,8 @@ export function getPostgreSQLEventStore(
                 messageId,
                 traceId,
                 spanId,
-                timestamp: storedEvent.metadata?.timestamp ?? timestamp,
+                timestamp:
+                  toTimestamp(storedEvent.metadata?.timestamp) ?? timestamp,
               },
             });
           }

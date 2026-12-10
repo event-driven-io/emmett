@@ -11,6 +11,7 @@ import {
   type RecordedMessageMetadata,
   type RecordedMessageMetadataWithGlobalPosition,
   resolveSchemaVersion,
+  toTimestamp,
   withoutSchemaVersion,
 } from '@event-driven-io/emmett';
 import { defaultTag, messagesTable, tableReference } from './typing';
@@ -160,7 +161,11 @@ export const readMessagesBatch = async <
           streamPosition: BigInt(row.stream_position),
           globalPosition,
           checkpoint: globalPosition,
-          timestamp: new Date(row.created),
+          timestamp:
+            toTimestamp(
+              (row.message_metadata as { timestamp?: unknown } | undefined)
+                ?.timestamp,
+            ) ?? new Date(row.created),
         };
 
         return {

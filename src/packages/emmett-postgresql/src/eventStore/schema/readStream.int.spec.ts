@@ -133,6 +133,24 @@ void describe('readStream', () => {
       timestamps,
     );
   });
+  void it('reads the timestamp stored in the metadata instead of the created time', async () => {
+    const streamId = uuid();
+    const stored = new Date('2026-12-01T08:00:00.000Z');
+    await pool.execute.command(
+      SQL`INSERT INTO emt_messages
+        (stream_id, stream_position, message_data, message_metadata, message_schema_version, message_type, message_id, transaction_id, created)
+      VALUES
+        (${streamId}, 1, '{}'::jsonb, ${JSON.stringify({ timestamp: stored.toISOString() })}::jsonb, 1, 'TestEvent', ${uuid()}, pg_current_xact_id(), '2026-12-09T10:00:00Z')`,
+    );
+
+    const result = await readStream(pool.execute, streamId);
+
+    assertDeepEqual(
+      result.events.map((event) => event.metadata.timestamp),
+      [stored],
+    );
+  });
+
   void it('reads events from non-empty stream', async () => {
     // Given
     const streamId = uuid();

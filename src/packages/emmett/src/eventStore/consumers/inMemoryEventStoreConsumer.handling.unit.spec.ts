@@ -629,6 +629,58 @@ void describe('In-memory event store started consumer', () => {
         },
       );
 
+      void it(
+        'uses the store clock when the timestamp passed in the message metadata is not a date',
+        withDeadline,
+        async () => {
+          const appendedAt = new Date('2026-12-09T10:00:00Z');
+          const store = getInMemoryEventStore({
+            clock: { now: () => appendedAt.getTime() },
+          });
+          const guestId = uuid();
+          const appendGuest = () =>
+            store.appendToStream(`guestStay-${guestId}`, [
+              {
+                type: 'GuestCheckedIn',
+                data: { guestId },
+                metadata: { timestamp: 'not a date' },
+              },
+            ]);
+          const handling = pausedAt(2n);
+          const { lastEventGlobalPosition: handledUpTo } = await appendGuest();
+
+          await given((observability) => {
+            const consumer = store.consumer({ observability });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'guests',
+              clock: { now: () => appendedAt.getTime() + 30_000 },
+              eachMessage: handling.eachMessage,
+            });
+            return consumer;
+          })
+            .when(async (consumer, { meter }) => {
+              const running = consumer.start();
+              await consumer.whenProcessed(handledUpTo);
+              await appendGuest();
+              await handling.reached;
+              await meter.collect();
+              handling.release();
+              await consumer.close();
+              await running;
+              const { events } = await store.readStream(`guestStay-${guestId}`);
+              return events.map((event) => event.metadata.timestamp);
+            })
+            .then(({ result, metrics }) => {
+              assertDeepEqual(result, [appendedAt, appendedAt]);
+              metrics
+                .haveGaugeNamed(lagDuration)
+                .recordedValues([30])
+                .hasAttributes({ [EmmettAttributes.processor.id]: 'guests' })
+                .hasUnit('s');
+            });
+        },
+      );
+
       void it('keeps the timestamp passed in the message metadata', async () => {
         const passedIn = new Date('2026-12-01T08:00:00Z');
         const store = getInMemoryEventStore({

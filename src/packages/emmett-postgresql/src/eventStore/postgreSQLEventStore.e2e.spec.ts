@@ -1251,6 +1251,59 @@ void describe('PostgreSQLEventStore', () => {
         await store.close();
       }
     });
+
+    void it('stores an ISO 8601 string timestamp passed in the message metadata as the created time', async () => {
+      const passedIn = new Date('2026-12-01T08:00:00Z');
+      const store = storeAt(appendedAt);
+      const streamName = `shopping_cart-${uuid()}`;
+      try {
+        await store.appendToStream(streamName, [
+          {
+            type: 'ProductItemAdded',
+            data: { productItem },
+            metadata: { timestamp: '2026-12-01T08:00:00.000Z' },
+          },
+        ]);
+
+        const { events } = await store.readStream(streamName);
+
+        assertDeepEqual(await storedRows(streamName), [
+          { created: passedIn, hasMetadataTimestamp: false },
+        ]);
+        assertDeepEqual(
+          events.map((event) => event.metadata.timestamp),
+          [passedIn],
+        );
+      } finally {
+        await store.close();
+      }
+    });
+
+    void it('stores the store clock time when the timestamp passed in the message metadata is not a date', async () => {
+      const store = storeAt(appendedAt);
+      const streamName = `shopping_cart-${uuid()}`;
+      try {
+        await store.appendToStream(streamName, [
+          {
+            type: 'ProductItemAdded',
+            data: { productItem },
+            metadata: { timestamp: 'not a date' },
+          },
+        ]);
+
+        const { events } = await store.readStream(streamName);
+
+        assertDeepEqual(await storedRows(streamName), [
+          { created: appendedAt, hasMetadataTimestamp: false },
+        ]);
+        assertDeepEqual(
+          events.map((event) => event.metadata.timestamp),
+          [appendedAt],
+        );
+      } finally {
+        await store.close();
+      }
+    });
   });
 
   void describe('upcasting', () => {

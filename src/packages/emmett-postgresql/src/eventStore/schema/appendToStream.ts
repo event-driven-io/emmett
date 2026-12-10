@@ -17,6 +17,7 @@ import {
   type ObservabilityContext,
   type RecordedMessage,
   schemaVersionToAppend,
+  toTimestamp,
   withoutSchemaVersion,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
@@ -422,7 +423,9 @@ export const appentToStreamRaw = (
         ),
         messageTypes: messages.map((e) => e.type),
         messageKinds: messages.map((e) => (e.kind === 'Event' ? 'E' : 'C')),
-        timestamps: messages.map((e) => e.metadata.timestamp ?? null),
+        timestamps: messages.map(
+          (e) => toTimestamp(e.metadata.timestamp) ?? null,
+        ),
         streamId,
         streamType,
         expectedStreamPosition: options?.expectedStreamVersion ?? null,

@@ -31,6 +31,7 @@ import {
   type ReadEventMetadataWithGlobalPosition,
 } from '../typing';
 import { systemClock, type Clock } from '../taskProcessing/clock';
+import { toTimestamp } from '../validation';
 import { tryPublishMessagesAfterCommit } from './afterCommit';
 import {
   inMemoryEventStoreConsumer,
@@ -90,7 +91,9 @@ export type InMemoryProjectionHandlerContext = MessageHandlerContext<{
 
 const passedInTimestamp = (event: Event): Date | undefined =>
   'metadata' in event
-    ? (event.metadata as { timestamp?: Date } | undefined)?.timestamp
+    ? toTimestamp(
+        (event.metadata as { timestamp?: unknown } | undefined)?.timestamp,
+      )
     : undefined;
 
 const inMemoryOrigin = {
