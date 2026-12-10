@@ -1,8 +1,9 @@
+import { EmmettTelemetryNaming } from '../observability/attributes';
 import { ObservabilitySpec } from '@event-driven-io/almanac';
 import { v7 as uuid } from 'uuid';
 import { describe, it } from 'vitest';
 import { EmmettAttributes, EmmettSpans } from '../observability/attributes';
-import { assertDeepEqual, assertEqual } from '../testing';
+import { assertEqual } from '../testing';
 import type { Event } from '../typing';
 import {
   getInMemoryEventStore,
@@ -126,7 +127,7 @@ void describe('InMemoryEventStore onAfterCommit', () => {
   });
 
   void describe('observability', () => {
-    const given = ObservabilitySpec.for();
+    const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
 
     const events: TestEvent[] = [
       { type: 'test', data: { counter: 1 }, metadata: { some: true } },
@@ -147,30 +148,32 @@ void describe('InMemoryEventStore onAfterCommit', () => {
           },
         }),
       )
-        .when(async (eventStore, config) => {
-          const result = await eventStore.appendToStream(streamName, events);
-          const errorLogs = config.tracer.spans.flatMap((s) =>
-            s.logs.filter((l) => l.metadata.level === 'error'),
-          );
-          return { result, errorLogs };
-        })
-        .then(({ result: { result, errorLogs }, spans }) => {
+        .when((eventStore) => eventStore.appendToStream(streamName, events))
+        .then(({ result, spans }) => {
+          spans.loggedCount(1, 'error');
           assertEqual(2n, result.nextExpectedStreamVersion);
           spans
-            .hasSingleSpanNamed(EmmettSpans.eventStore.onAfterCommit)
-            .hasParentSpanNamed('eventStore.appendToStream')
+            .hasSingleSpanNamed(
+              EmmettSpans.eventStore.hooks.onAfterCommit.operation,
+            )
+            .hasParentSpanNamed('emmett.stream.append')
             .hasAttributes({
               [EmmettAttributes.stream.name]: streamName,
-              [EmmettAttributes.eventStore.append.batchSize]: 2,
+              [EmmettAttributes.stream.append.message.count]: 2,
             })
             .hasError(failure)
-            .logged('error', 'onAfterCommit hook failed', {
-              [EmmettAttributes.stream.name]: streamName,
-              [EmmettAttributes.eventStore.append.batchSize]: 2,
-            })
+            .logged(
+              'error',
+              'emmett.event_store.hooks.on_after_commit.exception',
+              {
+                attributes: {
+                  [EmmettAttributes.stream.name]: streamName,
+                  [EmmettAttributes.stream.append.message.count]: 2,
+                },
+                error: failure,
+              },
+            )
             .loggedCount(1);
-          assertEqual(1, errorLogs.length);
-          assertDeepEqual(errorLogs[0]!.data.error, failure);
         });
     });
 
@@ -189,7 +192,7 @@ void describe('InMemoryEventStore onAfterCommit', () => {
           eventStore.appendToStream(`test:${uuid()}`, events),
         )
         .then(({ spans }) =>
-          spans.hasSingleSpanNamed('eventStore.appendToStream').hasNoError(),
+          spans.hasSingleSpanNamed('emmett.stream.append').hasNoError(),
         );
     });
 
@@ -205,8 +208,10 @@ void describe('InMemoryEventStore onAfterCommit', () => {
         )
         .then(({ spans }) =>
           spans
-            .hasSingleSpanNamed(EmmettSpans.eventStore.onAfterCommit)
-            .hasParentSpanNamed('eventStore.appendToStream')
+            .hasSingleSpanNamed(
+              EmmettSpans.eventStore.hooks.onAfterCommit.operation,
+            )
+            .hasParentSpanNamed('emmett.stream.append')
             .hasNoError()
             .noLogs(),
         );

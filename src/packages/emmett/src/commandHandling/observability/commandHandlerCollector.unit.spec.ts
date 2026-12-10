@@ -1,17 +1,20 @@
+import { counterDefinition } from '../../observability';
+import { EmmettTelemetryNaming } from '../../observability/attributes';
 import {
   assertThatMetrics,
   noopScope,
   collectingMeter,
   collectingTracer,
   LogEvent,
-  MessagingAttributes,
   ObservabilityScope,
   ObservabilitySpec,
   testObservabilityContextGenerator,
+  spanDefinition,
 } from '@event-driven-io/almanac';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   ConcurrencyError,
+  EmmettError,
   IllegalStateError,
   NotFoundError,
   ValidationError,
@@ -20,21 +23,55 @@ import { setupEmmettObservability } from '../../observability';
 import {
   EmmettAttributes,
   EmmettMetrics,
-  MessagingSystemName,
 } from '../../observability/attributes';
 import {
   commandHandlerCollector,
   commandObservability,
 } from './commandHandlerCollector';
 
-const A = EmmettAttributes;
-const M = MessagingAttributes;
+const naming = {
+  ...EmmettTelemetryNaming,
+  externalNames: [
+    'almanac.scope.main',
+    'command.work',
+    'test.decide',
+    'test.handling',
+    'test.outer',
+    'test.request',
+    'test.using_global_observability',
+  ],
+};
 
-const given = ObservabilitySpec.for();
+const A = EmmettAttributes;
+
+const given = ObservabilitySpec.for({ naming });
 
 afterEach(() => setupEmmettObservability(undefined));
 
 describe('commandHandlerCollector', () => {
+  it('records the handling duration in seconds', async () => {
+    // Given
+    let now = 0;
+
+    await given((config) => commandHandlerCollector(config), {
+      clock: { now: () => now },
+    })
+      .when((collector) =>
+        // When
+        collector.startScope({ streamName: 'orders-1' }, () => {
+          now += 1500;
+          return Promise.resolve();
+        }),
+      )
+      .then(({ metrics }) => {
+        // Then
+        metrics
+          .haveHistogramNamed(EmmettMetrics.command.handle.duration.name)
+          .hasValue(1.5)
+          .hasUnit('s');
+      });
+  });
+
   for (const parentKind of ['noop', 'different meter'] as const) {
     it(`uses the configured meter with a ${parentKind} parent and preserves child inheritance`, async () => {
       // Given
@@ -46,10 +83,18 @@ describe('commandHandlerCollector', () => {
             collector.startScope(
               { streamName: 'orders-1' },
               async (child) => {
-                child.meter.counter('command.work').add(1);
-                child.log(LogEvent.info('handling'));
-                await child.scope('command.work', (nested) => {
-                  nested.meter.counter('command.work').add(1);
+                child.meter
+                  .counter(
+                    counterDefinition('command.work', { unit: '{item}' }),
+                  )
+                  .add(1);
+                child.log(LogEvent.info('test.handling', { body: 'handling' }));
+                await child.scope(spanDefinition('command.work'), (nested) => {
+                  nested.meter
+                    .counter(
+                      counterDefinition('command.work', { unit: '{item}' }),
+                    )
+                    .add(1);
                   return Promise.resolve();
                 });
               },
@@ -59,17 +104,21 @@ describe('commandHandlerCollector', () => {
           return ObservabilityScope({
             ...config,
             meter: parentMeter,
-          }).startScope('request', async (scope) => {
+            attributePrefix: 'emmett',
+          }).startScope(spanDefinition('test.request'), async (scope) => {
             await handle(scope);
-            scope.meter.counter('parent.work').add(1);
+            scope.meter
+              .counter(counterDefinition('parent.work', { unit: '{item}' }))
+              .add(1);
           });
         })
         .then(({ metrics, spans }) => {
           // Then
           metrics.haveCounterNamed('command.work').recordedTimes(2).hasValue(2);
           metrics
-            .haveHistogramNamed(EmmettMetrics.command.handlingDuration)
-            .recordedTimes(1);
+            .haveHistogramNamed(EmmettMetrics.command.handle.duration.name)
+            .recordedTimes(1)
+            .hasUnit('s');
           assertThatMetrics(parentMeter).haveNoCounterNamed('command.work');
           if (parentKind === 'noop') {
             spans.haveNoSpans();
@@ -78,9 +127,9 @@ describe('commandHandlerCollector', () => {
               .haveCounterNamed('parent.work')
               .hasValue(1);
             spans
-              .hasSingleSpanNamed('request')
-              .hasChildNamed('command.handle')
-              .logged('info', 'handling')
+              .hasSingleSpanNamed('test.request')
+              .hasChildNamed('emmett.command.handle')
+              .logged('info', 'test.handling')
               .hasChildNamed('command.work')
               .hasNoError();
           }
@@ -88,7 +137,7 @@ describe('commandHandlerCollector', () => {
     });
   }
 
-  it('creates a span named command.handle with emmett.scope.type=command and emmett.scope.main=true', async () => {
+  it('creates a span named command.handle with emmett.scope.main=true', async () => {
     await given((config) => commandHandlerCollector(config))
       .when((collector) =>
         collector.startScope({ streamName: 'test-stream' }, () =>
@@ -96,10 +145,9 @@ describe('commandHandlerCollector', () => {
         ),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('command.handle').hasAttributes({
-          [A.scope.type]: 'command',
-          [A.scope.main]: true,
-        }),
+        spans
+          .hasSingleSpanNamed('emmett.command.handle')
+          .hasAttribute(A.scope.main, true),
       );
   });
 
@@ -112,40 +160,39 @@ describe('commandHandlerCollector', () => {
       )
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('command.handle')
+          .hasSingleSpanNamed('emmett.command.handle')
           .hasAttribute(A.stream.name, 'orders-123'),
       );
   });
 
-  it('sets messaging.system and messaging.destination.name', async () => {
+  it('records the command type and event facts with no messaging attributes', async () => {
     await given((config) => commandHandlerCollector(config))
       .when((collector) =>
-        collector.startScope({ streamName: 'orders-123' }, () =>
-          Promise.resolve(),
+        collector.startScope(
+          { streamName: 'shopping_cart-123', commandType: 'AddProductItem' },
+          (scope) => {
+            collector.recordEvents(scope, [
+              { type: 'ProductItemAdded', data: {}, kind: 'Event' as const },
+            ]);
+            return Promise.resolve();
+          },
         ),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('command.handle').hasAttributes({
-          [M.system]: MessagingSystemName,
-          [M.destination.name]: 'orders-123',
-        }),
-      );
-  });
-
-  it('sets emmett.command.status to success on success', async () => {
-    await given((config) => commandHandlerCollector(config))
-      .when((collector) =>
-        collector.startScope({ streamName: 'test' }, () => Promise.resolve()),
-      )
-      .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('command.handle')
-          .hasAttributes({ [A.command.status]: 'success', error: undefined })
+          .hasSingleSpanNamed('emmett.command.handle AddProductItem')
+          .hasAttributes({
+            [A.command.type]: 'AddProductItem',
+            [A.command.event.count]: 1,
+            [A.command.event.types]: ['ProductItemAdded'],
+          })
+          .hasStatus('unset')
+          .hasNoAttributeStartingWith('messaging.')
           .noLogs(),
       );
   });
 
-  it('recordEvents sets emitted event count, unique event types, messaging batch size, and command status', async () => {
+  it('recordEvents sets emitted event count and unique event types', async () => {
     const events = [
       { type: 'OrderPlaced', data: {}, kind: 'Event' as const },
       { type: 'ItemAdded', data: {}, kind: 'Event' as const },
@@ -154,16 +201,14 @@ describe('commandHandlerCollector', () => {
     await given((config) => commandHandlerCollector(config))
       .when((collector) =>
         collector.startScope({ streamName: 'test' }, (scope) => {
-          collector.recordEvents(scope, events, 'success');
+          collector.recordEvents(scope, events);
           return Promise.resolve();
         }),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('command.handle').hasAttributes({
-          [A.command.eventCount]: 3,
-          [A.command.eventTypes]: ['OrderPlaced', 'ItemAdded'],
-          [M.batch.messageCount]: 3,
-          [A.command.status]: 'success',
+        spans.hasSingleSpanNamed('emmett.command.handle').hasAttributes({
+          [A.command.event.count]: 3,
+          [A.command.event.types]: ['OrderPlaced', 'ItemAdded'],
         }),
       );
   });
@@ -177,9 +222,9 @@ describe('commandHandlerCollector', () => {
         }),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('command.handle').hasAttributes({
-          [A.stream.versionBefore]: 3,
-          [A.stream.versionAfter]: 5,
+        spans.hasSingleSpanNamed('emmett.command.handle').hasAttributes({
+          [A.stream.version.before]: 3,
+          [A.stream.version.after]: 5,
         }),
       );
   });
@@ -188,13 +233,15 @@ describe('commandHandlerCollector', () => {
     await given((config) => commandHandlerCollector(config))
       .when((collector) =>
         collector.startScope({ streamName: 'test' }, async (scope) => {
-          await scope.scope('decide', () => Promise.resolve());
+          await scope.scope(spanDefinition('test.decide'), () =>
+            Promise.resolve(),
+          );
         }),
       )
-      .then(({ spans }) => spans.containSpanNamed('decide'));
+      .then(({ spans }) => spans.containSpanNamed('test.decide'));
   });
 
-  it('a failed command span has no exception attributes and keeps emmett.command.status failure', async () => {
+  it('a failed command span has status error, error.type and no exception attributes', async () => {
     const failure = new Error('boom');
 
     await given((config) => commandHandlerCollector(config))
@@ -205,10 +252,11 @@ describe('commandHandlerCollector', () => {
       )
       .thenThrows(({ spans }) =>
         spans
-          .hasSingleSpanNamed('command.handle')
+          .hasSingleSpanNamed('emmett.command.handle')
           .hasError(failure)
+          .hasStatus('error')
           .hasAttributes({
-            [A.command.status]: 'failure',
+            'error.type': 'Error',
             error: undefined,
             'exception.message': undefined,
             'exception.type': undefined,
@@ -228,10 +276,12 @@ describe('commandHandlerCollector', () => {
       )
       .thenThrows(({ spans }) =>
         spans
-          .hasSingleSpanNamed('command.handle')
-          .logged('debug', 'Command handling failed', {
-            [A.command.type]: 'PlaceOrder',
-            [A.stream.name]: 'order-1',
+          .hasSingleSpanNamed('emmett.command.handle PlaceOrder')
+          .logged('debug', 'emmett.command.handle.exception', {
+            attributes: {
+              [A.command.type]: 'PlaceOrder',
+              [A.stream.name]: 'order-1',
+            },
           })
           .loggedCount(1),
       );
@@ -252,9 +302,11 @@ describe('commandHandlerCollector', () => {
         )
         .thenThrows(({ spans }) =>
           spans
-            .hasSingleSpanNamed('command.handle')
-            .logged('debug', 'Command handling failed', {
-              [A.stream.name]: 'order-1',
+            .hasSingleSpanNamed('emmett.command.handle')
+            .logged('debug', 'emmett.command.handle.exception', {
+              attributes: {
+                [A.stream.name]: 'order-1',
+              },
             })
             .loggedCount(1),
         );
@@ -265,25 +317,26 @@ describe('commandHandlerCollector', () => {
     const failure = new Error('boom');
 
     await given((config) => commandHandlerCollector(config))
-      .when(async (collector, config) => {
-        await collector
+      .when((collector) =>
+        collector
           .startScope(
             { streamName: 'order-1', commandType: 'PlaceOrder' },
             () => Promise.reject(failure),
           )
-          .catch(() => {});
-        return config.tracer.spans.flatMap((s) => s.logs);
-      })
-      .then(({ result: logs, spans }) => {
+          .catch(() => {}),
+      )
+      .then(({ spans }) => {
+        spans.loggedCount(1);
         spans
-          .hasSingleSpanNamed('command.handle')
-          .logged('error', 'Command handling failed', {
-            [A.command.type]: 'PlaceOrder',
-            [A.stream.name]: 'order-1',
+          .hasSingleSpanNamed('emmett.command.handle PlaceOrder')
+          .logged('error', 'emmett.command.handle.exception', {
+            attributes: {
+              [A.command.type]: 'PlaceOrder',
+              [A.stream.name]: 'order-1',
+            },
+            error: failure,
           })
           .loggedCount(1);
-        expect(logs[0]!.name).toBe('emmett.command.handle.exception');
-        expect(logs[0]!.data.error).toBe(failure);
       });
   });
 
@@ -292,21 +345,102 @@ describe('commandHandlerCollector', () => {
 
     await given((config) => commandHandlerCollector(config))
       .when((collector, config) =>
-        ObservabilityScope(config).startScope('outer', (outer) =>
-          collector.startScope(
-            { streamName: 'order-1' },
-            () => Promise.reject(failure),
-            { scope: outer },
-          ),
+        ObservabilityScope({ ...config, attributePrefix: 'emmett' }).startScope(
+          spanDefinition('test.outer'),
+          (outer) =>
+            collector.startScope(
+              { streamName: 'order-1' },
+              () => Promise.reject(failure),
+              { scope: outer },
+            ),
         ),
       )
       .thenThrows(({ spans }) => {
         spans
-          .hasSingleSpanNamed('command.handle')
-          .hasParentSpanNamed('outer')
+          .hasSingleSpanNamed('emmett.command.handle')
+          .hasParentSpanNamed('test.outer')
           .hasError(failure)
           .noLogs();
-        spans.hasSingleSpanNamed('outer').noLogs();
+        spans.hasSingleSpanNamed('test.outer').noLogs();
+      });
+  });
+
+  it("writes Emmett id names on a command span under a caller's scope with the default prefix", async () => {
+    await ObservabilitySpec.for()((config) => commandHandlerCollector(config))
+      .when((collector, config) =>
+        ObservabilityScope(config).startScope(
+          spanDefinition('test.request'),
+          (request) =>
+            collector.startScope(
+              { streamName: 'order-1' },
+              () => Promise.resolve(),
+              { scope: request },
+            ),
+          { context: { correlationId: 'corr-1', causationId: 'cmd-1' } },
+        ),
+      )
+      .then(({ spans }) => {
+        spans.hasSingleSpanNamed('emmett.command.handle').hasAttributes({
+          [A.message.correlationId]: 'corr-1',
+          [A.message.causationId]: 'cmd-1',
+          'almanac.message.correlation_id': undefined,
+        });
+        spans.hasSingleSpanNamed('test.request').hasAttributes({
+          'almanac.message.correlation_id': 'corr-1',
+          [A.message.correlationId]: undefined,
+        });
+      });
+  });
+
+  it('writes the scope ids with the emmett prefix on a command scope log', async () => {
+    const logs: LogEvent[] = [];
+
+    await given((config) => commandHandlerCollector(config), {
+      logger: (event) => logs.push(event),
+    })
+      .when((collector) =>
+        collector.startScope(
+          { streamName: 'order-1' },
+          () => Promise.reject(new Error('boom')),
+          { context: { correlationId: 'corr-1', causationId: 'cmd-1' } },
+        ),
+      )
+      .thenThrows(() => {
+        expect(logs.map(({ name, metadata }) => ({ name, metadata }))).toEqual([
+          {
+            name: 'emmett.command.handle.exception',
+            metadata: expect.objectContaining({
+              attributePrefix: 'emmett',
+              correlationId: 'corr-1',
+              causationId: 'cmd-1',
+            }) as unknown,
+          },
+        ]);
+      });
+  });
+
+  it('writes emmett.error.code for a thrown EmmettError with a code', async () => {
+    const failure = new EmmettError({
+      status: 409,
+      code: 'EMT_ERR_CONFLICT',
+      message: 'conflict',
+    });
+
+    await given((config) => commandHandlerCollector(config))
+      .when((collector) =>
+        collector.startScope({ streamName: 'order-1' }, () =>
+          Promise.reject(failure),
+        ),
+      )
+      .thenThrows(({ spans }) => {
+        spans
+          .hasSingleSpanNamed('emmett.command.handle')
+          .hasStatus('error')
+          .hasAttributes({
+            'error.type': 'EmmettError',
+            [A.error.code]: 'EMT_ERR_CONFLICT',
+            'almanac.error.code': undefined,
+          });
       });
   });
 
@@ -317,7 +451,7 @@ describe('commandHandlerCollector', () => {
       )
       .then(({ metrics }) =>
         metrics
-          .haveHistogramNamed(EmmettMetrics.command.handlingDuration)
+          .haveHistogramNamed(EmmettMetrics.command.handle.duration.name)
           .hasValueAtLeast(0),
       );
   });
@@ -328,7 +462,7 @@ describe('commandHandlerCollector', () => {
     await collector.startScope({ streamName: 'test' }, () => Promise.resolve());
   });
 
-  it('sets messaging.message.correlation_id from the seeded context', async () => {
+  it('sets emmett.message.correlation_id from the seeded context', async () => {
     await given((config) => commandHandlerCollector(config))
       .when((collector) =>
         collector.startScope({ streamName: 'test' }, () => Promise.resolve(), {
@@ -337,12 +471,12 @@ describe('commandHandlerCollector', () => {
       )
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('command.handle')
-          .hasAttribute(M.message.correlationId, 'corr-123'),
+          .hasSingleSpanNamed('emmett.command.handle')
+          .hasAttribute(EmmettAttributes.message.correlationId, 'corr-123'),
       );
   });
 
-  it('generates messaging.message.correlation_id when none is seeded', async () => {
+  it('generates emmett.message.correlation_id when none is seeded', async () => {
     await given((config) => commandHandlerCollector(config), {
       contextGenerator: testObservabilityContextGenerator({
         traceIds: 'trace-1',
@@ -355,12 +489,12 @@ describe('commandHandlerCollector', () => {
       )
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('command.handle')
-          .hasAttribute(M.message.correlationId, 'gen-corr'),
+          .hasSingleSpanNamed('emmett.command.handle')
+          .hasAttribute(EmmettAttributes.message.correlationId, 'gen-corr'),
       );
   });
 
-  it('sets messaging.message.causation_id from the seeded context', async () => {
+  it('sets emmett.message.causation_id from the seeded context', async () => {
     await given((config) => commandHandlerCollector(config))
       .when((collector) =>
         collector.startScope({ streamName: 'test' }, () => Promise.resolve(), {
@@ -369,12 +503,12 @@ describe('commandHandlerCollector', () => {
       )
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('command.handle')
-          .hasAttribute(M.message.causationId, 'caus-456'),
+          .hasSingleSpanNamed('emmett.command.handle')
+          .hasAttribute(EmmettAttributes.message.causationId, 'caus-456'),
       );
   });
 
-  it('roots messaging.message.causation_id on the correlationId when causationId is absent', async () => {
+  it('roots emmett.message.causation_id on the correlationId when causationId is absent', async () => {
     await given((config) => commandHandlerCollector(config), {
       contextGenerator: testObservabilityContextGenerator({
         traceIds: 'trace-1',
@@ -387,8 +521,8 @@ describe('commandHandlerCollector', () => {
       )
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('command.handle')
-          .hasAttribute(M.message.causationId, 'gen-corr'),
+          .hasSingleSpanNamed('emmett.command.handle')
+          .hasAttribute(EmmettAttributes.message.causationId, 'gen-corr'),
       );
   });
 
@@ -402,7 +536,7 @@ describe('commandHandlerCollector', () => {
       )
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('command.handle')
+          .hasSingleSpanNamed('emmett.command.handle AddProductItem')
           .hasAttribute(A.command.type, 'AddProductItem'),
       );
   });
@@ -417,7 +551,7 @@ describe('commandHandlerCollector', () => {
       )
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('command.handle')
+          .hasSingleSpanNamed('emmett.command.handle')
           .hasAttribute(A.command.type, ['AddProductItem', 'Confirm']),
       );
   });
@@ -429,7 +563,7 @@ describe('commandHandlerCollector', () => {
       )
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('command.handle')
+          .hasSingleSpanNamed('emmett.command.handle')
           .hasAttribute(A.command.type, undefined),
       );
   });
@@ -452,7 +586,7 @@ describe('commandHandlerCollector', () => {
       )
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('command.handle')
+          .hasSingleSpanNamed('emmett.command.handle')
           .hasParent({ traceId: 'parent-trace', spanId: 'parent-span' }),
       );
   });
@@ -463,7 +597,7 @@ describe('commandHandlerCollector', () => {
         collector.startScope({ streamName: 'test' }, () => Promise.resolve()),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('command.handle').hasNoParent(),
+        spans.hasSingleSpanNamed('emmett.command.handle').hasNoParent(),
       );
   });
 
@@ -477,7 +611,7 @@ describe('commandHandlerCollector', () => {
       )
       .then(({ metrics }) =>
         metrics
-          .haveHistogramNamed(EmmettMetrics.command.handlingDuration)
+          .haveHistogramNamed(EmmettMetrics.command.handle.duration.name)
           .hasAttribute(A.command.type, 'AddProductItem'),
       );
   });
@@ -492,7 +626,7 @@ describe('commandHandlerCollector', () => {
       )
       .then(({ metrics }) =>
         metrics
-          .haveHistogramNamed(EmmettMetrics.command.handlingDuration)
+          .haveHistogramNamed(EmmettMetrics.command.handle.duration.name)
           .hasAttribute(A.command.type, undefined),
       );
   });
@@ -506,16 +640,20 @@ describe('commandObservability', () => {
     })
       .when((collector) =>
         collector.startScope({ streamName: 'orders-1' }, (scope) => {
-          scope.log(LogEvent.info('using global observability'));
+          scope.log(
+            LogEvent.info('test.using_global_observability', {
+              body: 'using global observability',
+            }),
+          );
           return Promise.resolve();
         }),
       )
       .then(({ spans, metrics }) => {
         spans
-          .hasSingleSpanNamed('command.handle')
-          .logged('info', 'using global observability');
+          .hasSingleSpanNamed('emmett.command.handle')
+          .logged('info', 'test.using_global_observability');
         metrics
-          .haveHistogramNamed(EmmettMetrics.command.handlingDuration)
+          .haveHistogramNamed(EmmettMetrics.command.handle.duration.name)
           .hasValueAtLeast(0);
       });
   });

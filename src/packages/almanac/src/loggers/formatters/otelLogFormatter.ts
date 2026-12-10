@@ -1,3 +1,4 @@
+import { scopeAttributes } from '../../attributes/attributes';
 import { JSONSerializer, type JSONSerializeOptions } from '../../serialization';
 import type { LogAttributes, LogEvent, LogLevel } from '../logger';
 
@@ -29,10 +30,11 @@ export const OtelLogFormatter = {
     metadata,
   }: LogEvent): Record<string, unknown> => {
     const attributes: LogAttributes = { ...(data.attributes ?? {}) };
+    const messageAttributes = scopeAttributes(metadata.attributePrefix).message;
     if (metadata.correlationId !== undefined)
-      attributes['correlation_id'] = metadata.correlationId;
+      attributes[messageAttributes.correlationId] = metadata.correlationId;
     if (metadata.causationId !== undefined)
-      attributes['causation_id'] = metadata.causationId;
+      attributes[messageAttributes.causationId] = metadata.causationId;
     if (data.error) {
       attributes['exception.type'] = exceptionTypeFor(data.error);
       attributes['exception.message'] = data.error.message;

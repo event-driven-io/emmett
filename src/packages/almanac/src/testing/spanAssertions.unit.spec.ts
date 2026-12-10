@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { LogEvent } from '../loggers/logger';
 import { assertThatSpans } from './spanAssertions';
 import type { CollectedSpan } from './collectedSpan';
 
@@ -139,6 +140,26 @@ describe('spanAssertions', () => {
     );
   });
 
+  it('asserts a span has no attribute starting with a prefix', () => {
+    assertThatSpans([
+      span('emmett.stream.append', { 'emmett.stream.name': 's' }),
+    ])
+      .hasSingleSpanNamed('emmett.stream.append')
+      .hasNoAttributeStartingWith('messaging.');
+  });
+
+  it('throws when a span has an attribute starting with the prefix', () => {
+    expect(() =>
+      assertThatSpans([
+        span('emmett.stream.append', { 'messaging.system.name': 'emmett' }),
+      ])
+        .hasSingleSpanNamed('emmett.stream.append')
+        .hasNoAttributeStartingWith('messaging.'),
+    ).toThrow(
+      'Expected span "emmett.stream.append" to have no attribute starting with "messaging.", got ["messaging.system.name"]',
+    );
+  });
+
   it('asserts span trace id', () => {
     assertThatSpans([span('eventStore.inlineProjection')])
       .hasSingleSpanNamed('eventStore.inlineProjection')
@@ -261,5 +282,191 @@ describe('spanAssertions', () => {
         .hasSingleSpanNamed('failed')
         .hasNoError(),
     ).toThrow('Expected span "failed" not to have failed');
+  });
+
+  it('asserts a log by its level, event name and attributes', () => {
+    const logged: CollectedSpan = {
+      ...span('test.operation'),
+      logs: [
+        LogEvent.warn('test.operation.retry', {
+          body: 'Retrying the operation',
+          attributes: { 'test.attempt': 2 },
+        }),
+      ],
+    };
+
+    assertThatSpans([logged])
+      .hasSingleSpanNamed('test.operation')
+      .logged('warn', 'test.operation.retry', {
+        attributes: { 'test.attempt': 2 },
+      });
+  });
+
+  it('rejects a log with another event name, even with the same body', () => {
+    const logged: CollectedSpan = {
+      ...span('test.operation'),
+      logs: [
+        LogEvent.warn('test.operation.retry', {
+          body: 'test.operation.exception',
+        }),
+      ],
+    };
+
+    expect(() =>
+      assertThatSpans([logged])
+        .hasSingleSpanNamed('test.operation')
+        .logged('warn', 'test.operation.exception'),
+    ).toThrow(
+      'Expected span "test.operation" to have a "warn" log named "test.operation.exception"',
+    );
+  });
+
+  it('picks one of several spans with the same name by its attributes', () => {
+    const failure = new Error('boom');
+
+    const spans = [
+      { ...span('test.attempt', { 'test.attempt': 1 }), error: failure },
+      span('test.attempt', { 'test.attempt': 2 }),
+    ];
+
+    assertThatSpans(spans)
+      .hasSingleSpanNamed('test.attempt', { attributes: { 'test.attempt': 1 } })
+      .hasError(failure);
+    assertThatSpans(spans)
+      .hasSingleSpanNamed('test.attempt', { attributes: { 'test.attempt': 2 } })
+      .hasNoError();
+  });
+
+  it('throws when no span with that name has the given attributes', () => {
+    expect(() =>
+      assertThatSpans([
+        span('test.attempt', { 'test.attempt': 1 }),
+      ]).hasSingleSpanNamed('test.attempt', {
+        attributes: { 'test.attempt': 3 },
+      }),
+    ).toThrow(
+      'Expected span named "test.attempt" with attributes {"test.attempt":3}',
+    );
+  });
+
+  it('asserts a log by its error', () => {
+    const failure = new Error('boom');
+    const logged: CollectedSpan = {
+      ...span('test.operation'),
+      logs: [LogEvent.error('test.operation.exception', { error: failure })],
+    };
+
+    assertThatSpans([logged])
+      .hasSingleSpanNamed('test.operation')
+      .logged('error', 'test.operation.exception', { error: failure });
+    expect(() =>
+      assertThatSpans([logged])
+        .hasSingleSpanNamed('test.operation')
+        .logged('error', 'test.operation.exception', {
+          error: new Error('other'),
+        }),
+    ).toThrow(
+      'Expected span "test.operation" to have a "error" log named "test.operation.exception"',
+    );
+  });
+
+  it('asserts a log written in any of the spans', () => {
+    const failure = new Error('boom');
+    const spans: CollectedSpan[] = [
+      span('test.outer'),
+      {
+        ...span('test.inner'),
+        logs: [
+          LogEvent.error('test.inner.exception', {
+            attributes: { 'test.attempt': 1 },
+            error: failure,
+          }),
+        ],
+      },
+    ];
+
+    assertThatSpans(spans)
+      .loggedCount(1, 'error')
+      .logged('error', 'test.inner.exception', {
+        attributes: { 'test.attempt': 1 },
+        error: failure,
+      });
+  });
+
+  it('throws when none of the spans has the expected log', () => {
+    expect(() =>
+      assertThatSpans([span('test.outer'), span('test.inner')]).logged(
+        'error',
+        'test.inner.exception',
+      ),
+    ).toThrow('Expected a "error" log named "test.inner.exception" in spans');
+  });
+
+  it('counts logs of one level across all spans', () => {
+    const spans: CollectedSpan[] = [
+      {
+        ...span('test.outer'),
+        logs: [
+          LogEvent.error('test.outer.exception', { error: new Error('a') }),
+        ],
+      },
+      {
+        ...span('test.inner'),
+        logs: [
+          LogEvent.error('test.inner.exception', { error: new Error('b') }),
+          LogEvent.info('test.inner.done'),
+        ],
+      },
+    ];
+
+    assertThatSpans(spans).loggedCount(3).loggedCount(2, 'error');
+    expect(() => assertThatSpans(spans).loggedCount(1, 'error')).toThrow(
+      'Expected 1 "error" log(s) across spans but found 2',
+    );
+  });
+
+  it('asserts a log by its body', () => {
+    const logged: CollectedSpan = {
+      ...span('test.operation'),
+      logs: [LogEvent.info('test.operation.completed', { body: 'Done' })],
+    };
+
+    assertThatSpans([logged]).logged('info', 'test.operation.completed', {
+      body: 'Done',
+    });
+    expect(() =>
+      assertThatSpans([logged]).logged('info', 'test.operation.completed', {
+        body: 'Other',
+      }),
+    ).toThrow(
+      'Expected a "info" log named "test.operation.completed" with body "Other"',
+    );
+  });
+
+  it('asserts the exact links a span was started with', () => {
+    const linkA = { traceId: 'trace-A', spanId: 'span-a' };
+    const linkB = { traceId: 'trace-B', spanId: 'span-b' };
+    const linked: CollectedSpan = {
+      ...span('test.message.handle'),
+      startOptions: { links: [linkA] },
+    };
+
+    assertThatSpans([linked])
+      .hasSingleSpanNamed('test.message.handle')
+      .hasLinks([linkA]);
+    expect(() =>
+      assertThatSpans([linked])
+        .hasSingleSpanNamed('test.message.handle')
+        .hasLinks([linkA, linkB]),
+    ).toThrow(
+      `Expected span "test.message.handle" to have links ${JSON.stringify([linkA, linkB])}, got ${JSON.stringify([linkA])}`,
+    );
+    expect(() =>
+      assertThatSpans([span('test.message.handle')])
+        .hasSingleSpanNamed('test.message.handle')
+        .hasLinks([linkA]),
+    ).toThrow(
+      `Expected span "test.message.handle" to have links ${JSON.stringify([linkA])}, got []`,
+    );
   });
 });

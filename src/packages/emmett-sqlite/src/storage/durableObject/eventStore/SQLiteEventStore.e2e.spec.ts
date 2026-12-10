@@ -1,3 +1,4 @@
+import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
 import type { DurableObjectStorage } from '@cloudflare/workers-types';
 import {
   cloudflareDurableObjectSQLitePool,
@@ -5,9 +6,9 @@ import {
   tableExists,
 } from '@event-driven-io/dumbo/cloudflare';
 import {
-  MessagingAttributes,
   ObservabilitySpec,
   testObservabilityContextGenerator,
+  spanDefinition,
 } from '@event-driven-io/almanac';
 import type { ExpectedVersionConflictError } from '@event-driven-io/emmett';
 import {
@@ -18,7 +19,6 @@ import {
   assertThrowsAsync,
   assertTrue,
   EmmettAttributes,
-  MessagingSystemName,
   projections,
   type ProjectionHandlerContext,
   type ReadEvent,
@@ -46,6 +46,11 @@ import {
 } from '../../../eventStore/SQLiteEventStore';
 import { sqliteProjection } from '../../../eventStore/projections';
 
+const naming = {
+  ...EmmettTelemetryNaming,
+  externalNames: ['app.update'],
+};
+
 const withDurableObjectStorage = async (
   runTest: (storage: DurableObjectStorage) => Promise<void>,
 ): Promise<void> => {
@@ -58,7 +63,7 @@ void describe('SQLiteEventStore', () => {
   it('creates individual projection scopes and preserves matching-only event delivery', async () => {
     // Given
     const handled: string[][] = [];
-    await ObservabilitySpec.for()((config) =>
+    await ObservabilitySpec.for({ naming })((config) =>
       getSQLiteEventStore({
         driver: durableObjectEventStoreDriver,
         storage,
@@ -72,7 +77,7 @@ void describe('SQLiteEventStore', () => {
               { observabilityScope }: ProjectionHandlerContext,
             ) => {
               handled.push(events.map((event) => event.type));
-              await observabilityScope.scope('app.update', () =>
+              await observabilityScope.scope(spanDefinition('app.update'), () =>
                 Promise.resolve(),
               );
             },
@@ -93,23 +98,21 @@ void describe('SQLiteEventStore', () => {
         assertDeepEqual(handled, [['ItemAdded'], ['CartOpened']]);
         for (const index of [0, 1]) {
           spans
-            .hasSingleSpanNamed('eventStore.inlineProjection')
-            .hasChildNamed(`projection.handle.projection_${index}`)
+            .hasSingleSpanNamed('emmett.stream.append')
+            .hasChildNamed(`emmett.projection.handle projection_${index}`)
             .hasNoError()
             .hasAttributes({
               [EmmettAttributes.projection.name]: `projection_${index}`,
               [EmmettAttributes.projection.version]: 2,
               [EmmettAttributes.projection.handlingType]: 'inline',
-              [EmmettAttributes.projection.eventCount]: 1,
+              [EmmettAttributes.projection.event.count]: 1,
             })
             .hasChildNamed('app.update')
             .hasNoError();
         }
       });
   });
-
-  const M = MessagingAttributes;
-  const given = ObservabilitySpec.for();
+  const given = ObservabilitySpec.for({ naming });
   let storage: DurableObjectStorage;
   let eventStore: SQLiteEventStore;
 
@@ -460,16 +463,11 @@ void describe('SQLiteEventStore', () => {
         ]),
       )
       .then(({ spans }) => {
-        spans.hasSingleSpanNamed('eventStore.appendToStream').hasAttributes({
-          [EmmettAttributes.eventStore.operation]: 'appendToStream',
+        spans.hasSingleSpanNamed('emmett.stream.append').hasAttributes({
+          [EmmettAttributes.stream.operation]: 'append',
           [EmmettAttributes.stream.name]: shoppingCartId,
-          [EmmettAttributes.eventStore.append.batchSize]: 1,
-          [EmmettAttributes.eventStore.append.status]: 'success',
-          [EmmettAttributes.stream.versionAfter]: 1,
-          [M.operation.type]: 'send',
-          [M.batch.messageCount]: 1,
-          [M.destination.name]: shoppingCartId,
-          [M.system]: MessagingSystemName,
+          [EmmettAttributes.stream.append.message.count]: 1,
+          [EmmettAttributes.stream.version.after]: 1,
         });
       });
   });
@@ -594,15 +592,11 @@ void describe('SQLiteEventStore', () => {
     })
       .when((eventStore) => eventStore.readStream(shoppingCartId))
       .then(({ spans }) => {
-        spans.hasSingleSpanNamed('eventStore.readStream').hasAttributes({
-          [EmmettAttributes.eventStore.operation]: 'readStream',
+        spans.hasSingleSpanNamed('emmett.stream.read').hasAttributes({
+          [EmmettAttributes.stream.operation]: 'read',
           [EmmettAttributes.stream.name]: shoppingCartId,
-          [EmmettAttributes.eventStore.read.status]: 'success',
-          [EmmettAttributes.eventStore.read.eventCount]: 1,
-          [EmmettAttributes.eventStore.read.eventTypes]: ['ProductItemAdded'],
-          [M.operation.type]: 'receive',
-          [M.destination.name]: shoppingCartId,
-          [M.system]: MessagingSystemName,
+          [EmmettAttributes.stream.read.message.count]: 1,
+          [EmmettAttributes.stream.read.message.types]: ['ProductItemAdded'],
         });
       });
   });
@@ -639,28 +633,23 @@ void describe('SQLiteEventStore', () => {
       )
       .then(({ spans }) => {
         const appendSpan = spans
-          .hasSingleSpanNamed('eventStore.appendToStream')
+          .hasSingleSpanNamed('emmett.stream.append')
           .hasAttributes({
             [EmmettAttributes.scope.main]: true,
-            [EmmettAttributes.eventStore.operation]: 'appendToStream',
+            [EmmettAttributes.stream.operation]: 'append',
             [EmmettAttributes.stream.name]: shoppingCartId,
-            [EmmettAttributes.eventStore.append.batchSize]: 1,
-            [EmmettAttributes.eventStore.append.status]: 'success',
-            [EmmettAttributes.stream.versionAfter]: 1,
-            [M.operation.type]: 'send',
-            [M.batch.messageCount]: 1,
-            [M.destination.name]: shoppingCartId,
-            [M.system]: MessagingSystemName,
+            [EmmettAttributes.stream.append.message.count]: 1,
+            [EmmettAttributes.stream.version.after]: 1,
           });
 
-        appendSpan.hasChildNamed('eventStore.inlineProjection').hasAttributes({
-          [EmmettAttributes.scope.main]: undefined,
-          [EmmettAttributes.eventStore.operation]: 'inlineProjection',
-          [EmmettAttributes.stream.name]: shoppingCartId,
-          [M.operation.type]: 'process',
-          [M.destination.name]: shoppingCartId,
-          [M.system]: MessagingSystemName,
-        });
+        appendSpan
+          .hasChildNamed(
+            'emmett.projection.handle sqlite_observability_projection',
+          )
+          .hasAttributes({
+            [EmmettAttributes.scope.main]: undefined,
+            [EmmettAttributes.stream.name]: shoppingCartId,
+          });
       });
   });
 
@@ -699,28 +688,20 @@ void describe('SQLiteEventStore', () => {
       )
       .then(({ spans }) => {
         const aggregateSpan = spans
-          .hasSingleSpanNamed('eventStore.aggregateStream')
+          .hasSingleSpanNamed('emmett.stream.aggregate')
           .hasAttributes({
             [EmmettAttributes.scope.main]: true,
-            [EmmettAttributes.eventStore.operation]: 'aggregateStream',
+            [EmmettAttributes.stream.operation]: 'aggregate',
             [EmmettAttributes.stream.name]: shoppingCartId,
-            [M.operation.type]: 'process',
-            [M.destination.name]: shoppingCartId,
-            [M.system]: MessagingSystemName,
-            [EmmettAttributes.eventStore.aggregate.status]: 'success',
-            [EmmettAttributes.stream.versionAfter]: 1,
+            [EmmettAttributes.stream.version.after]: 1,
           });
 
-        aggregateSpan.hasChildNamed('eventStore.readStream').hasAttributes({
+        aggregateSpan.hasChildNamed('emmett.stream.read').hasAttributes({
           [EmmettAttributes.scope.main]: undefined,
-          [EmmettAttributes.eventStore.operation]: 'readStream',
+          [EmmettAttributes.stream.operation]: 'read',
           [EmmettAttributes.stream.name]: shoppingCartId,
-          [EmmettAttributes.eventStore.read.status]: 'success',
-          [EmmettAttributes.eventStore.read.eventCount]: 1,
-          [EmmettAttributes.eventStore.read.eventTypes]: ['ProductItemAdded'],
-          [M.operation.type]: 'receive',
-          [M.destination.name]: shoppingCartId,
-          [M.system]: MessagingSystemName,
+          [EmmettAttributes.stream.read.message.count]: 1,
+          [EmmettAttributes.stream.read.message.types]: ['ProductItemAdded'],
         });
       });
   });

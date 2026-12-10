@@ -1,3 +1,4 @@
+import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
 import { ObservabilitySpec } from '@event-driven-io/almanac';
 import {
   assertDeepEqual,
@@ -2079,7 +2080,7 @@ void describe('MongoDB event store started consumer', () => {
   });
 
   void describe('observability', () => {
-    const given = ObservabilitySpec.for();
+    const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
 
     const reactorStoppingAfterAppended = async (processorId: string) => {
       const streamName = `guestStay-${uuid()}`;
@@ -2114,16 +2115,20 @@ void describe('MongoDB event store started consumer', () => {
           .when((consumer) => consumer.start())
           .then(({ spans }) => {
             spans
-              .hasSingleSpanNamed(EmmettSpans.processor.start)
-              .hasParentSpanNamed(EmmettSpans.consumer.start)
-              .logged('info', 'Processor started', {
-                [EmmettAttributes.processor.id]: processorId,
+              .hasSingleSpanNamed(EmmettSpans.processor.start.operation)
+              .hasParentSpanNamed(EmmettSpans.consumer.start.operation)
+              .logged('info', 'emmett.processor.start.completed', {
+                attributes: {
+                  [EmmettAttributes.processor.id]: processorId,
+                },
               });
             spans
-              .hasSingleSpanNamed(EmmettSpans.processor.close)
-              .hasParentSpanNamed(EmmettSpans.consumer.stop)
-              .logged('info', 'Processor stopped', {
-                [EmmettAttributes.processor.id]: processorId,
+              .hasSingleSpanNamed(EmmettSpans.processor.close.operation)
+              .hasParentSpanNamed(EmmettSpans.consumer.stop.operation)
+              .logged('info', 'emmett.processor.close.completed', {
+                attributes: {
+                  [EmmettAttributes.processor.id]: processorId,
+                },
               });
           });
       },

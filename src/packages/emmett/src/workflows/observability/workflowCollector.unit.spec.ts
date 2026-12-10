@@ -1,3 +1,5 @@
+import { counterDefinition } from '../../observability';
+import { EmmettTelemetryNaming } from '../../observability/attributes';
 import {
   assertThatMetrics,
   noopScope,
@@ -9,26 +11,39 @@ import {
   ObservabilityScope,
   ObservabilitySpec,
   testObservabilityContextGenerator,
+  spanDefinition,
 } from '@event-driven-io/almanac';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   EmmettAttributes,
   EmmettMetrics,
-  MessagingSystemName,
   setDefaultObservability,
 } from '../../observability';
 import { workflowCollector, workflowObservability } from './workflowCollector';
 
+const naming = {
+  ...EmmettTelemetryNaming,
+  externalNames: [
+    'almanac.scope.main',
+    'test.handling',
+    'test.request',
+    'test.using_global_observability',
+    'workflow.decide',
+    'workflow.evolve',
+    'workflow.work',
+  ],
+};
+
 const A = EmmettAttributes;
-const M = { system: 'messaging.system' };
 
 const defaultContext = {
   workflowId: 'wf-1',
   workflowType: 'OrderWorkflow',
   inputType: 'PlaceOrder',
+  streamName: 'order_workflow-123',
 };
 
-const given = ObservabilitySpec.for();
+const given = ObservabilitySpec.for({ naming });
 
 afterEach(() => setDefaultObservability(undefined));
 
@@ -37,17 +52,27 @@ describe('workflowCollector', () => {
     it(`uses the configured meter with a ${parentKind} parent and preserves child inheritance`, async () => {
       // Given
       const parentMeter = collectingMeter();
-      await given((config) => workflowCollector(config))
+      await given((config) =>
+        workflowCollector(workflowObservability({ observability: config })),
+      )
         .when((collector, config) => {
           // When
           const handle = (scope: ObservabilityScope) =>
             collector.startScope(
               defaultContext,
               async (child) => {
-                child.meter.counter('workflow.work').add(1);
-                child.log(LogEvent.info('handling'));
-                await child.scope('workflow.work', (nested) => {
-                  nested.meter.counter('workflow.work').add(1);
+                child.meter
+                  .counter(
+                    counterDefinition('workflow.work', { unit: '{item}' }),
+                  )
+                  .add(1);
+                child.log(LogEvent.info('test.handling', { body: 'handling' }));
+                await child.scope(spanDefinition('workflow.work'), (nested) => {
+                  nested.meter
+                    .counter(
+                      counterDefinition('workflow.work', { unit: '{item}' }),
+                    )
+                    .add(1);
                   return Promise.resolve();
                 });
               },
@@ -57,9 +82,12 @@ describe('workflowCollector', () => {
           return ObservabilityScope({
             ...config,
             meter: parentMeter,
-          }).startScope('request', async (scope) => {
+            attributePrefix: 'emmett',
+          }).startScope(spanDefinition('test.request'), async (scope) => {
             await handle(scope);
-            scope.meter.counter('parent.work').add(1);
+            scope.meter
+              .counter(counterDefinition('parent.work', { unit: '{item}' }))
+              .add(1);
           });
         })
         .then(({ metrics, spans }) => {
@@ -69,7 +97,7 @@ describe('workflowCollector', () => {
             .recordedTimes(2)
             .hasValue(2);
           metrics
-            .haveHistogramNamed(EmmettMetrics.workflow.processingDuration)
+            .haveHistogramNamed(EmmettMetrics.workflow.handle.duration.name)
             .recordedTimes(1);
           assertThatMetrics(parentMeter).haveNoCounterNamed('workflow.work');
           if (parentKind === 'noop') {
@@ -79,9 +107,9 @@ describe('workflowCollector', () => {
               .haveCounterNamed('parent.work')
               .hasValue(1);
             spans
-              .hasSingleSpanNamed('request')
-              .hasChildNamed('workflow.handle')
-              .logged('info', 'handling')
+              .hasSingleSpanNamed('test.request')
+              .hasChildNamed('emmett.workflow.handle PlaceOrder')
+              .logged('info', 'test.handling')
               .hasChildNamed('workflow.work')
               .hasNoError();
           }
@@ -90,42 +118,53 @@ describe('workflowCollector', () => {
   }
 
   it('creates workflow.handle scope with emmett.scope.type=workflow and emmett.scope.main=true', async () => {
-    await given((config) => workflowCollector(config))
+    await given((config) =>
+      workflowCollector(workflowObservability({ observability: config })),
+    )
       .when((collector) =>
         collector.startScope(defaultContext, () => Promise.resolve()),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('workflow.handle').hasAttributes({
-          [A.scope.type]: 'workflow',
-          [A.scope.main]: true,
-        }),
+        spans
+          .hasSingleSpanNamed('emmett.workflow.handle PlaceOrder')
+          .hasAttributes({
+            [A.scope.main]: true,
+          }),
       );
   });
 
   it('sets emmett.workflow.id, emmett.workflow.type, emmett.workflow.input.type', async () => {
-    await given((config) => workflowCollector(config))
+    await given((config) =>
+      workflowCollector(workflowObservability({ observability: config })),
+    )
       .when((collector) =>
         collector.startScope(
           {
             workflowId: 'wf-42',
             workflowType: 'ShippingWorkflow',
             inputType: 'ShipOrder',
+            streamName: 'shipping_workflow-42',
           },
           () => Promise.resolve(),
         ),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('workflow.handle').hasAttributes({
-          [A.workflow.id]: 'wf-42',
-          [A.workflow.type]: 'ShippingWorkflow',
-          [A.workflow.inputType]: 'ShipOrder',
-        }),
+        spans
+          .hasSingleSpanNamed('emmett.workflow.handle ShipOrder')
+          .hasAttributes({
+            [A.workflow.id]: 'wf-42',
+            [A.workflow.type]: 'ShippingWorkflow',
+            [A.workflow.input.type]: 'ShipOrder',
+            [A.stream.name]: 'shipping_workflow-42',
+          }),
       );
   });
 
-  it('sets emmett.workflow.outputs and emmett.workflow.outputs.count via recordOutputs', async () => {
+  it('sets emmett.workflow.output.types and emmett.workflow.output.count via recordOutputs', async () => {
     const outputs = [{ type: 'OrderShipped' }, { type: 'NotificationSent' }];
-    await given((config) => workflowCollector(config))
+    await given((config) =>
+      workflowCollector(workflowObservability({ observability: config })),
+    )
       .when((collector) =>
         collector.startScope(defaultContext, (scope) => {
           collector.recordOutputs(scope, outputs);
@@ -133,19 +172,27 @@ describe('workflowCollector', () => {
         }),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('workflow.handle').hasAttributes({
-          [A.workflow.outputs]: ['OrderShipped', 'NotificationSent'],
-          [A.workflow.outputsCount]: 2,
-        }),
+        spans
+          .hasSingleSpanNamed('emmett.workflow.handle PlaceOrder')
+          .hasAttributes({
+            [A.workflow.output.types]: ['OrderShipped', 'NotificationSent'],
+            [A.workflow.output.count]: 2,
+          }),
       );
   });
 
   it('creates child scopes for evolve and decide', async () => {
-    await given((config) => workflowCollector(config))
+    await given((config) =>
+      workflowCollector(workflowObservability({ observability: config })),
+    )
       .when((collector) =>
         collector.startScope(defaultContext, async (scope) => {
-          await scope.scope('workflow.evolve', () => Promise.resolve());
-          await scope.scope('workflow.decide', () => Promise.resolve());
+          await scope.scope(spanDefinition('workflow.evolve'), () =>
+            Promise.resolve(),
+          );
+          await scope.scope(spanDefinition('workflow.decide'), () =>
+            Promise.resolve(),
+          );
         }),
       )
       .then(({ spans }) =>
@@ -155,55 +202,106 @@ describe('workflowCollector', () => {
       );
   });
 
-  it('sets messaging.system', async () => {
-    await given((config) => workflowCollector(config))
+  it('records no messaging attributes', async () => {
+    await given((config) =>
+      workflowCollector(workflowObservability({ observability: config })),
+    )
       .when((collector) =>
         collector.startScope(defaultContext, () => Promise.resolve()),
       )
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('workflow.handle')
-          .hasAttribute(M.system, MessagingSystemName),
+          .hasSingleSpanNamed('emmett.workflow.handle PlaceOrder')
+          .hasNoAttributeStartingWith('messaging.'),
       );
   });
 
-  it('sets emmett.workflow.state_rebuild.event_count via recordStateRebuild', async () => {
-    await given((config) => workflowCollector(config))
+  it('records the stream versions before and after', async () => {
+    await given((config) =>
+      workflowCollector(workflowObservability({ observability: config })),
+    )
       .when((collector) =>
         collector.startScope(defaultContext, (scope) => {
-          collector.recordStateRebuild(scope, 7);
+          collector.recordVersionBefore(scope, 3n);
+          collector.recordVersionAfter(scope, 5n);
           return Promise.resolve();
         }),
       )
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('workflow.handle')
-          .hasAttribute(A.workflow.stateRebuildEventCount, 7),
+          .hasSingleSpanNamed('emmett.workflow.handle PlaceOrder')
+          .hasAttributes({
+            [A.stream.name]: 'order_workflow-123',
+            [A.stream.version.before]: 3,
+            [A.stream.version.after]: 5,
+          }),
       );
   });
 
-  it('records emmett.workflow.processing.duration histogram with workflow type', async () => {
-    const meter = collectingMeter();
-    const obs = {
-      tracer: collectingTracer(),
-      meter,
-      logger: noopLogger,
-      propagation: 'links' as const,
-      contextGenerator: defaultObservabilityContextGenerator,
-      attributeTarget: 'both' as const,
-      includeMessagePayloads: false,
-    };
-    const collector = workflowCollector(obs);
-    await collector.startScope(defaultContext, () => Promise.resolve());
-    const h = meter.histograms.find(
-      (h) => h.name === EmmettMetrics.workflow.processingDuration,
-    );
-    expect(h).toBeDefined();
-    expect(h!.value).toBeGreaterThanOrEqual(0);
-    expect((h!.attributes as Record<string, unknown>)[A.workflow.type]).toBe(
-      'OrderWorkflow',
-    );
+  it('logs a failure once at error when the caller passed no scope', async () => {
+    const error = new Error('boom');
+    await given((config) =>
+      workflowCollector(workflowObservability({ observability: config })),
+    )
+      .when((collector) =>
+        collector.startScope(defaultContext, () => Promise.reject(error)),
+      )
+      .thenThrows(({ spans }) =>
+        spans
+          .loggedCount(1)
+          .hasSingleSpanNamed('emmett.workflow.handle PlaceOrder')
+          .hasStatus('error')
+          .logged('error', 'emmett.workflow.handle.exception', {
+            error,
+            attributes: {
+              [A.workflow.id]: 'wf-1',
+              [A.workflow.type]: 'OrderWorkflow',
+              [A.stream.name]: 'order_workflow-123',
+            },
+          }),
+      );
   });
+
+  it.each([
+    ['no error.type', undefined, () => Promise.resolve()],
+    ['error.type', 'Error', () => Promise.reject(new Error('workflow failed'))],
+  ] as const)(
+    'records the handling duration in seconds with the workflow type and %s',
+    async (_, errorType, handle) => {
+      // Given
+      let now = 0;
+      const meter = collectingMeter({ clock: { now: () => now } });
+      const collector = workflowCollector({
+        tracer: collectingTracer(),
+        meter,
+        logger: noopLogger,
+        propagation: 'links',
+        contextGenerator: defaultObservabilityContextGenerator,
+        attributeTarget: 'both',
+        includeMessagePayloads: false,
+      });
+
+      // When
+      await collector
+        .startScope(defaultContext, () => {
+          now += 1500;
+          return handle();
+        })
+        .catch(() => {});
+
+      // Then
+      assertThatMetrics(meter)
+        .haveHistogramNamed(EmmettMetrics.workflow.handle.duration.name)
+        .recordedTimes(1)
+        .hasValue(1.5)
+        .hasUnit('s')
+        .hasAttributes({
+          [A.workflow.type]: 'OrderWorkflow',
+          'error.type': errorType,
+          'emmett.workflow.status': undefined,
+        });
+    },
+  );
 });
 
 describe('workflowObservability', () => {
@@ -214,16 +312,20 @@ describe('workflowObservability', () => {
     })
       .when((collector) =>
         collector.startScope(defaultContext, (scope) => {
-          scope.log(LogEvent.info('using global observability'));
+          scope.log(
+            LogEvent.info('test.using_global_observability', {
+              body: 'using global observability',
+            }),
+          );
           return Promise.resolve();
         }),
       )
       .then(({ spans, metrics }) => {
         spans
-          .hasSingleSpanNamed('workflow.handle')
-          .logged('info', 'using global observability');
+          .hasSingleSpanNamed('emmett.workflow.handle PlaceOrder')
+          .logged('info', 'test.using_global_observability');
         metrics
-          .haveHistogramNamed(EmmettMetrics.workflow.processingDuration)
+          .haveHistogramNamed(EmmettMetrics.workflow.handle.duration.name)
           .hasValueAtLeast(0);
       });
   });
@@ -234,11 +336,11 @@ describe('workflowObservability', () => {
     await collector.startScope(defaultContext, () => Promise.resolve());
   });
 
-  it('returns noop tracer, meter, propagation=links, attributeTarget=both when no options', () => {
+  it('returns noop tracer, meter, no propagation, attributeTarget=both when no options', () => {
     const resolved = workflowObservability(undefined);
     expect(resolved.tracer).toBeDefined();
     expect(resolved.meter).toBeDefined();
-    expect(resolved.propagation).toBe('links');
+    expect(resolved.propagation).toBeUndefined();
     expect(resolved.attributeTarget).toBe('both');
   });
 

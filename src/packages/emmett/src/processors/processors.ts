@@ -1,8 +1,8 @@
 import {
   LogEvent,
-  MessagingAttributes,
   noopScope,
   type ObservabilityScope,
+  type TelemetryName,
 } from '@event-driven-io/almanac';
 import { v7 as uuid } from 'uuid';
 import type { ProcessorObservabilityConfig } from '.';
@@ -45,6 +45,7 @@ import {
   type SingleMessageHandlerResult,
   type SingleRecordedMessageHandlerWithContext,
 } from '../typing';
+import { systemClock, type Clock } from '../taskProcessing/clock';
 import { onShutdown } from '../utils/lifecycle';
 import { asyncAwaiter } from '../utils/promises';
 import { asyncRetry, type AsyncRetryOptions } from '../utils/retry';
@@ -189,6 +190,13 @@ export type MessageProcessor<
     closeOptions?: PartialHandlerContext<HandlerContext>,
   ) => Promise<void>;
   isActive: boolean;
+  lastHandledCheckpoint: ProcessorCheckpoint | null;
+  /**
+   * Seconds between the `timestamp` of the last message the processor handled
+   * and now, by the processor's clock. `undefined` when that message has no
+   * `timestamp`.
+   */
+  lastHandledMessageAge?: () => number | undefined;
   /**
    * Resolves once the processor has stored a checkpoint at or past the given
    * one. Resolves immediately when that point was already reached, so it never
@@ -370,6 +378,7 @@ export type BaseMessageProcessorOptions<
   lock?: ProcessorLockOptions<HandlerContext>;
   retry?: AsyncRetryOptions;
   behaviours?: EventStoreBehaviour[];
+  clock?: Clock;
 } & JSONSerializationOptions & {
     observability?: ProcessorObservabilityConfig;
   };
@@ -563,8 +572,6 @@ export const getProcessorInstanceId = (processorId: string): string =>
 export const getProjectorId = (options: { projectionName: string }): string =>
   `emt:processor:projector:${options.projectionName}`;
 
-const { debug, info } = LogEvent;
-
 const acquireProcessorLock = async <HandlerContext extends DefaultRecord>(
   options: {
     processorId: string;
@@ -623,6 +630,7 @@ export const reactor = <
     stopAfter,
     retry,
     behaviours,
+    clock = systemClock,
   } = options;
 
   const retryOptions = retry ?? DefaultMessageHandlerRetryOptions;
@@ -653,7 +661,7 @@ export const reactor = <
 
   const checkpointBefore = () =>
     lastCheckpoint !== null
-      ? { [EmmettAttributes.processor.checkpointBefore]: lastCheckpoint }
+      ? { [EmmettAttributes.processor.checkpoint.before]: lastCheckpoint }
       : {};
 
   type RetryDecision =
@@ -690,7 +698,7 @@ export const reactor = <
   };
 
   const failureLog = (
-    event: string,
+    operation: TelemetryName,
     failure: string,
     err: unknown,
     attributes: Record<string, unknown>,
@@ -701,14 +709,14 @@ export const reactor = <
     const retrying = retryAttempt !== undefined;
 
     return LogEvent(
-      `${event}.${retrying ? 'retry' : 'exception'}`,
+      retrying ? `${operation}.retry` : `${operation}.exception`,
       {
         body: `Processor ${retrying ? 'retrying' : 'stopped'}: ${failure}`,
         error: err as Error,
         attributes: retrying
           ? {
               ...attributes,
-              [EmmettAttributes.processor.retryAttempt]: retryAttempt,
+              [EmmettAttributes.processor.retry.attempt]: retryAttempt,
             }
           : attributes,
       },
@@ -724,17 +732,22 @@ export const reactor = <
     const last = messages[messages.length - 1]
       ? getCheckpoint(messages[messages.length - 1]!)
       : null;
-    return failureLog('emmett.processor.batch', 'batch handling failed', err, {
-      ...processorIds,
-      [EmmettAttributes.processor.batchSize]: messages.length,
-      ...(first !== null
-        ? { [EmmettAttributes.processor.batch.checkpoint.first]: first }
-        : {}),
-      ...(last !== null
-        ? { [EmmettAttributes.processor.batch.checkpoint.last]: last }
-        : {}),
-      ...checkpointBefore(),
-    });
+    return failureLog(
+      EmmettSpans.processor.handle.operation,
+      'batch handling failed',
+      err,
+      {
+        ...processorIds,
+        [EmmettAttributes.processor.batch.message.count]: messages.length,
+        ...(first !== null
+          ? { [EmmettAttributes.processor.batch.checkpoint.first]: first }
+          : {}),
+        ...(last !== null
+          ? { [EmmettAttributes.processor.batch.checkpoint.last]: last }
+          : {}),
+        ...checkpointBefore(),
+      },
+    );
   };
 
   const messageHandlingFailed = (
@@ -743,14 +756,14 @@ export const reactor = <
   ): LogEvent => {
     const meta = message.metadata as Record<string, unknown>;
     return failureLog(
-      'emmett.processor.message',
+      EmmettSpans.processor.message.handle.operation,
       'message handling failed',
       err,
       {
         ...processorIds,
-        [EmmettAttributes.event.type]: message.type,
+        [EmmettAttributes.message.type]: message.type,
         ...(meta.messageId !== undefined
-          ? { [MessagingAttributes.message.id]: meta.messageId }
+          ? { [EmmettAttributes.message.id]: meta.messageId }
           : {}),
         ...(meta.streamName !== undefined
           ? { [EmmettAttributes.stream.name]: meta.streamName }
@@ -784,11 +797,19 @@ export const reactor = <
                 processorId,
                 type,
                 checkpoint: lastCheckpoint,
-                archetypeType: type,
+                messageSource: context.messageSource,
               },
               message,
               context.observabilityScope,
               async (messageScope) => {
+                if (currentAttempt)
+                  messageScope.setAttributes(
+                    {
+                      [EmmettAttributes.processor.retry.attempt]:
+                        currentAttempt.number,
+                    },
+                    { target: 'currentSpan' },
+                  );
                 try {
                   return await options.eachMessage(
                     message,
@@ -852,6 +873,8 @@ export const reactor = <
 
   let lastCheckpoint: ProcessorCheckpoint | null = null;
   let lastStoredCheckpoint: ProcessorCheckpoint | null = null;
+  let lastHandledCheckpoint: ProcessorCheckpoint | null = null;
+  let lastHandledTimestamp: Date | undefined = undefined;
   let closeSignal: (() => void) | null = null;
 
   const checkpointWaiters = new Set<{
@@ -954,7 +977,7 @@ export const reactor = <
               const { lock } = lockOptions;
               if (isLockAcquired && lock) {
                 await context.observabilityScope.scope(
-                  EmmettSpans.processor.releaseLock,
+                  EmmettSpans.processor.lock.release,
                   (lockScope) =>
                     lock.release({ ...context, observabilityScope: lockScope }),
                 );
@@ -967,7 +990,12 @@ export const reactor = <
           );
         }
 
-        closeScope.log(info(processorIds, 'Processor stopped'));
+        closeScope.log(
+          LogEvent.info(`${EmmettSpans.processor.close.operation}.completed`, {
+            body: 'Processor stopped',
+            attributes: { ...processorIds },
+          }),
+        );
       },
       closeOptions.observabilityScope,
     );
@@ -1017,6 +1045,9 @@ export const reactor = <
           try {
             batchResult = await eachBatch(unhandledMessages, {
               ...withSessionStoreBehaviours(context, behaviours),
+              ...(partialContext.messageSource
+                ? { messageSource: partialContext.messageSource }
+                : {}),
               observabilityScope: scope,
             });
           } catch (err) {
@@ -1043,6 +1074,22 @@ export const reactor = <
               ? messageProcessingResult.lastSuccessfulMessage
               : messagesAboveCheckpoint[messagesAboveCheckpoint.length - 1];
 
+          if (checkpointMessage) {
+            lastHandledCheckpoint =
+              getCheckpoint(
+                checkpointMessage as RecordedMessage<
+                  MessageType,
+                  MessageMetadataType
+                >,
+              ) ?? lastHandledCheckpoint;
+            lastHandledTimestamp = (
+              checkpointMessage as RecordedMessage<
+                MessageType,
+                MessageMetadataType
+              >
+            ).metadata.timestamp;
+          }
+
           if (checkpointMessage && checkpointer) {
             const storeCheckpointResult: StoreProcessorCheckpointResult =
               await checkpointer.store(
@@ -1059,16 +1106,21 @@ export const reactor = <
                 context,
               );
 
+            // TODO: Handle a checkpoint store that returns success: false
             if (storeCheckpointResult.success) {
               // TODO: Add correct handling of the storing checkpoint
               lastCheckpoint = storeCheckpointResult.newCheckpoint;
               lastStoredCheckpoint = storeCheckpointResult.newCheckpoint;
+              scope.setAttributes({
+                [EmmettAttributes.processor.checkpoint.after]:
+                  storeCheckpointResult.newCheckpoint ?? undefined,
+              });
             }
           }
 
           scope.setAttributes({
-            [EmmettAttributes.processor.status]:
-              messageProcessingResult?.type ?? 'ack',
+            [EmmettAttributes.processor.result]:
+              messageProcessingResult?.type.toLowerCase() ?? 'ack',
           });
 
           if (isStop) {
@@ -1090,10 +1142,15 @@ export const reactor = <
       scope.log(
         failedBatch
           ? batchHandlingFailed(failedBatch, err)
-          : failureLog('emmett.processor', 'processing failed', err, {
-              ...processorIds,
-              ...checkpointBefore(),
-            }),
+          : failureLog(
+              EmmettSpans.processor.handle.operation,
+              'processing failed',
+              err,
+              {
+                ...processorIds,
+                ...checkpointBefore(),
+              },
+            ),
       );
       throw err;
     }
@@ -1108,7 +1165,7 @@ export const reactor = <
         if (!checkpointer) return;
 
         const { lastCheckpoint: stored } = await scope.scope(
-          EmmettSpans.processor.readCheckpoint,
+          EmmettSpans.processor.checkpoint.read,
           (readScope) =>
             checkpointer.read(
               { processorId, partition, version },
@@ -1126,12 +1183,6 @@ export const reactor = <
     error: error as EmmettError,
     reason: 'Error during message processing',
   });
-
-  const notRetryingReasons: Record<Exclude<RetryDecision, 'retry'>, string> = {
-    closed: 'the processor is closed',
-    not_retryable: 'the error is not retryable',
-    attempts_exhausted: 'no attempts left',
-  };
 
   const attemptBatchWithRetries = async (
     messages: RecordedMessage<MessageType, MessageMetadataType>[],
@@ -1157,16 +1208,12 @@ export const reactor = <
 
         if (decision === 'retry') await reloadCheckpoint(partialContext, scope);
         else
-          scope.log(
-            LogEvent.debug(
-              {
-                ...processorIds,
-                [EmmettAttributes.processor.retryAttempt]:
-                  currentAttempt.number,
-                [EmmettAttributes.processor.retryDecision]: decision,
-              },
-              `Processor not retrying: ${notRetryingReasons[decision]}`,
-            ),
+          scope.setAttributes(
+            {
+              [EmmettAttributes.processor.retry.attempt]: currentAttempt.number,
+              [EmmettAttributes.processor.retry.decision]: decision,
+            },
+            { target: 'currentSpan' },
           );
         throw result.error;
       },
@@ -1190,7 +1237,12 @@ export const reactor = <
   ): Promise<BatchMessageHandlerResult> =>
     collector
       .startScope(
-        { processorId, type, checkpoint: lastCheckpoint },
+        {
+          processorId,
+          type,
+          checkpoint: lastCheckpoint,
+          messageSource: partialContext.messageSource,
+        },
         messages,
         (scope) =>
           retries > 0
@@ -1242,14 +1294,15 @@ export const reactor = <
           const startOptions: WithObservabilityScope<
             PartialHandlerContext<HandlerContext>
           > = { ...partialOptions, observabilityScope: startScope };
-          const log = startScope.log;
+          const startResult = EmmettAttributes.processor.start.result;
 
           if (isActive) {
-            log(debug(processorIds, 'Processor already active'));
+            startScope.setAttributes(
+              { ...processorIds, [startResult]: 'already_active' },
+              { target: 'currentSpan' },
+            );
             return;
           }
-
-          log(debug(processorIds, 'Starting processor'));
 
           await init(startOptions);
 
@@ -1265,13 +1318,24 @@ export const reactor = <
           ) => {
             const attributes = {
               ...processorIds,
-              [EmmettAttributes.processor.startFrom]: startFrom,
+              [EmmettAttributes.processor.start.from]: startFrom,
               ...(checkpoint !== null
-                ? { [EmmettAttributes.processor.checkpoint]: checkpoint }
+                ? { [EmmettAttributes.processor.checkpoint.last]: checkpoint }
                 : {}),
             };
-            startScope.setAttributes(attributes, { target: 'currentSpan' });
-            log(info(attributes, 'Processor started'));
+            startScope.setAttributes(
+              { ...attributes, [startResult]: 'started' },
+              { target: 'currentSpan' },
+            );
+            startScope.log(
+              LogEvent.info(
+                `${EmmettSpans.processor.start.operation}.completed`,
+                {
+                  body: 'Processor started',
+                  attributes: { ...attributes },
+                },
+              ),
+            );
           };
 
           if (lastCheckpoint !== null) {
@@ -1282,13 +1346,10 @@ export const reactor = <
           }
 
           return await processingScope(async (context) => {
-            const log = context.observabilityScope.log;
-
             const { lock } = lockOptions;
             if (lock) {
-              log(debug(processorIds, 'Acquiring processor lock'));
               isLockAcquired = await context.observabilityScope.scope(
-                EmmettSpans.processor.acquireLock,
+                EmmettSpans.processor.lock.acquire,
                 (lockScope) =>
                   acquireProcessorLock(
                     {
@@ -1303,9 +1364,8 @@ export const reactor = <
 
             const { onStart } = hooks;
             if (onStart) {
-              log(debug(processorIds, 'Running processor onStart hook'));
               await context.observabilityScope.scope(
-                EmmettSpans.processor.onStart,
+                EmmettSpans.processor.hooks.onStart,
                 (hookScope) =>
                   onStart({ ...context, observabilityScope: hookScope }),
               );
@@ -1313,7 +1373,7 @@ export const reactor = <
 
             if (checkpointer) {
               lastStoredCheckpoint = await context.observabilityScope.scope(
-                EmmettSpans.processor.readCheckpoint,
+                EmmettSpans.processor.checkpoint.read,
                 async (readScope) => {
                   const { lastCheckpoint } = await checkpointer.read(
                     {
@@ -1330,7 +1390,8 @@ export const reactor = <
                   if (lastCheckpoint !== null)
                     readScope.setAttributes(
                       {
-                        [EmmettAttributes.processor.checkpoint]: lastCheckpoint,
+                        [EmmettAttributes.processor.checkpoint.last]:
+                          lastCheckpoint,
                       },
                       { target: 'currentSpan' },
                     );
@@ -1340,6 +1401,8 @@ export const reactor = <
             }
 
             lastCheckpoint = lastStoredCheckpoint;
+            lastHandledCheckpoint = lastStoredCheckpoint;
+            lastHandledTimestamp = undefined;
 
             if (lastCheckpoint !== null) {
               started('checkpoint', lastCheckpoint);
@@ -1348,6 +1411,7 @@ export const reactor = <
 
             if (startFrom !== undefined && typeof startFrom !== 'string') {
               lastCheckpoint = startFrom.lastCheckpoint;
+              lastHandledCheckpoint = startFrom.lastCheckpoint;
               started('explicit', startFrom.lastCheckpoint);
               return startFrom;
             }
@@ -1374,6 +1438,13 @@ export const reactor = <
     get isActive() {
       return isActive;
     },
+    get lastHandledCheckpoint() {
+      return lastHandledCheckpoint;
+    },
+    lastHandledMessageAge: () =>
+      lastHandledTimestamp !== undefined
+        ? (clock.now() - lastHandledTimestamp.getTime()) / 1000
+        : undefined,
     whenProcessed,
     handle: async (
       messages: RecordedMessage<MessageType, MessageMetadataType>[],
@@ -1433,6 +1504,20 @@ export const projector = <
           : undefined,
       onClose: options.hooks?.onClose,
     },
-    eachBatch: (events, context) => projection.handle(events, context),
+    eachBatch: (events, context) =>
+      context.observabilityScope.scope(
+        EmmettSpans.projection.handle,
+        async (observabilityScope) =>
+          projection.handle(events, { ...context, observabilityScope }),
+        {
+          target: projection.name ?? 'unnamed',
+          attributes: {
+            [EmmettAttributes.projection.name]: projection.name,
+            [EmmettAttributes.projection.version]: projection.version ?? 1,
+            [EmmettAttributes.projection.handlingType]: 'async',
+            [EmmettAttributes.projection.event.count]: events.length,
+          },
+        },
+      ),
   });
 };

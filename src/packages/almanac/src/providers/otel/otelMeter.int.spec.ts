@@ -1,3 +1,8 @@
+import {
+  counterDefinition,
+  gaugeDefinition,
+  histogramDefinition,
+} from '../../meters/metricDefinition';
 import { resetOtelGlobals } from './otelTesting';
 import {
   AggregationTemporality,
@@ -40,13 +45,15 @@ describe('otelMeter integration', () => {
     const meter = otelMeter('almanac-integration');
 
     meter
-      .histogram('command.handling.duration')
+      .histogram(
+        histogramDefinition('command.handling.duration', { unit: 's' }),
+      )
       .record(34, { 'command.status': 'success' });
     meter
-      .counter('event.appending.count')
+      .counter(counterDefinition('event.appending.count', { unit: '{event}' }))
       .add(2, { 'event.type': 'OrderPlaced' });
     meter
-      .counter('event.appending.count')
+      .counter(counterDefinition('event.appending.count', { unit: '{event}' }))
       .add(1, { 'event.type': 'InventoryReserved' });
 
     const collected = await flush();
@@ -77,18 +84,26 @@ describe('otelMeter integration', () => {
   it('records processor metrics: processing duration histogram and lag gauge', async () => {
     const meter = otelMeter('almanac-integration');
 
-    meter.histogram('processor.processing.duration').record(12, {
-      'processor.id': 'orders-processor',
-      'processor.type': 'projector',
-      'processor.status': 'success',
-    });
-    meter.histogram('processor.processing.duration').record(8, {
-      'processor.id': 'orders-processor',
-      'processor.type': 'projector',
-      'processor.status': 'success',
-    });
     meter
-      .gauge('processor.lag_events')
+      .histogram(
+        histogramDefinition('processor.processing.duration', { unit: 's' }),
+      )
+      .record(12, {
+        'processor.id': 'orders-processor',
+        'processor.type': 'projector',
+        'processor.status': 'success',
+      });
+    meter
+      .histogram(
+        histogramDefinition('processor.processing.duration', { unit: 's' }),
+      )
+      .record(8, {
+        'processor.id': 'orders-processor',
+        'processor.type': 'projector',
+        'processor.status': 'success',
+      });
+    meter
+      .gauge(gaugeDefinition('processor.lag_events', { unit: '{event}' }))
       .record(42, { 'processor.id': 'orders-processor' });
 
     const collected = await flush();
@@ -122,17 +137,25 @@ describe('otelMeter integration', () => {
   it('records stream read and append metrics with size tracking', async () => {
     const meter = otelMeter('almanac-integration');
 
-    meter.histogram('stream.reading.duration').record(5, {
-      'stream.name': 'orders',
-      'eventstore.read.status': 'success',
-    });
-    meter.counter('event.reading.count').add(10, { 'stream.name': 'orders' });
-    meter.histogram('stream.appending.duration').record(3, {
-      'stream.name': 'orders',
-      'eventstore.append.status': 'success',
-    });
     meter
-      .counter('event.appending.count')
+      .histogram(histogramDefinition('stream.reading.duration', { unit: 's' }))
+      .record(5, {
+        'stream.name': 'orders',
+        'emmett.stream.read.status': 'success',
+      });
+    meter
+      .counter(counterDefinition('event.reading.count', { unit: '{event}' }))
+      .add(10, { 'stream.name': 'orders' });
+    meter
+      .histogram(
+        histogramDefinition('stream.appending.duration', { unit: 's' }),
+      )
+      .record(3, {
+        'stream.name': 'orders',
+        'emmett.stream.append.status': 'success',
+      });
+    meter
+      .counter(counterDefinition('event.appending.count', { unit: '{event}' }))
       .add(1, { 'event.type': 'OrderPlaced' });
 
     const collected = await flush();
@@ -148,7 +171,7 @@ describe('otelMeter integration', () => {
     )!;
     expect((readDuration.dataPoints[0]!.value as HistogramValue).sum).toBe(5);
     expect(
-      readDuration.dataPoints[0]!.attributes['eventstore.read.status'],
+      readDuration.dataPoints[0]!.attributes['emmett.stream.read.status'],
     ).toBe('success');
 
     const readCount = collected.find(

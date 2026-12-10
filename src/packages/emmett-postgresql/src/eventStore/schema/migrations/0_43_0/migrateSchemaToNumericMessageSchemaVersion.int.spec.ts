@@ -345,8 +345,9 @@ void describe('Numeric message schema version migrations', () => {
       stream_position: string;
       global_position: string;
       transaction_id: string;
+      created: Date;
     }>(
-      SQL`SELECT message_id, stream_position, global_position, transaction_id FROM ${SQL.identifier(schemaOf(databaseSchemaName))}.emt_messages WHERE stream_id = ${streamId} ORDER BY stream_position`,
+      SQL`SELECT message_id, stream_position, global_position, transaction_id, created FROM ${SQL.identifier(schemaOf(databaseSchemaName))}.emt_messages WHERE stream_id = ${streamId} ORDER BY stream_position`,
     );
     return rows.map((row) => {
       const globalPosition =
@@ -360,6 +361,7 @@ void describe('Numeric message schema version migrations', () => {
         streamPosition: BigInt(row.stream_position),
         globalPosition,
         checkpoint: globalPosition,
+        timestamp: new Date(row.created),
       };
     });
   };
@@ -385,7 +387,7 @@ void describe('Numeric message schema version migrations', () => {
     databaseSchemaName?: string,
   ) =>
     (await recordedMetadataRows(streamId, databaseSchemaName)).map(
-      (recorded, index) => ({
+      ({ timestamp: _timestamp, ...recorded }, index) => ({
         type: 'ProductItemAdded',
         kind: 'Event' as const,
         data: productItemData(streamId),

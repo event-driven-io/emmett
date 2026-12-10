@@ -13,6 +13,8 @@ import {
 } from '@opentelemetry/sdk-logs';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { LogEvent, logger } from '../../loggers';
+import { ObservabilityScope } from '../../scopes/scope';
+import { spanDefinition } from '../../scopes/spanDefinition';
 import { otelLogger } from './otelLogger';
 import { otelAssertions } from './otelTesting';
 import { otelTracer } from './otelTracer';
@@ -139,7 +141,9 @@ describe('otelTracer', () => {
   it('lifts the reserved eventName key into the logged event', async () => {
     const tracer = otelTracer('almanac', { logger: otelLogger() });
     await tracer.startSpan('test-span', (span) => {
-      span.log(LogEvent.info({ eventName: 'user.registered', userId: 'u1' }));
+      span.log(
+        LogEvent.info('user.registered', { attributes: { userId: 'u1' } }),
+      );
       return Promise.resolve();
     });
 
@@ -153,7 +157,7 @@ describe('otelTracer', () => {
   it('does not synthesize span context for standalone OTel logger logs', () => {
     const log = otelLogger();
 
-    log(LogEvent.info('standalone'));
+    log(LogEvent.info('test.standalone', { body: 'standalone' }));
 
     otelAssertions
       .logs(logExporter.getFinishedLogRecords())
@@ -165,16 +169,43 @@ describe('otelTracer', () => {
     const log = otelLogger();
 
     log(
-      LogEvent.info({ orderId: 'o1' }, 'order placed', {
-        correlationId: 'corr-1',
-        causationId: 'cause-1',
-      }),
+      LogEvent.info(
+        'test.order_placed',
+        { body: 'order placed', attributes: { orderId: 'o1' } },
+        {
+          correlationId: 'corr-1',
+          causationId: 'cause-1',
+        },
+      ),
     );
 
     expect(logExporter.getFinishedLogRecords()[0]!.attributes).toEqual({
       orderId: 'o1',
-      correlation_id: 'corr-1',
-      causation_id: 'cause-1',
+      'almanac.message.correlation_id': 'corr-1',
+      'almanac.message.causation_id': 'cause-1',
+    });
+  });
+
+  it('OTel logger writes correlation ids of a scope log under the scope prefix', async () => {
+    const scope = ObservabilityScope({
+      tracer: otelTracer(),
+      logger: otelLogger(),
+      attributePrefix: 'emmett',
+    });
+
+    await scope.startScope(
+      spanDefinition('emmett.command.handle'),
+      (s) => {
+        s.log(LogEvent.info('emmett.command.handle.validated', {}));
+        return Promise.resolve();
+      },
+      { context: { correlationId: 'corr-1', causationId: 'cmd-1' } },
+    );
+
+    const attributes = logExporter.getFinishedLogRecords()[0]!.attributes;
+    expect(attributes).toEqual({
+      'emmett.message.correlation_id': 'corr-1',
+      'emmett.message.causation_id': 'cmd-1',
     });
   });
 
@@ -182,7 +213,12 @@ describe('otelTracer', () => {
     class OrderNotFound extends Error {}
     const log = otelLogger();
 
-    log(LogEvent.error(new OrderNotFound('boom'), 'order failed'));
+    log(
+      LogEvent.error('test.order_failed', {
+        body: 'order failed',
+        error: new OrderNotFound('boom'),
+      }),
+    );
 
     expect(
       logExporter.getFinishedLogRecords()[0]!.attributes['exception.type'],
@@ -193,9 +229,14 @@ describe('otelTracer', () => {
     const log = otelLogger();
 
     log(
-      LogEvent.message('error', 'order failed', {
-        error: { name: 'OrderNotFound', message: 'boom' },
-      }),
+      LogEvent(
+        'order.failed',
+        {
+          body: 'order failed',
+          error: { name: 'OrderNotFound', message: 'boom' },
+        },
+        { level: 'error' },
+      ),
     );
 
     expect(
@@ -206,8 +247,8 @@ describe('otelTracer', () => {
   it('drops debug logs from the OTel logger when no minLevel is set', () => {
     const log = otelLogger();
 
-    log(LogEvent.debug('cache miss'));
-    log(LogEvent.info('standalone'));
+    log(LogEvent.debug('test.cache_miss', { body: 'cache miss' }));
+    log(LogEvent.info('test.standalone', { body: 'standalone' }));
 
     expect(
       logExporter.getFinishedLogRecords().map((record) => record.body),
@@ -220,7 +261,7 @@ describe('otelTracer', () => {
     const tracer = otelTracer('almanac', { logger: log });
 
     await tracer.startSpan('test-span', (span) => {
-      span.log(LogEvent.info('inside span'));
+      span.log(LogEvent.info('test.inside_span', { body: 'inside span' }));
       return Promise.resolve();
     });
 
@@ -256,7 +297,7 @@ describe('otelTracer', () => {
     expect(span.attributes).toEqual({ 'error.type': 'OrderNotFound' });
   });
 
-  it('uses the constructor name as error.type and sets emmett.error.code when the error has a code', async () => {
+  it('uses the constructor name as error.type and sets almanac.error.code when the error has a code', async () => {
     class OrderNotFound extends Error {
       code = 'ORDER_NOT_FOUND';
     }
@@ -270,11 +311,11 @@ describe('otelTracer', () => {
     const span = exporter.getFinishedSpans()[0]!;
     expect(span.attributes).toEqual({
       'error.type': 'OrderNotFound',
-      'emmett.error.code': 'ORDER_NOT_FOUND',
+      'almanac.error.code': 'ORDER_NOT_FOUND',
     });
   });
 
-  it('does not set emmett.error.code when the error has an empty code', async () => {
+  it('does not set almanac.error.code when the error has an empty code', async () => {
     class OrderNotFound extends Error {
       code = '';
     }
@@ -289,7 +330,7 @@ describe('otelTracer', () => {
     expect(span.attributes).toEqual({ 'error.type': 'OrderNotFound' });
   });
 
-  it('does not set emmett.error.code when the error code is not a string', async () => {
+  it('does not set almanac.error.code when the error code is not a string', async () => {
     class OrderNotFound extends Error {
       code = 404;
     }
@@ -319,12 +360,12 @@ describe('otelTracer', () => {
     expect(span.attributes).toEqual({ 'error.type': '_OTHER' });
   });
 
-  it('a successful span has no error.type', async () => {
+  it('a successful span has no error.type and keeps status unset', async () => {
     const tracer = otelTracer();
     await tracer.startSpan('ok-span', () => Promise.resolve());
 
     const span = exporter.getFinishedSpans()[0]!;
-    expect(span.status).toEqual({ code: SpanStatusCode.OK });
+    expect(span.status).toEqual({ code: SpanStatusCode.UNSET });
     expect(span.attributes).toEqual({});
   });
 
@@ -358,20 +399,34 @@ describe('otelTracer', () => {
     expect(span.parentSpanContext?.traceId).toBe(parentTraceId);
   });
 
-  it('propagation=links with parent demotes parent to SpanLink', async () => {
+  it('propagation=links with parent creates child span and no link', async () => {
     const parentTraceId = 'e'.repeat(32);
     const parentSpanId = 'f'.repeat(16);
     const tracer = otelTracer();
 
-    await tracer.startSpan('new-trace-span', () => Promise.resolve(), {
+    await tracer.startSpan('child-span', () => Promise.resolve(), {
       parent: { traceId: parentTraceId, spanId: parentSpanId },
       propagation: 'links',
     });
 
     const span = exporter.getFinishedSpans()[0]!;
-    expect(span.parentSpanContext).toBeUndefined();
-    expect(span.links.some((l) => l.context.spanId === parentSpanId)).toBe(
-      true,
+    expect(span.parentSpanContext?.spanId).toBe(parentSpanId);
+    expect(span.parentSpanContext?.traceId).toBe(parentTraceId);
+    expect(span.links).toHaveLength(0);
+  });
+
+  it('propagation=links without parent starts a new trace under an active span', async () => {
+    const tracer = otelTracer();
+
+    await tracer.startSpan('caller', () =>
+      tracer.startSpan('root-span', () => Promise.resolve(), {
+        propagation: 'links',
+      }),
     );
+
+    const span = exporter
+      .getFinishedSpans()
+      .find((s) => s.name === 'root-span')!;
+    expect(span.parentSpanContext).toBeUndefined();
   });
 });

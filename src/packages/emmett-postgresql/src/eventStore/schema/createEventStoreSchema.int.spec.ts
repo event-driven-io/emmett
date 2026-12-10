@@ -30,6 +30,7 @@ import { createEventStoreSchema } from '../schema';
 import type { EventStoreDatabaseSchemaOptions } from './eventStoreDatabaseSchema';
 import { schemaMigrationFor } from './migrations';
 import {
+  migration_0_43_0_addMessageTimestampsAppendFor,
   migration_0_43_0_addNumericSchemaVersionAppendFor,
   migration_0_43_0_enforceStreamExistenceFor,
 } from './migrations/0_43_0/0_43_0.migration';
@@ -336,6 +337,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
         assertDeepEqual(dryRunResult.applied, [
           migration_0_43_0_enforceStreamExistenceFor(schemaOptions),
           migration_0_43_0_addNumericSchemaVersionAppendFor(schemaOptions),
+          migration_0_43_0_addMessageTimestampsAppendFor(schemaOptions),
           schemaMigrationFor(schemaOptions),
         ]);
         assertFalse(
@@ -353,6 +355,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
         assertDeepEqual(actualMigration.applied, [
           migration_0_43_0_enforceStreamExistenceFor(schemaOptions),
           migration_0_43_0_addNumericSchemaVersionAppendFor(schemaOptions),
+          migration_0_43_0_addMessageTimestampsAppendFor(schemaOptions),
           schemaMigrationFor(schemaOptions),
         ]);
         assertTrue(

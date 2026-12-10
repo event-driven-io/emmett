@@ -1,47 +1,67 @@
+import {
+  OpenTelemetryNamespaces,
+  counterDefinition,
+  durationDefinition,
+  gaugeDefinition,
+  histogramDefinition,
+  spanDefinition,
+  type TelemetryNaming,
+} from '@event-driven-io/almanac';
+
 export const EmmettAttributes = {
   scope: {
-    type: 'emmett.scope.type',
     main: 'emmett.scope.main',
   },
   command: {
     type: 'emmett.command.type',
-    status: 'emmett.command.status',
-    eventCount: 'emmett.command.event_count',
-    eventTypes: 'emmett.command.event_types',
+    result: 'emmett.command.result',
+    event: {
+      count: 'emmett.command.event.count',
+      types: 'emmett.command.event.types',
+    },
   },
   stream: {
     name: 'emmett.stream.name',
-    versionBefore: 'emmett.stream.version.before',
-    versionAfter: 'emmett.stream.version.after',
+    version: {
+      before: 'emmett.stream.version.before',
+      after: 'emmett.stream.version.after',
+    },
     position: 'emmett.stream.position',
-  },
-  eventStore: {
-    operation: 'emmett.eventstore.operation',
+    operation: 'emmett.stream.operation',
     read: {
-      eventCount: 'emmett.eventstore.read.event_count',
-      eventTypes: 'emmett.eventstore.read.event_types',
-      status: 'emmett.eventstore.read.status',
+      message: {
+        count: 'emmett.stream.read.message.count',
+        types: 'emmett.stream.read.message.types',
+      },
     },
     append: {
-      batchSize: 'emmett.eventstore.append.batch_size',
-      status: 'emmett.eventstore.append.status',
-    },
-    aggregate: {
-      status: 'emmett.eventstore.aggregate.status',
+      message: {
+        count: 'emmett.stream.append.message.count',
+      },
     },
   },
-  event: {
-    type: 'emmett.event.type',
+  error: {
+    code: 'emmett.error.code',
+  },
+  message: {
+    id: 'emmett.message.id',
+    type: 'emmett.message.type',
+    correlationId: 'emmett.message.correlation_id',
+    causationId: 'emmett.message.causation_id',
   },
   projection: {
     name: 'emmett.projection.name',
     version: 'emmett.projection.version',
     partition: 'emmett.projection.partition',
     handlingType: 'emmett.projection.handling_type',
-    eventCount: 'emmett.projection.event_count',
-    messageIds: 'emmett.projection.message_ids',
-    streamNames: 'emmett.projection.stream_names',
-    streamPositions: 'emmett.projection.stream_positions',
+    event: {
+      count: 'emmett.projection.event.count',
+      ids: 'emmett.projection.event.ids',
+    },
+    stream: {
+      names: 'emmett.projection.stream.names',
+      positions: 'emmett.projection.stream.positions',
+    },
     lock: {
       failureReason: 'emmett.projection.lock.failure_reason',
       action: 'emmett.projection.lock.action',
@@ -51,111 +71,231 @@ export const EmmettAttributes = {
     id: 'emmett.processor.id',
     instanceId: 'emmett.processor.instance_id',
     type: 'emmett.processor.type',
-    status: 'emmett.processor.status',
-    batchSize: 'emmett.processor.batch_size',
-    eventTypes: 'emmett.processor.event_types',
-    checkpointBefore: 'emmett.processor.checkpoint.before',
-    checkpointAfter: 'emmett.processor.checkpoint.after',
-    retryAttempt: 'emmett.processor.retry.attempt',
-    retryDecision: 'emmett.processor.retry.decision',
+    result: 'emmett.processor.result',
+    retry: {
+      attempt: 'emmett.processor.retry.attempt',
+      decision: 'emmett.processor.retry.decision',
+    },
     batch: {
+      message: {
+        count: 'emmett.processor.batch.message.count',
+        types: 'emmett.processor.batch.message.types',
+      },
       checkpoint: {
         first: 'emmett.processor.batch.checkpoint.first',
         last: 'emmett.processor.batch.checkpoint.last',
       },
     },
-    lagEvents: 'emmett.processor.lag_events',
-    startFrom: 'emmett.processor.start_from',
-    checkpoint: 'emmett.processor.checkpoint',
+    checkpoint: {
+      last: 'emmett.processor.checkpoint.last',
+      before: 'emmett.processor.checkpoint.before',
+      after: 'emmett.processor.checkpoint.after',
+    },
+    start: {
+      from: 'emmett.processor.start.from',
+      result: 'emmett.processor.start.result',
+    },
     lock: {
       key: 'emmett.processor.lock.key',
+      acquire: {
+        result: 'emmett.processor.lock.acquire.result',
+      },
+      release: {
+        result: 'emmett.processor.lock.release.result',
+      },
     },
   },
   workflow: {
     id: 'emmett.workflow.id',
     type: 'emmett.workflow.type',
-    inputType: 'emmett.workflow.input.type',
-    outputs: 'emmett.workflow.outputs',
-    outputsCount: 'emmett.workflow.outputs.count',
-    streamPosition: 'emmett.workflow.stream_position',
-    stateRebuildEventCount: 'emmett.workflow.state_rebuild.event_count',
+    input: {
+      type: 'emmett.workflow.input.type',
+    },
+    output: {
+      types: 'emmett.workflow.output.types',
+      count: 'emmett.workflow.output.count',
+    },
   },
   consumer: {
     id: 'emmett.consumer.id',
-    batchSize: 'emmett.consumer.batch_size',
-    processorCount: 'emmett.consumer.processor_count',
-    retryAttempt: 'emmett.consumer.retry.attempt',
-    readFrom: 'emmett.consumer.read.from',
-    readEnd: 'emmett.consumer.read.end',
-    readMessages: 'emmett.consumer.read.messages',
-    readDuration: 'emmett.consumer.read.duration',
-    delivery: {
-      processorId: 'emmett.consumer.delivery.processor_id',
+    processor: {
+      count: 'emmett.consumer.processor.count',
     },
+    retry: {
+      attempt: 'emmett.consumer.retry.attempt',
+    },
+    read: {
+      from: 'emmett.consumer.read.from',
+      end: 'emmett.consumer.read.end',
+      message: {
+        count: 'emmett.consumer.read.message.count',
+      },
+    },
+    poll: {
+      empty: 'emmett.consumer.poll.empty',
+      message: {
+        count: 'emmett.consumer.poll.message.count',
+      },
+      wait: {
+        duration: 'emmett.consumer.poll.wait.duration',
+      },
+    },
+    start: {
+      result: 'emmett.consumer.start.result',
+    },
+  },
+  taskProcessor: {
+    taskGroupId: 'emmett.task_processor.task_group.id',
   },
 } as const;
 
 export const EmmettMetrics = {
   command: {
-    handlingDuration: 'emmett.command.handling.duration',
-  },
-  event: {
-    appendingCount: 'emmett.event.appending.count',
-    readingCount: 'emmett.event.reading.count',
+    handle: {
+      duration: durationDefinition('emmett.command.handle.duration'),
+    },
+    decide: {
+      duration: durationDefinition('emmett.command.decide.duration'),
+    },
   },
   projection: {
-    refusedCount: 'emmett.projection.refused.count',
+    handle: {
+      refusals: counterDefinition('emmett.projection.handle.refusals', {
+        unit: '{refusal}',
+      }),
+    },
   },
   stream: {
-    readingDuration: 'emmett.stream.reading.duration',
-    readingSize: 'emmett.stream.reading.size',
-    appendingDuration: 'emmett.stream.appending.duration',
-    appendingSize: 'emmett.stream.appending.size',
-    aggregatingDuration: 'emmett.stream.aggregating.duration',
+    read: {
+      duration: durationDefinition('emmett.stream.read.duration'),
+      messages: counterDefinition('emmett.stream.read.messages', {
+        unit: '{message}',
+      }),
+      messageCount: histogramDefinition('emmett.stream.read.message.count', {
+        unit: '{message}',
+      }),
+    },
+    append: {
+      duration: durationDefinition('emmett.stream.append.duration'),
+      messages: counterDefinition('emmett.stream.append.messages', {
+        unit: '{message}',
+      }),
+      messageCount: histogramDefinition('emmett.stream.append.message.count', {
+        unit: '{message}',
+      }),
+    },
+    aggregate: {
+      duration: durationDefinition('emmett.stream.aggregate.duration'),
+    },
   },
   processor: {
-    processingDuration: 'emmett.processor.processing.duration',
-    lagEvents: 'emmett.processor.lag_events',
+    handle: {
+      duration: durationDefinition('emmett.processor.handle.duration'),
+    },
+    lag: {
+      count: gaugeDefinition('emmett.processor.lag.count', {
+        unit: '{message}',
+      }),
+      duration: gaugeDefinition('emmett.processor.lag.duration', { unit: 's' }),
+    },
   },
   workflow: {
-    processingDuration: 'emmett.workflow.processing.duration',
+    handle: {
+      duration: durationDefinition('emmett.workflow.handle.duration'),
+    },
   },
   consumer: {
-    pollDuration: 'emmett.consumer.poll.duration',
-    deliveryDuration: 'emmett.consumer.delivery.duration',
+    poll: {
+      duration: durationDefinition('emmett.consumer.poll.duration'),
+    },
+    deliver: {
+      duration: durationDefinition('emmett.consumer.deliver.duration'),
+    },
   },
-} as const;
+};
 
 export const EmmettSpans = {
+  command: {
+    handle: spanDefinition('emmett.command.handle', { requiresTarget: true }),
+    decide: spanDefinition('emmett.command.decide', { requiresTarget: true }),
+  },
+  workflow: {
+    handle: spanDefinition('emmett.workflow.handle', { requiresTarget: true }),
+  },
+  stream: {
+    read: spanDefinition('emmett.stream.read'),
+    append: spanDefinition('emmett.stream.append'),
+    aggregate: spanDefinition('emmett.stream.aggregate'),
+    message: {
+      append: spanDefinition('emmett.stream.message.append', {
+        requiresTarget: true,
+        kind: 'producer',
+      }),
+    },
+  },
+  projection: {
+    handle: spanDefinition('emmett.projection.handle', {
+      requiresTarget: true,
+    }),
+  },
   processor: {
-    start: 'emmett.processor.start',
-    acquireLock: 'emmett.processor.acquire_lock',
-    onStart: 'emmett.processor.hooks.on_start',
-    readCheckpoint: 'emmett.processor.read_checkpoint',
-    close: 'emmett.processor.close',
-    releaseLock: 'emmett.processor.release_lock',
+    handle: spanDefinition('emmett.processor.handle', {
+      requiresTarget: true,
+      kind: 'consumer',
+    }),
+    message: {
+      handle: spanDefinition('emmett.processor.message.handle', {
+        requiresTarget: true,
+        kind: 'consumer',
+      }),
+    },
+    start: spanDefinition('emmett.processor.start'),
+    close: spanDefinition('emmett.processor.close'),
+    lock: {
+      acquire: spanDefinition('emmett.processor.lock.acquire'),
+      release: spanDefinition('emmett.processor.lock.release'),
+    },
+    checkpoint: {
+      read: spanDefinition('emmett.processor.checkpoint.read'),
+    },
+    hooks: {
+      onStart: spanDefinition('emmett.processor.hooks.on_start'),
+    },
   },
   consumer: {
-    start: 'emmett.consumer.start',
-    stop: 'emmett.consumer.stop',
-    readRetry: 'emmett.consumer.read_retry',
-    read: 'emmett.consumer.read',
-    close: 'emmett.consumer.close',
-    closeSource: 'emmett.consumer.close_source',
-    onClose: 'emmett.consumer.hooks.on_close',
+    poll: spanDefinition('emmett.consumer.poll', { kind: 'client' }),
+    deliver: spanDefinition('emmett.consumer.deliver', {
+      requiresTarget: true,
+    }),
+    start: spanDefinition('emmett.consumer.start'),
+    stop: spanDefinition('emmett.consumer.stop'),
+    read: spanDefinition('emmett.consumer.read'),
+    readRetry: spanDefinition('emmett.consumer.read.retry'),
+    close: spanDefinition('emmett.consumer.close'),
+    source: {
+      close: spanDefinition('emmett.consumer.source.close'),
+    },
+    hooks: {
+      onClose: spanDefinition('emmett.consumer.hooks.on_close'),
+    },
   },
   eventStore: {
-    onAfterCommit: 'emmett.eventstore.hooks.on_after_commit',
+    hooks: {
+      onAfterCommit: spanDefinition('emmett.event_store.hooks.on_after_commit'),
+    },
+  },
+};
+
+export const EmmettAttributeTemplates = {
+  message: {
+    data: 'emmett.message.data.',
   },
 } as const;
 
-export const ScopeTypes = {
-  command: 'command',
-  processor: 'processor',
-  reactor: 'reactor',
-  projector: 'projector',
-  workflow: 'workflow',
-  consumer: 'consumer',
-} as const;
+export const EmmettTelemetryNaming: TelemetryNaming = {
+  prefix: 'emmett',
+  standardNamespaces: OpenTelemetryNamespaces,
+  templatePrefixes: [EmmettAttributeTemplates.message.data],
+};
 
 export const MessagingSystemName = 'emmett' as const;

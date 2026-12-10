@@ -206,10 +206,7 @@ void describe('readWithRetry', () => {
         from: 'BEGINNING',
         signal: new AbortController().signal,
         retryOptions: fastRetries,
-        onReadEnded: ({ durationMs, ...read }) => {
-          assertEqual(typeof durationMs, 'number');
-          ended.push(read);
-        },
+        onReadEnded: (read) => ended.push(read),
       }),
     );
 
@@ -221,6 +218,33 @@ void describe('readWithRetry', () => {
         messages: 1,
         error: undefined,
       },
+    ]);
+  });
+
+  void it('tells where each read starts before it delivers its first message', async () => {
+    const events: unknown[] = [];
+    const failure = new TransientError('Lost');
+    const { source } = sourceReading([
+      { messages: [messageAt('1')], error: failure },
+      { messages: [MessageSourceCaughtUp(ProcessorCheckpoint('1'))] },
+    ]);
+
+    for await (const message of readWithRetry(source, {
+      from: 'BEGINNING',
+      signal: new AbortController().signal,
+      retryOptions: fastRetries,
+      onReadStarted: ({ from }) => events.push({ started: from }),
+      onReadEnded: ({ end }) => events.push({ ended: end }),
+    }))
+      events.push({ delivered: (message as { type: string }).type });
+
+    assertDeepEqual(events, [
+      { started: 'BEGINNING' },
+      { delivered: messageAt('1').type },
+      { ended: 'failed' },
+      { started: { lastCheckpoint: ProcessorCheckpoint('1') } },
+      { delivered: MessageSourceCaughtUp(ProcessorCheckpoint('1')).type },
+      { ended: 'completed' },
     ]);
   });
 

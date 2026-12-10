@@ -1,9 +1,9 @@
+import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
 import {
-  MessagingAttributes,
   ObservabilitySpec,
   testObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
-import { dumbo } from '@event-driven-io/dumbo';
+import { dumbo, SQL } from '@event-driven-io/dumbo';
 import { pgDumboDriver } from '@event-driven-io/dumbo/pg';
 import {
   assertDeepEqual,
@@ -15,8 +15,10 @@ import {
   assertTrue,
   EmmettAttributes,
   EmmettError,
-  MessagingSystemName,
+  MessagingAttributes,
   projections,
+  setupEmmettObservability,
+  type EmmettObservabilityConfig,
   type Event,
   type ReadEvent,
   type RecordedMessage,
@@ -45,8 +47,7 @@ import { postgreSQLProjection } from './projections';
 import { pongoSingleStreamProjection } from './projections/pongo/pongoProjections';
 
 void describe('PostgreSQLEventStore', () => {
-  const M = MessagingAttributes;
-  const given = ObservabilitySpec.for();
+  const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
   let database: PostgreSQLTestDatabase;
   let eventStore: PostgresEventStore;
   let connectionString: string;
@@ -635,16 +636,11 @@ void describe('PostgreSQLEventStore', () => {
         ]),
       )
       .then(({ spans }) => {
-        spans.hasSingleSpanNamed('eventStore.appendToStream').hasAttributes({
-          [EmmettAttributes.eventStore.operation]: 'appendToStream',
+        spans.hasSingleSpanNamed('emmett.stream.append').hasAttributes({
+          [EmmettAttributes.stream.operation]: 'append',
           [EmmettAttributes.stream.name]: observedShoppingCartId,
-          [EmmettAttributes.eventStore.append.batchSize]: 1,
-          [EmmettAttributes.eventStore.append.status]: 'success',
-          [EmmettAttributes.stream.versionAfter]: 1,
-          [M.operation.type]: 'send',
-          [M.batch.messageCount]: 1,
-          [M.destination.name]: observedShoppingCartId,
-          [M.system]: MessagingSystemName,
+          [EmmettAttributes.stream.append.message.count]: 1,
+          [EmmettAttributes.stream.version.after]: 1,
         });
       });
   });
@@ -771,15 +767,11 @@ void describe('PostgreSQLEventStore', () => {
         eventStore.readStream<ShoppingCartEvent>(observedShoppingCartId),
       )
       .then(({ spans }) => {
-        spans.hasSingleSpanNamed('eventStore.readStream').hasAttributes({
-          [EmmettAttributes.eventStore.operation]: 'readStream',
+        spans.hasSingleSpanNamed('emmett.stream.read').hasAttributes({
+          [EmmettAttributes.stream.operation]: 'read',
           [EmmettAttributes.stream.name]: observedShoppingCartId,
-          [EmmettAttributes.eventStore.read.status]: 'success',
-          [EmmettAttributes.eventStore.read.eventCount]: 1,
-          [EmmettAttributes.eventStore.read.eventTypes]: ['ProductItemAdded'],
-          [M.operation.type]: 'receive',
-          [M.destination.name]: observedShoppingCartId,
-          [M.system]: MessagingSystemName,
+          [EmmettAttributes.stream.read.message.count]: 1,
+          [EmmettAttributes.stream.read.message.types]: ['ProductItemAdded'],
         });
       });
   });
@@ -816,28 +808,21 @@ void describe('PostgreSQLEventStore', () => {
       )
       .then(({ spans }) => {
         const appendSpan = spans
-          .hasSingleSpanNamed('eventStore.appendToStream')
+          .hasSingleSpanNamed('emmett.stream.append')
           .hasAttributes({
             [EmmettAttributes.scope.main]: true,
-            [EmmettAttributes.eventStore.operation]: 'appendToStream',
+            [EmmettAttributes.stream.operation]: 'append',
             [EmmettAttributes.stream.name]: observedShoppingCartId,
-            [EmmettAttributes.eventStore.append.batchSize]: 1,
-            [EmmettAttributes.eventStore.append.status]: 'success',
-            [EmmettAttributes.stream.versionAfter]: 1,
-            [M.operation.type]: 'send',
-            [M.batch.messageCount]: 1,
-            [M.destination.name]: observedShoppingCartId,
-            [M.system]: MessagingSystemName,
+            [EmmettAttributes.stream.append.message.count]: 1,
+            [EmmettAttributes.stream.version.after]: 1,
           });
 
-        appendSpan.hasChildNamed('eventStore.inlineProjection').hasAttributes({
-          [EmmettAttributes.scope.main]: undefined,
-          [EmmettAttributes.eventStore.operation]: 'inlineProjection',
-          [EmmettAttributes.stream.name]: observedShoppingCartId,
-          [M.operation.type]: 'process',
-          [M.destination.name]: observedShoppingCartId,
-          [M.system]: MessagingSystemName,
-        });
+        appendSpan
+          .hasChildNamed(`emmett.projection.handle ${projectionName}`)
+          .hasAttributes({
+            [EmmettAttributes.scope.main]: undefined,
+            [EmmettAttributes.stream.name]: observedShoppingCartId,
+          });
       });
   });
 
@@ -875,30 +860,450 @@ void describe('PostgreSQLEventStore', () => {
       )
       .then(({ spans }) => {
         const aggregateSpan = spans
-          .hasSingleSpanNamed('eventStore.aggregateStream')
+          .hasSingleSpanNamed('emmett.stream.aggregate')
           .hasAttributes({
             [EmmettAttributes.scope.main]: true,
-            [EmmettAttributes.eventStore.operation]: 'aggregateStream',
+            [EmmettAttributes.stream.operation]: 'aggregate',
             [EmmettAttributes.stream.name]: observedShoppingCartId,
-            [M.operation.type]: 'process',
-            [M.destination.name]: observedShoppingCartId,
-            [M.system]: MessagingSystemName,
-            [EmmettAttributes.eventStore.aggregate.status]: 'success',
-            [EmmettAttributes.stream.versionAfter]: 1,
+            [EmmettAttributes.stream.version.after]: 1,
           });
 
-        aggregateSpan.hasChildNamed('eventStore.readStream').hasAttributes({
+        aggregateSpan.hasChildNamed('emmett.stream.read').hasAttributes({
           [EmmettAttributes.scope.main]: undefined,
-          [EmmettAttributes.eventStore.operation]: 'readStream',
+          [EmmettAttributes.stream.operation]: 'read',
           [EmmettAttributes.stream.name]: observedShoppingCartId,
-          [EmmettAttributes.eventStore.read.status]: 'success',
-          [EmmettAttributes.eventStore.read.eventCount]: 1,
-          [EmmettAttributes.eventStore.read.eventTypes]: ['ProductItemAdded'],
-          [M.operation.type]: 'receive',
-          [M.destination.name]: observedShoppingCartId,
-          [M.system]: MessagingSystemName,
+          [EmmettAttributes.stream.read.message.count]: 1,
+          [EmmettAttributes.stream.read.message.types]: ['ProductItemAdded'],
         });
       });
+  });
+
+  void describe('create spans', () => {
+    type ProductAdded = Event<'ProductItemAdded', { productId: string }>;
+    type ProductRemoved = Event<'ProductItemRemoved', { productId: string }>;
+    const A = EmmettAttributes;
+    const M = MessagingAttributes;
+
+    const givenCreateSpans = ObservabilitySpec.for({
+      naming: {
+        ...EmmettTelemetryNaming,
+        externalNames: ['shop.message.kind'],
+      },
+    });
+
+    afterEach(() => setupEmmettObservability(undefined));
+
+    const storeWith = (observability: EmmettObservabilityConfig) =>
+      getPostgreSQLEventStore({
+        driver: pgEventStoreDriver,
+        connectionString,
+        observability,
+      });
+
+    const appendTwo = (store: PostgresEventStore, streamName: string) =>
+      store.appendToStream<ProductAdded | ProductRemoved>(streamName, [
+        { type: 'ProductItemAdded', data: { productId: 'p-1' } },
+        { type: 'ProductItemRemoved', data: { productId: 'p-1' } },
+      ]);
+
+    const traceContextsOf = (events: ReadEvent<Event>[]) =>
+      events.map(({ metadata: { traceId, spanId } }) => ({ traceId, spanId }));
+
+    void it('records a PRODUCER create span for each appended message, as a child of the append span and, by default, with no payload', async () => {
+      const streamName = `shopping_cart-${uuid()}`;
+      const [first, second] = [uuid(), uuid()];
+
+      await givenCreateSpans((observability) =>
+        storeWith({
+          ...observability,
+          contextGenerator: testObservabilityContextGenerator({
+            traceIds: 'unused-trace',
+            spanIds: 'unused-span',
+            messageIds: [first, second],
+          }),
+        }),
+      )
+        .when((store) =>
+          store.appendToStream<ProductAdded | ProductRemoved>(
+            streamName,
+            [
+              { type: 'ProductItemAdded', data: { productId: 'p-1' } },
+              { type: 'ProductItemRemoved', data: { productId: 'p-1' } },
+            ],
+            {
+              observability: {
+                context: { correlationId: 'corr-1', causationId: 'cmd-1' },
+              },
+            },
+          ),
+        )
+        .then(({ spans }) => {
+          for (const [type, messageId] of [
+            ['ProductItemAdded', first],
+            ['ProductItemRemoved', second],
+          ] as const)
+            spans
+              .hasSingleSpanNamed(`emmett.stream.message.append ${type}`)
+              .hasParentSpanNamed('emmett.stream.append')
+              .hasKind('producer')
+              .hasAttributes({
+                [A.message.id]: messageId,
+                [A.message.type]: type,
+                [A.stream.name]: streamName,
+                [A.message.correlationId]: 'corr-1',
+                [A.message.causationId]: 'cmd-1',
+                [M.system.name]: 'emmett',
+                [M.operation.name]: 'append',
+                [M.operation.type]: 'create',
+                [M.message.id]: messageId,
+                [M.destination.name]: 'emt_messages',
+                [M.destination.partition.id]: 'emt:default',
+              })
+              .hasNoAttributeStartingWith('emmett.message.data.');
+        });
+    });
+
+    void it('stores the trace and span id of its own create span in each message', async () => {
+      const streamName = `shopping_cart-${uuid()}`;
+
+      await givenCreateSpans((observability) => storeWith(observability))
+        .when(async (store, { tracer }) => {
+          await appendTwo(store, streamName);
+          const { events } = await store.readStream(streamName);
+          return { events, spans: tracer.spans };
+        })
+        .then(({ result: { events, spans } }) => {
+          const createSpanOf = (type: string) =>
+            spans.find(
+              (span) => span.name === `emmett.stream.message.append ${type}`,
+            )!.ownContext;
+          assertDeepEqual(traceContextsOf(events), [
+            createSpanOf('ProductItemAdded'),
+            createSpanOf('ProductItemRemoved'),
+          ]);
+        });
+    });
+
+    void it('keeps the trace context a message already holds and records no create span for it', async () => {
+      const streamName = `shopping_cart-${uuid()}`;
+
+      await givenCreateSpans((observability) => storeWith(observability))
+        .when(async (store) => {
+          await store.appendToStream<
+            Event<
+              'ProductItemAdded',
+              { productId: string },
+              { traceId: string; spanId: string }
+            >
+          >(streamName, [
+            {
+              type: 'ProductItemAdded',
+              data: { productId: 'p-1' },
+              metadata: { traceId: 'user-trace', spanId: 'user-span' },
+            },
+          ]);
+          return store.readStream(streamName);
+        })
+        .then(({ spans, result: { events } }) => {
+          spans
+            .haveSpansNamed('emmett.stream.message.append ProductItemAdded')
+            .hasCount(0);
+          assertDeepEqual(traceContextsOf(events), [
+            { traceId: 'user-trace', spanId: 'user-span' },
+          ]);
+        });
+    });
+
+    void it("records no create spans and stores the append span's ids when Emmett's configuration turns them off", async () => {
+      const streamName = `shopping_cart-${uuid()}`;
+
+      await givenCreateSpans((observability) => {
+        setupEmmettObservability({ spanPerAppendedMessage: false });
+        return storeWith(observability);
+      })
+        .when(async (store, { tracer }) => {
+          await appendTwo(store, streamName);
+          const { events } = await store.readStream(streamName);
+          return { events, spans: tracer.spans };
+        })
+        .then(({ spans, result }) => {
+          spans.containSpanNamed('emmett.stream.append');
+          for (const type of ['ProductItemAdded', 'ProductItemRemoved'])
+            spans
+              .haveSpansNamed(`emmett.stream.message.append ${type}`)
+              .hasCount(0);
+          const append = result.spans.find(
+            (span) => span.name === 'emmett.stream.append',
+          )!.ownContext;
+          assertDeepEqual(traceContextsOf(result.events), [append, append]);
+        });
+    });
+
+    void it('records create spans when the store setup turns them on, whatever the instrumentation says', async () => {
+      const streamName = `shopping_cart-${uuid()}`;
+
+      await givenCreateSpans((observability) => {
+        setupEmmettObservability({ spanPerAppendedMessage: false });
+        return storeWith({ ...observability, spanPerAppendedMessage: true });
+      })
+        .when((store) => appendTwo(store, streamName))
+        .then(({ spans }) => {
+          for (const type of ['ProductItemAdded', 'ProductItemRemoved'])
+            spans
+              .haveSpansNamed(`emmett.stream.message.append ${type}`)
+              .hasCount(1);
+        });
+    });
+
+    void it('records no create spans when the store setup turns them off, whatever the instrumentation says', async () => {
+      const streamName = `shopping_cart-${uuid()}`;
+
+      await givenCreateSpans((observability) => {
+        setupEmmettObservability({ spanPerAppendedMessage: true });
+        return storeWith({ ...observability, spanPerAppendedMessage: false });
+      })
+        .when((store) => appendTwo(store, streamName))
+        .then(({ spans }) => {
+          for (const type of ['ProductItemAdded', 'ProductItemRemoved'])
+            spans
+              .haveSpansNamed(`emmett.stream.message.append ${type}`)
+              .hasCount(0);
+        });
+    });
+
+    void it('marks only the append span failed on a version conflict, leaving the create spans unset', async () => {
+      const streamName = `shopping_cart-${uuid()}`;
+
+      await givenCreateSpans((observability) => storeWith(observability))
+        .when((store) =>
+          store
+            .appendToStream<ProductAdded>(
+              streamName,
+              [{ type: 'ProductItemAdded', data: { productId: 'p-1' } }],
+              { expectedStreamVersion: 5n },
+            )
+            .catch(() => undefined),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.stream.append')
+            .hasStatus('error')
+            .hasAttribute('error.type', 'ExpectedVersionConflictError');
+          spans
+            .hasSingleSpanNamed('emmett.stream.message.append ProductItemAdded')
+            .hasStatus('unset');
+        });
+    });
+
+    void it('marks the append span failed on a version conflict with create spans off', async () => {
+      const streamName = `shopping_cart-${uuid()}`;
+
+      await givenCreateSpans((observability) =>
+        storeWith({ ...observability, spanPerAppendedMessage: false }),
+      )
+        .when((store) =>
+          store
+            .appendToStream<ProductAdded>(
+              streamName,
+              [{ type: 'ProductItemAdded', data: { productId: 'p-1' } }],
+              { expectedStreamVersion: 5n },
+            )
+            .catch(() => undefined),
+        )
+        .then(({ spans }) =>
+          spans
+            .hasSingleSpanNamed('emmett.stream.append')
+            .hasStatus('error')
+            .hasAttribute('error.type', 'ExpectedVersionConflictError'),
+        );
+    });
+
+    void it("puts the message fields and the messageAttributes output on its create span from the store's setup, with the instrumentation's off", async () => {
+      const streamName = `shopping_cart-${uuid()}`;
+
+      await givenCreateSpans((observability) => {
+        setupEmmettObservability({ includeMessagePayloads: false });
+        return storeWith({
+          ...observability,
+          includeMessagePayloads: true,
+          messageAttributes: (message) => ({
+            'shop.message.kind': message.type,
+          }),
+        });
+      })
+        .when((store) =>
+          store.appendToStream<ProductAdded>(streamName, [
+            { type: 'ProductItemAdded', data: { productId: 'p-1' } },
+          ]),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.stream.message.append ProductItemAdded')
+            .hasAttributes({
+              'emmett.message.data.productId': 'p-1',
+              'shop.message.kind': 'ProductItemAdded',
+            });
+        });
+    });
+
+    void it('records the schema-prefixed table and the default partition on the create spans of a store with a schema', async () => {
+      const databaseSchemaName = `orders_${uuid().replaceAll('-', '_')}`;
+      const streamName = `shopping_cart-${uuid()}`;
+
+      await givenCreateSpans((observability) =>
+        getPostgreSQLEventStore({
+          driver: pgEventStoreDriver,
+          connectionString,
+          schema: { databaseSchemaName },
+          observability,
+        }),
+      )
+        .when((store) =>
+          store.appendToStream<ProductAdded>(streamName, [
+            { type: 'ProductItemAdded', data: { productId: 'p-1' } },
+          ]),
+        )
+        .then(({ spans }) =>
+          spans
+            .hasSingleSpanNamed('emmett.stream.message.append ProductItemAdded')
+            .hasAttributes({
+              [M.destination.name]: `${databaseSchemaName}.emt_messages`,
+              [M.destination.partition.id]: 'emt:default',
+            }),
+        );
+    });
+  });
+
+  void describe('timestamp', () => {
+    const appendedAt = new Date('2026-12-09T10:00:00Z');
+
+    const storeAt = (time: Date) =>
+      getPostgreSQLEventStore({
+        driver: pgEventStoreDriver,
+        connectionString,
+        clock: { now: () => time.getTime() },
+      });
+
+    const storedRows = async (streamName: string) => {
+      const pool = dumbo({ connectionString, driver: pgDumboDriver });
+      try {
+        return (
+          await pool.execute.query<{
+            created: Date;
+            message_metadata: Record<string, unknown>;
+          }>(
+            SQL`SELECT created, message_metadata FROM emt_messages WHERE stream_id = ${streamName} ORDER BY stream_position`,
+          )
+        ).rows.map(({ created, message_metadata }) => ({
+          created: new Date(created),
+          hasMetadataTimestamp: 'timestamp' in message_metadata,
+        }));
+      } finally {
+        await pool.close();
+      }
+    };
+
+    void it('stores the store clock time as the created time and reads it back as the timestamp', async () => {
+      const store = storeAt(appendedAt);
+      const streamName = `shopping_cart-${uuid()}`;
+      try {
+        await store.appendToStream(streamName, [
+          { type: 'ProductItemAdded', data: { productItem } },
+        ]);
+
+        const { events } = await store.readStream(streamName);
+
+        assertDeepEqual(await storedRows(streamName), [
+          { created: appendedAt, hasMetadataTimestamp: false },
+        ]);
+        assertDeepEqual(
+          events.map((event) => event.metadata.timestamp),
+          [appendedAt],
+        );
+      } finally {
+        await store.close();
+      }
+    });
+
+    void it('stores the timestamp passed in the message metadata as the created time', async () => {
+      const passedIn = new Date('2026-12-01T08:00:00Z');
+      const store = storeAt(appendedAt);
+      const streamName = `shopping_cart-${uuid()}`;
+      try {
+        await store.appendToStream(streamName, [
+          {
+            type: 'ProductItemAdded',
+            data: { productItem },
+            metadata: { timestamp: passedIn },
+          },
+        ]);
+
+        const { events } = await store.readStream(streamName);
+
+        assertDeepEqual(await storedRows(streamName), [
+          { created: passedIn, hasMetadataTimestamp: false },
+        ]);
+        assertDeepEqual(
+          events.map((event) => event.metadata.timestamp),
+          [passedIn],
+        );
+      } finally {
+        await store.close();
+      }
+    });
+
+    void it('stores an ISO 8601 string timestamp passed in the message metadata as the created time', async () => {
+      const passedIn = new Date('2026-12-01T08:00:00Z');
+      const store = storeAt(appendedAt);
+      const streamName = `shopping_cart-${uuid()}`;
+      try {
+        await store.appendToStream(streamName, [
+          {
+            type: 'ProductItemAdded',
+            data: { productItem },
+            metadata: { timestamp: '2026-12-01T08:00:00.000Z' },
+          },
+        ]);
+
+        const { events } = await store.readStream(streamName);
+
+        assertDeepEqual(await storedRows(streamName), [
+          { created: passedIn, hasMetadataTimestamp: false },
+        ]);
+        assertDeepEqual(
+          events.map((event) => event.metadata.timestamp),
+          [passedIn],
+        );
+      } finally {
+        await store.close();
+      }
+    });
+
+    void it('stores the store clock time when the timestamp passed in the message metadata is not a date', async () => {
+      const store = storeAt(appendedAt);
+      const streamName = `shopping_cart-${uuid()}`;
+      try {
+        await store.appendToStream(streamName, [
+          {
+            type: 'ProductItemAdded',
+            data: { productItem },
+            metadata: { timestamp: 'not a date' },
+          },
+        ]);
+
+        const { events } = await store.readStream(streamName);
+
+        assertDeepEqual(await storedRows(streamName), [
+          { created: appendedAt, hasMetadataTimestamp: false },
+        ]);
+        assertDeepEqual(
+          events.map((event) => event.metadata.timestamp),
+          [appendedAt],
+        );
+      } finally {
+        await store.close();
+      }
+    });
   });
 
   void describe('upcasting', () => {

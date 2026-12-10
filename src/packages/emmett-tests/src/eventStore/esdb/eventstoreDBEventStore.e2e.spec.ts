@@ -1,13 +1,7 @@
+import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
 //import { streamTransformations, type Event } from '@event-driven-io/emmett';
-import {
-  MessagingAttributes,
-  ObservabilitySpec,
-} from '@event-driven-io/almanac';
-import {
-  EmmettAttributes,
-  MessagingSystemName,
-  type Event,
-} from '@event-driven-io/emmett';
+import { ObservabilitySpec } from '@event-driven-io/almanac';
+import { EmmettAttributes, type Event } from '@event-driven-io/emmett';
 import { getEventStoreDBEventStore } from '@event-driven-io/emmett-esdb';
 import type { StartedEventStoreDBContainer } from '@event-driven-io/emmett-testcontainers/esdb';
 import {
@@ -30,8 +24,7 @@ import {
 } from '../features';
 
 describe('EventStoreDBEventStore', () => {
-  const M = MessagingAttributes;
-  const given = ObservabilitySpec.for();
+  const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
   let esdbContainer: StartedEventStoreDBContainer;
 
   beforeAll(async () => {
@@ -160,16 +153,11 @@ describe('EventStoreDBEventStore', () => {
           ]),
         )
         .then(({ spans }) => {
-          spans.hasSingleSpanNamed('eventStore.appendToStream').hasAttributes({
-            [EmmettAttributes.eventStore.operation]: 'appendToStream',
+          spans.hasSingleSpanNamed('emmett.stream.append').hasAttributes({
+            [EmmettAttributes.stream.operation]: 'append',
             [EmmettAttributes.stream.name]: streamName,
-            [EmmettAttributes.eventStore.append.batchSize]: 1,
-            [EmmettAttributes.eventStore.append.status]: 'success',
-            [EmmettAttributes.stream.versionAfter]: 0,
-            [M.operation.type]: 'send',
-            [M.batch.messageCount]: 1,
-            [M.destination.name]: streamName,
-            [M.system]: MessagingSystemName,
+            [EmmettAttributes.stream.append.message.count]: 1,
+            [EmmettAttributes.stream.version.after]: 0,
           });
         });
     } finally {
@@ -193,15 +181,11 @@ describe('EventStoreDBEventStore', () => {
       })
         .when((eventStore) => eventStore.readStream(streamName))
         .then(({ spans }) => {
-          spans.hasSingleSpanNamed('eventStore.readStream').hasAttributes({
-            [EmmettAttributes.eventStore.operation]: 'readStream',
+          spans.hasSingleSpanNamed('emmett.stream.read').hasAttributes({
+            [EmmettAttributes.stream.operation]: 'read',
             [EmmettAttributes.stream.name]: streamName,
-            [EmmettAttributes.eventStore.read.status]: 'success',
-            [EmmettAttributes.eventStore.read.eventCount]: 1,
-            [EmmettAttributes.eventStore.read.eventTypes]: ['Observed'],
-            [M.operation.type]: 'receive',
-            [M.destination.name]: streamName,
-            [M.system]: MessagingSystemName,
+            [EmmettAttributes.stream.read.message.count]: 1,
+            [EmmettAttributes.stream.read.message.types]: ['Observed'],
           });
         });
     } finally {
@@ -232,25 +216,17 @@ describe('EventStoreDBEventStore', () => {
           }),
         )
         .then(({ spans }) => {
-          spans.hasSingleSpanNamed('eventStore.aggregateStream').hasAttributes({
-            [EmmettAttributes.eventStore.operation]: 'aggregateStream',
+          spans.hasSingleSpanNamed('emmett.stream.aggregate').hasAttributes({
+            [EmmettAttributes.stream.operation]: 'aggregate',
             [EmmettAttributes.stream.name]: streamName,
-            [EmmettAttributes.eventStore.aggregate.status]: 'success',
-            [EmmettAttributes.stream.versionAfter]: 0,
-            [M.operation.type]: 'process',
-            [M.destination.name]: streamName,
-            [M.system]: MessagingSystemName,
+            [EmmettAttributes.stream.version.after]: 0,
           });
 
-          spans.hasSingleSpanNamed('eventStore.readStream').hasAttributes({
-            [EmmettAttributes.eventStore.operation]: 'readStream',
+          spans.hasSingleSpanNamed('emmett.stream.read').hasAttributes({
+            [EmmettAttributes.stream.operation]: 'read',
             [EmmettAttributes.stream.name]: streamName,
-            [EmmettAttributes.eventStore.read.status]: 'success',
-            [EmmettAttributes.eventStore.read.eventCount]: 1,
-            [EmmettAttributes.eventStore.read.eventTypes]: ['Observed'],
-            [M.operation.type]: 'receive',
-            [M.destination.name]: streamName,
-            [M.system]: MessagingSystemName,
+            [EmmettAttributes.stream.read.message.count]: 1,
+            [EmmettAttributes.stream.read.message.types]: ['Observed'],
           });
         });
     } finally {

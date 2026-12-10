@@ -101,7 +101,7 @@ export const pollingMessageSource = <
     read: async function* (
       readOptions: MessageSourceReadOptions,
     ): AsyncGenerator<MessageSourceMessage<MessageType, MessageMetadataType>> {
-      const { signal } = readOptions;
+      const { signal, tracePoll = (fetch) => fetch() } = readOptions;
       const batchSize = toBatchSize(
         readOptions.batchSize ?? options.batchSize,
         DefaultPollingBatchSize,
@@ -111,8 +111,11 @@ export const pollingMessageSource = <
       let consecutiveEmptyReads = 0;
 
       while (!signal.aborted) {
+        const fetchAfter = after;
         const { messages, currentCheckpoint, areMessagesLeft } =
-          await readBatch({ after, batchSize, signal });
+          await tracePoll(async () =>
+            readBatch({ after: fetchAfter, batchSize, signal }),
+          );
 
         yield* messages;
 

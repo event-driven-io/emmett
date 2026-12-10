@@ -564,6 +564,11 @@ void describe('appendEvent', () => {
     );
     const { rows } = await readStoredVersions(streamId);
     const { events: read } = await readStream(pool.execute, streamId);
+    const [{ created }] = (
+      await pool.execute.query<{ created: Date }>(
+        SQL`SELECT created FROM emt_messages WHERE stream_id = ${streamId}`,
+      )
+    ).rows as [{ created: Date }];
 
     assertDeepEqual(rows, [
       {
@@ -584,6 +589,7 @@ void describe('appendEvent', () => {
           streamPosition: 1n,
           globalPosition,
           checkpoint: globalPosition,
+          timestamp: new Date(created),
         },
       },
     ]);

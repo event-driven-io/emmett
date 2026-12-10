@@ -1,5 +1,7 @@
 import type { AttributeTarget } from '../attributes';
 import type { Logger } from '../loggers';
+import type { Clock } from '../meters';
+import type { TelemetryNaming } from '../naming';
 import {
   defaultObservabilityContextGenerator,
   type ObservabilityContextGenerator,
@@ -7,6 +9,7 @@ import {
 } from '../tracers';
 import { collectingMeter, type CollectingMeter } from './collectingMeter';
 import { collectingTracer, type CollectingTracer } from './collectingTracer';
+import { assertTelemetryNames } from './namingAssertions';
 import {
   assertThatMetrics,
   type MeterCollectionAssertions,
@@ -20,10 +23,12 @@ export type ObservabilityTestConfig = {
   tracer: CollectingTracer;
   meter: CollectingMeter;
   logger: Logger;
-  propagation: TracePropagation;
+  propagation?: TracePropagation;
   contextGenerator: ObservabilityContextGenerator;
   attributeTarget: AttributeTarget;
   includeMessagePayloads: boolean;
+  naming?: TelemetryNaming;
+  clock?: Clock;
 };
 
 type MaybePromise<T> = T | PromiseLike<T>;
@@ -71,18 +76,19 @@ export const ObservabilitySpec = {
                 sut: T;
                 result?: Result;
                 error?: unknown;
+                naming?: TelemetryNaming;
               }
             | undefined;
           return async () => {
             if (!cached) {
-              const contextGenerator = {
+              const { contextGenerator, clock } = {
                 ...config,
                 ...testConfig,
-              }.contextGenerator;
+              };
               const tracer = collectingTracer(
                 contextGenerator ? { contextGenerator } : undefined,
               );
-              const meter = collectingMeter();
+              const meter = collectingMeter(clock ? { clock } : {});
               const logger: Logger = (log) => {
                 const span = tracer.spans.find(
                   (s) =>
@@ -96,7 +102,6 @@ export const ObservabilitySpec = {
                 tracer,
                 meter,
                 logger,
-                propagation: 'links',
                 contextGenerator:
                   contextGenerator ?? defaultObservabilityContextGenerator,
                 attributeTarget: 'both',
@@ -124,7 +129,14 @@ export const ObservabilitySpec = {
                   await sut.close();
                 }
               }
-              cached = { tracer, meter, sut, result, error };
+              cached = {
+                tracer,
+                meter,
+                sut,
+                result,
+                error,
+                naming: observability.naming,
+              };
             }
             return cached;
           };
@@ -139,8 +151,10 @@ export const ObservabilitySpec = {
               metrics: MeterCollectionAssertions;
             }) => void,
           ) => {
-            const { tracer, meter, sut, result, error } = await execute();
+            const { tracer, meter, sut, result, error, naming } =
+              await execute();
             if (error !== undefined) throw error as Error;
+            if (naming) assertTelemetryNames(tracer.spans, meter, naming);
             assertFn({
               sut,
               result: result!,
@@ -156,9 +170,10 @@ export const ObservabilitySpec = {
               error: unknown;
             }) => void,
           ) => {
-            const { tracer, meter, sut, error } = await execute();
+            const { tracer, meter, sut, error, naming } = await execute();
             if (error === undefined)
               throw new Error('Expected operation to throw but it succeeded');
+            if (naming) assertTelemetryNames(tracer.spans, meter, naming);
             assertFn({
               sut,
               spans: assertThatSpans(tracer.spans),

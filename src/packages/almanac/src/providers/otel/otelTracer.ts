@@ -1,4 +1,5 @@
 import type {
+  Span,
   SpanOptions,
   Tracer as OtelApiTracer,
   TracerProvider,
@@ -6,24 +7,36 @@ import type {
 import {
   context,
   ROOT_CONTEXT,
+  SpanKind as OtelSpanKind,
   SpanStatusCode,
   trace,
 } from '@opentelemetry/api';
 import { type Logger, noopLogger } from '../../loggers/logger';
+import { systemClock } from '../../meters/clock';
 import type {
   ActiveSpan,
   SpanContext,
+  SpanKind,
   StartSpanOptions,
   Tracer,
 } from '../../tracers';
+import { errorAttributes } from '../../tracers/spanError';
 import { logEventForSpan } from '../../tracers/spanLogEvent';
 
-const errorType = (err: unknown): string =>
-  (err instanceof Error && err.constructor.name) || '_OTHER';
+const otelSpanKinds: Record<SpanKind, OtelSpanKind> = {
+  client: OtelSpanKind.CLIENT,
+  producer: OtelSpanKind.PRODUCER,
+  consumer: OtelSpanKind.CONSUMER,
+};
 
-const errorCode = (err: unknown): string | undefined => {
-  const code: unknown = (err as { code?: unknown } | undefined)?.code;
-  return typeof code === 'string' && code !== '' ? code : undefined;
+const markFailed = (
+  otelSpan: Span,
+  err: unknown,
+  attributePrefix: string | undefined,
+): void => {
+  const error = err instanceof Error ? err : new Error(String(err));
+  otelSpan.setAttributes(errorAttributes(err, attributePrefix));
+  otelSpan.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
 };
 
 export const otelTracer = (
@@ -37,6 +50,8 @@ export const otelTracer = (
   const log = tracerOptions?.logger ?? noopLogger;
 
   return {
+    now: () => systemClock.now(),
+    log,
     startSpan: async <T>(
       name: string,
       fn: (span: ActiveSpan) => Promise<T>,
@@ -47,6 +62,9 @@ export const otelTracer = (
         tracerOptions?.tracerProvider?.getTracer(tracerName) ??
         trace.getTracer(tracerName);
       const spanOptions: SpanOptions = {};
+      if (options?.kind) spanOptions.kind = otelSpanKinds[options.kind];
+      if (options?.startTime !== undefined)
+        spanOptions.startTime = options.startTime;
 
       // Links always added as-is: OTel requires them at creation time.
       if (options?.links?.length) {
@@ -57,27 +75,17 @@ export const otelTracer = (
         }));
       }
 
-      // parent handling depends on propagation:
-      // 'propagate' → real parent (child span under producer's trace)
-      // 'links' → demote parent to a SpanLink, start fresh trace from ROOT_CONTEXT
-      // default (no parent) → inherit active context so nested scopes chain naturally
-      let ctx =
+      // An explicit parent is always the real parent. Without one, 'links'
+      // starts a new trace and any other mode inherits the active context.
+      const baseCtx =
         options?.propagation === 'links' ? ROOT_CONTEXT : context.active();
-      if (options?.parent) {
-        const parentCtx = {
-          traceId: options.parent.traceId,
-          spanId: options.parent.spanId,
-          traceFlags: 1,
-        };
-        if (options.propagation === 'propagate') {
-          ctx = trace.setSpanContext(ctx, parentCtx);
-        } else {
-          spanOptions.links = [
-            ...(spanOptions.links ?? []),
-            { context: parentCtx },
-          ];
-        }
-      }
+      const ctx = options?.parent
+        ? trace.setSpanContext(baseCtx, {
+            traceId: options.parent.traceId,
+            spanId: options.parent.spanId,
+            traceFlags: 1,
+          })
+        : baseCtx;
 
       return tracer.startActiveSpan(
         name,
@@ -98,6 +106,8 @@ export const otelTracer = (
                 }
               }
             },
+            setStatus: ({ error }) =>
+              markFailed(otelSpan, error, options?.attributePrefix),
             spanContext: () => ({ traceId, spanId }),
             addLink: () => {
               // No-op for OTel: links are passed at creation time via SpanOptions.
@@ -106,19 +116,9 @@ export const otelTracer = (
             log: spanLog,
           };
           try {
-            const result = await fn(span);
-            otelSpan.setStatus({ code: SpanStatusCode.OK });
-            return result;
+            return await fn(span);
           } catch (err) {
-            const error = err instanceof Error ? err : new Error(String(err));
-            otelSpan.setAttribute('error.type', errorType(err));
-            const code = errorCode(err);
-            if (code !== undefined)
-              otelSpan.setAttribute('emmett.error.code', code);
-            otelSpan.setStatus({
-              code: SpanStatusCode.ERROR,
-              message: error.message,
-            });
+            markFailed(otelSpan, err, options?.attributePrefix);
             throw err;
           } finally {
             otelSpan.end();

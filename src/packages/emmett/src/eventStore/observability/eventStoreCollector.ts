@@ -1,6 +1,6 @@
 import {
   defaultObservabilityContextGenerator,
-  MessagingAttributes,
+  LogEvent,
   noopLogger,
   noopMeter,
   noopTracer,
@@ -9,6 +9,8 @@ import {
   type Logger,
   type Meter,
   type ObservabilityContextGenerator,
+  type SpanDefinitionWithoutTarget,
+  type TelemetryName,
   type Tracer,
 } from '@event-driven-io/almanac';
 import type {
@@ -19,26 +21,60 @@ import type {
 import {
   EmmettAttributes,
   EmmettMetrics,
+  EmmettSpans,
+  MessagingAttributes,
   MessagingSystemName,
   type EmmettObservabilityConfig,
   type OperationObservabilityOptions,
   withOperationAttributes,
 } from '../../observability';
+import {
+  asError,
+  exceptionLogLevel,
+  failureAttributes,
+} from '../../observability/failures';
 import { mergeWithDefaultObservability } from '../../observability/defaultObservability';
-import type { AnyReadEventMetadata, Event, ReadEvent } from '../../typing';
+import {
+  messageSpanAttributes,
+  messageSpanObservability,
+  type ResolvedMessageSpanObservability,
+} from '../../observability/messagePayloads';
+import { traceContextOf } from '../../observability/messageTraceContext';
+import { messageSourceAttributes } from '../../observability/messageSourceAttributes';
+import type { MessageSource } from '../../consumers/messageSources/messageSource';
+import type {
+  AnyReadEventMetadata,
+  Event,
+  Message,
+  ReadEvent,
+} from '../../typing';
 
 export type EventStoreObservabilityConfig = Pick<
   EmmettObservabilityConfig,
-  'tracer' | 'meter' | 'logger' | 'contextGenerator' | 'attributeTarget'
+  | 'tracer'
+  | 'meter'
+  | 'logger'
+  | 'contextGenerator'
+  | 'attributeTarget'
+  | 'includeMessagePayloads'
+  | 'messageAttributes'
+  | 'spanPerAppendedMessage'
 >;
 
-export type ResolvedEventStoreObservability = {
-  tracer: Tracer;
-  meter: Meter;
-  logger: Logger;
-  contextGenerator: ObservabilityContextGenerator;
-  attributeTarget: AttributeTarget;
-  attributePrefix?: 'emmett';
+export type ResolvedEventStoreObservability =
+  ResolvedMessageSpanObservability & {
+    tracer: Tracer;
+    meter: Meter;
+    logger: Logger;
+    contextGenerator: ObservabilityContextGenerator;
+    attributeTarget: AttributeTarget;
+    attributePrefix?: 'emmett';
+    spanPerAppendedMessage?: boolean;
+  };
+
+export type MessageCreationContext = {
+  traceId: string;
+  spanId: string;
 };
 
 export const eventStoreObservability = (
@@ -58,6 +94,8 @@ export const eventStoreObservability = (
       observability?.contextGenerator ?? defaultObservabilityContextGenerator,
     attributeTarget: observability?.attributeTarget ?? 'both',
     attributePrefix: 'emmett',
+    spanPerAppendedMessage: observability?.spanPerAppendedMessage ?? true,
+    ...messageSpanObservability(observability),
   };
 };
 
@@ -69,81 +107,40 @@ export const eventStoreCollector = (
     attributePrefix: 'emmett',
   });
   const A = EmmettAttributes;
-  const M = MessagingAttributes;
-  const streamReadingDuration = observability.meter.histogram(
-    EmmettMetrics.stream.readingDuration,
+  const M = EmmettMetrics.stream;
+  const readDuration = observability.meter.duration(M.read.duration);
+  const readMessageCount = observability.meter.histogram(M.read.messageCount);
+  const readMessages = observability.meter.counter(M.read.messages);
+  const appendDuration = observability.meter.duration(M.append.duration);
+  const appendMessageCount = observability.meter.histogram(
+    M.append.messageCount,
   );
-  const streamReadingSize = observability.meter.histogram(
-    EmmettMetrics.stream.readingSize,
-  );
-  const eventReadingCount = observability.meter.counter(
-    EmmettMetrics.event.readingCount,
-  );
-  const streamAppendingDuration = observability.meter.histogram(
-    EmmettMetrics.stream.appendingDuration,
-  );
-  const streamAppendingSize = observability.meter.histogram(
-    EmmettMetrics.stream.appendingSize,
-  );
-  const eventAppendingCount = observability.meter.counter(
-    EmmettMetrics.event.appendingCount,
-  );
-  const streamAggregatingDuration = observability.meter.histogram(
-    EmmettMetrics.stream.aggregatingDuration,
-  );
-  const readAttributes = (streamName: string): Record<string, unknown> => ({
-    [A.eventStore.operation]: 'readStream',
-    [A.stream.name]: streamName,
-    [M.operation.type]: 'receive',
-    [M.destination.name]: streamName,
-    [M.system]: MessagingSystemName,
-  });
+  const appendMessages = observability.meter.counter(M.append.messages);
+  const aggregateDuration = observability.meter.duration(M.aggregate.duration);
 
-  const readStream = <
-    EventType extends Event,
-    ReadEventMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
-  >(
-    fn: (
-      scope: ObservabilityScope,
-    ) => Promise<ReadStreamResult<EventType, ReadEventMetadataType>>,
+  const logFailure = (
+    scope: ObservabilityScope,
+    span: SpanDefinitionWithoutTarget<TelemetryName>,
+    streamName: string,
+    error: unknown,
+    options: OperationObservabilityOptions | undefined,
   ) => {
-    const start = Date.now();
-    return async (
-      scope: ObservabilityScope,
-    ): Promise<ReadStreamResult<EventType, ReadEventMetadataType>> => {
-      let status = 'success';
-      try {
-        const result = await fn(scope);
-        const events: ReadEvent<EventType, ReadEventMetadataType>[] =
-          result.events;
-        scope.setAttributes({
-          [A.eventStore.read.status]: status,
-          [A.eventStore.read.eventCount]: events.length,
-          [A.eventStore.read.eventTypes]: [
-            ...new Set(events.map((e) => e.type)),
-          ],
-        });
-        streamReadingSize.record(events.length, {
-          [A.eventStore.read.status]: status,
-        });
-        for (const event of events) {
-          eventReadingCount.add(1, { [A.event.type]: event.type });
-        }
-        return result;
-      } catch (err) {
-        status = 'failure';
-        scope.setAttributes({ [A.eventStore.read.status]: status });
-        throw err;
-      } finally {
-        streamReadingDuration.record(Date.now() - start, {
-          [A.eventStore.read.status]: status,
-        });
-      }
-    };
+    if (options?.scope) return;
+    scope.log(
+      LogEvent(
+        `${span.operation}.exception`,
+        {
+          body: 'Stream operation failed',
+          error: asError(error),
+          attributes: { [A.stream.name]: streamName },
+        },
+        { level: exceptionLogLevel(error) },
+      ),
+    );
   };
 
   return {
-    instrumentRead: <
+    instrumentRead: async <
       EventType extends Event,
       ReadEventMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
     >(
@@ -153,14 +150,50 @@ export const eventStoreCollector = (
       ) => Promise<ReadStreamResult<EventType, ReadEventMetadataType>>,
       options?: OperationObservabilityOptions,
     ): Promise<ReadStreamResult<EventType, ReadEventMetadataType>> => {
-      return startScope(
-        'eventStore.readStream',
-        readStream(fn),
-        withOperationAttributes(options, readAttributes(streamName)),
-      );
+      const timer = readDuration.startTimer();
+      let failure: { error: unknown } | undefined;
+      try {
+        return await startScope(
+          EmmettSpans.stream.read,
+          async (scope) => {
+            try {
+              const result = await fn(scope);
+              const events: ReadEvent<EventType, ReadEventMetadataType>[] =
+                result.events;
+              scope.setAttributes({
+                [A.stream.read.message.count]: events.length,
+                [A.stream.read.message.types]: [
+                  ...new Set(events.map((e) => e.type)),
+                ],
+              });
+              readMessageCount.record(events.length);
+              for (const event of events) {
+                readMessages.add(1, { [A.message.type]: event.type });
+              }
+              return result;
+            } catch (error) {
+              failure = { error };
+              logFailure(
+                scope,
+                EmmettSpans.stream.read,
+                streamName,
+                error,
+                options,
+              );
+              throw error;
+            }
+          },
+          withOperationAttributes(options, {
+            [A.stream.name]: streamName,
+            [A.stream.operation]: 'read',
+          }),
+        );
+      } finally {
+        timer.stop(failureAttributes(failure));
+      }
     },
 
-    instrumentAppend: <
+    instrumentAppend: async <
       Result extends AppendToStreamResult,
       EventType extends Event = Event,
     >(
@@ -169,86 +202,128 @@ export const eventStoreCollector = (
       fn: (scope: ObservabilityScope) => Promise<Result>,
       options?: OperationObservabilityOptions,
     ): Promise<Result> => {
-      const start = Date.now();
-      return startScope(
-        'eventStore.appendToStream',
-        async (scope) => {
-          const { correlationId, causationId } = scope.context;
-          scope.setAttributes({
-            [M.message.correlationId]: correlationId,
-            ...(causationId ? { [M.message.causationId]: causationId } : {}),
-          });
-          let status = 'success';
-          try {
-            const result = await fn(scope);
-            scope.setAttributes({
-              [A.eventStore.append.status]: status,
-              [A.stream.versionAfter]: Number(result.nextExpectedStreamVersion),
-            });
-            streamAppendingSize.record(events.length, {
-              [A.eventStore.append.status]: status,
-            });
-            for (const event of events) {
-              eventAppendingCount.add(1, { [A.event.type]: event.type });
+      const timer = appendDuration.startTimer();
+      let failure: { error: unknown } | undefined;
+      try {
+        return await startScope(
+          EmmettSpans.stream.append,
+          async (scope) => {
+            try {
+              const result = await fn(scope);
+              scope.setAttributes({
+                [A.stream.version.after]: Number(
+                  result.nextExpectedStreamVersion,
+                ),
+              });
+              appendMessageCount.record(events.length);
+              for (const event of events) {
+                appendMessages.add(1, { [A.message.type]: event.type });
+              }
+              return result;
+            } catch (error) {
+              failure = { error };
+              logFailure(
+                scope,
+                EmmettSpans.stream.append,
+                streamName,
+                error,
+                options,
+              );
+              throw error;
             }
-            return result;
-          } catch (err) {
-            status = 'failure';
-            scope.setAttributes({ [A.eventStore.append.status]: status });
-            throw err;
-          } finally {
-            streamAppendingDuration.record(Date.now() - start, {
-              [A.eventStore.append.status]: status,
-            });
-          }
+          },
+          withOperationAttributes(options, {
+            [A.stream.name]: streamName,
+            [A.stream.operation]: 'append',
+            [A.stream.append.message.count]: events.length,
+          }),
+        );
+      } finally {
+        timer.stop(failureAttributes(failure));
+      }
+    },
+
+    messageCreationContext: (
+      scope: ObservabilityScope,
+      streamName: string,
+      messageId: string,
+      message: Message & { metadata?: unknown },
+      writtenTo?: Pick<MessageSource, 'name' | 'partition'>,
+    ): Promise<MessageCreationContext> => {
+      const existing = traceContextOf(message);
+      if (existing) return Promise.resolve(existing);
+
+      if (observability.spanPerAppendedMessage === false) {
+        const { traceId, spanId } = scope.context;
+        return Promise.resolve({ traceId, spanId });
+      }
+
+      const span = EmmettSpans.stream.message.append;
+      const { attributes, logFailure } = messageSpanAttributes(
+        observability,
+        message,
+      );
+      return scope.scope(
+        span,
+        (createScope) => {
+          logFailure(createScope, span);
+          const { traceId, spanId } = createScope.context;
+          return Promise.resolve({ traceId, spanId });
         },
-        withOperationAttributes(options, {
-          [A.eventStore.operation]: 'appendToStream',
-          [A.stream.name]: streamName,
-          [A.eventStore.append.batchSize]: events.length,
-          [M.operation.type]: 'send',
-          [M.batch.messageCount]: events.length,
-          [M.destination.name]: streamName,
-          [M.system]: MessagingSystemName,
-        }),
+        {
+          target: message.type,
+          attributes: {
+            ...attributes,
+            [A.message.id]: messageId,
+            [A.message.type]: message.type,
+            [A.stream.name]: streamName,
+            [MessagingAttributes.system.name]: MessagingSystemName,
+            [MessagingAttributes.operation.name]: 'append',
+            [MessagingAttributes.operation.type]: 'create',
+            [MessagingAttributes.message.id]: messageId,
+            ...messageSourceAttributes(writtenTo),
+          },
+        },
       );
     },
 
-    instrumentAggregate: <Result extends AggregateStreamResult<unknown>>(
+    instrumentAggregate: async <Result extends AggregateStreamResult<unknown>>(
       streamName: string,
       fn: (scope: ObservabilityScope) => Promise<Result>,
       options?: OperationObservabilityOptions,
     ): Promise<Result> => {
-      const start = Date.now();
-      return startScope(
-        'eventStore.aggregateStream',
-        async (scope) => {
-          let status = 'success';
-          try {
-            const result = await fn(scope);
-            scope.setAttributes({
-              [A.eventStore.aggregate.status]: status,
-              [A.stream.versionAfter]: Number(result.currentStreamVersion),
-            });
-            return result;
-          } catch (err) {
-            status = 'failure';
-            scope.setAttributes({ [A.eventStore.aggregate.status]: status });
-            throw err;
-          } finally {
-            streamAggregatingDuration.record(Date.now() - start, {
-              [A.eventStore.aggregate.status]: status,
-            });
-          }
-        },
-        withOperationAttributes(options, {
-          [A.eventStore.operation]: 'aggregateStream',
-          [A.stream.name]: streamName,
-          [M.operation.type]: 'process',
-          [M.destination.name]: streamName,
-          [M.system]: MessagingSystemName,
-        }),
-      );
+      const timer = aggregateDuration.startTimer();
+      let failure: { error: unknown } | undefined;
+      try {
+        return await startScope(
+          EmmettSpans.stream.aggregate,
+          async (scope) => {
+            try {
+              const result = await fn(scope);
+              scope.setAttributes({
+                [A.stream.version.after]: Number(result.currentStreamVersion),
+              });
+              return result;
+            } catch (error) {
+              failure = { error };
+              logFailure(
+                scope,
+                EmmettSpans.stream.aggregate,
+                streamName,
+                error,
+                options,
+              );
+              throw error;
+            }
+          },
+          withOperationAttributes(options, {
+            [A.stream.name]: streamName,
+            [A.stream.operation]: 'aggregate',
+          }),
+        );
+      } finally {
+        timer.stop(failureAttributes(failure));
+      }
     },
   };
 };

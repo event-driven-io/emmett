@@ -76,32 +76,31 @@ export async function tryPublishMessagesAfterCommit<
 
   const attributes = {
     [EmmettAttributes.stream.name]: messages[0]?.metadata.streamName,
-    [EmmettAttributes.eventStore.append.batchSize]: messages.length,
+    [EmmettAttributes.stream.append.message.count]: messages.length,
   };
 
   return (options?.observabilityScope ?? noopScope)
     .scope(
-      EmmettSpans.eventStore.onAfterCommit,
+      EmmettSpans.eventStore.hooks.onAfterCommit,
       async (scope) => {
         try {
           await onAfterCommit(messages, context!);
           return true;
         } catch (error) {
           scope.log(
-            LogEvent(
-              'emmett.eventstore.hooks.on_after_commit.exception',
+            LogEvent.error(
+              `${EmmettSpans.eventStore.hooks.onAfterCommit.operation}.exception`,
               {
                 body: 'onAfterCommit hook failed',
                 error: error as Error,
                 attributes,
               },
-              { level: 'error' },
             ),
           );
           throw error;
         }
       },
-      { attributes },
+      { attributes, attributePrefix: 'emmett' },
     )
     .catch(() => false);
 }

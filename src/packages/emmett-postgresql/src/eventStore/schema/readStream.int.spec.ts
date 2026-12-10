@@ -1,4 +1,4 @@
-import { dumbo, runSQLMigrations, SQL } from '@event-driven-io/dumbo';
+import { dumbo, runSQLMigrations, single, SQL } from '@event-driven-io/dumbo';
 import { pgDumboDriver, type PgPool } from '@event-driven-io/dumbo/pg';
 import {
   assertDeepEqual,
@@ -26,7 +26,7 @@ import {
   type PostgreSQLTestDatabase,
 } from '../../testing/postgreSQLTestDatabase';
 import { PostgreSQLEventStoreDefaultStreamVersion } from '../postgreSQLEventStore';
-import { appendToStream } from './appendToStream';
+import { appendToStream, callAppendToStream } from './appendToStream';
 import { migrations_0_36_0 } from './migrations/0_36_0';
 import { migrations_0_38_7 } from './migrations/0_38_7';
 import { migrations_0_42_0 } from './migrations/0_42_0';
@@ -84,6 +84,13 @@ void describe('readStream', () => {
     }
   });
 
+  const appendedAt = async (streamId: string) =>
+    (
+      await pool.execute.query<{ created: Date }>(
+        SQL`SELECT created FROM emt_messages WHERE stream_id = ${streamId} ORDER BY stream_position`,
+      )
+    ).rows.map(({ created }) => new Date(created));
+
   const events: ShoppingCartEvent[] = [
     {
       type: 'ProductItemAdded',
@@ -96,6 +103,53 @@ void describe('readStream', () => {
       metadata: { meta: 'data2' },
     },
   ];
+
+  void it('reads the created time the database sets when the append passes no timestamp', async () => {
+    const streamId = uuid();
+    const appended = await single(
+      pool.execute.command<{ success: boolean }>(
+        callAppendToStream({
+          messageIds: [uuid()],
+          messagesData: [{ meta: 'data1' }],
+          messagesMetadata: [{}],
+          schemaVersions: [1],
+          messageTypes: ['TestEvent'],
+          messageKinds: ['E'],
+          timestamps: [null],
+          streamId,
+          streamType: 'shopping_cart',
+          expectedStreamPosition: null,
+          partition: defaultTag,
+        }),
+      ),
+    );
+    assertTrue(appended.success);
+    const timestamps = await appendedAt(streamId);
+
+    const result = await readStream(pool.execute, streamId);
+
+    assertDeepEqual(
+      result.events.map((event) => event.metadata.timestamp),
+      timestamps,
+    );
+  });
+  void it('reads the timestamp stored in the metadata instead of the created time', async () => {
+    const streamId = uuid();
+    const stored = new Date('2026-12-01T08:00:00.000Z');
+    await pool.execute.command(
+      SQL`INSERT INTO emt_messages
+        (stream_id, stream_position, message_data, message_metadata, message_schema_version, message_type, message_id, transaction_id, created)
+      VALUES
+        (${streamId}, 1, '{}'::jsonb, ${JSON.stringify({ timestamp: stored.toISOString() })}::jsonb, 1, 'TestEvent', ${uuid()}, pg_current_xact_id(), '2026-12-09T10:00:00Z')`,
+    );
+
+    const result = await readStream(pool.execute, streamId);
+
+    assertDeepEqual(
+      result.events.map((event) => event.metadata.timestamp),
+      [stored],
+    );
+  });
 
   void it('reads events from non-empty stream', async () => {
     // Given
@@ -229,12 +283,13 @@ void describe('readStream', () => {
         await pool_0_43_0_rc_2.execute.command<{
           global_position: string;
           transaction_id: string;
+          created: Date;
         }>(
           SQL`INSERT INTO "emt_messages"
             (stream_id, stream_position, partition, message_data, message_metadata, message_schema_version, message_type, message_kind, message_id, transaction_id)
           VALUES
             (${streamId}, ${streamPosition}, ${defaultTag}, ${JSON.stringify(data)}::jsonb, ${JSON.stringify(metadata)}::jsonb, ${schemaVersion}, 'ProductItemAdded', 'E', ${messageId}, pg_current_xact_id())
-          RETURNING global_position, transaction_id`,
+          RETURNING global_position, transaction_id, created`,
         )
       ).rows;
       const globalPosition = checkpointOf({
@@ -253,6 +308,7 @@ void describe('readStream', () => {
           streamPosition: BigInt(streamPosition),
           globalPosition,
           checkpoint: globalPosition,
+          timestamp: new Date(inserted!.created),
         },
       } as const;
     };
@@ -412,6 +468,7 @@ void describe('readStream', () => {
       }),
     );
     assertTrue(appendResult.success);
+    const timestamps = await appendedAt(streamId);
 
     const result = await readStream<ProductItemAddedV2, StoredProductItemAdded>(
       pool.execute,
@@ -435,6 +492,7 @@ void describe('readStream', () => {
             streamPosition: BigInt(index + 1),
             globalPosition,
             checkpoint: globalPosition,
+            timestamp: timestamps[index],
           },
         };
       }),

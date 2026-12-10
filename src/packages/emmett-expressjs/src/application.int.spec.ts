@@ -514,7 +514,7 @@ void describe('observability', () => {
         })),
         [
           {
-            name: 'Server listening',
+            name: 'emmett.server.listening',
             data: {
               body: 'Server listening',
               attributes: { 'server.port': port },
@@ -541,7 +541,7 @@ void describe('observability', () => {
 
       assertDeepEqual(
         records.map(({ name }) => name),
-        ['Server listening'],
+        ['emmett.server.listening'],
       );
     } finally {
       server.close();

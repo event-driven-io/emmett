@@ -2,7 +2,6 @@ import type { SQLExecutor } from '@event-driven-io/dumbo';
 import {
   DefaultProcessorLockPolicy,
   EmmettAttributes,
-  LogEvent,
   type LockAcquisitionPolicy,
   type ObservabilityScope,
   type ProcessorLock,
@@ -54,15 +53,24 @@ export const postgreSQLProcessorLock = (
     [EmmettAttributes.processor.instanceId]: options.processorInstanceId,
     [EmmettAttributes.processor.lock.key]: String(lockKey),
   };
-  const logDebug = (context: PostgreSQLProcessorLockContext, message: string) =>
-    context.observabilityScope?.log(LogEvent.debug(lockAttributes, message));
+  const { acquire, release } = EmmettAttributes.processor.lock;
+  const recordOutcome = (
+    context: PostgreSQLProcessorLockContext,
+    outcome:
+      | { [acquire.result]: 'acquired' | 'not_acquired' | 'reused' }
+      | { [release.result]: 'released' | 'not_held' | 'taken_over' },
+  ) =>
+    context.observabilityScope?.setAttributes(
+      { ...lockAttributes, ...outcome },
+      { target: 'currentSpan' },
+    );
 
   return {
     tryAcquire: async (
       context: PostgreSQLProcessorLockContext,
     ): Promise<boolean> => {
       if (acquired) {
-        logDebug(context, 'Processor lock already held, reusing it');
+        recordOutcome(context, { [acquire.result]: 'reused' });
         return true;
       }
 
@@ -72,16 +80,15 @@ export const postgreSQLProcessorLock = (
       });
 
       acquired = result.acquired;
-      logDebug(
-        context,
-        acquired ? 'Processor lock acquired' : 'Processor lock not acquired',
-      );
+      recordOutcome(context, {
+        [acquire.result]: acquired ? 'acquired' : 'not_acquired',
+      });
       return acquired;
     },
 
     release: async (context: PostgreSQLProcessorLockContext): Promise<void> => {
       if (!acquired) {
-        logDebug(context, 'Processor lock not held, skipping release');
+        recordOutcome(context, { [release.result]: 'not_held' });
         return;
       }
 
@@ -94,12 +101,9 @@ export const postgreSQLProcessorLock = (
       });
 
       acquired = false;
-      logDebug(
-        context,
-        ownedByThisInstance
-          ? 'Processor lock released'
-          : 'Processor lock release skipped: another instance owns the processor',
-      );
+      recordOutcome(context, {
+        [release.result]: ownedByThisInstance ? 'released' : 'taken_over',
+      });
     },
   };
 };

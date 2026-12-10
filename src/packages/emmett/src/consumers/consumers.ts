@@ -1,7 +1,10 @@
 import {
   LogEvent,
+  startStopwatch,
   type ObservabilityScope,
+  type ObservableGauge,
   type SpanLink,
+  type TelemetryName,
 } from '@event-driven-io/almanac';
 import { v7 as uuid } from 'uuid';
 import { EmmettError } from '../errors';
@@ -50,6 +53,7 @@ import {
   consumerCollector,
   consumerObservability,
   type ConsumerObservabilityConfig,
+  type ConsumerReadTrace,
 } from './observability';
 
 /**
@@ -244,6 +248,11 @@ export const consumer = <
   const scope: MessageConsumerScope<HandlerContext> =
     options.scope ?? ((handler) => handler({}));
 
+  const messageSource: Pick<MessageSource, 'name' | 'partition'> | undefined =
+    source.name !== undefined || source.partition !== undefined
+      ? { name: source.name, partition: source.partition }
+      : undefined;
+
   const consumerId = options.consumerId ?? uuid();
   const collector = consumerCollector(consumerObservability(options));
   const lifecycleContext = () => ({
@@ -325,8 +334,8 @@ export const consumer = <
             closedDuringInit.add(processor.id);
             await processor.close(context).catch((closeError: unknown) => {
               context.observabilityScope?.log(
-                LogEvent(
-                  'Processor cleanup after failed init failed',
+                LogEvent.warn(
+                  `${EmmettSpans.processor.close.operation}.exception`,
                   {
                     body: 'Processor cleanup after failed init failed',
                     error: closeError as Error,
@@ -334,7 +343,6 @@ export const consumer = <
                       [EmmettAttributes.processor.id]: processor.id,
                     },
                   },
-                  { level: 'warn' },
                 ),
               );
             });
@@ -346,54 +354,47 @@ export const consumer = <
       },
     );
 
-  const logRead = (
-    body: string,
-    attributes: Record<string, unknown>,
-    error?: unknown,
-  ) =>
-    void collector.lifecycleScope(
-      EmmettSpans.consumer.read,
-      lifecycleContext(),
-      (readScope) => {
-        readScope.log(
-          LogEvent(
-            'emmett.consumer.read',
-            {
-              body,
-              ...(error !== undefined ? { error: error as Error } : {}),
-              attributes: {
-                [EmmettAttributes.consumer.id]: consumerId,
-                ...attributes,
-              },
-            },
-            { level: 'debug' },
-          ),
-        );
-        return Promise.resolve();
-      },
-    );
-
   const positionOf = (from: CurrentMessageProcessorPosition): string =>
     typeof from === 'string' ? from : from.lastCheckpoint;
 
   const retryLog = (
-    event: string,
+    event: TelemetryName,
     body: string,
     error: unknown,
     attempt: number,
   ) =>
-    LogEvent(
-      event,
-      {
-        body,
-        error: error as Error,
-        attributes: {
-          [EmmettAttributes.consumer.id]: consumerId,
-          [EmmettAttributes.consumer.retryAttempt]: attempt,
-        },
+    LogEvent.warn(event, {
+      body,
+      error: error as Error,
+      attributes: {
+        [EmmettAttributes.consumer.id]: consumerId,
+        [EmmettAttributes.consumer.retry.attempt]: attempt,
       },
-      { level: 'warn' },
-    );
+    });
+
+  const observeLag = (): ObservableGauge[] => {
+    const { countMessagesBetween } = source;
+    if (!countMessagesBetween) return [];
+
+    return collector.observeLag(async () => {
+      const handled = processors.map((processor) => ({
+        processorId: processor.id,
+        checkpoint: processor.lastHandledCheckpoint,
+        lagDuration: processor.lastHandledMessageAge?.(),
+      }));
+      const lastCheckpoint = await source.readLastMessageCheckpoint();
+      return Promise.all(
+        handled.map(async ({ processorId, checkpoint, lagDuration }) => ({
+          processorId,
+          lag:
+            lastCheckpoint === null
+              ? 0
+              : await countMessagesBetween(checkpoint, lastCheckpoint),
+          lagDuration,
+        })),
+      );
+    });
+  };
 
   const stop = async () => {
     if (!isRunning) return;
@@ -449,11 +450,12 @@ export const consumer = <
           EmmettSpans.consumer.start,
           lifecycleContext(),
           (startScope) => {
-            startScope.log(
-              LogEvent.debug(
-                { [EmmettAttributes.consumer.id]: consumerId },
-                'Consumer already running',
-              ),
+            startScope.setAttributes(
+              {
+                [EmmettAttributes.consumer.id]: consumerId,
+                [EmmettAttributes.consumer.start.result]: 'already_running',
+              },
+              { target: 'currentSpan' },
             );
             return Promise.resolve();
           },
@@ -478,6 +480,7 @@ export const consumer = <
       failedProcessorId = undefined;
 
       start = (async () => {
+        let lagGauges: ObservableGauge[] = [];
         let startLink: SpanLink | undefined;
         let failure: unknown;
         try {
@@ -490,7 +493,7 @@ export const consumer = <
                 spanId: startScope.context.spanId,
               };
 
-              return withRetry(
+              const positions = await withRetry(
                 async () => {
                   if (!isInitialized) await init(startScope);
 
@@ -508,7 +511,7 @@ export const consumer = <
                   onRetry: (error, attempt) =>
                     startScope.log(
                       retryLog(
-                        'emmett.consumer.start.retry',
+                        `${EmmettSpans.consumer.start.operation}.retry`,
                         'Consumer retrying: start failed',
                         error,
                         attempt,
@@ -516,6 +519,24 @@ export const consumer = <
                     ),
                 },
               );
+
+              const consumerIds = {
+                [EmmettAttributes.consumer.id]: consumerId,
+              };
+              startScope.setAttributes(
+                {
+                  ...consumerIds,
+                  [EmmettAttributes.consumer.start.result]: 'started',
+                },
+                { target: 'currentSpan' },
+              );
+              startScope.log(
+                LogEvent.info(
+                  `${EmmettSpans.consumer.start.operation}.completed`,
+                  { body: 'Consumer started', attributes: consumerIds },
+                ),
+              );
+              return positions;
             },
           );
 
@@ -524,16 +545,21 @@ export const consumer = <
               ConsumerMessageType,
               MessageMetadataType
             >[],
+            waitInSeconds: number,
           ) =>
             scope(async (context) => {
               const active = processors.filter((p) => p.isActive);
               if (active.length === 0) return 'STOP' as const;
 
               const results = await Promise.allSettled(
-                active.map(async (p) =>
-                  p.handle(
-                    startPositions.afterStartPosition(p.id, messages),
-                    context,
+                active.map((p) =>
+                  collector.traceDelivery(
+                    { processorId: p.id, waitInSeconds },
+                    async () =>
+                      p.handle(
+                        startPositions.afterStartPosition(p.id, messages),
+                        messageSource ? { ...context, messageSource } : context,
+                      ),
                   ),
                 ),
               );
@@ -557,25 +583,33 @@ export const consumer = <
               return allSucceeded ? 'CONTINUE' : 'STOP';
             });
 
+          lagGauges = observeLag();
           startedAwaiter.resolve();
 
+          let readTrace: ConsumerReadTrace | undefined;
           const batches = FusionStreams.from(
             readWithRetry(source, {
               from: startPositions.earliestPosition,
               batchSize,
               signal: controller.signal,
               retryOptions: options.resilience?.retryOptions,
-              onReadEnded: ({ from, end, messages, durationMs, error }) =>
-                logRead(
-                  'Consumer stopped reading source',
+              tracePoll: (fetch) =>
+                collector.tracePoll(
                   {
-                    [EmmettAttributes.consumer.readFrom]: positionOf(from),
-                    [EmmettAttributes.consumer.readEnd]: end,
-                    [EmmettAttributes.consumer.readMessages]: messages,
-                    [EmmettAttributes.consumer.readDuration]: durationMs,
+                    consumerId,
+                    messageSource,
+                    processorCount: () =>
+                      processors.filter((p) => p.isActive).length,
                   },
-                  end === 'failed' ? error : undefined,
+                  fetch,
                 ),
+              onReadStarted: ({ from }) => {
+                readTrace = collector.traceRead(lifecycleContext(), {
+                  [EmmettAttributes.consumer.read.from]: positionOf(from),
+                });
+              },
+              onReadEnded: ({ end, messages, error }) =>
+                readTrace?.end({ end, messages, error }),
               onRetry: (error, attempt) =>
                 void collector.lifecycleScope(
                   EmmettSpans.consumer.readRetry,
@@ -583,7 +617,7 @@ export const consumer = <
                   (retryScope) => {
                     retryScope.log(
                       retryLog(
-                        'emmett.consumer.read.retry',
+                        `${EmmettSpans.consumer.read.operation}.retry`,
                         'Consumer retrying: read failed',
                         error,
                         attempt,
@@ -599,16 +633,18 @@ export const consumer = <
             deadlineInMs: batchDeadlineInMs ?? DefaultConsumerBatchDeadlineInMs,
           });
 
+          let waitingForBatch = startStopwatch();
           for await (const batch of batches) {
             const { messages, caughtUp } = splitControlMessages(batch);
 
-            if (messages.length > 0) {
-              const result = await handleBatch(messages);
+            const result =
+              messages.length > 0
+                ? await handleBatch(messages, waitingForBatch.elapsedSeconds())
+                : 'CONTINUE';
 
-              if (result === 'STOP') {
-                controller.abort();
-                break;
-              }
+            if (result === 'STOP') {
+              controller.abort();
+              break;
             }
 
             if (
@@ -618,6 +654,8 @@ export const consumer = <
               controller.abort();
               break;
             }
+
+            waitingForBatch = startStopwatch();
           }
         } catch (error) {
           failure = error;
@@ -625,32 +663,32 @@ export const consumer = <
           throw error;
         } finally {
           isRunning = false;
+          for (const gauge of lagGauges) gauge.remove();
           await collector.lifecycleScope(
             EmmettSpans.consumer.stop,
             lifecycleContext(),
             async (stopScope) => {
               await stopProcessors(stopScope);
 
-              if (failure !== undefined)
-                stopScope.log(
-                  LogEvent(
-                    'emmett.consumer.exception',
-                    {
-                      body: 'Consumer stopped',
-                      error: failure as Error,
-                      attributes: {
-                        [EmmettAttributes.consumer.id]: consumerId,
-                        ...(failedProcessorId !== undefined
-                          ? {
-                              [EmmettAttributes.processor.id]:
-                                failedProcessorId,
-                            }
-                          : {}),
-                      },
+              stopScope.log(
+                LogEvent(
+                  `${EmmettSpans.consumer.stop.operation}.completed`,
+                  {
+                    body: 'Consumer stopped',
+                    ...(failure !== undefined
+                      ? { error: failure as Error }
+                      : {}),
+                    attributes: {
+                      [EmmettAttributes.consumer.id]: consumerId,
+                      ...(failure !== undefined &&
+                      failedProcessorId !== undefined
+                        ? { [EmmettAttributes.processor.id]: failedProcessorId }
+                        : {}),
                     },
-                    { level: 'error' },
-                  ),
-                );
+                  },
+                  { level: failure !== undefined ? 'error' : 'info' },
+                ),
+              );
             },
             startLink ? { links: [startLink] } : undefined,
           );
@@ -667,23 +705,15 @@ export const consumer = <
         async (closeScope) => {
           await stop();
 
-          const consumerIds = { [EmmettAttributes.consumer.id]: consumerId };
-
           if (source.close) {
-            closeScope.log(
-              LogEvent.debug(consumerIds, 'Closing consumer source'),
-            );
-            await closeScope.scope(EmmettSpans.consumer.closeSource, () =>
+            await closeScope.scope(EmmettSpans.consumer.source.close, () =>
               Promise.resolve(source.close?.()),
             );
           }
 
           const onClose = hooks?.onClose;
           if (onClose) {
-            closeScope.log(
-              LogEvent.debug(consumerIds, 'Running consumer onClose hook'),
-            );
-            await closeScope.scope(EmmettSpans.consumer.onClose, () =>
+            await closeScope.scope(EmmettSpans.consumer.hooks.onClose, () =>
               Promise.resolve(onClose()),
             );
           }

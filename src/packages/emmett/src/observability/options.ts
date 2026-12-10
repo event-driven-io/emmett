@@ -2,17 +2,21 @@ import type {
   Observability,
   ObservabilityScope,
   StartScopeOptions,
+  TelemetryAttributes,
 } from '@event-driven-io/almanac';
+import type { Message } from '../typing';
 
 export type WithObservabilityScope<Context> = Context & {
   observabilityScope: ObservabilityScope;
 };
 
-export type OperationObservabilityOptions = StartScopeOptions;
+export type OperationObservabilityOptions =
+  | Omit<Extract<StartScopeOptions, { scope?: never }>, 'recordIf'>
+  | Omit<Extract<StartScopeOptions, { scope: ObservabilityScope }>, 'recordIf'>;
 
 export const withOperationAttributes = (
   options: OperationObservabilityOptions | undefined,
-  attributes: Record<string, unknown>,
+  attributes: TelemetryAttributes,
 ): OperationObservabilityOptions => {
   if (options?.scope) {
     return {
@@ -49,7 +53,16 @@ export const withOperationScope = (
 
 export type PollTracing = 'off' | 'active' | 'verbose';
 
+export type IncludeMessagePayloads =
+  boolean | Readonly<Record<string, readonly string[]>>;
+
+export type MessageAttributesFunction = (
+  message: Message,
+) => TelemetryAttributes;
+
 export type EmmettObservabilityConfig = Partial<Observability<'emmett'>> & {
   pollTracing?: PollTracing;
-  includeMessagePayloads?: boolean;
+  includeMessagePayloads?: IncludeMessagePayloads;
+  messageAttributes?: MessageAttributesFunction;
+  spanPerAppendedMessage?: boolean;
 };

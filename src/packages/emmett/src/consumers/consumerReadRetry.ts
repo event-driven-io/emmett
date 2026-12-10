@@ -9,6 +9,7 @@ import { delayOrAbort, type AsyncRetryOptions } from '../utils';
 import type {
   MessageSource,
   MessageSourceMessage,
+  MessageSourceTracePoll,
 } from './messageSources/messageSource';
 
 export type MessageConsumerResilienceOptions = {
@@ -110,7 +111,6 @@ export type ConsumerReadEnded = {
   from: CurrentMessageProcessorPosition;
   end: ConsumerReadEnd;
   messages: number;
-  durationMs: number;
   error?: unknown;
 };
 
@@ -122,22 +122,29 @@ export async function* readWithRetry<
   options: ConsumerRetryOptions & {
     from: CurrentMessageProcessorPosition;
     batchSize?: number;
+    tracePoll?: MessageSourceTracePoll;
+    onReadStarted?: (read: { from: CurrentMessageProcessorPosition }) => void;
     onReadEnded?: (read: ConsumerReadEnded) => void;
   },
 ): AsyncGenerator<MessageSourceMessage<MessageType, MessageMetadataType>> {
-  const { batchSize, signal, onReadEnded } = options;
+  const { batchSize, signal, tracePoll, onReadStarted, onReadEnded } = options;
   const retry = consumerRetry(options);
   let from = options.from;
 
   while (!signal.aborted) {
     const readFrom = from;
-    const startedAt = Date.now();
     let messages = 0;
     let end: ConsumerReadEnd = 'stopped';
     let failure: unknown;
 
+    onReadStarted?.({ from: readFrom });
     try {
-      for await (const message of source.read({ from, batchSize, signal })) {
+      for await (const message of source.read({
+        from,
+        batchSize,
+        signal,
+        tracePoll,
+      })) {
         yield message;
         retry.succeeded();
 
@@ -158,7 +165,6 @@ export async function* readWithRetry<
         from: readFrom,
         end,
         messages,
-        durationMs: Date.now() - startedAt,
         error: failure,
       });
     }

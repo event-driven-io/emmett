@@ -1,4 +1,4 @@
-import { collectingMeter } from '@event-driven-io/almanac';
+import { assertThatMetrics, collectingMeter } from '@event-driven-io/almanac';
 import { JSONSerializer } from '@event-driven-io/dumbo';
 import { sqlite3Pool } from '@event-driven-io/dumbo/sqlite3';
 import {
@@ -623,13 +623,10 @@ void describe('SQLite processor transaction handling', () => {
       }
 
       // Then
-      assertTrue(
-        meter.counters.some(
-          (counter) =>
-            counter.name === EmmettMetrics.event.appendingCount &&
-            counter.attributes?.[EmmettAttributes.event.type] === 'Reacted',
-        ),
-      );
+      assertThatMetrics(meter)
+        .haveCounterNamed(EmmettMetrics.stream.append.messages.name)
+        .recordedTimes(1)
+        .hasAttribute(EmmettAttributes.message.type, 'Reacted');
     },
   );
 });

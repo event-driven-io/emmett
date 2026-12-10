@@ -1538,6 +1538,30 @@ void describe('Processors', () => {
     });
   });
 
+  void describe('last handled position', () => {
+    void it('follows the handled messages and forgets them when started again without a stored position', async () => {
+      const processor = reactor<TestEvent, Metadata>({
+        processorId: uuid(),
+        eachMessage: () => {},
+      });
+
+      await processor.start({});
+      await processor.handle([message(1), message(2)], {});
+      const afterHandling = processor.lastHandledCheckpoint;
+      await processor.close({});
+      await processor.start({});
+
+      assertDeepEqual(
+        {
+          afterHandling,
+          afterRestart: processor.lastHandledCheckpoint,
+        },
+        { afterHandling: bigIntProcessorCheckpoint(2n), afterRestart: null },
+      );
+      await processor.close({});
+    });
+  });
+
   void describe('start position resolution', () => {
     const trackingCheckpointer = (
       stored: ProcessorCheckpoint | null,

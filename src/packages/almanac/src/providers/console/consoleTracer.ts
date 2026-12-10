@@ -6,12 +6,15 @@ import type {
   ObservabilityContextGenerator,
   Tracer,
 } from '../../tracers';
+import { formatSimpleAttributes } from '../../loggers/formatters/simpleFormatter';
 import { logger } from '../../loggers/logger';
+import { startStopwatch, systemClock, type Clock } from '../../meters/clock';
 import {
   defaultObservabilityContextGenerator,
   LogLevel,
   noopLogger,
 } from '../../tracers';
+import { errorAttributes } from '../../tracers/spanError';
 import { logEventForSpan } from '../../tracers/spanLogEvent';
 import { createConsoleSpanLogSink } from './consoleSpanLogSink';
 import type { ConsoleFormat } from './consoleSpanLogger';
@@ -21,9 +24,11 @@ export type ConsoleTracerOptions = {
   suppressLogs?: boolean;
   logLevel?: LogLevel;
   contextGenerator?: ObservabilityContextGenerator;
+  clock?: Clock;
 };
 
 export const consoleTracer = (options?: ConsoleTracerOptions): Tracer => {
+  const clock = options?.clock ?? systemClock;
   const mode = options?.mode ?? 'compact';
   const suppressLogs = options?.suppressLogs ?? false;
   const contextGenerator =
@@ -37,42 +42,62 @@ export const consoleTracer = (options?: ConsoleTracerOptions): Tracer => {
       });
 
   return {
+    now: () => clock.now(),
+    log,
     startSpan: async <T>(
       name: string,
       fn: (span: ActiveSpan) => Promise<T>,
       spanOptions?: StartSpanOptions,
     ): Promise<T> => {
-      const traceId = contextGenerator.generateTraceId();
+      const traceId =
+        spanOptions?.parent?.traceId ?? contextGenerator.generateTraceId();
       const spanId = contextGenerator.generateSpanId();
       const context = { traceId, spanId };
-      const startMs = Date.now();
+      const stopwatch = startStopwatch(clock, spanOptions?.startTime);
+      const startUnixMs = Math.round(
+        Date.now() - stopwatch.elapsedSeconds() * 1000,
+      );
       const attributes: Record<string, unknown> = {
         ...spanOptions?.attributes,
       };
       const links: SpanLink[] = [...(spanOptions?.links ?? [])];
 
+      let ok = true;
+      let spanError: Error | undefined;
+
       const span: ActiveSpan = {
         spanContext: () => context,
         setAttributes: (attrs) => Object.assign(attributes, attrs),
+        setStatus: ({ error }) => {
+          ok = false;
+          spanError = error;
+          Object.assign(
+            attributes,
+            errorAttributes(error, spanOptions?.attributePrefix),
+          );
+        },
         addLink: (link) => links.push(link),
         log: (event) => log(logEventForSpan(event, context)),
       };
 
-      let ok = true;
-      let spanError: Error | undefined;
-
       try {
         return await fn(span);
       } catch (e) {
-        ok = false;
-        spanError = e instanceof Error ? e : new Error(String(e));
+        span.setStatus({
+          code: 'error',
+          error: e instanceof Error ? e : new Error(String(e)),
+        });
         throw e;
       } finally {
-        const durationMs = Date.now() - startMs;
+        const durationInSeconds = stopwatch.elapsedSeconds();
 
         if (mode === 'simple') {
           console.log(
-            `[span] ${name} (${durationMs}ms)${ok ? '' : ' [failed]'}`,
+            [
+              `[span] ${name} (${durationInSeconds}s)`,
+              ...(ok ? [] : ['[failed]']),
+              ...formatSimpleAttributes(attributes),
+            ].join(' '),
           );
         } else {
           const summary = {
@@ -82,13 +107,14 @@ export const consoleTracer = (options?: ConsoleTracerOptions): Tracer => {
             ...(spanOptions?.parent?.spanId
               ? { parentSpanId: spanOptions.parent.spanId }
               : {}),
-            startTimeUnixNano: (BigInt(startMs) * 1_000_000n).toString(),
+            startTimeUnixNano: (BigInt(startUnixMs) * 1_000_000n).toString(),
             endTimeUnixNano: (
-              BigInt(startMs + durationMs) * 1_000_000n
+              BigInt(startUnixMs) * 1_000_000n +
+              BigInt(Math.round(durationInSeconds * 1_000_000_000))
             ).toString(),
             attributes,
             status: {
-              code: ok ? 'OK' : 'ERROR',
+              code: ok ? 'UNSET' : 'ERROR',
               ...(spanError !== undefined
                 ? { message: spanError.message }
                 : {}),

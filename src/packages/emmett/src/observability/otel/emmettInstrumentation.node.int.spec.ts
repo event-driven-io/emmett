@@ -1,5 +1,9 @@
-import { resetOtelGlobals } from '@event-driven-io/almanac/otel';
-import { otelAssertions } from '@event-driven-io/almanac/otel';
+import { spanDefinition } from '@event-driven-io/almanac';
+import {
+  inMemoryOtelTracing,
+  otelAssertions,
+  resetOtelGlobals,
+} from '@event-driven-io/almanac/otel';
 import {
   mergeWithDefaultObservability,
   observability,
@@ -10,10 +14,6 @@ import {
 import { EmmettInstrumentation } from '@event-driven-io/emmett/otel';
 import { otel } from '@event-driven-io/emmett/otel-node';
 import { NodeSDK } from '@opentelemetry/sdk-node';
-import {
-  InMemorySpanExporter,
-  SimpleSpanProcessor,
-} from '@opentelemetry/sdk-trace';
 import {
   afterEach,
   beforeEach,
@@ -29,11 +29,11 @@ describe('EmmettInstrumentation with NodeSDK', () => {
     resetOtelGlobals();
   });
 
-  const exporter = new InMemorySpanExporter();
+  const tracing = inMemoryOtelTracing({ global: false });
   let sdk: NodeSDK | undefined;
 
   beforeEach(() => {
-    exporter.reset();
+    tracing.reset();
     setupEmmettObservability(undefined);
   });
 
@@ -44,9 +44,8 @@ describe('EmmettInstrumentation with NodeSDK', () => {
   });
 
   it('emits a real span when registered in a NodeSDK instrumentations array', async () => {
-    const spanProcessor = new SimpleSpanProcessor({ exporter: exporter });
     sdk = new NodeSDK({
-      spanProcessors: [spanProcessor],
+      spanProcessors: [tracing.spanProcessor],
       instrumentations: [new EmmettInstrumentation()],
     });
 
@@ -54,19 +53,19 @@ describe('EmmettInstrumentation with NodeSDK', () => {
 
     const merged = mergeWithDefaultObservability(undefined, undefined);
     const scope = ObservabilityScope(merged as ScopeObservability);
-    await scope.startScope('command.handle', (s) => {
-      s.setAttributes({ 'emmett.scope.type': 'command' });
+    await scope.startScope(spanDefinition('emmett.command.handle'), (s) => {
+      s.setAttributes({ 'emmett.command.type': 'AddProductItem' });
       return Promise.resolve();
     });
 
     // NodeSDK's span processor exports asynchronously, so flush before asserting.
-    await spanProcessor.forceFlush();
+    await tracing.spanProcessor.forceFlush();
 
     otelAssertions
-      .spans(exporter.getFinishedSpans())
-      .hasSingleSpanNamed('command.handle')
+      .spans(tracing.spans())
+      .hasSingleSpanNamed('emmett.command.handle')
       .isMainScope('emmett')
-      .hasAttribute('emmett.scope.type', 'command');
+      .hasAttribute('emmett.command.type', 'AddProductItem');
   });
 
   it('builds working observability from an injected SDK via @event-driven-io/emmett/otel-node', () => {

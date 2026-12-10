@@ -1,5 +1,6 @@
+import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
 import { EmmettAttributes } from '@event-driven-io/emmett';
-import { ObservabilitySpec } from '@event-driven-io/almanac';
+import { ObservabilitySpec, spanDefinition } from '@event-driven-io/almanac';
 import type { D1Database } from '@cloudflare/workers-types';
 import type { ExpectedVersionConflictError } from '@event-driven-io/emmett';
 import {
@@ -44,11 +45,16 @@ import {
   type SQLiteEventStoreOptions,
 } from '../../../eventStore/SQLiteEventStore';
 
+const naming = {
+  ...EmmettTelemetryNaming,
+  externalNames: ['app.update'],
+};
+
 void describe('SQLiteEventStore', () => {
   it('creates individual projection scopes and preserves matching-only event delivery', async () => {
     // Given
     const handled: string[][] = [];
-    await ObservabilitySpec.for()((config) =>
+    await ObservabilitySpec.for({ naming })((config) =>
       getSQLiteEventStore({
         driver: d1EventStoreDriver,
         database,
@@ -62,7 +68,7 @@ void describe('SQLiteEventStore', () => {
               { observabilityScope }: ProjectionHandlerContext,
             ) => {
               handled.push(events.map((event) => event.type));
-              await observabilityScope.scope('app.update', () =>
+              await observabilityScope.scope(spanDefinition('app.update'), () =>
                 Promise.resolve(),
               );
             },
@@ -83,14 +89,14 @@ void describe('SQLiteEventStore', () => {
         assertDeepEqual(handled, [['ItemAdded'], ['CartOpened']]);
         for (const index of [0, 1]) {
           spans
-            .hasSingleSpanNamed('eventStore.inlineProjection')
-            .hasChildNamed(`projection.handle.projection_${index}`)
+            .hasSingleSpanNamed('emmett.stream.append')
+            .hasChildNamed(`emmett.projection.handle projection_${index}`)
             .hasNoError()
             .hasAttributes({
               [EmmettAttributes.projection.name]: `projection_${index}`,
               [EmmettAttributes.projection.version]: 2,
               [EmmettAttributes.projection.handlingType]: 'inline',
-              [EmmettAttributes.projection.eventCount]: 1,
+              [EmmettAttributes.projection.event.count]: 1,
             })
             .hasChildNamed('app.update')
             .hasNoError();

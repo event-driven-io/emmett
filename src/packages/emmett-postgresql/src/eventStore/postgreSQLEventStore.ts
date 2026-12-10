@@ -23,6 +23,7 @@ import type {
 import { pgEventStoreDriver, type PgEventStoreDriver } from '../pg';
 import {
   assertExpectedVersionMatchesCurrent,
+  defaultTag,
   downcastRecordedMessage,
   eventStoreCollector,
   eventStoreObservability,
@@ -44,6 +45,9 @@ import {
   type EventStoreSession,
   type EventStoreSessionFactory,
   type JSONSerializationOptions,
+  systemClock,
+  toTimestamp,
+  type Clock,
   type Message,
   type ObservabilityScope,
   type ProjectionHandlingType,
@@ -84,6 +88,7 @@ import {
   type PostgresStreamExistsOptions,
 } from './schema';
 import { truncateTables } from './schema/truncateTables';
+import { qualifiedMessagesTableName } from './schema/typing';
 import type {
   AnyPostgreSQLEventStoreDriver,
   PoolOrConnectionOptions,
@@ -246,6 +251,7 @@ export type PostgresEventStoreOptions<
   driver: Driver;
   projections?: PostgreSQLProjectionsOptions<Driver>;
   observability?: EmmettObservabilityConfig;
+  clock?: Clock;
   schema?: {
     autoMigration?: MigrationStyle;
     components?: ReadonlyArray<AnySchemaComponent>;
@@ -444,6 +450,7 @@ export function getPostgreSQLEventStore(
   });
   const observability = eventStoreObservability(options);
   const collector = eventStoreCollector(observability);
+  const clock = options.clock ?? systemClock;
 
   const migrate = async (
     migrationOptions?: Omit<SchemaComponentMigrateOptions, 'execute'>,
@@ -705,23 +712,43 @@ export function getPostgreSQLEventStore(
           const streamType =
             firstPart && rest.length > 0 ? firstPart : unknownTag;
 
-          const eventsToAppend = events.map((event) => {
-            const messageId = observability.contextGenerator.generateMessageId({
-              streamName,
-              message: event,
-            });
+          const writtenTo = {
+            name: qualifiedMessagesTableName(databaseSchema.databaseSchemaName),
+            partition: defaultTag,
+          };
+          const eventsToAppend: Message[] = [];
+          const timestamp = new Date(clock.now());
+          for (const event of events) {
+            const generatedMessageId =
+              observability.contextGenerator.generateMessageId({
+                streamName,
+                message: event,
+              });
             const storedEvent = downcastRecordedMessage(
               event,
               appendOptions?.schema?.versioning,
             );
-            return {
+            const messageId =
+              storedEvent.metadata?.messageId ?? generatedMessageId;
+            const { traceId, spanId } = await collector.messageCreationContext(
+              scope,
+              streamName,
+              messageId,
+              storedEvent,
+              writtenTo,
+            );
+            eventsToAppend.push({
               ...storedEvent,
               metadata: {
                 ...storedEvent.metadata,
-                messageId: storedEvent.metadata?.messageId ?? messageId,
+                messageId,
+                traceId,
+                spanId,
+                timestamp:
+                  toTimestamp(storedEvent.metadata?.timestamp) ?? timestamp,
               },
-            };
-          });
+            });
+          }
 
           const appendResult = await pool.withConnection(async (connection) =>
             appendToStream(

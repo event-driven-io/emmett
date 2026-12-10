@@ -4,12 +4,15 @@ import {
   afterEach,
   beforeEach,
   describe,
+  expect,
   it,
   vi,
 } from 'vitest';
 import { LogEvent } from '../../loggers/logger';
 import { testObservabilityContextGenerator } from '../../testing';
 import { consoleTracer } from './consoleTracer';
+import { ObservabilityScope } from '../../scopes/scope';
+import { spanDefinition } from '../../scopes/spanDefinition';
 
 type OtlpSpan = {
   name: string;
@@ -79,13 +82,121 @@ describe('consoleTracer', () => {
     );
   });
 
-  it('span summary has status OK on success', async () => {
+  it('span summary ends the measured duration after its start', async () => {
+    let now = 0;
+    const tracer = consoleTracer({ clock: { now: () => now } });
+    await tracer.startSpan('my-span', () => {
+      now += 12;
+      return Promise.resolve();
+    });
+
+    const [output] = consoleSpy.mock.calls[0] as [string];
+    const parsed = JSON.parse(output) as OtlpSpan;
+    assert.strictEqual(
+      BigInt(parsed.endTimeUnixNano) - BigInt(parsed.startTimeUnixNano),
+      12_000_000n,
+    );
+  });
+
+  it('span summary measures the duration from the given start reading', async () => {
+    let now = 20;
+    const tracer = consoleTracer({ clock: { now: () => now } });
+    await tracer.startSpan(
+      'my-span',
+      () => {
+        now += 12;
+        return Promise.resolve();
+      },
+      { startTime: 5 },
+    );
+
+    const [output] = consoleSpy.mock.calls[0] as [string];
+    const parsed = JSON.parse(output) as OtlpSpan;
+    assert.strictEqual(
+      BigInt(parsed.endTimeUnixNano) - BigInt(parsed.startTimeUnixNano),
+      27_000_000n,
+    );
+  });
+
+  it('span summary measures a scope recorded through recordIf from its own clock reading at the start', async () => {
+    let now = 20;
+    const tracer = consoleTracer({ clock: { now: () => now } });
+    await ObservabilityScope({ tracer }).startScope(
+      spanDefinition('test.poll'),
+      () => {
+        now += 12;
+        return Promise.resolve({ items: ['a'] });
+      },
+      { recordIf: (result) => result.items.length > 0 },
+    );
+
+    const [output] = consoleSpy.mock.calls[0] as [string];
+    const parsed = JSON.parse(output) as OtlpSpan;
+    assert.strictEqual(
+      BigInt(parsed.endTimeUnixNano) - BigInt(parsed.startTimeUnixNano),
+      12_000_000n,
+    );
+  });
+
+  it('span summary has status UNSET on success', async () => {
     const tracer = consoleTracer();
     await tracer.startSpan('my-span', async () => {});
 
     const [output] = consoleSpy.mock.calls[0] as [string];
     const parsed = JSON.parse(output) as OtlpSpan;
-    assert.strictEqual(parsed.status.code, 'OK');
+    assert.strictEqual(parsed.status.code, 'UNSET');
+  });
+
+  it('span summary has status ERROR and error.type after setStatus marks the span failed', async () => {
+    class EmmettError extends Error {}
+    const tracer = consoleTracer();
+    await tracer.startSpan('my-span', (span) => {
+      span.setStatus({ code: 'error', error: new EmmettError('boom') });
+      return Promise.resolve();
+    });
+
+    const [output] = consoleSpy.mock.calls[0] as [string];
+    const parsed = JSON.parse(output) as OtlpSpan;
+    expect(parsed.status).toEqual({ code: 'ERROR', message: 'boom' });
+    expect(parsed.attributes).toEqual({ 'error.type': 'EmmettError' });
+  });
+
+  it('span summary names the error code after the span prefix', async () => {
+    class EmmettError extends Error {
+      code = 'EMT_ERR_CONFLICT';
+    }
+    const tracer = consoleTracer();
+    await tracer.startSpan(
+      'my-span',
+      (span) => {
+        span.setStatus({ code: 'error', error: new EmmettError('boom') });
+        return Promise.resolve();
+      },
+      { attributePrefix: 'emmett' },
+    );
+
+    const [output] = consoleSpy.mock.calls[0] as [string];
+    const parsed = JSON.parse(output) as OtlpSpan;
+    expect(parsed.attributes).toEqual({
+      'error.type': 'EmmettError',
+      'emmett.error.code': 'EMT_ERR_CONFLICT',
+    });
+  });
+
+  it('span summary keeps structured attribute values', async () => {
+    const tracer = consoleTracer();
+    const cart = { id: 'cart-1', items: [{ sku: 'shoes', quantity: 2 }] };
+    await tracer.startSpan('my-span', (span) => {
+      span.setAttributes({ 'test.cart': cart, 'test.items': cart.items });
+      return Promise.resolve();
+    });
+
+    const [output] = consoleSpy.mock.calls[0] as [string];
+    const parsed = JSON.parse(output) as OtlpSpan;
+    expect(parsed.attributes).toEqual({
+      'test.cart': cart,
+      'test.items': cart.items,
+    });
   });
 
   it('span summary carries parentSpanId from the parent option', async () => {
@@ -103,7 +214,9 @@ describe('consoleTracer', () => {
     it('logs span events before the span summary', async () => {
       const tracer = consoleTracer({ logLevel: 'info' });
       await tracer.startSpan('my-span', (span) => {
-        span.log(LogEvent.info('hello from span'));
+        span.log(
+          LogEvent.info('test.hello_from_span', { body: 'hello from span' }),
+        );
         return Promise.resolve();
       });
 
@@ -117,6 +230,23 @@ describe('consoleTracer', () => {
       assert.strictEqual(firstParsed.body, 'hello from span');
     });
 
+    it('logs written outside a span carry no trace_id or span_id', () => {
+      const tracer = consoleTracer({ logLevel: 'info' });
+
+      tracer.log(LogEvent.info('test.logged', { body: 'hello' }));
+
+      assert.strictEqual(consoleSpy.mock.calls.length, 1);
+      const [output] = consoleSpy.mock.calls[0] as [string];
+      const log = JSON.parse(output) as {
+        body: string;
+        traceId?: string;
+        spanId?: string;
+      };
+      assert.strictEqual(log.body, 'hello');
+      assert.strictEqual(log.traceId, undefined);
+      assert.strictEqual(log.spanId, undefined);
+    });
+
     it('logs carry the span trace_id and span_id', async () => {
       const tracer = consoleTracer({
         logLevel: 'info',
@@ -126,7 +256,9 @@ describe('consoleTracer', () => {
         }),
       });
       await tracer.startSpan('my-span', (span) => {
-        span.log(LogEvent.info('hello from span'));
+        span.log(
+          LogEvent.info('test.hello_from_span', { body: 'hello from span' }),
+        );
         return Promise.resolve();
       });
 
@@ -147,7 +279,7 @@ describe('consoleTracer', () => {
   it('drops debug span logs when no logLevel is set', async () => {
     const tracer = consoleTracer();
     await tracer.startSpan('my-span', (span) => {
-      span.log(LogEvent.debug('cache miss'));
+      span.log(LogEvent.debug('test.cache_miss', { body: 'cache miss' }));
       return Promise.resolve();
     });
 
@@ -160,7 +292,11 @@ describe('consoleTracer', () => {
     it('suppresses logs, only logs span summary', async () => {
       const tracer = consoleTracer({ suppressLogs: true });
       await tracer.startSpan('my-span', (span) => {
-        span.log(LogEvent.info('this should not appear'));
+        span.log(
+          LogEvent.info('test.this_should_not_appear', {
+            body: 'this should not appear',
+          }),
+        );
         return Promise.resolve();
       });
 
@@ -216,12 +352,86 @@ describe('consoleTracer', () => {
   });
 
   describe('simple mode', () => {
-    it('logs span summary as [span] name (Xms)', async () => {
-      const tracer = consoleTracer({ mode: 'simple' });
-      await tracer.startSpan('my-span', async () => {});
+    it('logs span summary as [span] name (duration in seconds)', async () => {
+      let now = 0;
+      const tracer = consoleTracer({
+        mode: 'simple',
+        clock: { now: () => now },
+      });
+      await tracer.startSpan('my-span', () => {
+        now += 12;
+        return Promise.resolve();
+      });
 
       const [output] = consoleSpy.mock.calls[0] as [string];
-      assert.ok(output.startsWith('[span] my-span'));
+      assert.strictEqual(output, '[span] my-span (0.012s)');
+    });
+
+    it('prints the span attributes after the duration', async () => {
+      let now = 0;
+      const tracer = consoleTracer({
+        mode: 'simple',
+        clock: { now: () => now },
+      });
+      await tracer.startSpan(
+        'test.lock.acquire',
+        (span) => {
+          span.setAttributes({ 'test.lock.result': 'acquired' });
+          now += 2;
+          return Promise.resolve();
+        },
+        {
+          attributes: {
+            'test.processor.id': 'carts',
+            'test.reason': 'held by other',
+            'test.event_types': ['CartOpened'],
+            'test.count': 2,
+          },
+        },
+      );
+
+      const [output] = consoleSpy.mock.calls[0] as [string];
+      assert.strictEqual(
+        output,
+        '[span] test.lock.acquire (0.002s) test.processor.id=carts test.reason="held by other" test.event_types=["CartOpened"] test.count=2 test.lock.result=acquired',
+      );
+    });
+
+    it('marks a failed span before its attributes', async () => {
+      const tracer = consoleTracer({
+        mode: 'simple',
+        clock: { now: () => 0 },
+      });
+      await expect(
+        tracer.startSpan(
+          'test.operation',
+          () => Promise.reject(new Error('boom')),
+          { attributes: { 'test.id': 'op-1' } },
+        ),
+      ).rejects.toThrow('boom');
+
+      const [output] = consoleSpy.mock.calls[0] as [string];
+      assert.strictEqual(
+        output,
+        '[span] test.operation (0s) [failed] test.id=op-1 error.type=Error',
+      );
+    });
+
+    it('prints structured attribute values as JSON', async () => {
+      const tracer = consoleTracer({
+        mode: 'simple',
+        clock: { now: () => 0 },
+      });
+      await tracer.startSpan('test.operation', (span) => {
+        span.setAttributes({ 'test.items': [{ sku: 'shoes', quantity: 2 }] });
+        return Promise.resolve();
+      });
+
+      const [output] = consoleSpy.mock.calls[0] as [string];
+      assert.strictEqual(
+        output,
+        '[span] test.operation (0s) test.items=[{"sku":"shoes","quantity":2}]',
+      );
     });
   });
 });

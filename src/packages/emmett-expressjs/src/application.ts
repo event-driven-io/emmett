@@ -103,7 +103,12 @@ export const startAPI = (app: Application, options: StartApiOptions = {}) => {
 
   server.on('listening', () => {
     const { port } = server.address() as AddressInfo;
-    log(LogEvent.info({ 'server.port': port }, 'Server listening'));
+    log(
+      LogEvent.info('emmett.server.listening', {
+        body: 'Server listening',
+        attributes: { 'server.port': port },
+      }),
+    );
   });
 
   return server.listen(port);

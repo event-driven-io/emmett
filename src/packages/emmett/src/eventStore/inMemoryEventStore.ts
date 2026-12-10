@@ -18,16 +18,20 @@ import type {
   ProjectionHandlingType,
   ProjectionRegistration,
 } from '../projections';
-import type {
-  AnyEvent,
-  AnyMessage,
-  CombinedReadEventMetadata,
-  Event,
-  Message,
-  MessageHandlerContext,
-  ReadEvent,
-  ReadEventMetadataWithGlobalPosition,
+import {
+  defaultTag,
+  emmettPrefix,
+  type AnyEvent,
+  type AnyMessage,
+  type CombinedReadEventMetadata,
+  type Event,
+  type Message,
+  type MessageHandlerContext,
+  type ReadEvent,
+  type ReadEventMetadataWithGlobalPosition,
 } from '../typing';
+import { systemClock, type Clock } from '../taskProcessing/clock';
+import { toTimestamp } from '../validation';
 import { tryPublishMessagesAfterCommit } from './afterCommit';
 import {
   inMemoryEventStoreConsumer,
@@ -85,6 +89,18 @@ export type InMemoryProjectionHandlerContext = MessageHandlerContext<{
   database?: InMemoryDatabase;
 }>;
 
+const passedInTimestamp = (event: Event): Date | undefined =>
+  'metadata' in event
+    ? toTimestamp(
+        (event.metadata as { timestamp?: unknown } | undefined)?.timestamp,
+      )
+    : undefined;
+
+const inMemoryOrigin = {
+  name: `${emmettPrefix}:in_memory`,
+  partition: defaultTag,
+};
+
 export type InMemoryEventStoreOptions =
   DefaultEventStoreOptions<InMemoryEventStore> & {
     projections?: ProjectionRegistration<
@@ -94,6 +110,7 @@ export type InMemoryEventStoreOptions =
     >[];
     database?: InMemoryDatabase;
     observability?: EventStoreObservabilityConfig;
+    clock?: Clock;
   };
 
 export type InMemoryReadEvent<EventType extends Event = Event> = ReadEvent<
@@ -144,6 +161,7 @@ export const getInMemoryEventStore = (
     .map(({ projection }) => projection);
 
   const observability = eventStoreObservability(eventStoreOptions);
+  const clock = eventStoreOptions?.clock ?? systemClock;
   const collector = eventStoreCollector(observability);
   const readStreamFromMemory = <
     EventType extends Event,
@@ -261,29 +279,48 @@ export const getInMemoryEventStore = (
       events: EventType[],
       options?: AppendToStreamOptions<EventType, EventPayloadType>,
     ): Promise<AppendToStreamResultWithGlobalPosition> => {
-      const currentStreamVersion = BigInt(streamEvents(streamName).length);
-
       return collector.instrumentAppend(
         streamName,
         events,
         async (scope) => {
+          const context = scope.context;
+          const appendedMessages: {
+            messageId: string;
+            traceId: string;
+            spanId: string;
+          }[] = [];
+          for (const event of events) {
+            const messageId = observability.contextGenerator.generateMessageId({
+              streamName,
+              message: event,
+            });
+            appendedMessages.push({
+              messageId,
+              ...(await collector.messageCreationContext(
+                scope,
+                streamName,
+                messageId,
+                event,
+                inMemoryOrigin,
+              )),
+            });
+          }
+
+          const currentStreamVersion = BigInt(streamEvents(streamName).length);
           assertExpectedVersionMatchesCurrent(
             currentStreamVersion,
             options?.expectedStreamVersion,
             InMemoryEventStoreDefaultStreamVersion,
           );
 
-          const context = scope.context;
           const allEventsCount = allEvents.length;
+          const timestamp = new Date(clock.now());
           const newEvents: ReadEvent<
             EventType,
             ReadEventMetadataWithGlobalPosition
           >[] = events.map((event, index) => {
             const globalPosition = BigInt(allEventsCount + index + 1);
-            const messageId = observability.contextGenerator.generateMessageId({
-              streamName,
-              message: event,
-            });
+            const { messageId, traceId, spanId } = appendedMessages[index]!;
             const metadata: ReadEventMetadataWithGlobalPosition = {
               streamName,
               messageId,
@@ -292,8 +329,9 @@ export const getInMemoryEventStore = (
               checkpoint: bigIntProcessorCheckpoint(globalPosition),
               correlationId: context.correlationId,
               causationId: context.causationId,
-              traceId: context.traceId,
-              spanId: context.spanId,
+              traceId,
+              spanId,
+              timestamp: passedInTimestamp(event) ?? timestamp,
             };
             return {
               ...event,

@@ -1,14 +1,26 @@
+import { EmmettTelemetryNaming } from '../../observability/attributes';
 import {
   collectingTracer,
+  MessagingAttributes,
   ObservabilitySpec,
+  type CollectingMeter,
   type LogEvent,
 } from '@event-driven-io/almanac';
 import { v4 as uuid } from 'uuid';
 import { beforeEach, describe, it, vi } from 'vitest';
-import { EmmettAttributes, EmmettSpans } from '../../observability';
-import type {
-  InMemoryProjectorOptions,
-  InMemoryReactorOptions,
+import type { MessageSource } from '../../consumers';
+import { EmmettError } from '../../errors';
+import {
+  EmmettAttributes,
+  EmmettMetrics,
+  EmmettSpans,
+} from '../../observability';
+import {
+  bigIntProcessorCheckpoint,
+  getCheckpoint,
+  reactor,
+  type InMemoryProjectorOptions,
+  type InMemoryReactorOptions,
 } from '../../processors';
 import {
   assertDeepEqual,
@@ -16,7 +28,8 @@ import {
   assertNotEqual,
   assertThatArray,
 } from '../../testing';
-import type { Event } from '../../typing';
+import type { Event, RecordedMessage } from '../../typing';
+import { asyncAwaiter, NoRetries } from '../../utils';
 import {
   getInMemoryEventStore,
   type InMemoryEventStore,
@@ -240,7 +253,7 @@ void describe('In-memory event store started consumer', () => {
   });
 
   void describe('observability', () => {
-    const given = ObservabilitySpec.for();
+    const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
 
     const appendGuestCheckedIn = () => {
       const guestId = uuid();
@@ -269,16 +282,20 @@ void describe('In-memory event store started consumer', () => {
           .when((consumer) => consumer.start())
           .then(({ spans }) => {
             spans
-              .hasSingleSpanNamed(EmmettSpans.processor.start)
-              .hasParentSpanNamed(EmmettSpans.consumer.start)
-              .logged('info', 'Processor started', {
-                [EmmettAttributes.processor.id]: processorId,
+              .hasSingleSpanNamed(EmmettSpans.processor.start.operation)
+              .hasParentSpanNamed(EmmettSpans.consumer.start.operation)
+              .logged('info', 'emmett.processor.start.completed', {
+                attributes: {
+                  [EmmettAttributes.processor.id]: processorId,
+                },
               });
             spans
-              .hasSingleSpanNamed(EmmettSpans.processor.close)
-              .hasParentSpanNamed(EmmettSpans.consumer.stop)
-              .logged('info', 'Processor stopped', {
-                [EmmettAttributes.processor.id]: processorId,
+              .hasSingleSpanNamed(EmmettSpans.processor.close.operation)
+              .hasParentSpanNamed(EmmettSpans.consumer.stop.operation)
+              .logged('info', 'emmett.processor.close.completed', {
+                attributes: {
+                  [EmmettAttributes.processor.id]: processorId,
+                },
               });
           });
       },
@@ -309,14 +326,18 @@ void describe('In-memory event store started consumer', () => {
           .when((consumer) => consumer.start())
           .then(({ spans }) => {
             spans
-              .hasSingleSpanNamed(EmmettSpans.processor.start)
-              .logged('info', 'Processor started', {
-                [EmmettAttributes.processor.id]: processorId,
+              .hasSingleSpanNamed(EmmettSpans.processor.start.operation)
+              .logged('info', 'emmett.processor.start.completed', {
+                attributes: {
+                  [EmmettAttributes.processor.id]: processorId,
+                },
               });
             spans
-              .hasSingleSpanNamed(EmmettSpans.processor.close)
-              .logged('info', 'Processor stopped', {
-                [EmmettAttributes.processor.id]: processorId,
+              .hasSingleSpanNamed(EmmettSpans.processor.close.operation)
+              .logged('info', 'emmett.processor.close.completed', {
+                attributes: {
+                  [EmmettAttributes.processor.id]: processorId,
+                },
               });
           });
       },
@@ -356,14 +377,18 @@ void describe('In-memory event store started consumer', () => {
           .when((consumer) => consumer.start())
           .then(({ spans }) => {
             spans
-              .hasSingleSpanNamed(EmmettSpans.processor.start)
-              .logged('info', 'Processor started', {
-                [EmmettAttributes.processor.id]: processorId,
+              .hasSingleSpanNamed(EmmettSpans.processor.start.operation)
+              .logged('info', 'emmett.processor.start.completed', {
+                attributes: {
+                  [EmmettAttributes.processor.id]: processorId,
+                },
               });
             spans
-              .hasSingleSpanNamed(EmmettSpans.processor.close)
-              .logged('info', 'Processor stopped', {
-                [EmmettAttributes.processor.id]: processorId,
+              .hasSingleSpanNamed(EmmettSpans.processor.close.operation)
+              .logged('info', 'emmett.processor.close.completed', {
+                attributes: {
+                  [EmmettAttributes.processor.id]: processorId,
+                },
               });
           });
 
@@ -374,6 +399,664 @@ void describe('In-memory event store started consumer', () => {
         assertDeepEqual(storeLogs, []);
       },
     );
+
+    void it(
+      'never puts the in-memory table or partition into a span name or a metric attribute',
+      withDeadline,
+      async () => {
+        await given((observability) => getInMemoryEventStore({ observability }))
+          .when(async (store, { tracer, meter }) => {
+            const { lastEventGlobalPosition } =
+              await store.appendToStream<GuestStayEvent>(
+                `guestStay-${uuid()}`,
+                [
+                  { type: 'GuestCheckedIn', data: { guestId: uuid() } },
+                  { type: 'GuestCheckedIn', data: { guestId: uuid() } },
+                ],
+              );
+            const consumer = store.consumer({
+              observability: { pollTracing: 'verbose' },
+            });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'cart-summary',
+              stopAfter: (event) =>
+                event.metadata.globalPosition === lastEventGlobalPosition,
+              eachMessage: () => {},
+            });
+            await consumer.start();
+            await meter.collect();
+            await consumer.close();
+            return {
+              spanNames: tracer.spans.map(({ name }) => name),
+              metricAttributeKeys: [
+                ...meter.counters,
+                ...meter.histograms,
+                ...meter.gauges,
+              ].flatMap(({ attributes }) => Object.keys(attributes ?? {})),
+            };
+          })
+          .then(({ result: { spanNames, metricAttributeKeys }, spans }) => {
+            spans
+              .hasSingleSpanNamed(
+                `${EmmettSpans.processor.handle.operation} cart-summary`,
+              )
+              .hasAttribute(
+                MessagingAttributes.destination.name,
+                'emt:in_memory',
+              );
+            spans
+              .haveSpansNamed('emmett.stream.message.append GuestCheckedIn')
+              .hasCount(2)
+              .haveAttribute(
+                MessagingAttributes.destination.name,
+                'emt:in_memory',
+              );
+            assertDeepEqual(
+              spanNames.filter(
+                (name) =>
+                  name.includes('emt:in_memory') ||
+                  name.includes('emt:default'),
+              ),
+              [],
+            );
+            assertDeepEqual(
+              metricAttributeKeys.filter((key) =>
+                key.startsWith('messaging.destination.'),
+              ),
+              [],
+            );
+          });
+      },
+    );
+
+    void it(
+      'records processor spans with the in-memory table and partition',
+      withDeadline,
+      async () => {
+        const processorId = uuid();
+        const { lastEventGlobalPosition } = await appendGuestCheckedIn();
+
+        await given((observability) => {
+          const consumer = eventStore.consumer({ observability });
+          consumer.reactor<GuestStayEvent>({
+            processorId,
+            stopAfter: (event) =>
+              event.metadata.globalPosition === lastEventGlobalPosition,
+            eachMessage: () => {},
+          });
+          return consumer;
+        })
+          .when((consumer) => consumer.start())
+          .then(({ spans }) => {
+            spans
+              .hasSingleSpanNamed(
+                `${EmmettSpans.processor.handle.operation} ${processorId}`,
+              )
+              .hasAttributes({
+                [MessagingAttributes.destination.name]: 'emt:in_memory',
+                [MessagingAttributes.destination.partition.id]: 'emt:default',
+              });
+            spans
+              .hasSingleSpanNamed(
+                `${EmmettSpans.processor.message.handle.operation} GuestCheckedIn`,
+              )
+              .hasAttributes({
+                [MessagingAttributes.destination.name]: 'emt:in_memory',
+                [MessagingAttributes.destination.partition.id]: 'emt:default',
+              });
+          });
+      },
+    );
+
+    void describe('processor lag', () => {
+      const lag = EmmettMetrics.processor.lag.count.name;
+      const lagDuration = EmmettMetrics.processor.lag.duration.name;
+
+      const appendGuests = async (count: number) => {
+        let last = bigIntProcessorCheckpoint(0n);
+        for (let i = 0; i < count; i++)
+          ({ lastEventGlobalPosition: last } = await appendGuestCheckedIn());
+        return last;
+      };
+
+      const isAt = (event: RecordedMessage, position: bigint) =>
+        getCheckpoint(event) === bigIntProcessorCheckpoint(position);
+
+      const lagValues = (meter: CollectingMeter, processorId: string) =>
+        meter.gauges
+          .filter(
+            (gauge) =>
+              gauge.name === lag &&
+              gauge.attributes?.[EmmettAttributes.processor.id] === processorId,
+          )
+          .map((gauge) => gauge.value);
+
+      const pausedAt = (position: bigint) => {
+        const reached = asyncAwaiter();
+        const release = asyncAwaiter();
+        return {
+          reached: reached.wait,
+          release: () => release.resolve(),
+          eachMessage: async (event: RecordedMessage) => {
+            if (isAt(event, position)) {
+              reached.resolve();
+              await release.wait;
+            }
+          },
+        };
+      };
+
+      void it(
+        'counts the messages a processor still has to handle when metrics are collected',
+        withDeadline,
+        async () => {
+          const handling = pausedAt(3n);
+          const handledUpTo = await appendGuests(2);
+
+          await given((observability) => {
+            const consumer = eventStore.consumer({ observability });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'guests',
+              eachMessage: handling.eachMessage,
+            });
+            return consumer;
+          })
+            .when(async (consumer, { meter }) => {
+              const running = consumer.start();
+              await consumer.whenProcessed(handledUpTo);
+              await appendGuests(4);
+              await handling.reached;
+              await meter.collect();
+              handling.release();
+              await consumer.close();
+              await running;
+            })
+            .then(({ metrics }) =>
+              metrics
+                .haveGaugeNamed(lag)
+                .recordedValues([4])
+                .hasAttributes({ [EmmettAttributes.processor.id]: 'guests' })
+                .hasUnit('{message}'),
+            );
+        },
+      );
+
+      void it(
+        'reads the append time from the store clock and records how long ago the last handled message was appended',
+        withDeadline,
+        async () => {
+          const appendedAt = new Date('2026-12-09T10:00:00Z');
+          const store = getInMemoryEventStore({
+            clock: { now: () => appendedAt.getTime() },
+          });
+          const guestId = uuid();
+          const appendGuest = () =>
+            store.appendToStream(`guestStay-${guestId}`, [
+              { type: 'GuestCheckedIn', data: { guestId } },
+            ]);
+          const handling = pausedAt(2n);
+          const { lastEventGlobalPosition: handledUpTo } = await appendGuest();
+
+          await given((observability) => {
+            const consumer = store.consumer({ observability });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'guests',
+              clock: { now: () => appendedAt.getTime() + 30_000 },
+              eachMessage: handling.eachMessage,
+            });
+            return consumer;
+          })
+            .when(async (consumer, { meter }) => {
+              const running = consumer.start();
+              await consumer.whenProcessed(handledUpTo);
+              await appendGuest();
+              await handling.reached;
+              await meter.collect();
+              handling.release();
+              await consumer.close();
+              await running;
+              const { events } = await store.readStream(`guestStay-${guestId}`);
+              return events.map((event) => event.metadata.timestamp);
+            })
+            .then(({ result, metrics }) => {
+              assertDeepEqual(result, [appendedAt, appendedAt]);
+              metrics
+                .haveGaugeNamed(lagDuration)
+                .recordedValues([30])
+                .hasAttributes({ [EmmettAttributes.processor.id]: 'guests' })
+                .hasUnit('s');
+            });
+        },
+      );
+
+      void it(
+        'uses the store clock when the timestamp passed in the message metadata is not a date',
+        withDeadline,
+        async () => {
+          const appendedAt = new Date('2026-12-09T10:00:00Z');
+          const store = getInMemoryEventStore({
+            clock: { now: () => appendedAt.getTime() },
+          });
+          const guestId = uuid();
+          const appendGuest = () =>
+            store.appendToStream(`guestStay-${guestId}`, [
+              {
+                type: 'GuestCheckedIn',
+                data: { guestId },
+                metadata: { timestamp: 'not a date' },
+              },
+            ]);
+          const handling = pausedAt(2n);
+          const { lastEventGlobalPosition: handledUpTo } = await appendGuest();
+
+          await given((observability) => {
+            const consumer = store.consumer({ observability });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'guests',
+              clock: { now: () => appendedAt.getTime() + 30_000 },
+              eachMessage: handling.eachMessage,
+            });
+            return consumer;
+          })
+            .when(async (consumer, { meter }) => {
+              const running = consumer.start();
+              await consumer.whenProcessed(handledUpTo);
+              await appendGuest();
+              await handling.reached;
+              await meter.collect();
+              handling.release();
+              await consumer.close();
+              await running;
+              const { events } = await store.readStream(`guestStay-${guestId}`);
+              return events.map((event) => event.metadata.timestamp);
+            })
+            .then(({ result, metrics }) => {
+              assertDeepEqual(result, [appendedAt, appendedAt]);
+              metrics
+                .haveGaugeNamed(lagDuration)
+                .recordedValues([30])
+                .hasAttributes({ [EmmettAttributes.processor.id]: 'guests' })
+                .hasUnit('s');
+            });
+        },
+      );
+
+      void it('keeps the timestamp passed in the message metadata', async () => {
+        const passedIn = new Date('2026-12-01T08:00:00Z');
+        const store = getInMemoryEventStore({
+          clock: { now: () => new Date('2026-12-09T10:00:00Z').getTime() },
+        });
+        const guestId = uuid();
+        await store.appendToStream(`guestStay-${guestId}`, [
+          {
+            type: 'GuestCheckedIn',
+            data: { guestId },
+            metadata: { timestamp: passedIn },
+          },
+        ]);
+
+        const { events } = await store.readStream(`guestStay-${guestId}`);
+
+        assertDeepEqual(
+          events.map((event) => event.metadata.timestamp),
+          [passedIn],
+        );
+      });
+
+      void it(
+        'counts the whole store for processors started from the beginning and from the end that have handled nothing',
+        withDeadline,
+        async () => {
+          const release = asyncAwaiter();
+          const waitBeforeHandling = () => release.wait;
+          await appendGuests(14);
+
+          await given((observability) => {
+            const consumer = eventStore.consumer({ observability });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'from-beginning',
+              startFrom: 'BEGINNING',
+              eachMessage: waitBeforeHandling,
+            });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'from-end',
+              startFrom: 'END',
+              eachMessage: waitBeforeHandling,
+            });
+            return consumer;
+          })
+            .when(async (consumer, { meter }) => {
+              const running = consumer.start();
+              await consumer.whenStarted();
+              await meter.collect();
+              release.resolve();
+              await consumer.close();
+              await running;
+              return {
+                fromBeginning: lagValues(meter, 'from-beginning'),
+                fromEnd: lagValues(meter, 'from-end'),
+              };
+            })
+            .then(({ result }) =>
+              assertDeepEqual(result, { fromBeginning: [14], fromEnd: [14] }),
+            );
+        },
+      );
+
+      void it(
+        'records one value per processor, reading the last checkpoint of the store once per collection',
+        withDeadline,
+        async () => {
+          let lastCheckpointReads = 0;
+          const countsLastCheckpointReads = {
+            decorateSource: <S extends MessageSource>(source: S): S => ({
+              ...source,
+              readLastMessageCheckpoint: () => {
+                lastCheckpointReads++;
+                return source.readLastMessageCheckpoint();
+              },
+            }),
+          };
+          const handledUpTo = await appendGuests(3);
+
+          await given((observability) => {
+            const consumer = eventStore.consumer({
+              observability,
+              behaviours: [countsLastCheckpointReads],
+            });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'first',
+              eachMessage: () => {},
+            });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'second',
+              eachMessage: () => {},
+            });
+            return consumer;
+          })
+            .when(async (consumer, { meter }) => {
+              const running = consumer.start();
+              await consumer.whenProcessed(handledUpTo);
+              const readsBefore = lastCheckpointReads;
+              await meter.collect();
+              const reads = lastCheckpointReads - readsBefore;
+              await consumer.close();
+              await running;
+              return {
+                reads,
+                first: lagValues(meter, 'first'),
+                second: lagValues(meter, 'second'),
+              };
+            })
+            .then(({ result }) =>
+              assertDeepEqual(result, { reads: 1, first: [0], second: [0] }),
+            );
+        },
+      );
+
+      void it(
+        'records no lag once the consumer stopped',
+        withDeadline,
+        async () => {
+          const handledUpTo = await appendGuests(2);
+
+          await given((observability) => {
+            const consumer = eventStore.consumer({ observability });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'guests',
+              eachMessage: () => {},
+            });
+            return consumer;
+          })
+            .when(async (consumer, { meter }) => {
+              const running = consumer.start();
+              await consumer.whenProcessed(handledUpTo);
+              await consumer.stop();
+              await running;
+              await meter.collect();
+              return lagValues(meter, 'guests');
+            })
+            .then(({ result }) => assertDeepEqual(result, []));
+        },
+      );
+
+      void it(
+        'keeps counting from the last handled message after a batch failed',
+        withDeadline,
+        async () => {
+          const handling = pausedAt(4n);
+          const handledUpTo = await appendGuests(2);
+
+          await given((observability) => {
+            const consumer = eventStore.consumer({ observability });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'failing',
+              retry: NoRetries,
+              eachMessage: (event) => {
+                if (isAt(event, 3n)) throw new EmmettError('boom');
+              },
+            });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'running',
+              eachMessage: handling.eachMessage,
+            });
+            return consumer;
+          })
+            .when(async (consumer, { meter }) => {
+              const running = consumer.start();
+              await consumer.whenProcessed(handledUpTo);
+              await appendGuests(4);
+              await handling.reached;
+              await meter.collect();
+              handling.release();
+              await consumer.close();
+              await running;
+              return lagValues(meter, 'failing');
+            })
+            .then(({ result }) => assertDeepEqual(result, [4]));
+        },
+      );
+
+      void it(
+        'counts from the checkpoint a processor resumed from before it handles a message',
+        withDeadline,
+        async () => {
+          const release = asyncAwaiter();
+          await appendGuests(6);
+
+          await given((observability) =>
+            eventStore.consumer({
+              observability,
+              processors: [
+                reactor<GuestStayEvent>({
+                  processorId: 'guests',
+                  checkpoints: {
+                    read: () =>
+                      Promise.resolve({
+                        lastCheckpoint: bigIntProcessorCheckpoint(2n),
+                      }),
+                    store: ({ message }) =>
+                      Promise.resolve({
+                        success: true,
+                        newCheckpoint: getCheckpoint(message),
+                      }),
+                  },
+                  eachMessage: () => release.wait,
+                }),
+              ],
+            }),
+          )
+            .when(async (consumer, { meter }) => {
+              const running = consumer.start();
+              await consumer.whenStarted();
+              await meter.collect();
+              release.resolve();
+              await consumer.close();
+              await running;
+              return lagValues(meter, 'guests');
+            })
+            .then(({ result }) => assertDeepEqual(result, [4]));
+        },
+      );
+
+      void it(
+        'counts from an explicit start checkpoint before the processor handles a message',
+        withDeadline,
+        async () => {
+          const release = asyncAwaiter();
+          await appendGuests(6);
+
+          await given((observability) => {
+            const consumer = eventStore.consumer({ observability });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'guests',
+              startFrom: { lastCheckpoint: bigIntProcessorCheckpoint(2n) },
+              eachMessage: () => release.wait,
+            });
+            return consumer;
+          })
+            .when(async (consumer, { meter }) => {
+              const running = consumer.start();
+              await consumer.whenStarted();
+              await meter.collect();
+              release.resolve();
+              await consumer.close();
+              await running;
+              return lagValues(meter, 'guests');
+            })
+            .then(({ result }) => assertDeepEqual(result, [4]));
+        },
+      );
+
+      void it(
+        'counts no messages for an empty store',
+        withDeadline,
+        async () => {
+          await given((observability) => {
+            const consumer = eventStore.consumer({ observability });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'guests',
+              eachMessage: () => {},
+            });
+            return consumer;
+          })
+            .when(async (consumer, { meter }) => {
+              const running = consumer.start();
+              await consumer.whenStarted();
+              await meter.collect();
+              await consumer.close();
+              await running;
+              return lagValues(meter, 'guests');
+            })
+            .then(({ result }) => assertDeepEqual(result, [0]));
+        },
+      );
+
+      void it(
+        'never counts below zero when the processor handles a message while the last checkpoint is read',
+        withDeadline,
+        async () => {
+          const handledUpTo = await appendGuests(2);
+          let handleWhileReading: (() => Promise<void>) | undefined;
+          const handlesWhileReadingLastCheckpoint = {
+            decorateSource: <S extends MessageSource>(source: S): S => ({
+              ...source,
+              readLastMessageCheckpoint: async () => {
+                const lastCheckpoint = await source.readLastMessageCheckpoint();
+                await handleWhileReading?.();
+                return lastCheckpoint;
+              },
+            }),
+          };
+
+          await given((observability) => {
+            const consumer = eventStore.consumer({
+              observability,
+              behaviours: [handlesWhileReadingLastCheckpoint],
+            });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'guests',
+              eachMessage: () => {},
+            });
+            return consumer;
+          })
+            .when(async (consumer, { meter }) => {
+              const running = consumer.start();
+              await consumer.whenProcessed(handledUpTo);
+              handleWhileReading = async () => {
+                handleWhileReading = undefined;
+                await consumer.whenProcessed(await appendGuests(1));
+              };
+              await meter.collect();
+              await consumer.close();
+              await running;
+              return lagValues(meter, 'guests');
+            })
+            .then(({ result }) => assertDeepEqual(result, [0]));
+        },
+      );
+
+      void it(
+        'follows the handled messages of a reactor without a checkpoint store, and of one whose checkpoint store does not store',
+        withDeadline,
+        async () => {
+          const withoutStore = pausedAt(3n);
+          const notStoring = pausedAt(3n);
+          const handled = {
+            withoutStore: asyncAwaiter(),
+            notStoring: asyncAwaiter(),
+          };
+          await appendGuests(2);
+
+          await given((observability) =>
+            eventStore.consumer({
+              observability,
+              processors: [
+                reactor<GuestStayEvent>({
+                  processorId: 'without-store',
+                  eachMessage: async (event) => {
+                    if (isAt(event, 2n)) handled.withoutStore.resolve();
+                    await withoutStore.eachMessage(event);
+                  },
+                }),
+                reactor<GuestStayEvent>({
+                  processorId: 'not-storing',
+                  checkpoints: {
+                    read: () => Promise.resolve({ lastCheckpoint: null }),
+                    store: () =>
+                      Promise.resolve({ success: false, reason: 'IGNORED' }),
+                  },
+                  eachMessage: async (event) => {
+                    if (isAt(event, 2n)) handled.notStoring.resolve();
+                    await notStoring.eachMessage(event);
+                  },
+                }),
+              ],
+            }),
+          )
+            .when(async (consumer, { meter }) => {
+              const running = consumer.start();
+              await handled.withoutStore.wait;
+              await handled.notStoring.wait;
+              await appendGuests(4);
+              await withoutStore.reached;
+              await notStoring.reached;
+              await meter.collect();
+              withoutStore.release();
+              notStoring.release();
+              await consumer.close();
+              await running;
+              return {
+                withoutStore: lagValues(meter, 'without-store'),
+                notStoring: lagValues(meter, 'not-storing'),
+              };
+            })
+            .then(({ result }) =>
+              assertDeepEqual(result, { withoutStore: [4], notStoring: [4] }),
+            );
+        },
+      );
+    });
 
     void it(
       'a consumer with no observability configured logs nothing',

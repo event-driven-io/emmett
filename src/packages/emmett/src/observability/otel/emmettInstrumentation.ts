@@ -3,13 +3,20 @@ import {
   type AlmanacInstrumentationConfig,
   type AlmanacObservabilityConfig,
 } from '@event-driven-io/almanac/otel';
-import type { EmmettObservabilityConfig, PollTracing } from '../options';
+import type {
+  EmmettObservabilityConfig,
+  IncludeMessagePayloads,
+  MessageAttributesFunction,
+  PollTracing,
+} from '../options';
 
 const EMMETT_INSTRUMENTATION_VERSION = '0.43.0-rc.3';
 
 export interface EmmettInstrumentationConfig extends AlmanacInstrumentationConfig {
   pollTracing?: PollTracing;
-  includeMessagePayloads?: boolean;
+  includeMessagePayloads?: IncludeMessagePayloads;
+  messageAttributes?: MessageAttributesFunction;
+  spanPerAppendedMessage?: boolean;
 }
 
 export class EmmettInstrumentation extends AlmanacInstrumentation {
@@ -24,11 +31,19 @@ export class EmmettInstrumentation extends AlmanacInstrumentation {
     const observability =
       super.buildObservability() as EmmettObservabilityConfig;
 
-    const { pollTracing, includeMessagePayloads } =
-      this.getConfig() as EmmettInstrumentationConfig;
+    const {
+      pollTracing,
+      includeMessagePayloads,
+      messageAttributes,
+      spanPerAppendedMessage,
+    } = this.getConfig() as EmmettInstrumentationConfig;
     if (pollTracing !== undefined) observability.pollTracing = pollTracing;
     if (includeMessagePayloads !== undefined)
       observability.includeMessagePayloads = includeMessagePayloads;
+    if (messageAttributes !== undefined)
+      observability.messageAttributes = messageAttributes;
+    if (spanPerAppendedMessage !== undefined)
+      observability.spanPerAppendedMessage = spanPerAppendedMessage;
 
     return observability;
   }

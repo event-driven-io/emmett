@@ -1,23 +1,28 @@
-import type { TracePropagation } from '../tracers';
+import type { TelemetryName } from '../naming';
+import type { SpanKind, TracePropagation } from '../tracers';
 import type { CollectedSpan, LoggedEvent } from './collectedSpan';
 
 type SpanAssertions = {
   exists(): SpanAssertions;
   hasAttribute(key: string, value: unknown): SpanAssertions;
   hasAttributes(attrs: Record<string, unknown>): SpanAssertions;
+  hasNoAttributeStartingWith(prefix: string): SpanAssertions;
   hasTraceId(traceId: string): SpanAssertions;
   hasParent(ctx: { traceId: string; spanId: string }): SpanAssertions;
   hasParentSpanNamed(name: string): SpanAssertions;
   hasChildNamed(name: string): SpanAssertions;
   hasNoParent(): SpanAssertions;
   hasPropagation(p: TracePropagation): SpanAssertions;
+  hasKind(kind: SpanKind | 'internal'): SpanAssertions;
+  hasStatus(code: 'unset' | 'error'): SpanAssertions;
+  hasLinks(links: { traceId: string; spanId: string }[]): SpanAssertions;
   hasCreationLinks(
     links: { traceId: string; spanId: string }[],
   ): SpanAssertions;
   logged(
-    level: LoggedEvent['metadata']['level'],
-    msg?: string,
-    partialObj?: Record<string, unknown>,
+    level: LogLevel,
+    eventName?: TelemetryName,
+    match?: LogMatch,
   ): SpanAssertions;
   loggedCount(n: number): SpanAssertions;
   noLogs(): SpanAssertions;
@@ -25,13 +30,28 @@ type SpanAssertions = {
   hasNoError(): SpanAssertions;
 };
 
+type LogLevel = LoggedEvent['metadata']['level'];
+
+export type LogMatch = {
+  body?: string;
+  attributes?: Record<string, unknown>;
+  error?: unknown;
+};
+
 type SingleSpanFilter = {
   parentSpanNamed?: string;
   noParent?: boolean;
+  attributes?: Record<string, unknown>;
 };
 
 export type SpanCollectionAssertions = {
   hasSingleSpanNamed(name: string, filter?: SingleSpanFilter): SpanAssertions;
+  logged(
+    level: LogLevel,
+    eventName?: TelemetryName,
+    match?: LogMatch,
+  ): SpanCollectionAssertions;
+  loggedCount(n: number, level?: LogLevel): SpanCollectionAssertions;
   haveSpansNamed(name: string): SpanGroupAssertions;
   containSpanNamed(name: string): SpanCollectionAssertions;
   haveNoSpans(): void;
@@ -43,6 +63,45 @@ type SpanGroupAssertions = {
   haveAttribute(key: string, value: unknown): SpanGroupAssertions;
   haveAttributes(attrs: Record<string, unknown>): SpanGroupAssertions;
 };
+
+const isSameValue = (actual: unknown, expected: unknown): boolean =>
+  Array.isArray(expected) || (typeof expected === 'object' && expected !== null)
+    ? JSON.stringify(actual) === JSON.stringify(expected)
+    : actual === expected;
+
+const hasAttributes = (
+  actual: Record<string, unknown> | undefined,
+  expected: Record<string, unknown>,
+): boolean =>
+  Object.entries(expected).every(([key, value]) =>
+    isSameValue(actual?.[key], value),
+  );
+
+const isMatchingLog = (
+  log: LoggedEvent,
+  level: LogLevel,
+  eventName: TelemetryName | undefined,
+  match: LogMatch | undefined,
+): boolean =>
+  log.metadata.level === level &&
+  (eventName === undefined || log.name === eventName) &&
+  (match?.body === undefined || log.data.body === match.body) &&
+  (match?.attributes === undefined ||
+    hasAttributes(log.data.attributes, match.attributes)) &&
+  (match?.error === undefined || log.data.error === match.error);
+
+const describeLogMatch = (
+  level: LogLevel,
+  eventName: TelemetryName | undefined,
+  match: LogMatch | undefined,
+): string =>
+  `a "${level}" log${eventName ? ` named "${eventName}"` : ''}${
+    match?.body !== undefined ? ` with body ${JSON.stringify(match.body)}` : ''
+  }${
+    match?.attributes
+      ? ` with attributes ${JSON.stringify(match.attributes)}`
+      : ''
+  }${match?.error !== undefined ? ` with error ${describeError(match.error)}` : ''}`;
 
 const describeError = (error: unknown): string =>
   error instanceof Error
@@ -64,11 +123,7 @@ export const assertThatSpan = (
           `Expected span to have attribute "${key}" but span was not found`,
         );
       const actual = span.attributes[key];
-      const isEqual =
-        Array.isArray(value) || (typeof value === 'object' && value !== null)
-          ? JSON.stringify(actual) === JSON.stringify(value)
-          : actual === value;
-      if (!isEqual)
+      if (!isSameValue(actual, value))
         throw new Error(
           `Expected span "${span.name}" attribute "${key}" to be ${JSON.stringify(value)}, got ${JSON.stringify(actual)}.\nExisting attributes: ${JSON.stringify(span.attributes, null, 2)}`,
         );
@@ -78,6 +133,20 @@ export const assertThatSpan = (
       for (const [key, value] of Object.entries(attrs)) {
         self.hasAttribute(key, value);
       }
+      return self;
+    },
+    hasNoAttributeStartingWith(prefix) {
+      if (!span)
+        throw new Error(
+          `Expected span to have no attribute starting with "${prefix}" but span was not found`,
+        );
+      const found = Object.keys(span.attributes).filter((key) =>
+        key.startsWith(prefix),
+      );
+      if (found.length > 0)
+        throw new Error(
+          `Expected span "${span.name}" to have no attribute starting with "${prefix}", got ${JSON.stringify(found)}`,
+        );
       return self;
     },
     hasTraceId(traceId) {
@@ -158,6 +227,42 @@ export const assertThatSpan = (
         );
       return self;
     },
+    hasKind(kind) {
+      if (!span)
+        throw new Error(
+          `Expected span to have kind "${kind}" but span was not found`,
+        );
+      const actual = span.startOptions.kind ?? 'internal';
+      if (actual !== kind)
+        throw new Error(
+          `Expected span "${span.name}" kind to be "${kind}", got "${actual}"`,
+        );
+      return self;
+    },
+    hasStatus(code) {
+      if (!span)
+        throw new Error(
+          `Expected span to have status "${code}" but span was not found`,
+        );
+      const actual = span.status?.code ?? 'unset';
+      if (actual !== code)
+        throw new Error(
+          `Expected span "${span.name}" status to be "${code}", got "${actual}"`,
+        );
+      return self;
+    },
+    hasLinks(links) {
+      if (!span)
+        throw new Error('Expected span to have links but span was not found');
+      const actual = (span.startOptions.links ?? []).map(
+        ({ traceId, spanId }) => ({ traceId, spanId }),
+      );
+      if (JSON.stringify(actual) !== JSON.stringify(links))
+        throw new Error(
+          `Expected span "${span.name}" to have links ${JSON.stringify(links)}, got ${JSON.stringify(actual)}`,
+        );
+      return self;
+    },
     hasCreationLinks(links) {
       if (!span)
         throw new Error(
@@ -175,29 +280,12 @@ export const assertThatSpan = (
       }
       return self;
     },
-    logged(level, msg, partialObj) {
+    logged(level, eventName, match) {
       if (!span)
         throw new Error('Expected span to have a log but span was not found');
-      const match = span.logs.find((r) => {
-        if (r.metadata.level !== level) return false;
-        if (msg !== undefined && r.data.body !== msg) return false;
-        if (partialObj !== undefined) {
-          const attributes = r.data.attributes;
-          if (!attributes) return false;
-          for (const [k, v] of Object.entries(partialObj)) {
-            if (JSON.stringify(attributes[k]) !== JSON.stringify(v))
-              return false;
-          }
-        }
-        return true;
-      });
-      if (!match)
+      if (!span.logs.some((log) => isMatchingLog(log, level, eventName, match)))
         throw new Error(
-          `Expected span "${span.name}" to have a "${level}" log${
-            msg ? ` with msg "${msg}"` : ''
-          }${
-            partialObj ? ` and obj ${JSON.stringify(partialObj)}` : ''
-          }. Logs: ${JSON.stringify(span.logs, null, 2)}`,
+          `Expected span "${span.name}" to have ${describeLogMatch(level, eventName, match)}. Logs: ${JSON.stringify(span.logs, null, 2)}`,
         );
       return self;
     },
@@ -267,18 +355,28 @@ export const assertThatSpans = (
         : undefined;
       const found = spans.filter((s) => {
         if (s.name !== name) return false;
-        if (parent) {
-          return (
-            s.startOptions.parent?.traceId === parent.ownContext.traceId &&
-            s.startOptions.parent?.spanId === parent.ownContext.spanId
-          );
-        }
-        if (filter?.noParent) return s.startOptions.parent === undefined;
+        if (
+          parent &&
+          (s.startOptions.parent?.traceId !== parent.ownContext.traceId ||
+            s.startOptions.parent?.spanId !== parent.ownContext.spanId)
+        )
+          return false;
+        if (filter?.noParent && s.startOptions.parent !== undefined)
+          return false;
+        if (
+          filter?.attributes &&
+          !hasAttributes(s.attributes, filter.attributes)
+        )
+          return false;
         return true;
       });
       if (found.length === 0)
         throw new Error(
-          `Expected span named "${name}" but found: [${spans.map((s) => s.name).join(', ')}]`,
+          `Expected span named "${name}"${
+            filter?.attributes
+              ? ` with attributes ${JSON.stringify(filter.attributes)}`
+              : ''
+          } but found: [${spans.map((s) => s.name).join(', ')}]`,
         );
       if (found.length > 1)
         throw new Error(
@@ -326,6 +424,24 @@ export const assertThatSpans = (
         },
       };
       return group;
+    },
+    logged(level, eventName, match) {
+      const logs = spans.flatMap((s) => s.logs);
+      if (!logs.some((log) => isMatchingLog(log, level, eventName, match)))
+        throw new Error(
+          `Expected ${describeLogMatch(level, eventName, match)} in spans [${spans.map((s) => s.name).join(', ')}]. Logs: ${JSON.stringify(logs, null, 2)}`,
+        );
+      return self;
+    },
+    loggedCount(n, level) {
+      const logs = spans
+        .flatMap((s) => s.logs)
+        .filter((log) => level === undefined || log.metadata.level === level);
+      if (logs.length !== n)
+        throw new Error(
+          `Expected ${n}${level ? ` "${level}"` : ''} log(s) across spans but found ${logs.length}. Logs: ${JSON.stringify(logs, null, 2)}`,
+        );
+      return self;
     },
     containSpanNamed(name) {
       const span = spans.find((s) => s.name === name);

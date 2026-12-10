@@ -5,7 +5,7 @@ tests:
   - name: a short burst of skipping does not fire
     interval: 1m
     input_series:
-      - series: 'emmett_projection_refused_count_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="a", emmett_projection_lock_action="skip"}'
+      - series: 'emmett_projection_handle_refusals_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="a", emmett_projection_lock_action="skip"}'
         values: '0 1+0x24'
     alert_rule_test:
       - eval_time: 2m
@@ -17,9 +17,9 @@ tests:
   - name: continued skipping across replicas fires after the pending duration
     interval: 1m
     input_series:
-      - series: 'emmett_projection_refused_count_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="a", emmett_projection_lock_action="skip"}'
+      - series: 'emmett_projection_handle_refusals_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="a", emmett_projection_lock_action="skip"}'
         values: '0+1x25'
-      - series: 'emmett_projection_refused_count_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="b", emmett_projection_lock_action="skip"}'
+      - series: 'emmett_projection_handle_refusals_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="b", emmett_projection_lock_action="skip"}'
         values: '0+1x25'
     alert_rule_test:
       - eval_time: 15m
@@ -40,7 +40,7 @@ tests:
   - name: no further observed increases resolve the alert
     interval: 1m
     input_series:
-      - series: 'emmett_projection_refused_count_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="a", emmett_projection_lock_action="skip"}'
+      - series: 'emmett_projection_handle_refusals_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="a", emmett_projection_lock_action="skip"}'
         values: '0+1x17 17+0x12'
     alert_rule_test:
       - eval_time: 16m
@@ -61,7 +61,7 @@ tests:
   - name: counter resets do not hide continued skipping
     interval: 1m
     input_series:
-      - series: 'emmett_projection_refused_count_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="a", emmett_projection_lock_action="skip"}'
+      - series: 'emmett_projection_handle_refusals_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="a", emmett_projection_lock_action="skip"}'
         values: '0+1x8 0+1x17'
     alert_rule_test:
       - eval_time: 16m
@@ -79,7 +79,7 @@ tests:
   - name: an unchanged historical total does not fire
     interval: 1m
     input_series:
-      - series: 'emmett_projection_refused_count_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="a", emmett_projection_lock_action="skip"}'
+      - series: 'emmett_projection_handle_refusals_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="a", emmett_projection_lock_action="skip"}'
         values: '100+0x25'
     alert_rule_test:
       - eval_time: 16m
@@ -88,7 +88,7 @@ tests:
   - name: rejected appends do not trigger the skipped-update alert
     interval: 1m
     input_series:
-      - series: 'emmett_projection_refused_count_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="a", emmett_projection_lock_action="fail"}'
+      - series: 'emmett_projection_handle_refusals_total{job="carts", emmett_projection_name="cart_summary", emmett_projection_version="2", emmett_projection_partition="emt:default", instance="a", emmett_projection_lock_action="fail"}'
         values: '0+1x25'
     alert_rule_test:
       - eval_time: 16m

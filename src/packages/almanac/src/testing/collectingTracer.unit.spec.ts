@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { LogEvent } from '../loggers/logger';
 import { collectingTracer } from './collectingTracer';
+import { assertThatSpans } from './spanAssertions';
 import { testObservabilityContextGenerator } from './contextGenerator';
 
 describe('collectingTracer', () => {
@@ -13,7 +14,7 @@ describe('collectingTracer', () => {
     });
 
     await tracer.startSpan('test-span', (span) => {
-      span.log(LogEvent.info('hello'));
+      span.log(LogEvent.info('test.hello', { body: 'hello' }));
       return Promise.resolve();
     });
 
@@ -23,6 +24,81 @@ describe('collectingTracer', () => {
     });
     expect(tracer.spans[0]!.logs[0]!.metadata.traceId).toBe('trace-1');
     expect(tracer.spans[0]!.logs[0]!.metadata.spanId).toBe('span-1');
+  });
+
+  it('collects the declared kind', async () => {
+    const tracer = collectingTracer();
+
+    await tracer.startSpan('emmett.processor.handle', () => Promise.resolve(), {
+      kind: 'consumer',
+    });
+
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('emmett.processor.handle')
+      .hasKind('consumer');
+  });
+
+  it('collects a span without a kind as internal', async () => {
+    const tracer = collectingTracer();
+
+    await tracer.startSpan('emmett.stream.append', () => Promise.resolve());
+
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('emmett.stream.append')
+      .hasKind('internal');
+  });
+
+  it('records the error status, error.type and error code set through setStatus', async () => {
+    class EmmettError extends Error {
+      code = 'VERSION_CONFLICT';
+    }
+    const error = new EmmettError('boom');
+    const tracer = collectingTracer();
+
+    await tracer.startSpan('emmett.command.handle', (span) => {
+      span.setStatus({ code: 'error', error });
+      return Promise.resolve();
+    });
+
+    expect(tracer.spans[0]!.status).toEqual({ code: 'error', error });
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('emmett.command.handle')
+      .hasStatus('error')
+      .hasAttributes({
+        'error.type': 'EmmettError',
+        'almanac.error.code': 'VERSION_CONFLICT',
+      });
+  });
+
+  it('records the error status and error.type of a span whose callback throws', async () => {
+    class EmmettError extends Error {}
+    const tracer = collectingTracer();
+
+    await expect(
+      tracer.startSpan('emmett.command.handle', () =>
+        Promise.reject(new EmmettError('boom')),
+      ),
+    ).rejects.toThrow('boom');
+
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('emmett.command.handle')
+      .hasStatus('error')
+      .hasAttribute('error.type', 'EmmettError');
+  });
+
+  it('keeps structured attribute values', async () => {
+    const tracer = collectingTracer();
+    const cart = { id: 'cart-1', items: [{ sku: 'shoes', quantity: 2 }] };
+
+    await tracer.startSpan('emmett.stream.append', (span) => {
+      span.setAttributes({ 'test.cart': cart, 'test.items': cart.items });
+      return Promise.resolve();
+    });
+
+    expect(tracer.spans[0]!.attributes).toEqual({
+      'test.cart': cart,
+      'test.items': cart.items,
+    });
   });
 
   it('preserves ids supplied directly on event metadata', async () => {
@@ -36,7 +112,7 @@ describe('collectingTracer', () => {
     await tracer.startSpan('test-span', (span) => {
       span.log(
         LogEvent(
-          'manual',
+          'test.manual',
           { body: 'manual' },
           {
             level: 'info',

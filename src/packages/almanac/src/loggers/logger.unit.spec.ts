@@ -7,7 +7,7 @@ describe('LogEvent', () => {
     const error = new Error();
 
     const event = LogEvent(
-      'hi',
+      'user.greeted',
       {
         body: 'Hi Oskar',
         error,
@@ -16,7 +16,7 @@ describe('LogEvent', () => {
       { level: 'info' },
     );
 
-    expect(event.name).toBe('hi');
+    expect(event.name).toBe('user.greeted');
     expect(event.data).toEqual({
       body: 'Hi Oskar',
       error,
@@ -30,7 +30,7 @@ describe('LogEvent', () => {
 
   it('uses explicit metadata while building named events', () => {
     const event = LogEvent(
-      'hi',
+      'user.greeted',
       { body: 'hi' },
       {
         level: 'info',
@@ -46,35 +46,60 @@ describe('LogEvent', () => {
     expect(event.metadata.spanId).toBe('span-1');
   });
 
-  it('builds message events', () => {
-    const event = LogEvent.message('info', 'hi', {
-      attributes: { userId: 'u1' },
-    });
-
-    expect(event.name).toBe('hi');
-    expect(event.data.body).toBe('hi');
-    expect(event.data.attributes).toEqual({ userId: 'u1' });
-    expect(event.metadata.level).toBe('info');
-    expect(typeof event.metadata.timestamp).toBe('number');
-    expect(event.metadata.traceId).toBeUndefined();
-    expect(event.metadata.spanId).toBeUndefined();
+  it('requires a telemetry name for every event', () => {
+    // @ts-expect-error a log needs an event name
+    LogEvent.info({ body: 'hi' });
+    // @ts-expect-error an event name must be lowercase and have a dot
+    LogEvent.info('User registered', { body: 'hi' });
+    // @ts-expect-error an event name must have a dot
+    LogEvent('hi', { body: 'hi' }, { level: 'info' });
+    // @ts-expect-error an error log takes its error in the event data
+    LogEvent.error(new Error('boom'), 'operation.failed');
+    expect(LogEvent).not.toHaveProperty('message');
   });
 
-  it('can stamp explicit trace context while building message events', () => {
-    const event = LogEvent.message('info', 'hi', undefined, {
-      traceId: 'trace-1',
-      spanId: 'span-1',
+  it('builds a level event from its name and data, like a named event', () => {
+    const error = new Error('boom');
+
+    const event = LogEvent.error('operation.failed', {
+      body: 'Operation failed',
+      attributes: { orderId: 'o9' },
+      error,
     });
+
+    expect(event.name).toBe('operation.failed');
+    expect(event.data).toEqual({
+      body: 'Operation failed',
+      attributes: { orderId: 'o9' },
+      error,
+    });
+    expect(event.metadata.level).toBe('error');
+  });
+
+  it('builds a level event that has only a name', () => {
+    const event = LogEvent.info('service.started');
+
+    expect(event.name).toBe('service.started');
+    expect(event.data).toEqual({});
+    expect(event.metadata.level).toBe('info');
+  });
+
+  it('can stamp explicit trace context while building events', () => {
+    const event = LogEvent.info(
+      'user.greeted',
+      { body: 'hi' },
+      { traceId: 'trace-1', spanId: 'span-1' },
+    );
 
     expect(event.metadata.traceId).toBe('trace-1');
     expect(event.metadata.spanId).toBe('span-1');
   });
 
-  it('supports destructurable pino-like event factories', () => {
+  it('supports destructurable level factories', () => {
     const { info, error } = LogEvent;
-    const infoEvent = info({ eventName: 'user.registered', userId: 'u1' });
+    const infoEvent = info('user.registered', { attributes: { userId: 'u1' } });
     const err = new Error('boom');
-    const errorEvent = error(err, 'operation.failed');
+    const errorEvent = error('operation.failed', { error: err });
 
     expect(infoEvent.name).toBe('user.registered');
     expect(infoEvent.metadata.level).toBe('info');
@@ -101,45 +126,19 @@ describe('logger', () => {
     return { events, log };
   };
 
-  it('maps (attributes, msg) to body + attributes', () => {
-    const { events, log } = capture();
-    log(LogEvent.info({ userId: 'u1' }, 'hi'));
-
-    expect(events).toHaveLength(1);
-    expect(events[0]!.data.body).toBe('hi');
-    expect(events[0]!.data.attributes).toEqual({ userId: 'u1' });
-    expect(events[0]!.name).toBe('hi');
-  });
-
-  it('lifts the reserved eventName key into the EventName field', () => {
-    const { events, log } = capture();
-    log(LogEvent.info({ eventName: 'user.registered', userId: 'u1' }));
-
-    expect(events[0]!.name).toBe('user.registered');
-    expect(events[0]!.data.attributes).toEqual({ userId: 'u1' });
-    expect(events[0]!.data.body).toBeUndefined();
-  });
-
-  it('keeps the EventName identity and the Body message distinct', () => {
+  it('forwards a level event with its name, body and attributes', () => {
     const { events, log } = capture();
     log(
-      LogEvent.info(
-        { eventName: 'user.registered', userId: 'u1' },
-        'New user signed up',
-      ),
+      LogEvent.info('user.registered', {
+        body: 'New user signed up',
+        attributes: { userId: 'u1' },
+      }),
     );
 
+    expect(events).toHaveLength(1);
     expect(events[0]!.name).toBe('user.registered');
     expect(events[0]!.data.body).toBe('New user signed up');
     expect(events[0]!.data.attributes).toEqual({ userId: 'u1' });
-  });
-
-  it('maps an Error to the error field', () => {
-    const { events, log } = capture();
-    const err = new Error('boom');
-    log(LogEvent.error(err));
-
-    expect(events[0]!.data.error).toBe(err);
   });
 
   it('forwards a built LogEvent unchanged', () => {
@@ -162,8 +161,8 @@ describe('logger', () => {
 
   it('forwards debug and trace events when no minLevel is set', () => {
     const { events, log } = capture();
-    const debug = LogEvent.debug('cache miss');
-    const trace = LogEvent.trace('entering handler');
+    const debug = LogEvent.debug('cache.missed');
+    const trace = LogEvent.trace('handler.entered');
 
     log(debug);
     log(trace);
@@ -173,9 +172,9 @@ describe('logger', () => {
 
   it('drops events below an explicit minLevel', () => {
     const { events, log } = capture('warn');
-    const warn = LogEvent.warn('degraded');
+    const warn = LogEvent.warn('service.degraded');
 
-    log(LogEvent.info({ userId: 'u1' }, 'hi'));
+    log(LogEvent.info('user.greeted', { attributes: { userId: 'u1' } }));
     log(warn);
 
     expect(events).toEqual([warn]);
@@ -185,8 +184,9 @@ describe('logger', () => {
     const withoutMinLevel = capture();
     const withTraceMinLevel = capture('trace');
 
-    withoutMinLevel.log(LogEvent.silent('shh'));
-    withTraceMinLevel.log(LogEvent.silent('shh'));
+    const silent = LogEvent.silent('user.whispered');
+    withoutMinLevel.log(silent);
+    withTraceMinLevel.log(silent);
 
     expect(withoutMinLevel.events).toEqual([]);
     expect(withTraceMinLevel.events).toEqual([]);
@@ -203,12 +203,22 @@ describe('logger', () => {
 
 describe('noopLogger', () => {
   it('accepts LogEvents without throwing', () => {
-    expect(() => noopLogger(LogEvent.info('message'))).not.toThrow();
+    expect(() => noopLogger(LogEvent.info('test.noted'))).not.toThrow();
     expect(() =>
-      noopLogger(LogEvent.info({ key: 'value' }, 'message')),
+      noopLogger(
+        LogEvent.info('test.noted', {
+          body: 'message',
+          attributes: { key: 'value' },
+        }),
+      ),
     ).not.toThrow();
     expect(() =>
-      noopLogger(LogEvent.error(new Error('boom'), 'oops')),
+      noopLogger(
+        LogEvent.error('test.failed', {
+          body: 'oops',
+          error: new Error('boom'),
+        }),
+      ),
     ).not.toThrow();
   });
 });

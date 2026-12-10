@@ -46,6 +46,23 @@ describe('EmmettInstrumentation', () => {
     expect(merged?.includeMessagePayloads).toBe(true);
   });
 
+  it('writes the create span switch and the message attribute options into the store', () => {
+    const messageAttributes = () => ({ 'shop.message.kind': 'cart' });
+    new EmmettInstrumentation({
+      spanPerAppendedMessage: false,
+      includeMessagePayloads: { ProductItemAdded: ['productId'] },
+      messageAttributes,
+    });
+
+    const merged = mergeWithDefaultObservability(undefined, undefined);
+
+    expect(merged?.spanPerAppendedMessage).toBe(false);
+    expect(merged?.includeMessagePayloads).toEqual({
+      ProductItemAdded: ['productId'],
+    });
+    expect(merged?.messageAttributes).toBe(messageAttributes);
+  });
+
   it('restores the prior default observability on disable', () => {
     const sentinel = { pollTracing: 'active' } as EmmettObservabilityConfig;
     setupEmmettObservability(sentinel);

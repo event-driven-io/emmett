@@ -1,3 +1,5 @@
+import type { MetricAttributeValue, MetricAttributes } from '../attributes';
+import type { MetricUnit } from '../meters';
 import type {
   CollectedCounter,
   CollectedGauge,
@@ -7,15 +9,20 @@ import type {
 
 type CollectedEntry = {
   value: number;
-  attributes?: Record<string, unknown>;
+  unit?: MetricUnit;
+  attributes?: MetricAttributes;
 };
 
 type CounterAssertions = {
   hasValue(value: number): CounterAssertions;
   recordedTimes(n: number): CounterAssertions;
   recordedValues(values: number[]): CounterAssertions;
-  hasAttribute(key: string, value: unknown): CounterAssertions;
-  hasAttributes(attrs: Record<string, unknown>): CounterAssertions;
+  hasAttribute(
+    key: string,
+    value: MetricAttributeValue | undefined,
+  ): CounterAssertions;
+  hasAttributes(attrs: MetricAttributes): CounterAssertions;
+  hasUnit(unit: MetricUnit): CounterAssertions;
 };
 
 type HistogramAssertions = {
@@ -23,23 +30,35 @@ type HistogramAssertions = {
   hasValueAtLeast(min: number): HistogramAssertions;
   recordedTimes(n: number): HistogramAssertions;
   recordedValues(values: number[]): HistogramAssertions;
-  hasAttribute(key: string, value: unknown): HistogramAssertions;
-  hasAttributes(attrs: Record<string, unknown>): HistogramAssertions;
+  hasAttribute(
+    key: string,
+    value: MetricAttributeValue | undefined,
+  ): HistogramAssertions;
+  hasAttributes(attrs: MetricAttributes): HistogramAssertions;
+  hasUnit(unit: MetricUnit): HistogramAssertions;
 };
 
 type GaugeAssertions = {
   hasValue(value: number): GaugeAssertions;
   recordedTimes(n: number): GaugeAssertions;
   recordedValues(values: number[]): GaugeAssertions;
-  hasAttribute(key: string, value: unknown): GaugeAssertions;
-  hasAttributes(attrs: Record<string, unknown>): GaugeAssertions;
+  hasAttribute(
+    key: string,
+    value: MetricAttributeValue | undefined,
+  ): GaugeAssertions;
+  hasAttributes(attrs: MetricAttributes): GaugeAssertions;
+  hasUnit(unit: MetricUnit): GaugeAssertions;
+};
+
+export type MetricFilter = {
+  attributes?: MetricAttributes;
 };
 
 export type MeterCollectionAssertions = {
-  haveCounterNamed(name: string): CounterAssertions;
+  haveCounterNamed(name: string, filter?: MetricFilter): CounterAssertions;
   haveNoCounterNamed(name: string): void;
-  haveHistogramNamed(name: string): HistogramAssertions;
-  haveGaugeNamed(name: string): GaugeAssertions;
+  haveHistogramNamed(name: string, filter?: MetricFilter): HistogramAssertions;
+  haveGaugeNamed(name: string, filter?: MetricFilter): GaugeAssertions;
 };
 
 const assertAttribute = (
@@ -81,18 +100,27 @@ const metricsAssertions = <Self>(
       );
     return self();
   },
-  hasAttribute(key: string, value: unknown): Self {
-    const entry = entries[0];
-    if (!entry)
+  hasAttribute(key: string, value: MetricAttributeValue | undefined): Self {
+    if (entries.length === 0)
       throw new Error(
         `Expected ${kind} "${name}" to exist but it was not recorded`,
       );
-    assertAttribute(kind, name, entry.attributes, key, value);
+    for (const entry of entries)
+      assertAttribute(kind, name, entry.attributes, key, value);
     return self();
   },
-  hasAttributes(attrs: Record<string, unknown>): Self {
+  hasAttributes(attrs: MetricAttributes): Self {
     for (const [key, value] of Object.entries(attrs))
-      assertAttribute(kind, name, entries[0]?.attributes, key, value);
+      for (const entry of entries)
+        assertAttribute(kind, name, entry.attributes, key, value);
+    return self();
+  },
+  hasUnit(unit: MetricUnit): Self {
+    const actual = entries[0]?.unit;
+    if (actual !== unit)
+      throw new Error(
+        `Expected ${kind} "${name}" unit to be "${unit}", got "${actual}"`,
+      );
     return self();
   },
 });
@@ -171,6 +199,36 @@ const assertThatGauge = (
   return self;
 };
 
+const hasAttributes = (
+  entry: CollectedEntry,
+  filter: MetricFilter | undefined,
+): boolean =>
+  Object.entries(filter?.attributes ?? {}).every(([key, value]) =>
+    Array.isArray(value)
+      ? JSON.stringify(entry.attributes?.[key]) === JSON.stringify(value)
+      : entry.attributes?.[key] === value,
+  );
+
+const findRecordings = <Entry extends CollectedEntry & { name: string }>(
+  kind: string,
+  recorded: Entry[],
+  name: string,
+  filter: MetricFilter | undefined,
+): Entry[] => {
+  const entries = recorded.filter(
+    (entry) => entry.name === name && hasAttributes(entry, filter),
+  );
+  if (entries.length === 0)
+    throw new Error(
+      `Expected ${kind} named "${name}"${
+        filter?.attributes
+          ? ` with attributes ${JSON.stringify(filter.attributes)}`
+          : ''
+      } but found: [${[...new Set(recorded.map((entry) => entry.name))].join(', ')}]`,
+    );
+  return entries;
+};
+
 export const assertThatMetrics = (
   meter: CollectingMeter,
 ): MeterCollectionAssertions => ({
@@ -178,28 +236,22 @@ export const assertThatMetrics = (
     if (meter.counters.some((counter) => counter.name === name))
       throw new Error(`Expected no counter named "${name}"`);
   },
-  haveCounterNamed(name) {
-    const entries = meter.counters.filter((c) => c.name === name);
-    if (entries.length === 0)
-      throw new Error(
-        `Expected counter named "${name}" but found: [${[...new Set(meter.counters.map((c) => c.name))].join(', ')}]`,
-      );
-    return assertThatCounter(entries, name);
+  haveCounterNamed(name, filter) {
+    return assertThatCounter(
+      findRecordings('counter', meter.counters, name, filter),
+      name,
+    );
   },
-  haveHistogramNamed(name) {
-    const entries = meter.histograms.filter((h) => h.name === name);
-    if (entries.length === 0)
-      throw new Error(
-        `Expected histogram named "${name}" but found: [${[...new Set(meter.histograms.map((h) => h.name))].join(', ')}]`,
-      );
-    return assertThatHistogram(entries, name);
+  haveHistogramNamed(name, filter) {
+    return assertThatHistogram(
+      findRecordings('histogram', meter.histograms, name, filter),
+      name,
+    );
   },
-  haveGaugeNamed(name) {
-    const entries = meter.gauges.filter((g) => g.name === name);
-    if (entries.length === 0)
-      throw new Error(
-        `Expected gauge named "${name}" but found: [${[...new Set(meter.gauges.map((g) => g.name))].join(', ')}]`,
-      );
-    return assertThatGauge(entries, name);
+  haveGaugeNamed(name, filter) {
+    return assertThatGauge(
+      findRecordings('gauge', meter.gauges, name, filter),
+      name,
+    );
   },
 });

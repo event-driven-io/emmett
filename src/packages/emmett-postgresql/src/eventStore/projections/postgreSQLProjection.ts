@@ -22,6 +22,7 @@ import {
   handleInlineProjections,
   EmmettAttributes,
   EmmettMetrics,
+  EmmettSpans,
   LogEvent,
   noopScope,
   projection,
@@ -167,14 +168,14 @@ export const handleProjections = async <EventType extends Event = Event>(
           };
           const eventAttributes = {
             ...metricAttributes,
-            [EmmettAttributes.projection.eventCount]: filteredEvents.length,
-            [EmmettAttributes.projection.messageIds]: filteredEvents.map(
+            [EmmettAttributes.projection.event.count]: filteredEvents.length,
+            [EmmettAttributes.projection.event.ids]: filteredEvents.map(
               ({ metadata }) => metadata.messageId,
             ),
-            [EmmettAttributes.projection.streamNames]: filteredEvents.map(
+            [EmmettAttributes.projection.stream.names]: filteredEvents.map(
               ({ metadata }) => metadata.streamName,
             ),
-            [EmmettAttributes.projection.streamPositions]: filteredEvents.map(
+            [EmmettAttributes.projection.stream.positions]: filteredEvents.map(
               ({ metadata }) => metadata.streamPosition.toString(),
             ),
           };
@@ -182,7 +183,7 @@ export const handleProjections = async <EventType extends Event = Event>(
             target: 'currentSpan',
           });
           observabilityScope.meter
-            .counter(EmmettMetrics.projection.refusedCount)
+            .counter(EmmettMetrics.projection.handle.refusals)
             .add(1, metricAttributes);
 
           if (onInlineProjectionRefused === 'fail') {
@@ -193,10 +194,14 @@ export const handleProjections = async <EventType extends Event = Event>(
 
           observabilityScope.log(
             LogEvent.warn(
-              eventAttributes,
-              lock.reason === 'projection_inactive'
-                ? 'Inline projection skipped because it is not active'
-                : 'Inline projection skipped because its lock was not acquired',
+              `${EmmettSpans.projection.handle.operation}.skipped`,
+              {
+                body:
+                  lock.reason === 'projection_inactive'
+                    ? 'Inline projection skipped because it is not active'
+                    : 'Inline projection skipped because its lock was not acquired',
+                attributes: { ...eventAttributes },
+              },
             ),
           );
           return;

@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import {
   collectingTracer,
+  ObservabilitySpec,
   testObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
+import { EmmettTelemetryNaming } from '../observability';
 import { describe, it } from 'vitest';
 import { EmmettError } from '../errors';
 import { getInMemoryEventStore } from '../eventStore';
@@ -836,7 +838,12 @@ void describe('Workflow Processor', () => {
       // Given
       const contextGenerator = testObservabilityContextGenerator({
         traceIds: ['processor-trace', 'message-trace', 'append-trace'],
-        spanIds: ['processor-span', 'message-span', 'append-span'],
+        spanIds: [
+          'processor-span',
+          'message-span',
+          'append-span',
+          'create-span',
+        ],
         messageIds: 'appended-message',
         correlationIds: 'unused-correlation',
       });
@@ -889,13 +896,13 @@ void describe('Workflow Processor', () => {
       // Then
       const { events } = await eventStore.readStream(streamName);
 
-      // trace/span come from the append span, not the output message scope
+      // trace/span come from the message's create span, not the output message scope
       assertMatches(events.at(-1)?.metadata, {
         messageId: 'appended-message',
         correlationId: 'checkout-correlation',
         causationId: 'checkout-message',
         traceId: 'append-trace',
-        spanId: 'append-span',
+        spanId: 'create-span',
       });
     });
 
@@ -1201,5 +1208,47 @@ void describe('Workflow Processor', () => {
 
       assertFalse(await eventStore.streamExists(wrongStream));
     });
+  });
+
+  void it('logs a failing workflow once, on the processor message span', async () => {
+    const groupCheckoutId = randomUUID();
+    const input = recorded<InitiateGroupCheckout>({
+      type: 'InitiateGroupCheckout',
+      kind: 'Command',
+      data: {
+        groupCheckoutId,
+        clerkId: 'clerk-1',
+        guestStayAccountIds: ['guest-1'],
+        now: new Date(),
+      },
+    });
+
+    await ObservabilitySpec.for({ naming: EmmettTelemetryNaming })(
+      (observability) => ({
+        eventStore: getInMemoryEventStore({ observability }),
+        processor: workflowProcessor({
+          ...workflowOptions,
+          processorId: 'group-checkout',
+          workflow: {
+            ...workflowOptions.workflow,
+            decide: () => {
+              throw new EmmettError('boom');
+            },
+          },
+          observability,
+        }),
+      }),
+    )
+      .when(async ({ eventStore, processor }) => {
+        await processor.start({ session: { messageStore: eventStore } });
+        await processor.handle([input], {
+          session: { messageStore: eventStore },
+        });
+      })
+      .then(({ spans }) =>
+        spans
+          .loggedCount(1, 'error')
+          .logged('error', 'emmett.processor.message.handle.exception'),
+      );
   });
 });

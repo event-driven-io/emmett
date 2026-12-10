@@ -27,6 +27,14 @@ describe('noopTracer', () => {
     ).rejects.toThrow('boom');
   });
 
+  it('supports setStatus without throwing', async () => {
+    const tracer = noopTracer();
+    await tracer.startSpan('test', (span) => {
+      span.setStatus({ code: 'error', error: new Error('boom') });
+      return Promise.resolve();
+    });
+  });
+
   it('supports addLink without throwing', async () => {
     const tracer = noopTracer();
     await tracer.startSpan('test', (span) => {
@@ -38,13 +46,23 @@ describe('noopTracer', () => {
   it('span.log accepts all 7 levels without throwing', async () => {
     const tracer = noopTracer();
     await tracer.startSpan('test', (span) => {
-      span.log(LogEvent.info({ orderId: '123' }, 'OrderPlaced'));
-      span.log(LogEvent.error(new Error('boom'), 'operation failed'));
-      span.log(LogEvent.warn('degraded'));
-      span.log(LogEvent.debug('details'));
-      span.log(LogEvent.trace('verbose'));
-      span.log(LogEvent.fatal('critical'));
-      span.log(LogEvent.silent('shh'));
+      span.log(
+        LogEvent.info('test.order_placed', {
+          body: 'OrderPlaced',
+          attributes: { orderId: '123' },
+        }),
+      );
+      span.log(
+        LogEvent.error('test.operation_failed', {
+          body: 'operation failed',
+          error: new Error('boom'),
+        }),
+      );
+      span.log(LogEvent.warn('test.degraded', { body: 'degraded' }));
+      span.log(LogEvent.debug('test.details', { body: 'details' }));
+      span.log(LogEvent.trace('test.verbose', { body: 'verbose' }));
+      span.log(LogEvent.fatal('test.critical', { body: 'critical' }));
+      span.log(LogEvent.silent('test.shh', { body: 'shh' }));
       return Promise.resolve();
     });
   });

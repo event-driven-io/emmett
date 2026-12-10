@@ -30,7 +30,7 @@ export const URLS = {
   otelCollectorMetrics: 'http://localhost:8889/metrics',
 } as const;
 
-const COMMAND_METRIC = 'emmett_command_handling_duration_count';
+const COMMAND_METRIC = 'emmett_command_handle_duration_seconds_count';
 
 // ─── resource handles ─────────────────────────────────────────────────────────
 
@@ -130,27 +130,30 @@ export const observability = delorean({
         }
       },
     ),
-    verify('Tempo received the trace with command.handle span', async () => {
-      assertOk(
-        context.traceId,
-        'traceId not set — x-trace-id check must run first',
-      );
-
-      try {
-        const spans = await trc.traces.waitForSpan(
+    verify(
+      'Tempo received the trace with emmett.command.handle span',
+      async () => {
+        assertOk(
           context.traceId,
-          'command.handle',
-          {
-            timeout: 30_000,
-          },
+          'traceId not set — x-trace-id check must run first',
         );
-        console.log(`\n  spans: ${spans.join(', ')}`);
-      } catch (err) {
-        console.error(`\n  ✗ trace not found in Tempo: ${context.traceId}`);
-        await collector.logs(20);
-        throw err;
-      }
-    }),
+
+        try {
+          const spans = await trc.traces.waitForSpan(
+            context.traceId,
+            'emmett.command.handle AddProductItemToShoppingCart',
+            {
+              timeout: 30_000,
+            },
+          );
+          console.log(`\n  spans: ${spans.join(', ')}`);
+        } catch (err) {
+          console.error(`\n  ✗ trace not found in Tempo: ${context.traceId}`);
+          await collector.logs(20);
+          throw err;
+        }
+      },
+    ),
     verify('Loki received logs correlated to the service', async () => {
       // Trigger the only explicit pino log in this sample — the MessageBus handler
       // logs "Shopping Cart confirmed" via pino-opentelemetry-transport → OTel collector → Loki.

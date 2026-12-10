@@ -1,7 +1,8 @@
+import { spanDefinition } from '../scopes/spanDefinition';
 import { describe, expect, it } from 'vitest';
 import { LogEvent, type AnyLogEvent } from '../loggers';
 import { ObservabilityScope } from '../scopes';
-import { collectingTracer } from '../testing';
+import { assertThatSpans, collectingTracer } from '../testing';
 import { DISABLED } from './options';
 import { observability } from './observability';
 
@@ -11,8 +12,10 @@ describe('configured observability', () => {
     const configured = observability({ logging: (event) => logs.push(event) });
     const scope = ObservabilityScope(configured);
 
-    await scope.startScope('handle request', (active) => {
-      active.log(LogEvent.info('request handled'));
+    await scope.startScope(spanDefinition('test.handle_request'), (active) => {
+      active.log(
+        LogEvent.info('test.request_handled', { body: 'request handled' }),
+      );
       return Promise.resolve();
     });
 
@@ -31,8 +34,10 @@ describe('configured observability', () => {
     });
     const scope = ObservabilityScope(configured);
 
-    await scope.startScope('handle request', (active) => {
-      active.log(LogEvent.info('request handled'));
+    await scope.startScope(spanDefinition('test.handle_request'), (active) => {
+      active.log(
+        LogEvent.info('test.request_handled', { body: 'request handled' }),
+      );
       return Promise.resolve();
     });
 
@@ -45,13 +50,16 @@ describe('configured observability', () => {
     const configured = observability({ tracing });
     const scope = ObservabilityScope(configured);
 
-    await scope.startScope('handle request', (active) => {
-      active.log(LogEvent.info('request handled'));
+    await scope.startScope(spanDefinition('test.handle_request'), (active) => {
+      active.log(
+        LogEvent.info('test.request_handled', { body: 'request handled' }),
+      );
       return Promise.resolve();
     });
 
-    expect(tracing.spans).toHaveLength(1);
-    expect(tracing.spans[0]!.logs).toEqual([]);
+    assertThatSpans(tracing.spans)
+      .hasSingleSpanNamed('test.handle_request')
+      .noLogs();
   });
 
   it('keeps logging active when tracing is explicitly disabled', async () => {
@@ -62,8 +70,10 @@ describe('configured observability', () => {
     });
     const scope = ObservabilityScope(configured);
 
-    await scope.startScope('handle request', (active) => {
-      active.log(LogEvent.info('request handled'));
+    await scope.startScope(spanDefinition('test.handle_request'), (active) => {
+      active.log(
+        LogEvent.info('test.request_handled', { body: 'request handled' }),
+      );
       return Promise.resolve();
     });
 

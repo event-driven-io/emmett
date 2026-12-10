@@ -1,6 +1,6 @@
 import {
   defaultObservabilityContextGenerator,
-  MessagingAttributes,
+  LogEvent,
   noopLogger,
   noopMeter,
   noopTracer,
@@ -15,13 +15,23 @@ import {
 import {
   EmmettAttributes,
   EmmettMetrics,
-  MessagingSystemName,
-  ScopeTypes,
+  EmmettSpans,
   type EmmettObservabilityConfig,
   type OperationObservabilityOptions,
   withOperationAttributes,
 } from '../../observability';
+import {
+  asError,
+  exceptionLogLevel,
+  failureAttributes,
+} from '../../observability/failures';
 import { mergeWithDefaultObservability } from '../../observability/defaultObservability';
+import {
+  messageSpanAttributes,
+  messageSpanObservability,
+  type ResolvedMessageSpanObservability,
+} from '../../observability/messagePayloads';
+import type { Message } from '../../typing';
 
 export type WorkflowObservabilityConfig = Pick<
   EmmettObservabilityConfig,
@@ -32,16 +42,16 @@ export type WorkflowObservabilityConfig = Pick<
   | 'contextGenerator'
   | 'attributeTarget'
   | 'includeMessagePayloads'
+  | 'messageAttributes'
 >;
 
-export type ResolvedWorkflowObservability = {
+export type ResolvedWorkflowObservability = ResolvedMessageSpanObservability & {
   tracer: Tracer;
   meter: Meter;
   logger: Logger;
-  propagation: TracePropagation;
+  propagation: TracePropagation | undefined;
   contextGenerator: ObservabilityContextGenerator;
   attributeTarget: AttributeTarget;
-  includeMessagePayloads: boolean;
 };
 
 export const workflowObservability = (
@@ -57,11 +67,11 @@ export const workflowObservability = (
     tracer: observability?.tracer ?? noopTracer(),
     meter: observability?.meter ?? noopMeter(),
     logger: observability?.logger ?? noopLogger,
-    propagation: observability?.propagation ?? 'links',
+    propagation: observability?.propagation,
     contextGenerator:
       observability?.contextGenerator ?? defaultObservabilityContextGenerator,
     attributeTarget: observability?.attributeTarget ?? 'both',
-    includeMessagePayloads: observability?.includeMessagePayloads ?? false,
+    ...messageSpanObservability(observability),
   };
 };
 
@@ -69,6 +79,8 @@ export type WorkflowCollectorContext = {
   workflowId: string;
   workflowType: string;
   inputType: string;
+  streamName: string;
+  input?: Message;
 };
 
 export const workflowCollector = (
@@ -79,9 +91,8 @@ export const workflowCollector = (
     attributePrefix: 'emmett',
   });
   const A = EmmettAttributes;
-  const M = MessagingAttributes;
-  const processingDuration = observability.meter.histogram(
-    EmmettMetrics.workflow.processingDuration,
+  const handleDuration = observability.meter.duration(
+    EmmettMetrics.workflow.handle.duration,
   );
 
   return {
@@ -90,41 +101,53 @@ export const workflowCollector = (
       fn: (scope: ObservabilityScope) => Promise<T>,
       options?: OperationObservabilityOptions,
     ): Promise<T> => {
-      const start = Date.now();
+      const timer = handleDuration.startTimer();
+      const workflowIds = {
+        [A.workflow.id]: context.workflowId,
+        [A.workflow.type]: context.workflowType,
+        [A.stream.name]: context.streamName,
+      };
+      const span = EmmettSpans.workflow.handle;
+      const { attributes, logFailure } = context.input
+        ? messageSpanAttributes(observability, context.input)
+        : { attributes: {}, logFailure: undefined };
       return startScope(
-        'workflow.handle',
+        span,
         async (scope) => {
-          const { correlationId, causationId } = scope.context;
-          scope.setAttributes({
-            [A.scope.type]: ScopeTypes.workflow,
-            [A.workflow.id]: context.workflowId,
-            [A.workflow.type]: context.workflowType,
-            [A.workflow.inputType]: context.inputType,
-            [M.system]: MessagingSystemName,
-            ...(correlationId
-              ? { [M.message.correlationId]: correlationId }
-              : {}),
-            ...(causationId ? { [M.message.causationId]: causationId } : {}),
-          });
-
-          let status = 'success';
+          logFailure?.(scope, span);
+          let failure: { error: unknown } | undefined;
           try {
-            const result = await fn(scope);
-            return result;
-          } catch (err) {
-            status = 'failure';
-            throw err;
+            return await fn(scope);
+          } catch (error) {
+            failure = { error };
+            if (!options?.scope)
+              scope.log(
+                LogEvent(
+                  `${EmmettSpans.workflow.handle.operation}.exception`,
+                  {
+                    body: 'Workflow handling failed',
+                    error: asError(error),
+                    attributes: workflowIds,
+                  },
+                  { level: exceptionLogLevel(error) },
+                ),
+              );
+            throw error;
           } finally {
-            processingDuration.record(Date.now() - start, {
+            timer.stop({
               [A.workflow.type]: context.workflowType,
-              status,
+              ...failureAttributes(failure),
             });
           }
         },
-        withOperationAttributes(options, {
-          [A.scope.type]: ScopeTypes.workflow,
-          [A.workflow.type]: context.workflowType,
-        }),
+        {
+          ...withOperationAttributes(options, {
+            ...attributes,
+            ...workflowIds,
+            [A.workflow.input.type]: context.inputType,
+          }),
+          target: context.inputType,
+        },
       );
     },
 
@@ -133,18 +156,17 @@ export const workflowCollector = (
       outputs: { type: string }[],
     ): void => {
       scope.setAttributes({
-        [A.workflow.outputs]: outputs.map((o) => o.type),
-        [A.workflow.outputsCount]: outputs.length,
+        [A.workflow.output.types]: outputs.map((o) => o.type),
+        [A.workflow.output.count]: outputs.length,
       });
     },
 
-    recordStateRebuild: (
-      scope: ObservabilityScope,
-      eventCount: number,
-    ): void => {
-      scope.setAttributes({
-        [A.workflow.stateRebuildEventCount]: eventCount,
-      });
+    recordVersionBefore: (scope: ObservabilityScope, version: bigint): void => {
+      scope.setAttributes({ [A.stream.version.before]: Number(version) });
+    },
+
+    recordVersionAfter: (scope: ObservabilityScope, version: bigint): void => {
+      scope.setAttributes({ [A.stream.version.after]: Number(version) });
     },
   };
 };

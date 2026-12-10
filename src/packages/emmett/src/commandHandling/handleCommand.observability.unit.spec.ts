@@ -1,6 +1,8 @@
+import { EmmettTelemetryNaming } from '../observability/attributes';
 import {
-  MessagingAttributes,
+  ObservabilityScope,
   ObservabilitySpec,
+  spanDefinition,
   testObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
 import { v4 as uuid } from 'uuid';
@@ -10,24 +12,27 @@ import {
   getInMemoryEventStore,
 } from '../eventStore';
 import { setupEmmettObservability } from '../observability';
-import {
-  EmmettAttributes,
-  EmmettMetrics,
-  MessagingSystemName,
-} from '../observability/attributes';
+import { EmmettAttributes, EmmettMetrics } from '../observability/attributes';
 import {
   assertDeepEqual,
   EventStoreBehaviours,
   WrapEventStore,
 } from '../testing';
-import type { Event } from '../typing';
-import { CommandHandler } from './handleCommand';
+import type { Command, Event } from '../typing';
+import { NoRetries } from '../utils';
+import { CommandHandler, type CommandHandlerFunction } from './handleCommand';
+import { rejectOn, skipOn, stopAfter } from './middleware';
+
+const naming = {
+  ...EmmettTelemetryNaming,
+  externalNames: ['shop.product.id', 'test.append.option', 'test.request'],
+};
 
 type ItemAdded = Event<'ItemAdded', { productId: string }>;
 type Cart = { count: number };
 
 describe('handler observability', () => {
-  const given = ObservabilitySpec.for();
+  const given = ObservabilitySpec.for({ naming });
 
   afterEach(() => setupEmmettObservability(undefined));
 
@@ -67,24 +72,19 @@ describe('handler observability', () => {
       )
       .then(({ spans }) => {
         const commandSpan = spans
-          .hasSingleSpanNamed('command.handle')
+          .hasSingleSpanNamed('emmett.command.handle')
           .hasAttributes({
-            [EmmettAttributes.scope.type]: 'command',
             [EmmettAttributes.scope.main]: true,
             [EmmettAttributes.stream.name]: streamId,
-            [EmmettAttributes.command.status]: 'success',
-            [EmmettAttributes.command.eventTypes]: ['ItemAdded'],
-            [EmmettAttributes.command.eventCount]: 1,
-            [EmmettAttributes.stream.versionBefore]: 0,
-            [EmmettAttributes.stream.versionAfter]: 1,
-            [MessagingAttributes.message.correlationId]: expectedCorrelationId,
-            [MessagingAttributes.batch.messageCount]: 1,
-            [MessagingAttributes.destination.name]: streamId,
-            [MessagingAttributes.system]: MessagingSystemName,
+            [EmmettAttributes.command.event.types]: ['ItemAdded'],
+            [EmmettAttributes.command.event.count]: 1,
+            [EmmettAttributes.stream.version.before]: 0,
+            [EmmettAttributes.stream.version.after]: 1,
+            [EmmettAttributes.message.correlationId]: expectedCorrelationId,
           });
 
-        commandSpan.hasChildNamed('eventStore.appendToStream').hasAttributes({
-          [MessagingAttributes.message.correlationId]: expectedCorrelationId,
+        commandSpan.hasChildNamed('emmett.stream.append').hasAttributes({
+          [EmmettAttributes.message.correlationId]: expectedCorrelationId,
         });
       });
   });
@@ -136,18 +136,71 @@ describe('handler observability', () => {
         )
         .then(({ spans }) => {
           const commandSpan = spans
-            .hasSingleSpanNamed('command.handle')
+            .hasSingleSpanNamed('emmett.command.handle')
             .hasParent({ traceId: expectedTraceId, spanId: expectedSpanId })
             .hasAttributes({
-              [MessagingAttributes.message.correlationId]:
-                expectedCorrelationId,
-              [MessagingAttributes.message.causationId]: expectedCausationId,
+              [EmmettAttributes.message.correlationId]: expectedCorrelationId,
+              [EmmettAttributes.message.causationId]: expectedCausationId,
             });
 
-          commandSpan.hasChildNamed('eventStore.appendToStream').hasAttributes({
-            [MessagingAttributes.message.correlationId]: expectedCorrelationId,
-            [MessagingAttributes.message.causationId]: expectedCausationId,
+          commandSpan.hasChildNamed('emmett.stream.append').hasAttributes({
+            [EmmettAttributes.message.correlationId]: expectedCorrelationId,
+            [EmmettAttributes.message.causationId]: expectedCausationId,
           });
+        });
+    });
+
+    for (const propagation of ['propagate', undefined] as const) {
+      void it(`keeps observability.parent as the parent of the command span with ${propagation ?? 'no'} propagation`, () => {
+        const parent = { traceId: 'upstream-trace', spanId: 'upstream-span' };
+
+        return given((observability) =>
+          CommandHandler<Cart, ItemAdded>({
+            evolve: (state) => state,
+            initialState: () => ({ count: 0 }),
+            observability,
+          }),
+        )
+          .when((handler) =>
+            handler(
+              getInMemoryEventStore(),
+              uuid(),
+              () => [{ type: 'ItemAdded', data: { productId: 'p1' } }],
+              { observability: { parent, propagation } },
+            ),
+          )
+          .then(({ spans }) => {
+            spans
+              .hasSingleSpanNamed('emmett.command.handle')
+              .hasParent(parent)
+              .hasLinks([]);
+          });
+      });
+    }
+
+    void it('turns observability.parent into a link in a new trace with links propagation', () => {
+      const parent = { traceId: 'upstream-trace', spanId: 'upstream-span' };
+
+      return given((observability) =>
+        CommandHandler<Cart, ItemAdded>({
+          evolve: (state) => state,
+          initialState: () => ({ count: 0 }),
+          observability,
+        }),
+      )
+        .when((handler) =>
+          handler(
+            getInMemoryEventStore(),
+            uuid(),
+            () => [{ type: 'ItemAdded', data: { productId: 'p1' } }],
+            { observability: { parent, propagation: 'links' } },
+          ),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.handle')
+            .hasNoParent()
+            .hasLinks([parent]);
         });
     });
 
@@ -191,17 +244,16 @@ describe('handler observability', () => {
         )
         .then(({ spans }) => {
           const commandSpan = spans
-            .hasSingleSpanNamed('command.handle')
+            .hasSingleSpanNamed('emmett.command.handle')
             .hasNoParent()
             .hasAttributes({
-              [MessagingAttributes.message.correlationId]:
-                expectedCorrelationId,
-              [MessagingAttributes.message.causationId]: expectedCausationId,
+              [EmmettAttributes.message.correlationId]: expectedCorrelationId,
+              [EmmettAttributes.message.causationId]: expectedCausationId,
             });
 
-          commandSpan.hasChildNamed('eventStore.appendToStream').hasAttributes({
-            [MessagingAttributes.message.correlationId]: expectedCorrelationId,
-            [MessagingAttributes.message.causationId]: expectedCausationId,
+          commandSpan.hasChildNamed('emmett.stream.append').hasAttributes({
+            [EmmettAttributes.message.correlationId]: expectedCorrelationId,
+            [EmmettAttributes.message.causationId]: expectedCausationId,
           });
         });
     });
@@ -241,17 +293,16 @@ describe('handler observability', () => {
         )
         .then(({ spans }) => {
           const commandSpan = spans
-            .hasSingleSpanNamed('command.handle')
+            .hasSingleSpanNamed('emmett.command.handle')
             .hasNoParent()
             .hasAttributes({
-              [MessagingAttributes.message.correlationId]:
-                expectedCorrelationId,
-              [MessagingAttributes.message.causationId]: expectedCorrelationId,
+              [EmmettAttributes.message.correlationId]: expectedCorrelationId,
+              [EmmettAttributes.message.causationId]: expectedCorrelationId,
             });
 
-          commandSpan.hasChildNamed('eventStore.appendToStream').hasAttributes({
-            [MessagingAttributes.message.correlationId]: expectedCorrelationId,
-            [MessagingAttributes.message.causationId]: expectedCorrelationId,
+          commandSpan.hasChildNamed('emmett.stream.append').hasAttributes({
+            [EmmettAttributes.message.correlationId]: expectedCorrelationId,
+            [EmmettAttributes.message.causationId]: expectedCorrelationId,
           });
         });
     });
@@ -290,22 +341,17 @@ describe('handler observability', () => {
         )
         .then(({ spans }) => {
           const commandSpan = spans
-            .hasSingleSpanNamed('command.handle')
+            .hasSingleSpanNamed('emmett.command.handle')
             .hasParent(externalParent);
 
           commandSpan
-            .hasChildNamed('eventStore.appendToStream')
+            .hasChildNamed('emmett.stream.append')
             .hasAttributes({
               'test.append.option': 'kept',
-              [EmmettAttributes.eventStore.operation]: 'appendToStream',
+              [EmmettAttributes.stream.operation]: 'append',
               [EmmettAttributes.stream.name]: streamId,
-              [EmmettAttributes.eventStore.append.batchSize]: 1,
-              [EmmettAttributes.eventStore.append.status]: 'success',
-              [EmmettAttributes.stream.versionAfter]: 1,
-              [MessagingAttributes.operation.type]: 'send',
-              [MessagingAttributes.batch.messageCount]: 1,
-              [MessagingAttributes.destination.name]: streamId,
-              [MessagingAttributes.system]: MessagingSystemName,
+              [EmmettAttributes.stream.append.message.count]: 1,
+              [EmmettAttributes.stream.version.after]: 1,
             })
             .hasCreationLinks([appendLink]);
         });
@@ -376,7 +422,7 @@ describe('handler observability', () => {
         )
         .then(({ spans }) => {
           spans
-            .hasSingleSpanNamed('command.handle')
+            .hasSingleSpanNamed('emmett.command.handle AddItem')
             .hasAttribute(EmmettAttributes.command.type, 'AddItem');
         });
     });
@@ -397,7 +443,7 @@ describe('handler observability', () => {
         )
         .then(({ spans }) => {
           spans
-            .hasSingleSpanNamed('command.handle')
+            .hasSingleSpanNamed('emmett.command.handle PlaceOrder')
             .hasAttribute(EmmettAttributes.command.type, 'PlaceOrder');
         });
     });
@@ -419,7 +465,7 @@ describe('handler observability', () => {
         )
         .then(({ spans }) => {
           spans
-            .hasSingleSpanNamed('command.handle')
+            .hasSingleSpanNamed('emmett.command.handle addItem')
             .hasAttribute(EmmettAttributes.command.type, 'addItem');
         });
     });
@@ -444,7 +490,7 @@ describe('handler observability', () => {
         )
         .then(({ spans }) => {
           spans
-            .hasSingleSpanNamed('command.handle')
+            .hasSingleSpanNamed('emmett.command.handle')
             .hasAttribute(EmmettAttributes.command.type, [
               'addItem',
               'addAnotherItem',
@@ -465,7 +511,7 @@ describe('handler observability', () => {
         )
         .then(({ spans }) => {
           spans
-            .hasSingleSpanNamed('command.handle')
+            .hasSingleSpanNamed('emmett.command.handle')
             .hasAttribute(EmmettAttributes.command.type, undefined);
         });
     });
@@ -489,57 +535,39 @@ describe('handler observability', () => {
         )
         .then(({ spans }) => {
           const commandSpan = spans
-            .hasSingleSpanNamed('command.handle')
+            .hasSingleSpanNamed('emmett.command.handle')
             .hasAttributes({
-              [EmmettAttributes.scope.type]: 'command',
               [EmmettAttributes.scope.main]: true,
               [EmmettAttributes.stream.name]: streamId,
-              [EmmettAttributes.command.status]: 'success',
-              [EmmettAttributes.command.eventTypes]: ['ItemAdded'],
-              [EmmettAttributes.command.eventCount]: 1,
-              [EmmettAttributes.stream.versionBefore]: 0,
-              [EmmettAttributes.stream.versionAfter]: 1,
-              [MessagingAttributes.batch.messageCount]: 1,
-              [MessagingAttributes.destination.name]: streamId,
-              [MessagingAttributes.system]: MessagingSystemName,
+              [EmmettAttributes.command.event.types]: ['ItemAdded'],
+              [EmmettAttributes.command.event.count]: 1,
+              [EmmettAttributes.stream.version.before]: 0,
+              [EmmettAttributes.stream.version.after]: 1,
             });
 
           const aggregateSpan = commandSpan
-            .hasChildNamed('eventStore.aggregateStream')
+            .hasChildNamed('emmett.stream.aggregate')
             .hasAttributes({
               [EmmettAttributes.scope.main]: undefined,
-              [EmmettAttributes.eventStore.operation]: 'aggregateStream',
+              [EmmettAttributes.stream.operation]: 'aggregate',
               [EmmettAttributes.stream.name]: streamId,
-              [EmmettAttributes.eventStore.aggregate.status]: 'success',
-              [EmmettAttributes.stream.versionAfter]: 0,
-              [MessagingAttributes.operation.type]: 'process',
-              [MessagingAttributes.destination.name]: streamId,
-              [MessagingAttributes.system]: MessagingSystemName,
+              [EmmettAttributes.stream.version.after]: 0,
             });
 
-          aggregateSpan.hasChildNamed('eventStore.readStream').hasAttributes({
+          aggregateSpan.hasChildNamed('emmett.stream.read').hasAttributes({
             [EmmettAttributes.scope.main]: undefined,
-            [EmmettAttributes.eventStore.operation]: 'readStream',
+            [EmmettAttributes.stream.operation]: 'read',
             [EmmettAttributes.stream.name]: streamId,
-            [EmmettAttributes.eventStore.read.status]: 'success',
-            [EmmettAttributes.eventStore.read.eventCount]: 0,
-            [EmmettAttributes.eventStore.read.eventTypes]: [],
-            [MessagingAttributes.operation.type]: 'receive',
-            [MessagingAttributes.destination.name]: streamId,
-            [MessagingAttributes.system]: MessagingSystemName,
+            [EmmettAttributes.stream.read.message.count]: 0,
+            [EmmettAttributes.stream.read.message.types]: [],
           });
 
-          commandSpan.hasChildNamed('eventStore.appendToStream').hasAttributes({
+          commandSpan.hasChildNamed('emmett.stream.append').hasAttributes({
             [EmmettAttributes.scope.main]: undefined,
-            [EmmettAttributes.eventStore.operation]: 'appendToStream',
+            [EmmettAttributes.stream.operation]: 'append',
             [EmmettAttributes.stream.name]: streamId,
-            [EmmettAttributes.eventStore.append.batchSize]: 1,
-            [EmmettAttributes.eventStore.append.status]: 'success',
-            [EmmettAttributes.stream.versionAfter]: 1,
-            [MessagingAttributes.operation.type]: 'send',
-            [MessagingAttributes.batch.messageCount]: 1,
-            [MessagingAttributes.destination.name]: streamId,
-            [MessagingAttributes.system]: MessagingSystemName,
+            [EmmettAttributes.stream.append.message.count]: 1,
+            [EmmettAttributes.stream.version.after]: 1,
           });
         });
     });
@@ -560,13 +588,12 @@ describe('handler observability', () => {
           ]),
         )
         .then(({ spans }) => {
-          spans.hasSingleSpanNamed('command.handle').hasAttributes({
+          spans.hasSingleSpanNamed('emmett.command.handle').hasAttributes({
             [EmmettAttributes.stream.name]: streamId,
-            [EmmettAttributes.command.status]: 'success',
-            [EmmettAttributes.command.eventTypes]: ['ItemAdded'],
-            [EmmettAttributes.command.eventCount]: 1,
-            [EmmettAttributes.stream.versionBefore]: 0,
-            [EmmettAttributes.stream.versionAfter]: 1,
+            [EmmettAttributes.command.event.types]: ['ItemAdded'],
+            [EmmettAttributes.command.event.count]: 1,
+            [EmmettAttributes.stream.version.before]: 0,
+            [EmmettAttributes.stream.version.after]: 1,
           });
         });
     });
@@ -597,48 +624,370 @@ describe('handler observability', () => {
         )
         .then(({ spans }) => {
           const commandSpan = spans
-            .hasSingleSpanNamed('command.handle')
+            .hasSingleSpanNamed('emmett.command.handle')
             .hasAttributes({
-              [EmmettAttributes.scope.type]: 'command',
               [EmmettAttributes.scope.main]: true,
               [EmmettAttributes.stream.name]: streamId,
-              [EmmettAttributes.command.status]: 'success',
-              [EmmettAttributes.command.eventTypes]: ['ItemAdded'],
-              [EmmettAttributes.command.eventCount]: 1,
-              [EmmettAttributes.stream.versionBefore]: 0,
-              [EmmettAttributes.stream.versionAfter]: 1,
-              [MessagingAttributes.batch.messageCount]: 1,
-              [MessagingAttributes.destination.name]: streamId,
-              [MessagingAttributes.system]: MessagingSystemName,
+              [EmmettAttributes.command.event.types]: ['ItemAdded'],
+              [EmmettAttributes.command.event.count]: 1,
+              [EmmettAttributes.stream.version.before]: 0,
+              [EmmettAttributes.stream.version.after]: 1,
             });
 
           spans
-            .haveSpansNamed('eventStore.aggregateStream')
+            .haveSpansNamed('emmett.stream.aggregate')
             .hasCount(2)
-            .haveParentSpanNamed('command.handle')
+            .haveParentSpanNamed('emmett.command.handle')
             .haveAttributes({
               [EmmettAttributes.scope.main]: undefined,
-              [EmmettAttributes.eventStore.operation]: 'aggregateStream',
+              [EmmettAttributes.stream.operation]: 'aggregate',
               [EmmettAttributes.stream.name]: streamId,
-              [EmmettAttributes.eventStore.aggregate.status]: 'success',
-              [EmmettAttributes.stream.versionAfter]: 0,
-              [MessagingAttributes.operation.type]: 'process',
-              [MessagingAttributes.destination.name]: streamId,
-              [MessagingAttributes.system]: MessagingSystemName,
+              [EmmettAttributes.stream.version.after]: 0,
             });
 
-          commandSpan.hasChildNamed('eventStore.appendToStream').hasAttributes({
+          commandSpan.hasChildNamed('emmett.stream.append').hasAttributes({
             [EmmettAttributes.scope.main]: undefined,
-            [EmmettAttributes.eventStore.operation]: 'appendToStream',
+            [EmmettAttributes.stream.operation]: 'append',
             [EmmettAttributes.stream.name]: streamId,
-            [EmmettAttributes.eventStore.append.batchSize]: 1,
-            [EmmettAttributes.eventStore.append.status]: 'success',
-            [EmmettAttributes.stream.versionAfter]: 1,
-            [MessagingAttributes.operation.type]: 'send',
-            [MessagingAttributes.batch.messageCount]: 1,
-            [MessagingAttributes.destination.name]: streamId,
-            [MessagingAttributes.system]: MessagingSystemName,
+            [EmmettAttributes.stream.append.message.count]: 1,
+            [EmmettAttributes.stream.version.after]: 1,
           });
+        });
+    });
+  });
+
+  void describe('decide spans', () => {
+    void it('records a rejected step on its own decide span with status Unset and appends nothing', () => {
+      const eventStore = getInMemoryEventStore();
+      const streamId = uuid();
+
+      return given((observability) =>
+        CommandHandler<Cart, ItemAdded>({
+          evolve: (state) => state,
+          initialState: () => ({ count: 0 }),
+          middleware: {
+            decision: [rejectOn((event) => event.data.productId === 'p2')],
+          },
+          observability,
+        }),
+      )
+        .when(async (handler) => {
+          await handler(
+            eventStore,
+            streamId,
+            [
+              () => ({ type: 'ItemAdded', data: { productId: 'p1' } }),
+              () => ({ type: 'ItemAdded', data: { productId: 'p2' } }),
+            ],
+            { commandType: ['AddItem', 'Reserve'] },
+          );
+          return eventStore.readStream(streamId);
+        })
+        .then(({ spans, result }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.decide AddItem')
+            .hasParentSpanNamed('emmett.command.handle')
+            .hasKind('internal')
+            .hasStatus('unset')
+            .hasAttributes({
+              [EmmettAttributes.command.type]: 'AddItem',
+              [EmmettAttributes.command.result]: 'append',
+              [EmmettAttributes.command.event.count]: 1,
+              [EmmettAttributes.command.event.types]: ['ItemAdded'],
+            });
+          spans
+            .hasSingleSpanNamed('emmett.command.decide Reserve')
+            .hasParentSpanNamed('emmett.command.handle')
+            .hasKind('internal')
+            .hasStatus('unset')
+            .hasNoError()
+            .hasAttributes({
+              [EmmettAttributes.command.type]: 'Reserve',
+              [EmmettAttributes.command.result]: 'reject',
+              [EmmettAttributes.command.event.count]: 1,
+              [EmmettAttributes.command.event.types]: ['ItemAdded'],
+            });
+          expect(result.events).toEqual([]);
+        });
+    });
+
+    const addItem: CommandHandlerFunction<Cart, ItemAdded> =
+      function addItem() {
+        return { type: 'ItemAdded', data: { productId: 'p1' } };
+      };
+    const confirm: CommandHandlerFunction<Cart, ItemAdded> =
+      function confirm() {
+        return { type: 'ItemAdded', data: { productId: 'p2' } };
+      };
+
+    void it.each<{
+      rule: string;
+      handlers: CommandHandlerFunction<Cart, ItemAdded>[];
+      name: string | undefined;
+      commandType: string | string[] | undefined;
+      expected: string[];
+    }>([
+      {
+        rule: 'an array commandType paired by position',
+        handlers: [addItem, confirm],
+        name: undefined,
+        commandType: ['AddItem', 'Confirm'],
+        expected: ['AddItem', 'Confirm'],
+      },
+      {
+        rule: 'a single commandType for every step',
+        handlers: [addItem, confirm],
+        name: undefined,
+        commandType: 'AddItem',
+        expected: ['AddItem', 'AddItem'],
+      },
+      {
+        rule: 'the handler function names',
+        handlers: [addItem, confirm],
+        name: undefined,
+        commandType: undefined,
+        expected: ['addItem', 'confirm'],
+      },
+      {
+        rule: 'unnamed for anonymous handlers',
+        handlers: [
+          () => ({ type: 'ItemAdded', data: { productId: 'p1' } }),
+          () => ({ type: 'ItemAdded', data: { productId: 'p2' } }),
+        ],
+        name: undefined,
+        commandType: undefined,
+        expected: ['unnamed', 'unnamed'],
+      },
+      {
+        rule: "the CommandHandler's name before the function names",
+        handlers: [addItem, confirm],
+        name: 'Cart',
+        commandType: undefined,
+        expected: ['Cart', 'Cart'],
+      },
+      {
+        rule: 'the next rule when the commandType array does not match the handler count',
+        handlers: [addItem, confirm],
+        name: undefined,
+        commandType: ['AddItem'],
+        expected: ['addItem', 'confirm'],
+      },
+    ])(
+      'names decide spans after $rule',
+      ({ handlers, name, commandType, expected }) =>
+        given((observability) =>
+          CommandHandler<Cart, ItemAdded>({
+            evolve: (state) => state,
+            initialState: () => ({ count: 0 }),
+            name,
+            observability,
+          }),
+        )
+          .when((handler) =>
+            handler(getInMemoryEventStore(), uuid(), handlers, {
+              commandType,
+            }),
+          )
+          .then(({ spans }) => {
+            for (const commandType of new Set(expected))
+              spans
+                .haveSpansNamed(`emmett.command.decide ${commandType}`)
+                .hasCount(expected.filter((t) => t === commandType).length)
+                .haveAttribute(EmmettAttributes.command.type, commandType);
+          }),
+    );
+
+    void it('records a skip from the decision middleware on the decide span and appends nothing for that step', () => {
+      const eventStore = getInMemoryEventStore();
+      const streamId = uuid();
+
+      return given((observability) =>
+        CommandHandler<Cart, ItemAdded>({
+          evolve: (state) => state,
+          initialState: () => ({ count: 0 }),
+          middleware: {
+            decision: [skipOn((event) => event.data.productId === 'p2')],
+          },
+          observability,
+        }),
+      )
+        .when(async (handler) => {
+          await handler(
+            eventStore,
+            streamId,
+            [
+              () => ({ type: 'ItemAdded', data: { productId: 'p1' } }),
+              () => ({ type: 'ItemAdded', data: { productId: 'p2' } }),
+            ],
+            { commandType: ['AddItem', 'Reserve'] },
+          );
+          return eventStore.readStream<ItemAdded>(streamId);
+        })
+        .then(({ spans, result }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.decide Reserve')
+            .hasStatus('unset')
+            .hasAttributes({
+              [EmmettAttributes.command.result]: 'skip',
+              [EmmettAttributes.command.event.count]: 1,
+            });
+          expect(result.events.map((event) => event.data.productId)).toEqual([
+            'p1',
+          ]);
+        });
+    });
+
+    void it('records append_and_stop on the decide span and appends its events', () => {
+      const eventStore = getInMemoryEventStore();
+      const streamId = uuid();
+
+      return given((observability) =>
+        CommandHandler<Cart, ItemAdded>({
+          evolve: (state) => state,
+          initialState: () => ({ count: 0 }),
+          middleware: {
+            decision: [stopAfter((event) => event.data.productId === 'p1')],
+          },
+          observability,
+        }),
+      )
+        .when(async (handler) => {
+          await handler(
+            eventStore,
+            streamId,
+            [
+              () => ({ type: 'ItemAdded', data: { productId: 'p1' } }),
+              () => ({ type: 'ItemAdded', data: { productId: 'p2' } }),
+            ],
+            { commandType: ['AddItem', 'Reserve'] },
+          );
+          return eventStore.readStream<ItemAdded>(streamId);
+        })
+        .then(({ spans, result }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.decide AddItem')
+            .hasAttributes({
+              [EmmettAttributes.command.result]: 'append_and_stop',
+              [EmmettAttributes.command.event.count]: 1,
+              [EmmettAttributes.command.event.types]: ['ItemAdded'],
+            });
+          spans.haveSpansNamed('emmett.command.decide Reserve').hasCount(0);
+          expect(result.events.map((event) => event.data.productId)).toEqual([
+            'p1',
+          ]);
+        });
+    });
+
+    void it('gives each retry attempt its own decide span', () => {
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+        behaviours: [conflicts],
+      });
+      conflicts.times(1);
+
+      return given((observability) =>
+        CommandHandler<Cart, ItemAdded>({
+          evolve: (state) => state,
+          initialState: () => ({ count: 0 }),
+          commandType: 'AddItem',
+          observability,
+        }),
+      )
+        .when((handler) =>
+          handler(
+            eventStore,
+            uuid(),
+            () => ({ type: 'ItemAdded', data: { productId: 'p1' } }),
+            {
+              retry: { retries: 1, minTimeout: 0, factor: 1 },
+            },
+          ),
+        )
+        .then(({ spans }) => {
+          spans
+            .haveSpansNamed('emmett.command.decide AddItem')
+            .hasCount(2)
+            .haveParentSpanNamed('emmett.command.handle AddItem')
+            .haveAttributes({
+              [EmmettAttributes.command.result]: 'append',
+              [EmmettAttributes.command.event.count]: 1,
+            });
+        });
+    });
+
+    void it('fails the decide span and the command span when a handler throws', () => {
+      const failure = new Error('business rule violated');
+
+      return given((observability) =>
+        CommandHandler<Cart, ItemAdded>({
+          evolve: (state) => state,
+          initialState: () => ({ count: 0 }),
+          commandType: 'AddItem',
+          observability,
+        }),
+      )
+        .when((handler) =>
+          handler(getInMemoryEventStore(), uuid(), () => {
+            throw failure;
+          }),
+        )
+        .thenThrows(({ spans, metrics }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.decide AddItem')
+            .hasError(failure)
+            .hasAttributes({
+              'error.type': 'Error',
+              [EmmettAttributes.command.result]: undefined,
+            })
+            .noLogs();
+          spans
+            .hasSingleSpanNamed('emmett.command.handle AddItem')
+            .hasError(failure)
+            .hasAttribute('error.type', 'Error')
+            .logged('error', 'emmett.command.handle.exception');
+          metrics
+            .haveHistogramNamed(EmmettMetrics.command.decide.duration.name)
+            .recordedTimes(1)
+            .hasAttributes({
+              [EmmettAttributes.command.type]: 'AddItem',
+              [EmmettAttributes.command.result]: undefined,
+              'error.type': 'Error',
+            });
+        });
+    });
+
+    void it('keeps the totals and the type array on the command span after the decide spans end', () => {
+      return given((observability) =>
+        CommandHandler<Cart, ItemAdded>({
+          evolve: (state) => state,
+          initialState: () => ({ count: 0 }),
+          observability,
+        }),
+      )
+        .when((handler) =>
+          handler(
+            getInMemoryEventStore(),
+            uuid(),
+            [
+              () => ({ type: 'ItemAdded', data: { productId: 'p1' } }),
+              () => [
+                { type: 'ItemAdded', data: { productId: 'p2' } },
+                { type: 'ItemAdded', data: { productId: 'p3' } },
+              ],
+            ],
+            { commandType: ['AddItem', 'AddTwo'] },
+          ),
+        )
+        .then(({ spans, metrics }) => {
+          spans.hasSingleSpanNamed('emmett.command.handle').hasAttributes({
+            [EmmettAttributes.command.type]: ['AddItem', 'AddTwo'],
+            [EmmettAttributes.command.event.count]: 3,
+            [EmmettAttributes.command.result]: undefined,
+          });
+          metrics
+            .haveHistogramNamed(EmmettMetrics.command.handle.duration.name)
+            .recordedTimes(1)
+            .hasAttribute(EmmettAttributes.command.type, undefined);
         });
     });
   });
@@ -659,9 +1008,9 @@ describe('handler observability', () => {
         )
         .then(({ metrics }) => {
           metrics
-            .haveHistogramNamed(EmmettMetrics.command.handlingDuration)
+            .haveHistogramNamed(EmmettMetrics.command.handle.duration.name)
             .hasValueAtLeast(0)
-            .hasAttribute(EmmettAttributes.command.status, 'success');
+            .hasAttribute('error.type', undefined);
         });
     });
 
@@ -681,7 +1030,7 @@ describe('handler observability', () => {
         )
         .then(({ metrics }) => {
           metrics
-            .haveHistogramNamed(EmmettMetrics.command.handlingDuration)
+            .haveHistogramNamed(EmmettMetrics.command.handle.duration.name)
             .hasAttribute(EmmettAttributes.command.type, 'AddItem');
         });
     });
@@ -703,10 +1052,11 @@ describe('handler observability', () => {
         )
         .then(({ metrics }) => {
           metrics
-            .haveCounterNamed(EmmettMetrics.event.appendingCount)
+            .haveCounterNamed(EmmettMetrics.stream.append.messages.name)
             .hasValue(2)
             .recordedTimes(2)
-            .hasAttribute(EmmettAttributes.event.type, 'ItemAdded');
+            .hasUnit('{message}')
+            .hasAttribute(EmmettAttributes.message.type, 'ItemAdded');
         });
     });
 
@@ -731,8 +1081,11 @@ describe('handler observability', () => {
         })
         .then(({ metrics }) => {
           metrics
-            .haveHistogramNamed(EmmettMetrics.command.handlingDuration)
-            .hasAttribute(EmmettAttributes.command.status, 'failure');
+            .haveHistogramNamed(EmmettMetrics.command.handle.duration.name)
+            .hasAttributes({
+              'error.type': 'Error',
+              'emmett.command.status': undefined,
+            });
         });
     });
   });
@@ -753,17 +1106,51 @@ describe('handler observability', () => {
         )
         .thenThrows(({ spans, error }) => {
           spans
-            .hasSingleSpanNamed('command.handle')
+            .hasSingleSpanNamed('emmett.command.handle')
             .hasError(error)
             .hasAttributes({
-              [EmmettAttributes.command.status]: 'failure',
               error: undefined,
               'exception.message': undefined,
               'exception.type': undefined,
             })
-            .logged('error', 'Command handling failed')
+            .logged('error', 'emmett.command.handle.exception')
             .loggedCount(1);
           expect((error as Error).message).toBe('business rule violated');
+        });
+    });
+
+    void it("writes no exception log when the command runs in the caller's own scope", () => {
+      const failure = new Error('boom');
+
+      return given((observability) =>
+        CommandHandler<Cart, ItemAdded>({
+          evolve: (state) => state,
+          initialState: () => ({ count: 0 }),
+          observability,
+        }),
+      )
+        .when((handler, config) =>
+          ObservabilityScope({
+            ...config,
+            attributePrefix: 'emmett',
+          }).startScope(spanDefinition('test.request'), (request) =>
+            handler(
+              getInMemoryEventStore(),
+              uuid(),
+              () => {
+                throw failure;
+              },
+              { observability: { scope: request } },
+            ),
+          ),
+        )
+        .thenThrows(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.handle')
+            .hasParentSpanNamed('test.request')
+            .hasError(failure)
+            .noLogs();
+          spans.hasSingleSpanNamed('test.request').noLogs();
         });
     });
 
@@ -793,16 +1180,48 @@ describe('handler observability', () => {
         })
         .thenThrows(({ spans, error }) => {
           spans
-            .hasSingleSpanNamed('command.handle')
+            .hasSingleSpanNamed('emmett.command.handle')
             .hasError(error)
             .hasAttributes({
-              [EmmettAttributes.command.status]: 'failure',
               error: undefined,
               'exception.type': undefined,
             })
-            .logged('debug', 'Command handling failed')
+            .logged('debug', 'emmett.command.handle.exception')
             .loggedCount(1);
+          spans.loggedCount(1);
           expect(error).toBeInstanceOf(ExpectedVersionConflictError);
+        });
+    });
+
+    void it('logs an append conflict once, on the command and not on the append', () => {
+      const eventStore = getInMemoryEventStore();
+      const streamId = uuid();
+
+      return given((observability) =>
+        CommandHandler<Cart, ItemAdded>({
+          evolve: (state) => state,
+          initialState: () => ({ count: 0 }),
+          retry: NoRetries,
+          observability,
+        }),
+      )
+        .when((handler) =>
+          handler(eventStore, streamId, async () => {
+            await eventStore.appendToStream<ItemAdded>(streamId, [
+              { type: 'ItemAdded', data: { productId: 'concurrent' } },
+            ]);
+            return [{ type: 'ItemAdded', data: { productId: 'p1' } }];
+          }),
+        )
+        .thenThrows(({ spans, error }) => {
+          expect(error).toBeInstanceOf(ExpectedVersionConflictError);
+          spans
+            .hasSingleSpanNamed('emmett.command.handle')
+            .hasChildNamed('emmett.stream.append')
+            .hasStatus('error');
+          spans
+            .loggedCount(1)
+            .logged('debug', 'emmett.command.handle.exception');
         });
     });
 
@@ -821,8 +1240,11 @@ describe('handler observability', () => {
         )
         .thenThrows(({ metrics }) => {
           metrics
-            .haveHistogramNamed(EmmettMetrics.command.handlingDuration)
-            .hasAttribute(EmmettAttributes.command.status, 'failure');
+            .haveHistogramNamed(EmmettMetrics.command.handle.duration.name)
+            .hasAttributes({
+              'error.type': 'Error',
+              'emmett.command.status': undefined,
+            });
         });
     });
 
@@ -852,9 +1274,256 @@ describe('handler observability', () => {
         })
         .thenThrows(({ metrics }) => {
           metrics
-            .haveHistogramNamed(EmmettMetrics.command.handlingDuration)
-            .hasAttribute(EmmettAttributes.command.status, 'failure');
+            .haveHistogramNamed(EmmettMetrics.command.handle.duration.name)
+            .hasAttribute('error.type', 'ExpectedVersionConflictError');
         });
     });
+  });
+
+  void describe('message payloads', () => {
+    void it('records no command fields when payloads are on in the instrumentation, and puts the event fields on its create span', () =>
+      given((observability) => {
+        setupEmmettObservability({ includeMessagePayloads: true });
+        const { includeMessagePayloads: _, ...withoutPayloadSetting } =
+          observability;
+        return {
+          eventStore: getInMemoryEventStore({
+            observability: withoutPayloadSetting,
+          }),
+          handler: CommandHandler<Cart, ItemAdded>({
+            evolve: (state) => state,
+            initialState: () => ({ count: 0 }),
+            commandType: 'AddItem',
+            observability: withoutPayloadSetting,
+          }),
+        };
+      })
+        .when(({ eventStore, handler }) =>
+          handler(eventStore, uuid(), () => [
+            { type: 'ItemAdded', data: { productId: 'p1' } },
+          ]),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.handle AddItem')
+            .hasNoAttributeStartingWith('emmett.message.data.');
+          spans
+            .hasSingleSpanNamed('emmett.command.decide AddItem')
+            .hasNoAttributeStartingWith('emmett.message.data.');
+          spans
+            .hasSingleSpanNamed('emmett.stream.message.append ItemAdded')
+            .hasAttribute('emmett.message.data.productId', 'p1');
+        }));
+
+    void it('puts the per-call attributes on the command span', () =>
+      given((observability) =>
+        CommandHandler<Cart, ItemAdded>({
+          evolve: (state) => state,
+          initialState: () => ({ count: 0 }),
+          commandType: 'AddItem',
+          observability,
+        }),
+      )
+        .when((handler) =>
+          handler(
+            getInMemoryEventStore(),
+            uuid(),
+            () => [{ type: 'ItemAdded', data: { productId: 'p1' } }],
+            { observability: { attributes: { 'shop.product.id': 'p-1' } } },
+          ),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.handle AddItem')
+            .hasAttribute('shop.product.id', 'p-1');
+        }));
+  });
+
+  void describe('commands', () => {
+    type AddItem = Command<'AddItem', { productId: string }>;
+    type Confirm = Command<'Confirm', { reason: string }>;
+    type CartCommand = AddItem | Confirm;
+
+    const decide = (command: CartCommand): ItemAdded[] =>
+      command.type === 'AddItem'
+        ? [{ type: 'ItemAdded', data: { productId: command.data.productId } }]
+        : [];
+
+    const cartHandler = (
+      observability: Parameters<typeof CommandHandler>[0]['observability'],
+    ) =>
+      CommandHandler<Cart, ItemAdded, ItemAdded, CartCommand>({
+        evolve: (state) => ({ count: state.count + 1 }),
+        initialState: () => ({ count: 0 }),
+        observability,
+      });
+
+    void it('names each decide span after its command and the command span after all of them', () =>
+      given((observability) => cartHandler(observability))
+        .when((handler) =>
+          handler(
+            getInMemoryEventStore(),
+            uuid(),
+            [
+              { type: 'AddItem', data: { productId: 'p1' } },
+              { type: 'Confirm', data: { reason: 'done' } },
+            ],
+            (command) => decide(command),
+          ),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.handle')
+            .hasAttribute(EmmettAttributes.command.type, [
+              'AddItem',
+              'Confirm',
+            ]);
+          spans
+            .hasSingleSpanNamed('emmett.command.decide AddItem')
+            .hasParentSpanNamed('emmett.command.handle')
+            .hasAttribute(EmmettAttributes.command.type, 'AddItem');
+          spans
+            .hasSingleSpanNamed('emmett.command.decide Confirm')
+            .hasParentSpanNamed('emmett.command.handle')
+            .hasAttribute(EmmettAttributes.command.type, 'Confirm');
+        }));
+
+    void it('names the command span and its decide span after a single command', () =>
+      given((observability) => cartHandler(observability))
+        .when((handler) =>
+          handler(
+            getInMemoryEventStore(),
+            uuid(),
+            { type: 'AddItem', data: { productId: 'p1' } },
+            (command) => decide(command),
+          ),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.handle AddItem')
+            .hasAttribute(EmmettAttributes.command.type, 'AddItem');
+          spans
+            .hasSingleSpanNamed('emmett.command.decide AddItem')
+            .hasAttribute(EmmettAttributes.command.type, 'AddItem');
+        }));
+
+    void it('puts the command fields on its decide span and off the command span when payloads are on', () =>
+      given((observability) =>
+        cartHandler({ ...observability, includeMessagePayloads: true }),
+      )
+        .when((handler) =>
+          handler(
+            getInMemoryEventStore(),
+            uuid(),
+            { type: 'AddItem', data: { productId: 'p1' } },
+            (command) => decide(command),
+          ),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.decide AddItem')
+            .hasAttributes({ 'emmett.message.data.productId': 'p1' });
+          spans
+            .hasSingleSpanNamed('emmett.command.handle AddItem')
+            .hasNoAttributeStartingWith('emmett.message.data.');
+        }));
+
+    void it('takes the decide span types only from the commands, never from a per-call commandType', () =>
+      given((observability) => cartHandler(observability))
+        .when((handler) =>
+          handler(
+            getInMemoryEventStore(),
+            uuid(),
+            { type: 'AddItem', data: { productId: 'p1' } },
+            (command) => decide(command),
+            // @ts-expect-error the command overload takes the type from the command
+            { commandType: 'Cart' },
+          ),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.handle AddItem')
+            .hasAttribute(EmmettAttributes.command.type, 'AddItem');
+          spans
+            .hasSingleSpanNamed('emmett.command.decide AddItem')
+            .hasAttribute(EmmettAttributes.command.type, 'AddItem');
+        }));
+
+    void it('accepts only the command types of the handler in commandType', () =>
+      given((observability) =>
+        CommandHandler<Cart, ItemAdded, ItemAdded, CartCommand>({
+          evolve: (state) => state,
+          initialState: () => ({ count: 0 }),
+          // @ts-expect-error 'AddItm' is not a command type of this handler
+          commandType: 'AddItm',
+          observability,
+        }),
+      )
+        .when((handler) =>
+          handler(getInMemoryEventStore(), uuid(), () => [
+            { type: 'ItemAdded', data: { productId: 'p1' } },
+          ]),
+        )
+        .then(({ spans }) => {
+          spans.hasSingleSpanNamed('emmett.command.decide AddItm');
+        }));
+  });
+
+  void describe('decision context', () => {
+    void it('adds the attributes a step sets through its context to its decide span only', () =>
+      given((observability) =>
+        CommandHandler<Cart, ItemAdded>({
+          evolve: (state) => state,
+          initialState: () => ({ count: 0 }),
+          commandType: 'AddItem',
+          observability,
+        }),
+      )
+        .when((handler) =>
+          handler(getInMemoryEventStore(), uuid(), (_state, context) => {
+            context.setAttributes({ 'shop.product.id': 'p1' });
+            return [{ type: 'ItemAdded', data: { productId: 'p1' } }];
+          }),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.decide AddItem')
+            .hasAttribute('shop.product.id', 'p1');
+          spans
+            .hasSingleSpanNamed('emmett.command.handle AddItem')
+            .hasAttribute('shop.product.id', undefined);
+        }));
+
+    void it('adds the attributes a command step sets through its context to its decide span', () =>
+      given((observability) =>
+        CommandHandler<
+          Cart,
+          ItemAdded,
+          ItemAdded,
+          Command<'AddItem', { productId: string }>
+        >({
+          evolve: (state) => state,
+          initialState: () => ({ count: 0 }),
+          observability,
+        }),
+      )
+        .when((handler) =>
+          handler(
+            getInMemoryEventStore(),
+            uuid(),
+            { type: 'AddItem', data: { productId: 'p1' } },
+            (command, _state, context) => {
+              context.setAttributes({
+                'shop.product.id': command.data.productId,
+              });
+              return [{ type: 'ItemAdded', data: command.data }];
+            },
+          ),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.command.decide AddItem')
+            .hasAttribute('shop.product.id', 'p1');
+        }));
   });
 });

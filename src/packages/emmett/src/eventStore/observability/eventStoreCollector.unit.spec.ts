@@ -1,21 +1,23 @@
+import { counterDefinition } from '../../observability';
+import { EmmettTelemetryNaming } from '../../observability/attributes';
 import {
   collectingMeter,
   assertThatMetrics,
   ObservabilityScope,
   collectingTracer,
   defaultObservabilityContextGenerator,
-  MessagingAttributes,
   noopLogger,
   ObservabilitySpec,
   testObservabilityContextGenerator,
+  spanDefinition,
 } from '@event-driven-io/almanac';
 import { afterEach, describe, expect, it } from 'vitest';
 import { setupEmmettObservability } from '../../observability';
 import {
   EmmettAttributes,
   EmmettMetrics,
-  MessagingSystemName,
 } from '../../observability/attributes';
+import { ExpectedVersionConflictError } from '../expectedVersion';
 import type { AnyRecordedMessageMetadata } from '../../typing';
 import { handleInlineProjections } from '../projections/handleInlineProjections';
 import {
@@ -23,10 +25,19 @@ import {
   eventStoreObservability,
 } from './eventStoreCollector';
 
+const naming = {
+  ...EmmettTelemetryNaming,
+  externalNames: [
+    'almanac.scope.main',
+    'test.nested',
+    'operation.work',
+    'test.request',
+  ],
+};
+
 const A = EmmettAttributes;
 
 afterEach(() => setupEmmettObservability(undefined));
-const M = MessagingAttributes;
 
 const makeEvents = (types: string[]) =>
   types.map((type) => ({
@@ -37,7 +48,9 @@ const makeEvents = (types: string[]) =>
     metadata: {} as AnyRecordedMessageMetadata,
   }));
 
-const given = ObservabilitySpec.for();
+const given = ObservabilitySpec.for({ naming });
+
+type EventStoreCollector = ReturnType<typeof eventStoreCollector>;
 
 describe('eventStoreCollector', () => {
   for (const useSameMeter of [false, true]) {
@@ -48,26 +61,44 @@ describe('eventStoreCollector', () => {
           ObservabilityScope({
             tracer: config.tracer,
             meter: useSameMeter ? config.meter : parentMeter,
-          }).startScope('request', (parent) =>
+            attributePrefix: 'emmett',
+          }).startScope(spanDefinition('test.request'), (parent) =>
             collector.instrumentAppend(
               'orders-1',
               makeEvents(['OrderPlaced']),
               async (scope) => {
-                scope.meter.counter('operation.work').add(1);
-                await scope.scope('nested', async (nested) => {
-                  nested.meter.counter('operation.work').add(1);
-                  await handleInlineProjections({
-                    streamName: 'orders-1',
-                    events: makeEvents(['OrderPlaced']),
-                    projections: [
-                      { name: 'orders', canHandle: ['OrderPlaced'] },
-                    ],
-                    observabilityScope: nested,
-                    handle: (_projection, _events, scope) => {
-                      scope.meter.counter('operation.work').add(1);
-                    },
-                  });
-                });
+                scope.meter
+                  .counter(
+                    counterDefinition('operation.work', { unit: '{item}' }),
+                  )
+                  .add(1);
+                await scope.scope(
+                  spanDefinition('test.nested'),
+                  async (nested) => {
+                    nested.meter
+                      .counter(
+                        counterDefinition('operation.work', { unit: '{item}' }),
+                      )
+                      .add(1);
+                    await handleInlineProjections({
+                      streamName: 'orders-1',
+                      events: makeEvents(['OrderPlaced']),
+                      projections: [
+                        { name: 'orders', canHandle: ['OrderPlaced'] },
+                      ],
+                      observabilityScope: nested,
+                      handle: (_projection, _events, scope) => {
+                        scope.meter
+                          .counter(
+                            counterDefinition('operation.work', {
+                              unit: '{item}',
+                            }),
+                          )
+                          .add(1);
+                      },
+                    });
+                  },
+                );
                 return {
                   nextExpectedStreamVersion: 1n,
                   createdNewStream: true,
@@ -84,15 +115,79 @@ describe('eventStoreCollector', () => {
             .hasValue(3);
           assertThatMetrics(parentMeter).haveNoCounterNamed('operation.work');
           spans
-            .hasSingleSpanNamed('request')
-            .hasChildNamed('eventStore.appendToStream')
-            .hasChildNamed('nested')
-            .hasChildNamed('eventStore.inlineProjection')
-            .hasChildNamed('projection.handle.orders')
+            .hasSingleSpanNamed('test.request')
+            .hasChildNamed('emmett.stream.append')
+            .hasChildNamed('test.nested')
+            .hasChildNamed('emmett.projection.handle orders')
             .hasNoError();
         });
     });
   }
+
+  it.each([
+    [
+      'read',
+      EmmettMetrics.stream.read.duration.name,
+      (collector: EventStoreCollector, wait: () => void): Promise<unknown> =>
+        collector.instrumentRead('orders-123', () => {
+          wait();
+          return Promise.resolve({
+            events: makeEvents(['OrderPlaced']),
+            currentStreamVersion: 1n,
+            streamExists: true,
+          });
+        }),
+    ],
+    [
+      'append',
+      EmmettMetrics.stream.append.duration.name,
+      (collector: EventStoreCollector, wait: () => void): Promise<unknown> =>
+        collector.instrumentAppend(
+          'orders-123',
+          makeEvents(['OrderPlaced']),
+          () => {
+            wait();
+            return Promise.resolve({
+              nextExpectedStreamVersion: 1n,
+              createdNewStream: true,
+            });
+          },
+        ),
+    ],
+    [
+      'aggregate',
+      EmmettMetrics.stream.aggregate.duration.name,
+      (collector: EventStoreCollector, wait: () => void): Promise<unknown> =>
+        collector.instrumentAggregate('orders-123', () => {
+          wait();
+          return Promise.resolve({
+            currentStreamVersion: 1n,
+            state: {},
+            streamExists: true,
+          });
+        }),
+    ],
+  ] as const)(
+    'records the %s duration in seconds',
+    async (_operation, metricName, instrument) => {
+      // Given
+      let now = 0;
+
+      await given((config) => eventStoreCollector(config), {
+        clock: { now: () => now },
+      })
+        // When
+        .when((collector) =>
+          instrument(collector, () => {
+            now += 250;
+          }),
+        )
+        .then(({ metrics }) => {
+          // Then
+          metrics.haveHistogramNamed(metricName).hasValue(0.25).hasUnit('s');
+        });
+    },
+  );
 
   it('instrumentRead creates eventStore.readStream span with operation and messaging attributes', async () => {
     await given((config) => eventStoreCollector(config))
@@ -106,16 +201,12 @@ describe('eventStoreCollector', () => {
         ),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('eventStore.readStream').hasAttributes({
+        spans.hasSingleSpanNamed('emmett.stream.read').hasAttributes({
           [A.scope.main]: true,
-          [A.eventStore.operation]: 'readStream',
+          [A.stream.operation]: 'read',
           [A.stream.name]: 'orders-123',
-          [A.eventStore.read.status]: 'success',
-          [A.eventStore.read.eventCount]: 1,
-          [A.eventStore.read.eventTypes]: ['OrderPlaced'],
-          [M.operation.type]: 'receive',
-          [M.destination.name]: 'orders-123',
-          [M.system]: MessagingSystemName,
+          [A.stream.read.message.count]: 1,
+          [A.stream.read.message.types]: ['OrderPlaced'],
         }),
       );
   });
@@ -132,17 +223,12 @@ describe('eventStoreCollector', () => {
         ),
       )
       .then(({ spans }) =>
-        spans.hasSingleSpanNamed('eventStore.appendToStream').hasAttributes({
+        spans.hasSingleSpanNamed('emmett.stream.append').hasAttributes({
           [A.scope.main]: true,
-          [A.eventStore.operation]: 'appendToStream',
+          [A.stream.operation]: 'append',
           [A.stream.name]: 'orders-123',
-          [A.eventStore.append.batchSize]: 1,
-          [A.eventStore.append.status]: 'success',
-          [A.stream.versionAfter]: 1,
-          [M.operation.type]: 'send',
-          [M.batch.messageCount]: 1,
-          [M.destination.name]: 'orders-123',
-          [M.system]: MessagingSystemName,
+          [A.stream.append.message.count]: 1,
+          [A.stream.version.after]: 1,
         }),
       );
   });
@@ -160,8 +246,8 @@ describe('eventStoreCollector', () => {
       )
       .then(({ spans }) =>
         spans
-          .hasSingleSpanNamed('eventStore.appendToStream')
-          .hasAttribute(A.stream.versionAfter, 6),
+          .hasSingleSpanNamed('emmett.stream.append')
+          .hasAttribute(A.stream.version.after, 6),
       );
   });
 
@@ -177,19 +263,16 @@ describe('eventStoreCollector', () => {
         ),
       )
       .then(({ spans, metrics }) => {
-        spans.hasSingleSpanNamed('eventStore.aggregateStream').hasAttributes({
+        spans.hasSingleSpanNamed('emmett.stream.aggregate').hasAttributes({
           [A.scope.main]: true,
-          [A.eventStore.operation]: 'aggregateStream',
+          [A.stream.operation]: 'aggregate',
           [A.stream.name]: 'orders-123',
-          [A.eventStore.aggregate.status]: 'success',
-          [A.stream.versionAfter]: 3,
-          [M.operation.type]: 'process',
-          [M.destination.name]: 'orders-123',
-          [M.system]: MessagingSystemName,
+          [A.stream.version.after]: 3,
         });
         metrics
-          .haveHistogramNamed(EmmettMetrics.stream.aggregatingDuration)
-          .hasValueAtLeast(0);
+          .haveHistogramNamed(EmmettMetrics.stream.aggregate.duration.name)
+          .hasValueAtLeast(0)
+          .hasUnit('s');
       });
   });
 
@@ -215,28 +298,21 @@ describe('eventStoreCollector', () => {
       )
       .then(({ spans }) => {
         const appendSpan = spans
-          .hasSingleSpanNamed('eventStore.appendToStream')
+          .hasSingleSpanNamed('emmett.stream.append')
           .hasAttributes({
             [A.scope.main]: true,
-            [A.eventStore.operation]: 'appendToStream',
+            [A.stream.operation]: 'append',
             [A.stream.name]: 'orders-123',
-            [A.eventStore.append.batchSize]: 1,
-            [A.eventStore.append.status]: 'success',
-            [A.stream.versionAfter]: 1,
-            [M.operation.type]: 'send',
-            [M.batch.messageCount]: 1,
-            [M.destination.name]: 'orders-123',
-            [M.system]: MessagingSystemName,
+            [A.stream.append.message.count]: 1,
+            [A.stream.version.after]: 1,
           });
 
-        appendSpan.hasChildNamed('eventStore.inlineProjection').hasAttributes({
-          [A.scope.main]: undefined,
-          [A.eventStore.operation]: 'inlineProjection',
-          [A.stream.name]: 'orders-123',
-          [M.operation.type]: 'process',
-          [M.destination.name]: 'orders-123',
-          [M.system]: MessagingSystemName,
-        });
+        appendSpan
+          .hasChildNamed('emmett.projection.handle orders')
+          .hasAttributes({
+            [A.scope.main]: undefined,
+            [A.stream.name]: 'orders-123',
+          });
       });
   });
 
@@ -264,28 +340,20 @@ describe('eventStoreCollector', () => {
       )
       .then(({ spans }) => {
         const aggregateSpan = spans
-          .hasSingleSpanNamed('eventStore.aggregateStream')
+          .hasSingleSpanNamed('emmett.stream.aggregate')
           .hasAttributes({
             [A.scope.main]: true,
-            [A.eventStore.operation]: 'aggregateStream',
+            [A.stream.operation]: 'aggregate',
             [A.stream.name]: 'orders-123',
-            [M.operation.type]: 'process',
-            [M.destination.name]: 'orders-123',
-            [M.system]: MessagingSystemName,
-            [A.eventStore.aggregate.status]: 'success',
-            [A.stream.versionAfter]: 1,
+            [A.stream.version.after]: 1,
           });
 
-        aggregateSpan.hasChildNamed('eventStore.readStream').hasAttributes({
+        aggregateSpan.hasChildNamed('emmett.stream.read').hasAttributes({
           [A.scope.main]: undefined,
-          [A.eventStore.operation]: 'readStream',
+          [A.stream.operation]: 'read',
           [A.stream.name]: 'orders-123',
-          [A.eventStore.read.status]: 'success',
-          [A.eventStore.read.eventCount]: 1,
-          [A.eventStore.read.eventTypes]: ['OrderPlaced'],
-          [M.operation.type]: 'receive',
-          [M.destination.name]: 'orders-123',
-          [M.system]: MessagingSystemName,
+          [A.stream.read.message.count]: 1,
+          [A.stream.read.message.types]: ['OrderPlaced'],
         });
       });
   });
@@ -306,14 +374,12 @@ describe('eventStoreCollector', () => {
         streamExists: false,
       }),
     );
-    const h = meter.histograms.find(
-      (h) => h.name === EmmettMetrics.stream.readingDuration,
-    );
-    expect(h).toBeDefined();
-    expect(h!.value).toBeGreaterThanOrEqual(0);
-    expect(
-      (h!.attributes as Record<string, unknown>)[A.eventStore.read.status],
-    ).toBe('success');
+    assertThatMetrics(meter)
+      .haveHistogramNamed(EmmettMetrics.stream.read.duration.name)
+      .recordedTimes(1)
+      .hasValueAtLeast(0)
+      .hasUnit('s')
+      .hasAttribute('error.type', undefined);
   });
 
   it('instrumentRead records stream.reading.duration histogram on failure', async () => {
@@ -330,13 +396,13 @@ describe('eventStoreCollector', () => {
         Promise.reject(new Error('read failed')),
       ),
     ).rejects.toThrow('read failed');
-    const h = meter.histograms.find(
-      (h) => h.name === EmmettMetrics.stream.readingDuration,
-    );
-    expect(h).toBeDefined();
-    expect(
-      (h!.attributes as Record<string, unknown>)[A.eventStore.read.status],
-    ).toBe('failure');
+    assertThatMetrics(meter)
+      .haveHistogramNamed(EmmettMetrics.stream.read.duration.name)
+      .recordedTimes(1)
+      .hasAttributes({
+        'error.type': 'Error',
+        'emmett.stream.read.status': undefined,
+      });
   });
 
   it('instrumentRead records event.reading.count counter per event type', async () => {
@@ -355,10 +421,11 @@ describe('eventStoreCollector', () => {
         streamExists: true,
       }),
     );
-    const counters = meter.counters.filter(
-      (c) => c.name === EmmettMetrics.event.readingCount,
-    );
-    expect(counters.length).toBe(3);
+    assertThatMetrics(meter)
+      .haveCounterNamed(EmmettMetrics.stream.read.messages.name)
+      .recordedTimes(3)
+      .hasValue(3)
+      .hasUnit('{message}');
   });
 
   it('instrumentRead records stream.reading.size histogram', async () => {
@@ -377,11 +444,11 @@ describe('eventStoreCollector', () => {
         streamExists: true,
       }),
     );
-    const h = meter.histograms.find(
-      (h) => h.name === EmmettMetrics.stream.readingSize,
-    );
-    expect(h).toBeDefined();
-    expect(h!.value).toBe(2);
+    assertThatMetrics(meter)
+      .haveHistogramNamed(EmmettMetrics.stream.read.messageCount.name)
+      .recordedTimes(1)
+      .hasValue(2)
+      .hasUnit('{message}');
   });
 
   it('instrumentAppend records appending.duration, appending.size, event.appending.count', async () => {
@@ -400,20 +467,316 @@ describe('eventStoreCollector', () => {
         createdNewStream: true,
       }),
     );
-    expect(
-      meter.histograms.find(
-        (h) => h.name === EmmettMetrics.stream.appendingDuration,
-      ),
-    ).toBeDefined();
-    const sizeH = meter.histograms.find(
-      (h) => h.name === EmmettMetrics.stream.appendingSize,
-    );
-    expect(sizeH).toBeDefined();
-    expect(sizeH!.value).toBe(2);
-    const counters = meter.counters.filter(
-      (c) => c.name === EmmettMetrics.event.appendingCount,
-    );
-    expect(counters.length).toBe(2);
+    const metrics = assertThatMetrics(meter);
+    metrics
+      .haveHistogramNamed(EmmettMetrics.stream.append.duration.name)
+      .recordedTimes(1)
+      .hasUnit('s');
+    metrics
+      .haveHistogramNamed(EmmettMetrics.stream.append.messageCount.name)
+      .recordedTimes(1)
+      .hasValue(2)
+      .hasUnit('{message}');
+    metrics
+      .haveCounterNamed(EmmettMetrics.stream.append.messages.name)
+      .recordedTimes(2)
+      .hasValue(2)
+      .hasUnit('{message}');
+  });
+
+  describe('names', () => {
+    it('records an append under Emmett names only, with status unset', async () => {
+      await given((config) => eventStoreCollector(config))
+        .when((collector) =>
+          collector.instrumentAppend(
+            'shopping_cart-123',
+            makeEvents(['ProductItemAdded', 'ProductItemAdded']),
+            () =>
+              Promise.resolve({
+                nextExpectedStreamVersion: 6n,
+                createdNewStream: false,
+              }),
+          ),
+        )
+        .then(({ spans }) =>
+          spans
+            .hasSingleSpanNamed('emmett.stream.append')
+            .hasAttributes({
+              [A.stream.name]: 'shopping_cart-123',
+              [A.stream.operation]: 'append',
+              [A.stream.append.message.count]: 2,
+              [A.stream.version.after]: 6,
+            })
+            .hasStatus('unset')
+            .hasNoAttributeStartingWith('messaging.'),
+        );
+    });
+
+    it('records the message count and types of a read under Emmett names only', async () => {
+      await given((config) => eventStoreCollector(config))
+        .when((collector) =>
+          collector.instrumentRead('shopping_cart-123', () =>
+            Promise.resolve({
+              events: makeEvents([
+                'ProductItemAdded',
+                'ProductItemAdded',
+                'ShoppingCartConfirmed',
+              ]),
+              currentStreamVersion: 3n,
+              streamExists: true,
+            }),
+          ),
+        )
+        .then(({ spans }) =>
+          spans
+            .hasSingleSpanNamed('emmett.stream.read')
+            .hasAttributes({
+              [A.stream.name]: 'shopping_cart-123',
+              [A.stream.operation]: 'read',
+              [A.stream.read.message.count]: 3,
+              [A.stream.read.message.types]: [
+                'ProductItemAdded',
+                'ShoppingCartConfirmed',
+              ],
+            })
+            .hasNoAttributeStartingWith('messaging.'),
+        );
+    });
+
+    it('records an aggregation under Emmett names only', async () => {
+      await given((config) => eventStoreCollector(config))
+        .when((collector) =>
+          collector.instrumentAggregate('shopping_cart-123', () =>
+            Promise.resolve({
+              currentStreamVersion: 3n,
+              state: {},
+              streamExists: true,
+            }),
+          ),
+        )
+        .then(({ spans }) =>
+          spans
+            .hasSingleSpanNamed('emmett.stream.aggregate')
+            .hasAttribute(A.stream.operation, 'aggregate')
+            .hasNoAttributeStartingWith('messaging.'),
+        );
+    });
+
+    it('marks a failed aggregation with status error and error.type', async () => {
+      await given((config) => eventStoreCollector(config))
+        .when((collector) =>
+          collector.instrumentAggregate('shopping_cart-123', () =>
+            Promise.reject(new Error('boom')),
+          ),
+        )
+        .thenThrows(({ spans, metrics }) => {
+          spans
+            .hasSingleSpanNamed('emmett.stream.aggregate')
+            .hasStatus('error')
+            .hasAttribute('error.type', 'Error');
+          metrics
+            .haveHistogramNamed(EmmettMetrics.stream.aggregate.duration.name)
+            .hasAttributes({
+              'error.type': 'Error',
+              'emmett.stream.aggregate.status': undefined,
+            });
+        });
+    });
+  });
+
+  describe('metrics', () => {
+    it('counts appended messages per message type', async () => {
+      await given((config) => eventStoreCollector(config))
+        .when((collector) =>
+          collector.instrumentAppend(
+            'shopping_cart-123',
+            makeEvents(['ProductItemAdded', 'ProductItemAdded']),
+            () =>
+              Promise.resolve({
+                nextExpectedStreamVersion: 2n,
+                createdNewStream: true,
+              }),
+          ),
+        )
+        .then(({ metrics }) =>
+          metrics
+            .haveCounterNamed('emmett.stream.append.messages')
+            .hasValue(2)
+            .hasUnit('{message}')
+            .hasAttribute(A.message.type, 'ProductItemAdded'),
+        );
+    });
+
+    it('counts read messages, one per message with its type', async () => {
+      await given((config) => eventStoreCollector(config))
+        .when((collector) =>
+          collector.instrumentRead('shopping_cart-123', () =>
+            Promise.resolve({
+              events: makeEvents([
+                'ProductItemAdded',
+                'ProductItemAdded',
+                'ShoppingCartConfirmed',
+              ]),
+              currentStreamVersion: 3n,
+              streamExists: true,
+            }),
+          ),
+        )
+        .then(({ metrics }) => {
+          metrics
+            .haveCounterNamed('emmett.stream.read.messages')
+            .recordedTimes(3)
+            .hasValue(3)
+            .hasUnit('{message}');
+          metrics
+            .haveCounterNamed('emmett.stream.read.messages', {
+              attributes: { [A.message.type]: 'ShoppingCartConfirmed' },
+            })
+            .hasValue(1);
+        });
+    });
+
+    it('records the message counts of an append and a read', async () => {
+      await given((config) => eventStoreCollector(config))
+        .when(async (collector) => {
+          await collector.instrumentAppend(
+            'shopping_cart-123',
+            makeEvents(['A', 'B']),
+            () =>
+              Promise.resolve({
+                nextExpectedStreamVersion: 2n,
+                createdNewStream: true,
+              }),
+          );
+          await collector.instrumentRead('shopping_cart-123', () =>
+            Promise.resolve({
+              events: makeEvents(['A', 'B', 'C']),
+              currentStreamVersion: 3n,
+              streamExists: true,
+            }),
+          );
+        })
+        .then(({ metrics }) => {
+          metrics
+            .haveHistogramNamed('emmett.stream.append.message.count')
+            .recordedValues([2])
+            .hasUnit('{message}');
+          metrics
+            .haveHistogramNamed('emmett.stream.read.message.count')
+            .recordedValues([3])
+            .hasUnit('{message}');
+        });
+    });
+
+    it('records error.type and no status on the duration of a failed append', async () => {
+      await given((config) => eventStoreCollector(config))
+        .when((collector) =>
+          collector.instrumentAppend(
+            'shopping_cart-123',
+            makeEvents(['ProductItemAdded']),
+            () => Promise.reject(new ExpectedVersionConflictError(1n, 2n)),
+          ),
+        )
+        .thenThrows(({ metrics }) =>
+          metrics
+            .haveHistogramNamed('emmett.stream.append.duration')
+            .hasAttribute('error.type', 'ExpectedVersionConflictError')
+            .hasAttribute('emmett.stream.append.status', undefined),
+        );
+    });
+
+    it('records no error.type on the duration of a successful append', async () => {
+      await given((config) => eventStoreCollector(config))
+        .when((collector) =>
+          collector.instrumentAppend(
+            'shopping_cart-123',
+            makeEvents(['ProductItemAdded']),
+            () =>
+              Promise.resolve({
+                nextExpectedStreamVersion: 1n,
+                createdNewStream: true,
+              }),
+          ),
+        )
+        .then(({ metrics }) =>
+          metrics
+            .haveHistogramNamed('emmett.stream.append.duration')
+            .hasAttribute('error.type', undefined),
+        );
+    });
+  });
+
+  describe('exception logs', () => {
+    it('logs a version conflict of an append called directly once, at debug', async () => {
+      await given((config) => eventStoreCollector(config))
+        .when((collector) =>
+          collector.instrumentAppend(
+            'shopping_cart-123',
+            makeEvents(['ProductItemAdded']),
+            () => Promise.reject(new ExpectedVersionConflictError(1n, 2n)),
+          ),
+        )
+        .thenThrows(({ spans }) =>
+          spans
+            .loggedCount(1)
+            .logged('debug', 'emmett.stream.append.exception', {
+              attributes: { [A.stream.name]: 'shopping_cart-123' },
+            }),
+        );
+    });
+
+    it('logs a failed read called directly once, at error', async () => {
+      const error = new Error('boom');
+      await given((config) => eventStoreCollector(config))
+        .when((collector) =>
+          collector.instrumentRead('shopping_cart-123', () =>
+            Promise.reject(error),
+          ),
+        )
+        .thenThrows(({ spans }) =>
+          spans.loggedCount(1).logged('error', 'emmett.stream.read.exception', {
+            error,
+            attributes: { [A.stream.name]: 'shopping_cart-123' },
+          }),
+        );
+    });
+
+    it('logs a failed aggregation called directly once, at error', async () => {
+      const error = new Error('boom');
+      await given((config) => eventStoreCollector(config))
+        .when((collector) =>
+          collector.instrumentAggregate('shopping_cart-123', () =>
+            Promise.reject(error),
+          ),
+        )
+        .thenThrows(({ spans }) =>
+          spans
+            .loggedCount(1)
+            .logged('error', 'emmett.stream.aggregate.exception', {
+              error,
+              attributes: { [A.stream.name]: 'shopping_cart-123' },
+            }),
+        );
+    });
+
+    it('does not log a failed read that runs inside a scope its caller passed in', async () => {
+      await given((config) => eventStoreCollector(config))
+        .when((collector) =>
+          collector.instrumentAggregate('shopping_cart-123', async (scope) => {
+            await collector.instrumentRead(
+              'shopping_cart-123',
+              () => Promise.reject(new Error('boom')),
+              { scope },
+            );
+            return { currentStreamVersion: 0n, state: {}, streamExists: false };
+          }),
+        )
+        .thenThrows(({ spans }) =>
+          spans
+            .loggedCount(1)
+            .logged('error', 'emmett.stream.aggregate.exception'),
+        );
+    });
   });
 
   it('works with noop observability', async () => {
@@ -445,18 +808,14 @@ describe('eventStoreObservability', () => {
         ),
       )
       .then(({ spans, metrics }) => {
-        spans.hasSingleSpanNamed('eventStore.readStream').hasAttributes({
-          [A.eventStore.operation]: 'readStream',
+        spans.hasSingleSpanNamed('emmett.stream.read').hasAttributes({
+          [A.stream.operation]: 'read',
           [A.stream.name]: 'orders-1',
-          [A.eventStore.read.status]: 'success',
-          [A.eventStore.read.eventCount]: 0,
-          [A.eventStore.read.eventTypes]: [],
-          [M.operation.type]: 'receive',
-          [M.destination.name]: 'orders-1',
-          [M.system]: MessagingSystemName,
+          [A.stream.read.message.count]: 0,
+          [A.stream.read.message.types]: [],
         });
         metrics
-          .haveHistogramNamed(EmmettMetrics.stream.readingDuration)
+          .haveHistogramNamed(EmmettMetrics.stream.read.duration.name)
           .hasValueAtLeast(0);
       });
   });
@@ -485,5 +844,145 @@ describe('eventStoreObservability', () => {
     expect(resolved.attributeTarget).toBe('currentSpan');
     expect('pollTracing' in resolved).toBe(false);
     expect('propagation' in resolved).toBe(false);
+  });
+
+  it('records create spans and no message data by default', () => {
+    const resolved = eventStoreObservability(undefined);
+
+    expect({
+      spanPerAppendedMessage: resolved.spanPerAppendedMessage,
+      includeMessagePayloads: resolved.includeMessagePayloads,
+      messageAttributes: resolved.messageAttributes,
+    }).toEqual({
+      spanPerAppendedMessage: true,
+      includeMessagePayloads: false,
+      messageAttributes: undefined,
+    });
+  });
+
+  it('takes the create span and payload options from the store setup over the broader one', () => {
+    const storeAttributes = () => ({ 'shop.message.kind': 'store' });
+    const resolved = eventStoreObservability(
+      {
+        observability: {
+          spanPerAppendedMessage: false,
+          includeMessagePayloads: { ProductItemAdded: ['productId'] },
+          messageAttributes: storeAttributes,
+        },
+      },
+      {
+        spanPerAppendedMessage: true,
+        includeMessagePayloads: true,
+        messageAttributes: () => ({ 'shop.message.kind': 'instrumentation' }),
+      },
+    );
+
+    expect({
+      spanPerAppendedMessage: resolved.spanPerAppendedMessage,
+      includeMessagePayloads: resolved.includeMessagePayloads,
+      messageAttributes: resolved.messageAttributes,
+    }).toEqual({
+      spanPerAppendedMessage: false,
+      includeMessagePayloads: { ProductItemAdded: ['productId'] },
+      messageAttributes: storeAttributes,
+    });
+  });
+});
+
+describe('eventStoreCollector message creation context', () => {
+  const appendWith = (
+    collector: EventStoreCollector,
+    message: {
+      type: string;
+      data: Record<string, unknown>;
+      metadata?: unknown;
+    },
+  ) =>
+    collector.instrumentAppend('shopping_cart-123', [], async (scope) => ({
+      nextExpectedStreamVersion: 1n,
+      createdNewStream: true,
+      creation: await collector.messageCreationContext(
+        scope,
+        'shopping_cart-123',
+        'msg-1',
+        message,
+      ),
+      append: { traceId: scope.context.traceId, spanId: scope.context.spanId },
+    }));
+
+  it('records a create span under the append span and returns its context', () =>
+    given((config) => eventStoreCollector(config))
+      .when(async (collector, { tracer }) => ({
+        appended: await appendWith(collector, {
+          type: 'ProductItemAdded',
+          data: { productId: 'p-1' },
+        }),
+        spans: tracer.spans,
+      }))
+      .then(({ spans, result: { appended, spans: collected } }) => {
+        spans
+          .hasSingleSpanNamed('emmett.stream.message.append ProductItemAdded')
+          .hasParentSpanNamed('emmett.stream.append')
+          .hasKind('producer');
+        expect(appended.creation).toEqual(
+          collected.find(
+            (span) =>
+              span.name === 'emmett.stream.message.append ProductItemAdded',
+          )!.ownContext,
+        );
+      }));
+
+  it('returns the append span context and records no create span when create spans are off', () =>
+    given((config) =>
+      eventStoreCollector({ ...config, spanPerAppendedMessage: false }),
+    )
+      .when((collector) =>
+        appendWith(collector, {
+          type: 'ProductItemAdded',
+          data: { productId: 'p-1' },
+        }),
+      )
+      .then(({ spans, result }) => {
+        spans
+          .haveSpansNamed('emmett.stream.message.append ProductItemAdded')
+          .hasCount(0);
+        expect(result.creation).toEqual(result.append);
+      }));
+
+  it('returns the trace context the message already holds and records no create span', () =>
+    given((config) => eventStoreCollector(config))
+      .when((collector) =>
+        appendWith(collector, {
+          type: 'ProductItemAdded',
+          data: { productId: 'p-1' },
+          metadata: { traceId: 'user-trace', spanId: 'user-span' },
+        }),
+      )
+      .then(({ spans, result }) => {
+        spans
+          .haveSpansNamed('emmett.stream.message.append ProductItemAdded')
+          .hasCount(0);
+        expect(result.creation).toEqual({
+          traceId: 'user-trace',
+          spanId: 'user-span',
+        });
+      }));
+});
+
+describe('store operation observability options', () => {
+  it('do not take a recordIf check', async () => {
+    const collector = eventStoreCollector(eventStoreObservability(undefined));
+
+    await collector.instrumentAggregate(
+      'shopping_cart-123',
+      () =>
+        Promise.resolve({
+          currentStreamVersion: 0n,
+          state: {},
+          streamExists: false,
+        }),
+      // @ts-expect-error a store operation is always recorded
+      { recordIf: () => false },
+    );
   });
 });

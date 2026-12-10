@@ -1,39 +1,26 @@
-import { resetOtelGlobals } from '@event-driven-io/almanac/otel';
-import { context, ROOT_CONTEXT, trace } from '@opentelemetry/api';
-import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
+import { context, ROOT_CONTEXT } from '@opentelemetry/api';
 import {
-  TracerProvider,
-  InMemorySpanExporter,
-  SimpleSpanProcessor,
-} from '@opentelemetry/sdk-trace';
-import { otelAssertions, otelTracer } from '@event-driven-io/almanac/otel';
-import { MessagingAttributes } from '@event-driven-io/almanac';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+  inMemoryOtelTracing,
+  otelAssertions,
+  otelTracer,
+  type InMemoryOtelTracing,
+} from '@event-driven-io/almanac/otel';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { getInMemoryEventStore } from '../../eventStore';
-import {
-  EmmettAttributes,
-  EmmettMetrics,
-  MessagingSystemName,
-} from '../../observability';
+import { EmmettAttributes, EmmettMetrics } from '../../observability';
 import type { Event } from '../../typing';
 import { workflowCollector, workflowObservability } from './workflowCollector';
 
 describe('workflowCollector with OTel', () => {
-  const M = MessagingAttributes;
-  const exporter = new InMemorySpanExporter();
-  const provider = new TracerProvider({
-    spanProcessors: [new SimpleSpanProcessor({ exporter: exporter })],
-  });
+  let tracing: InMemoryOtelTracing;
 
   beforeAll(() => {
-    resetOtelGlobals();
-    const contextManager = new AsyncLocalStorageContextManager();
-    contextManager.enable();
-    context.setGlobalContextManager(contextManager);
-    trace.setGlobalTracerProvider(provider);
+    tracing = inMemoryOtelTracing();
   });
 
-  beforeEach(() => exporter.reset());
+  beforeEach(() => tracing.reset());
+
+  afterAll(() => tracing.shutdown());
 
   it('exports workflow.handle span through the OTel provider', async () => {
     const collector = workflowCollector(
@@ -47,38 +34,37 @@ describe('workflowCollector with OTel', () => {
         workflowId: 'checkout-1',
         workflowType: 'GroupCheckoutWorkflow',
         inputType: 'GuestCheckedOut',
+        streamName: 'group_checkout-1',
       },
       (scope) => {
-        collector.recordStateRebuild(scope, 2);
+        collector.recordVersionBefore(scope, 2n);
         collector.recordOutputs(scope, [{ type: 'GroupCheckoutCompleted' }]);
         return Promise.resolve();
       },
     );
 
-    const spans = exporter.getFinishedSpans();
+    const spans = tracing.spans();
     expect(spans).toHaveLength(1);
 
     otelAssertions
       .spans(spans)
-      .hasSingleSpanNamed('workflow.handle')
+      .hasSingleSpanNamed('emmett.workflow.handle GuestCheckedOut')
       .isMainScope('emmett')
       .hasAttributes({
-        [EmmettAttributes.scope.type]: 'workflow',
         [EmmettAttributes.workflow.id]: 'checkout-1',
         [EmmettAttributes.workflow.type]: 'GroupCheckoutWorkflow',
-        [EmmettAttributes.workflow.inputType]: 'GuestCheckedOut',
-        [EmmettAttributes.workflow.stateRebuildEventCount]: 2,
-        [EmmettAttributes.workflow.outputsCount]: 1,
-        [M.system]: MessagingSystemName,
+        [EmmettAttributes.workflow.input.type]: 'GuestCheckedOut',
+        [EmmettAttributes.stream.version.before]: 2,
+        [EmmettAttributes.workflow.output.count]: 1,
       });
     expect(
-      spans[0]!.attributes[EmmettAttributes.workflow.outputs],
+      spans[0]!.attributes[EmmettAttributes.workflow.output.types],
     ).toStrictEqual(['GroupCheckoutCompleted']);
   });
 
   it('records workflow duration metric name in the resolved collector contract', () => {
-    expect(EmmettMetrics.workflow.processingDuration).toBe(
-      'emmett.workflow.processing.duration',
+    expect(EmmettMetrics.workflow.handle.duration.name).toBe(
+      'emmett.workflow.handle.duration',
     );
   });
 
@@ -98,62 +84,50 @@ describe('workflowCollector with OTel', () => {
       });
     });
 
-    const spans = exporter.getFinishedSpans();
-    expect(spans).toHaveLength(4);
+    const spans = tracing.spans();
+    expect(spans).toHaveLength(5);
 
     otelAssertions
       .spans(spans)
-      .hasSingleSpanNamed('eventStore.appendToStream', { noParent: true })
+      .hasSingleSpanNamed('emmett.stream.append', { noParent: true })
       .hasAttributes({
         [EmmettAttributes.scope.main]: true,
-        [EmmettAttributes.eventStore.operation]: 'appendToStream',
+        [EmmettAttributes.stream.operation]: 'append',
         [EmmettAttributes.stream.name]: 'orders-1',
-        [EmmettAttributes.eventStore.append.batchSize]: 1,
-        [EmmettAttributes.eventStore.append.status]: 'success',
-        [EmmettAttributes.stream.versionAfter]: 1,
-        [M.operation.type]: 'send',
-        [M.batch.messageCount]: 1,
-        [M.destination.name]: 'orders-1',
-        [M.system]: MessagingSystemName,
-      });
+        [EmmettAttributes.stream.append.message.count]: 1,
+        [EmmettAttributes.stream.version.after]: 1,
+      })
+      .hasChildNamed('emmett.stream.message.append OrderPlaced');
 
     otelAssertions
       .spans(spans)
-      .haveSpansNamed('eventStore.readStream')
+      .haveSpansNamed('emmett.stream.read')
       .hasCount(2)
       .haveAttributes({
-        [EmmettAttributes.eventStore.operation]: 'readStream',
+        [EmmettAttributes.stream.operation]: 'read',
         [EmmettAttributes.stream.name]: 'orders-1',
-        [EmmettAttributes.eventStore.read.status]: 'success',
-        [EmmettAttributes.eventStore.read.eventCount]: 1,
-        [EmmettAttributes.eventStore.read.eventTypes]: ['OrderPlaced'],
-        [M.operation.type]: 'receive',
-        [M.destination.name]: 'orders-1',
-        [M.system]: MessagingSystemName,
+        [EmmettAttributes.stream.read.message.count]: 1,
+        [EmmettAttributes.stream.read.message.types]: ['OrderPlaced'],
       });
 
     otelAssertions
       .spans(spans)
-      .hasSingleSpanNamed('eventStore.readStream', { noParent: true })
+      .hasSingleSpanNamed('emmett.stream.read', { noParent: true })
       .hasAttributes({
         [EmmettAttributes.scope.main]: true,
       });
 
     const aggregateSpan = otelAssertions
       .spans(spans)
-      .hasSingleSpanNamed('eventStore.aggregateStream', { noParent: true })
+      .hasSingleSpanNamed('emmett.stream.aggregate', { noParent: true })
       .hasAttributes({
         [EmmettAttributes.scope.main]: true,
-        [EmmettAttributes.eventStore.operation]: 'aggregateStream',
+        [EmmettAttributes.stream.operation]: 'aggregate',
         [EmmettAttributes.stream.name]: 'orders-1',
-        [EmmettAttributes.eventStore.aggregate.status]: 'success',
-        [EmmettAttributes.stream.versionAfter]: 1,
-        [M.operation.type]: 'process',
-        [M.destination.name]: 'orders-1',
-        [M.system]: MessagingSystemName,
+        [EmmettAttributes.stream.version.after]: 1,
       });
 
-    aggregateSpan.hasChildNamed('eventStore.readStream').hasAttributes({
+    aggregateSpan.hasChildNamed('emmett.stream.read').hasAttributes({
       [EmmettAttributes.scope.main]: undefined,
     });
   });

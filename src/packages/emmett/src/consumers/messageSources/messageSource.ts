@@ -12,10 +12,22 @@ import type {
 } from '../../typing';
 import type { MaybePromise } from '../../utils';
 
+/**
+ * Wraps one fetch from your store, so the consumer can time and trace it as a
+ * poll. A polling source calls it around each fetch; a source that is pushed
+ * messages has no fetch to wrap and ignores it.
+ */
+export type MessageSourceTracePoll = <
+  Result extends { messages: readonly unknown[] },
+>(
+  fetch: () => Promise<Result>,
+) => Promise<Result>;
+
 export type MessageSourceReadOptions = {
   from: CurrentMessageProcessorPosition;
   batchSize?: number;
   signal: AbortSignal;
+  tracePoll?: MessageSourceTracePoll;
 };
 
 /**
@@ -52,6 +64,26 @@ export type MessageSource<
    * the beginning.
    */
   readLastMessageCheckpoint(): MaybePromise<ProcessorCheckpoint | null>;
+  /**
+   * Return how many messages this source would read after `after` up to and
+   * including `upTo`. `null` as `after` counts every message up to `upTo`.
+   * Subtract the two checkpoints when their difference is a number of
+   * messages, e.g. gapless global positions; otherwise count them in the
+   * store. Without it, the consumer records no processor lag.
+   */
+  countMessagesBetween?: (
+    after: ProcessorCheckpoint | null,
+    upTo: ProcessorCheckpoint,
+  ) => MaybePromise<number>;
+  /**
+   * What you read, e.g. a table or a collection. Consumers record it on their
+   * poll and processor spans and hand it to handlers in `context.messageSource`.
+   */
+  name?: string;
+  /**
+   * The partition you read. Recorded and handed over like {@link name}.
+   */
+  partition?: string;
   /**
    * Release what you own, e.g. a connection you opened. Skip it when the
    * lifetime of everything you use is somebody else's business.

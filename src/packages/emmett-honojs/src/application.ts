@@ -104,6 +104,11 @@ export const startAPI = (
       port,
     },
     (info) =>
-      log(LogEvent.info({ 'server.port': info.port }, 'Server listening')),
+      log(
+        LogEvent.info('emmett.server.listening', {
+          body: 'Server listening',
+          attributes: { 'server.port': info.port },
+        }),
+      ),
   );
 };

@@ -1,14 +1,17 @@
 import { MessageSourceCaughtUp } from '../eventStore/events';
 import {
   getCheckpoint,
+  parseBigIntProcessorCheckpoint,
   ProcessorCheckpoint,
   type CurrentMessageProcessorPosition,
 } from '../processors';
-import type {
-  AnyMessage,
-  AnyReadEventMetadata,
-  Message,
-  RecordedMessage,
+import {
+  defaultTag,
+  emmettPrefix,
+  type AnyMessage,
+  type AnyReadEventMetadata,
+  type Message,
+  type RecordedMessage,
 } from '../typing';
 import { Aborted, orAborted } from '../utils/promises';
 import type { MessageSource } from './messageSources/messageSource';
@@ -31,6 +34,11 @@ export type InMemoryMessageSourceOptions<
       close?: () => Promise<void>;
     }
 );
+
+const inMemoryOrigin = {
+  name: `${emmettPrefix}:in_memory`,
+  partition: defaultTag,
+} satisfies Pick<MessageSource, 'name' | 'partition'>;
 
 export const inMemoryMessageSource = <
   MessageType extends Message = AnyMessage,
@@ -65,11 +73,20 @@ export const inMemoryMessageSource = <
         ? readLastMessageCheckpoint()
         : from.lastCheckpoint;
 
+  const countMessagesBetween = (
+    after: ProcessorCheckpoint | null,
+    upTo: ProcessorCheckpoint,
+  ): number =>
+    Number(
+      parseBigIntProcessorCheckpoint(upTo) -
+        (after === null ? 0n : parseBigIntProcessorCheckpoint(after)),
+    );
+
   if (options.readLastMessageCheckpoint === undefined) {
     const messages = options.messages ?? [];
     const readLastMessageCheckpoint = () => lastCheckpointOf(messages);
 
-    return subscriptionMessageSource<MessageType, MessageMetadataType>({
+    const source = subscriptionMessageSource<MessageType, MessageMetadataType>({
       subscribe: async function* ({ from, signal }) {
         const after = startAfter(from, readLastMessageCheckpoint);
         const read = messagesAfter(messages, after);
@@ -87,13 +104,15 @@ export const inMemoryMessageSource = <
         Promise.resolve(readLastMessageCheckpoint()),
       batchSize: options.batchSize,
     });
+
+    return { ...source, ...inMemoryOrigin, countMessagesBetween };
   }
 
   const { readLastMessageCheckpoint } = options;
   const batches = options.messages[Symbol.asyncIterator]();
   let pending: Promise<IteratorResult<Recorded[]>> | undefined;
 
-  return subscriptionMessageSource<MessageType, MessageMetadataType>({
+  const source = subscriptionMessageSource<MessageType, MessageMetadataType>({
     subscribe: async function* ({ from, signal }) {
       let after = startAfter(from, readLastMessageCheckpoint);
 
@@ -120,4 +139,6 @@ export const inMemoryMessageSource = <
     batchSize: options.batchSize,
     close: options.close,
   });
+
+  return { ...source, ...inMemoryOrigin, countMessagesBetween };
 };

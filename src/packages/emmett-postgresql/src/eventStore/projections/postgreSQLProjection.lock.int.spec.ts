@@ -1,8 +1,10 @@
+import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
 import {
   ObservabilitySpec,
   ObservabilityScope,
   collectingMeter,
   assertThatMetrics,
+  spanDefinition,
 } from '@event-driven-io/almanac';
 import { dumbo, SQL } from '@event-driven-io/dumbo';
 import { pgDumboDriver, type PgPool } from '@event-driven-io/dumbo/pg';
@@ -49,6 +51,11 @@ import {
   type PostgreSQLProjectionDefinition,
   transactionToPostgreSQLProjectionHandlerContext,
 } from './postgreSQLProjection';
+
+const naming = {
+  ...EmmettTelemetryNaming,
+  externalNames: ['almanac.scope.main', 'app.update', 'test.request'],
+};
 
 type ItemAdded = Event<'ItemAdded', { quantity: number }>;
 type CartSummary = { quantity: number };
@@ -700,7 +707,7 @@ describe('Inline projection lock handling during appends', () => {
   });
 
   describe('observability', () => {
-    const given = ObservabilitySpec.for();
+    const given = ObservabilitySpec.for({ naming });
     const A = EmmettAttributes;
 
     it('warns on the inline projection span and records a skip metric when another connection holds the lock', async () => {
@@ -729,37 +736,34 @@ describe('Inline projection lock handling during appends', () => {
         .then(({ result, spans, metrics }) => {
           assertEqual(2, result.length);
           const messageAttributes = {
-            [A.projection.messageIds]: result.map(
+            [A.projection.event.ids]: result.map(
               ({ metadata }) => metadata.messageId,
             ),
-            [A.projection.streamNames]: [stream, stream],
-            [A.projection.streamPositions]: ['1', '3'],
+            [A.projection.stream.names]: [stream, stream],
+            [A.projection.stream.positions]: ['1', '3'],
           };
           spans
-            .hasSingleSpanNamed('eventStore.appendToStream')
+            .hasSingleSpanNamed('emmett.stream.append')
             .hasNoError()
-            .hasChildNamed('eventStore.inlineProjection')
-            .hasNoError()
-            .hasChildNamed(`projection.handle.${projection.name}`)
+            .hasChildNamed(`emmett.projection.handle ${projection.name}`)
             .hasNoError()
             .hasAttributes(messageAttributes)
-            .logged(
-              'warn',
-              'Inline projection skipped because its lock was not acquired',
-              {
+            .logged('warn', 'emmett.projection.handle.skipped', {
+              attributes: {
                 ...messageAttributes,
                 [A.projection.name]: projection.name,
                 [A.projection.version]: 2,
                 [A.projection.partition]: defaultTag,
-                [A.projection.eventCount]: 2,
+                [A.projection.event.count]: 2,
                 [A.projection.lock.failureReason]: 'lock_not_acquired',
               },
-            )
+            })
             .loggedCount(1);
           metrics
-            .haveCounterNamed(EmmettMetrics.projection.refusedCount)
+            .haveCounterNamed(EmmettMetrics.projection.handle.refusals.name)
             .recordedTimes(1)
             .hasValue(1)
+            .hasUnit('{refusal}')
             .hasAttributes({
               [A.projection.name]: projection.name,
               [A.projection.version]: 2,
@@ -769,10 +773,10 @@ describe('Inline projection lock handling during appends', () => {
               [A.projection.lock.failureReason]: 'lock_not_acquired',
             })
             .hasAttribute(A.stream.name, undefined)
-            .hasAttribute(A.projection.eventCount, undefined)
-            .hasAttribute(A.projection.messageIds, undefined)
-            .hasAttribute(A.projection.streamNames, undefined)
-            .hasAttribute(A.projection.streamPositions, undefined);
+            .hasAttribute(A.projection.event.count, undefined)
+            .hasAttribute(A.projection.event.ids, undefined)
+            .hasAttribute(A.projection.stream.names, undefined)
+            .hasAttribute(A.projection.stream.positions, undefined);
         });
     });
 
@@ -809,20 +813,18 @@ describe('Inline projection lock handling during appends', () => {
           });
           expect(isInlineProjectionLockNotAcquiredError(error)).toBe(true);
           spans
-            .hasSingleSpanNamed('eventStore.appendToStream')
+            .hasSingleSpanNamed('emmett.stream.append')
             .hasError(error)
-            .hasChildNamed('eventStore.inlineProjection')
-            .hasError(error)
-            .hasChildNamed(`projection.handle.${projection.name}`)
+            .hasChildNamed(`emmett.projection.handle ${projection.name}`)
             .hasError(error)
             .hasAttributes({
-              [A.projection.messageIds]: [messageId],
-              [A.projection.streamNames]: [stream],
-              [A.projection.streamPositions]: ['1'],
+              [A.projection.event.ids]: [messageId],
+              [A.projection.stream.names]: [stream],
+              [A.projection.stream.positions]: ['1'],
             })
             .noLogs();
           metrics
-            .haveCounterNamed(EmmettMetrics.projection.refusedCount)
+            .haveCounterNamed(EmmettMetrics.projection.handle.refusals.name)
             .recordedTimes(1)
             .hasValue(1)
             .hasAttributes({
@@ -838,9 +840,9 @@ describe('Inline projection lock handling during appends', () => {
         const stream = `cart-${randomUUID()}`;
         const messageId = randomUUID();
         const messageAttributes = {
-          [A.projection.messageIds]: [messageId],
-          [A.projection.streamNames]: [stream],
-          [A.projection.streamPositions]: ['1'],
+          [A.projection.event.ids]: [messageId],
+          [A.projection.stream.names]: [stream],
+          [A.projection.stream.positions]: ['1'],
         };
         const when = given(async (config) => {
           const store = await migratedStore({
@@ -863,48 +865,42 @@ describe('Inline projection lock handling during appends', () => {
         if (action === 'skip') {
           await when.then(({ spans, metrics }) => {
             spans
-              .hasSingleSpanNamed('eventStore.appendToStream')
+              .hasSingleSpanNamed('emmett.stream.append')
               .hasNoError()
-              .hasChildNamed('eventStore.inlineProjection')
-              .hasNoError()
-              .hasChildNamed(`projection.handle.${projection.name}`)
+              .hasChildNamed(`emmett.projection.handle ${projection.name}`)
               .hasNoError()
               .hasAttributes({
                 ...messageAttributes,
                 [A.projection.lock.action]: 'skip',
                 [A.projection.lock.failureReason]: 'projection_inactive',
               })
-              .logged(
-                'warn',
-                'Inline projection skipped because it is not active',
-                {
+              .logged('warn', 'emmett.projection.handle.skipped', {
+                attributes: {
                   ...messageAttributes,
                   [A.projection.name]: projection.name,
-                  [A.projection.eventCount]: 1,
+                  [A.projection.event.count]: 1,
                 },
-              )
+              })
               .loggedCount(1);
             metrics
-              .haveCounterNamed(EmmettMetrics.projection.refusedCount)
+              .haveCounterNamed(EmmettMetrics.projection.handle.refusals.name)
               .recordedTimes(1)
               .hasValue(1)
               .hasAttributes({
                 [A.projection.lock.action]: 'skip',
                 [A.projection.lock.failureReason]: 'projection_inactive',
               })
-              .hasAttribute(A.projection.messageIds, undefined)
-              .hasAttribute(A.projection.streamNames, undefined)
-              .hasAttribute(A.projection.streamPositions, undefined);
+              .hasAttribute(A.projection.event.ids, undefined)
+              .hasAttribute(A.projection.stream.names, undefined)
+              .hasAttribute(A.projection.stream.positions, undefined);
           });
         } else {
           await when.thenThrows(({ error, spans, metrics }) => {
             expect(isInlineProjectionNotActiveError(error)).toBe(true);
             spans
-              .hasSingleSpanNamed('eventStore.appendToStream')
+              .hasSingleSpanNamed('emmett.stream.append')
               .hasError(error)
-              .hasChildNamed('eventStore.inlineProjection')
-              .hasError(error)
-              .hasChildNamed(`projection.handle.${projection.name}`)
+              .hasChildNamed(`emmett.projection.handle ${projection.name}`)
               .hasError(error)
               .hasAttributes({
                 ...messageAttributes,
@@ -913,16 +909,16 @@ describe('Inline projection lock handling during appends', () => {
               })
               .noLogs();
             metrics
-              .haveCounterNamed(EmmettMetrics.projection.refusedCount)
+              .haveCounterNamed(EmmettMetrics.projection.handle.refusals.name)
               .recordedTimes(1)
               .hasValue(1)
               .hasAttributes({
                 [A.projection.lock.action]: 'fail',
                 [A.projection.lock.failureReason]: 'projection_inactive',
               })
-              .hasAttribute(A.projection.messageIds, undefined)
-              .hasAttribute(A.projection.streamNames, undefined)
-              .hasAttribute(A.projection.streamPositions, undefined);
+              .hasAttribute(A.projection.event.ids, undefined)
+              .hasAttribute(A.projection.stream.names, undefined)
+              .hasAttribute(A.projection.stream.positions, undefined);
           });
         }
       });
@@ -953,28 +949,32 @@ describe('Inline projection lock handling during appends', () => {
           )
           .then(({ spans, metrics }) => {
             spans
-              .hasSingleSpanNamed('eventStore.inlineProjection')
+              .hasSingleSpanNamed('emmett.stream.append')
               .hasNoError()
               .noLogs();
             if (description === 'the lock is acquired') {
               spans
-                .hasSingleSpanNamed(`projection.handle.${projection.name}`)
-                .hasParentSpanNamed('eventStore.inlineProjection')
+                .hasSingleSpanNamed(
+                  `emmett.projection.handle ${projection.name}`,
+                )
+                .hasParentSpanNamed('emmett.stream.append')
                 .hasNoError()
                 .hasAttributes({
                   [A.projection.name]: projection.name,
                   [A.projection.version]: 2,
                   [A.projection.partition]: defaultTag,
                   [A.projection.handlingType]: 'inline',
-                  [A.projection.eventCount]: 1,
+                  [A.projection.event.count]: 1,
                 })
                 .noLogs();
             } else {
               spans
-                .haveSpansNamed(`projection.handle.${projection.name}`)
+                .haveSpansNamed(`emmett.projection.handle ${projection.name}`)
                 .hasCount(0);
             }
-            metrics.haveNoCounterNamed(EmmettMetrics.projection.refusedCount);
+            metrics.haveNoCounterNamed(
+              EmmettMetrics.projection.handle.refusals.name,
+            );
           });
       });
     }
@@ -1011,27 +1011,27 @@ describe('Inline projection lock handling during appends', () => {
         })
         .then(({ result, spans, metrics }) => {
           // Then
-          spans.hasSingleSpanNamed('eventStore.inlineProjection').noLogs();
+          spans.hasSingleSpanNamed('emmett.stream.append').noLogs();
           for (const [index, projection] of [first, second].entries()) {
             const attributes = {
               [A.projection.name]: projection.name,
-              [A.projection.messageIds]: [
+              [A.projection.event.ids]: [
                 result.events[index]!.metadata.messageId,
               ],
-              [A.projection.streamNames]: [stream],
-              [A.projection.streamPositions]: [(index + 1).toString()],
-              [A.projection.eventCount]: 1,
+              [A.projection.stream.names]: [stream],
+              [A.projection.stream.positions]: [(index + 1).toString()],
+              [A.projection.event.count]: 1,
             };
             spans
-              .hasSingleSpanNamed(`projection.handle.${projection.name}`)
-              .hasParentSpanNamed('eventStore.inlineProjection')
+              .hasSingleSpanNamed(`emmett.projection.handle ${projection.name}`)
+              .hasParentSpanNamed('emmett.stream.append')
               .hasNoError()
               .hasAttributes(attributes)
-              .logged('warn', undefined, attributes)
+              .logged('warn', undefined, { attributes: attributes })
               .loggedCount(1);
           }
           metrics
-            .haveCounterNamed(EmmettMetrics.projection.refusedCount)
+            .haveCounterNamed(EmmettMetrics.projection.handle.refusals.name)
             .recordedTimes(2)
             .recordedValues([1, 1])
             .hasValue(2);
@@ -1048,7 +1048,9 @@ describe('Inline projection lock handling during appends', () => {
           name,
           canHandle: ['ItemAdded'],
           handle: (_events, { observabilityScope }) =>
-            observabilityScope.scope('app.update', () => Promise.resolve()),
+            observabilityScope.scope(spanDefinition('app.update'), () =>
+              Promise.resolve(),
+            ),
         };
         await given((config) =>
           migratedStore({
@@ -1065,13 +1067,15 @@ describe('Inline projection lock handling during appends', () => {
           .then(({ spans, metrics }) => {
             // Then
             spans
-              .hasSingleSpanNamed('eventStore.inlineProjection')
-              .hasChildNamed(`projection.handle.${name ?? 'unnamed'}`)
+              .hasSingleSpanNamed('emmett.stream.append')
+              .hasChildNamed(`emmett.projection.handle ${name ?? 'unnamed'}`)
               .hasNoError()
-              .hasAttribute(A.projection.eventCount, 1)
+              .hasAttribute(A.projection.event.count, 1)
               .hasChildNamed('app.update')
               .hasNoError();
-            metrics.haveNoCounterNamed(EmmettMetrics.projection.refusedCount);
+            metrics.haveNoCounterNamed(
+              EmmettMetrics.projection.handle.refusals.name,
+            );
           });
       });
     }
@@ -1101,13 +1105,13 @@ describe('Inline projection lock handling during appends', () => {
           // Then
           expect(error).toBe(failure);
           spans
-            .hasSingleSpanNamed('eventStore.appendToStream')
+            .hasSingleSpanNamed('emmett.stream.append')
             .hasError(failure)
-            .hasChildNamed('eventStore.inlineProjection')
-            .hasError(failure)
-            .hasChildNamed(`projection.handle.${name}`)
+            .hasChildNamed(`emmett.projection.handle ${name}`)
             .hasError(failure);
-          metrics.haveNoCounterNamed(EmmettMetrics.projection.refusedCount);
+          metrics.haveNoCounterNamed(
+            EmmettMetrics.projection.handle.refusals.name,
+          );
         });
     });
 
@@ -1134,12 +1138,13 @@ describe('Inline projection lock handling during appends', () => {
               return ObservabilityScope({
                 tracer: config.tracer,
                 meter: parentMeter,
-              }).startScope('request', append);
+                attributePrefix: 'emmett',
+              }).startScope(spanDefinition('test.request'), append);
             return append(noopScope);
           })
           .then(({ metrics }) => {
             metrics
-              .haveCounterNamed(EmmettMetrics.projection.refusedCount)
+              .haveCounterNamed(EmmettMetrics.projection.handle.refusals.name)
               .recordedTimes(1)
               .hasValue(1)
               .hasAttributes({
@@ -1147,7 +1152,7 @@ describe('Inline projection lock handling during appends', () => {
                 [A.projection.lock.action]: 'skip',
               });
             assertThatMetrics(parentMeter).haveNoCounterNamed(
-              EmmettMetrics.projection.refusedCount,
+              EmmettMetrics.projection.handle.refusals.name,
             );
           });
       });
@@ -1184,7 +1189,7 @@ describe('Inline projection lock handling during appends', () => {
         .then(({ result, metrics }) => {
           assertEqual(2, result.events.length);
           metrics
-            .haveCounterNamed(EmmettMetrics.projection.refusedCount)
+            .haveCounterNamed(EmmettMetrics.projection.handle.refusals.name)
             .recordedTimes(2)
             .recordedValues([1, 1])
             .hasValue(2)
@@ -1193,7 +1198,7 @@ describe('Inline projection lock handling during appends', () => {
               [A.projection.lock.action]: 'fail',
             });
           metrics
-            .haveCounterNamed(EmmettMetrics.event.appendingCount)
+            .haveCounterNamed(EmmettMetrics.stream.append.messages.name)
             .hasValue(2);
         });
     });
@@ -1219,14 +1224,14 @@ describe('Inline projection lock handling during appends', () => {
           expect(isInlineProjectionLockNotAcquiredError(error)).toBe(false);
           expect(error).toMatchObject({ innerError: { code: '42883' } });
           spans
-            .hasSingleSpanNamed('eventStore.appendToStream')
+            .hasSingleSpanNamed('emmett.stream.append')
             .hasError(error)
-            .hasChildNamed('eventStore.inlineProjection')
-            .hasError(error)
-            .hasChildNamed(`projection.handle.${projection.name}`)
+            .hasChildNamed(`emmett.projection.handle ${projection.name}`)
             .hasError(error)
             .noLogs();
-          metrics.haveNoCounterNamed(EmmettMetrics.projection.refusedCount);
+          metrics.haveNoCounterNamed(
+            EmmettMetrics.projection.handle.refusals.name,
+          );
         });
     });
   });

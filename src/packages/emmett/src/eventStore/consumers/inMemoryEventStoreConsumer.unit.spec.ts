@@ -59,6 +59,7 @@ void describe('In-memory event store consumer', () => {
     close: () => Promise.resolve(),
     handle: () => Promise.resolve(),
     isActive: false,
+    lastHandledCheckpoint: null,
     whenProcessed: () => Promise.resolve(),
   };
 
@@ -613,6 +614,7 @@ void describe('In-memory event store consumer', () => {
               causationId: stored.metadata.causationId,
               traceId: stored.metadata.traceId,
               spanId: stored.metadata.spanId,
+              timestamp: stored.metadata.timestamp,
             },
           });
 
@@ -1120,6 +1122,7 @@ void describe('In-memory event store consumer', () => {
         const correlationId = uuid();
         const handlerTrace = { traceId: uuid(), spanId: uuid() };
         const processorTrace = { traceId: uuid(), spanId: uuid() };
+        const appendedAt = new Date('2026-12-09T10:00:00Z');
         const store = getInMemoryEventStore({
           observability: {
             tracer: noopTracer(),
@@ -1129,6 +1132,7 @@ void describe('In-memory event store consumer', () => {
               messageIds: storedMessageIds,
             }),
           },
+          clock: { now: () => appendedAt.getTime() },
         });
         const consumer = store.consumer();
         consumer.workflowProcessor<
@@ -1192,6 +1196,7 @@ void describe('In-memory event store consumer', () => {
                 globalPosition,
                 checkpoint: globalPosition,
                 correlationId,
+                timestamp: appendedAt,
               },
             };
           };
