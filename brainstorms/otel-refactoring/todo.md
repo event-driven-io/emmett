@@ -11,7 +11,7 @@ Plan: `plan.md`. Spec: `spec.md`.
 - [x] 5. Command decide spans (4.1, 4.3 to 4.11)
 - [x] 6. Create spans and message payloads in Emmett core (5.1 to 5.16)
 - [x] 7. PostgreSQL: create spans, destination and lag (6.1 to 6.35)
-- [ ] 8. SQLite, MongoDB, EventStoreDB and the telemetry naming document (7.1 to 10.3)
+- [x] 8. SQLite, MongoDB, EventStoreDB and the telemetry naming document (7.1 to 10.3)
   - [x] SQLite create spans and payload options (7.1; options from step 6, no own criterion)
   - [x] SQLite destination on processor spans (7.2)
   - [x] SQLite lag count and duration (7.3; duration and no-position count follow Q109, no own criterion)
@@ -26,4 +26,4 @@ Plan: `plan.md`. Spec: `spec.md`.
   - [x] EventStoreDB timestamp in metadata, `created` fallback (Q110, Q113; no own criterion)
   - [x] `TELEMETRY_NAMING.md` rewrite (10.1, 10.2, 10.3)
   - [x] Fixes from the first review (`reviews/20261210T115434_step8_review.md`)
-  - [ ] Full checks (`agent:check`, `test:unit`, `npm test`) and the second review
+  - [x] Full checks (`agent:check`, `test:unit`, `npm test`) and the second review

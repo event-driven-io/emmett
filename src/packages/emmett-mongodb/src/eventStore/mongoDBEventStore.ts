@@ -522,7 +522,7 @@ export function getMongoDBEventStore(
           const passedInMetadata = withoutSchemaVersion(
             'metadata' in event ? (event.metadata ?? {}) : {},
           ) as { messageId?: string; timestamp?: unknown };
-          const messageId =
+          const fallbackMessageId =
             passedInMetadata.messageId ??
             observability.contextGenerator.generateMessageId({
               streamName,
@@ -543,11 +543,14 @@ export function getMongoDBEventStore(
                 correlationId: context.correlationId,
                 causationId: context.causationId,
                 ...passedInMetadata,
-                messageId,
+                messageId: fallbackMessageId,
               },
             } as ReadEvent<EventType, MongoDBReadEventMetadata>,
             options?.schema?.versioning,
           );
+          const storedMetadata = storedEvent.metadata as
+            { messageId?: string; timestamp?: unknown } | undefined;
+          const messageId = storedMetadata?.messageId ?? fallbackMessageId;
           const { traceId, spanId } = await collector.messageCreationContext(
             scope,
             streamName,
@@ -559,9 +562,10 @@ export function getMongoDBEventStore(
             ...storedEvent,
             metadata: {
               ...storedEvent.metadata,
+              messageId,
               traceId,
               spanId,
-              timestamp: toTimestamp(passedInMetadata.timestamp) ?? timestamp,
+              timestamp: toTimestamp(storedMetadata?.timestamp) ?? timestamp,
             },
           });
         }

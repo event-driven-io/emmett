@@ -1,6 +1,6 @@
 # Telemetry names and messaging conventions for Emmett and Almanac
 
-Revision: 35
+Revision: 36
 
 Draft. Every decision names its source: an answer in `qa.md`, or the existing code. Decisions that rest only on my recommendation are marked "Waiting for Oskar" and listed in "Open decisions" at the end. Facts and local copies of the sources are in `research/findings.md` and `research/sources.md`. Quotes link to the pinned commits listed there.
 
@@ -464,7 +464,7 @@ Lag is recorded in this work, measured as Eventuous does. (Q38, Q44, Q80)
 ### Message payloads
 
 - `includeMessagePayloads` is the existing option, off by default. With it on, Emmett puts the message data into attributes (Q44, Q47). Today nothing reads it.
-- With it on, every span that describes one message gets the message's data: the `emmett.command.decide` span of `DeciderCommandHandler` (the command), the workflow span (the input), the create span (the appended message) and the processor message span (the handled message). Batch spans don't, because they cover many messages. (Q47)
+- With it on, every span that describes one message gets the message's data: the `emmett.command.decide` span of `DeciderCommandHandler` (the command), the workflow span (the input), the create span (the stored, downcast message written to the store, across every store including in-memory, Q115) and the processor message span (the handled message). Batch spans don't, because they cover many messages. (Q47, Q115)
 - Each top-level field of the data becomes one attribute, `emmett.message.data.<field>`, with the field name as written. (Q47)
 - Each field is taken from the data's JSON form. A string, number or boolean, or an array of them, keeps its type. An object or an array of objects stays structured, as an OpenTelemetry map or array. A date becomes its ISO 8601 string. This follows OpenTelemetry's rules for mapping outside data, objects to maps and other values to strings, and its GenAI conventions, which record message content as a structured value. Almanac's attribute type accepts objects and arrays of them. In Tempo, fields inside an object are visible but not searchable. (Q48, Q60)
 - No store-based span gets `messaging.message.body.size`. Emmett never holds the serialised bytes: the database driver serialises on append, and PostgreSQL returns parsed objects on read (`readMessagesBatch.ts:146`). Measuring would mean extra serialisation for an estimate. Wolverine records the size only from the transport bytes it already holds ([logging.md:851](https://github.com/JasperFx/wolverine/blob/0202c65e88436d342493a37b2a07a6305425457c/docs/guide/logging.md#L851)). The forwarder send span gets it, from the bytes the broker client sends. This reverses the body size part of Q38, with Oskar's approval. (Q78)

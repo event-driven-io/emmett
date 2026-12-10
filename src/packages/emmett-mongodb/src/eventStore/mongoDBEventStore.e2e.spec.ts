@@ -761,6 +761,57 @@ void describe('MongoDBEventStore', () => {
             });
         });
     });
+
+    void it('uses the messageId and timestamp set by downcast on the create span and stored message', async () => {
+      const streamName = toStreamName('shopping_cart', uuid());
+      const downcastMessageId = uuid();
+      const downcastTimestamp = new Date('2026-12-01T08:00:00Z');
+
+      await givenCreateSpans((observability) =>
+        getMongoDBEventStore({
+          client,
+          clock: { now: () => new Date('2026-12-09T10:00:00Z').getTime() },
+          observability,
+        }),
+      )
+        .when(async (store) => {
+          await store.appendToStream<ProductAdded>(
+            streamName,
+            [{ type: 'ProductItemAdded', data: { productId: 'p-1' } }],
+            {
+              schema: {
+                versioning: {
+                  downcast: (event: ProductAdded) => ({
+                    ...event,
+                    metadata: {
+                      ...(event as { metadata?: Record<string, unknown> })
+                        .metadata,
+                      messageId: downcastMessageId,
+                      timestamp: downcastTimestamp,
+                    },
+                  }),
+                },
+              },
+            },
+          );
+          return store.readStream<ProductAdded>(streamName);
+        })
+        .then(({ spans, result: { events } }) => {
+          assertDeepEqual(
+            events.map((event) => ({
+              messageId: event.metadata.messageId,
+              timestamp: event.metadata.timestamp,
+            })),
+            [{ messageId: downcastMessageId, timestamp: downcastTimestamp }],
+          );
+          spans
+            .hasSingleSpanNamed('emmett.stream.message.append ProductItemAdded')
+            .hasAttributes({
+              [A.message.id]: downcastMessageId,
+              [M.message.id]: downcastMessageId,
+            });
+        });
+    });
   });
 
   void describe('timestamp', () => {

@@ -1155,6 +1155,56 @@ void describe('SQLiteEventStore', () => {
         );
     });
 
+    void it('runs an in-place downcast once per appended message and keeps a timestamp it sets', async () => {
+      const streamName = `shopping_cart-${uuid()}`;
+      const downcastTimestamp = new Date('2026-12-01T08:00:00Z');
+      let calls = 0;
+
+      await givenCreateSpans((observability) =>
+        getSQLiteEventStore({
+          driver: sqlite3EventStoreDriver,
+          schema: { autoMigration: 'CreateOrUpdate' },
+          fileName,
+          clock: { now: () => new Date('2026-12-09T10:00:00Z').getTime() },
+          observability: { ...observability, includeMessagePayloads: true },
+        }),
+      )
+        .when(async (store) => {
+          await store.appendToStream<ProductAdded>(
+            streamName,
+            [{ type: 'ProductItemAdded', data: { productId: 'p-1' } }],
+            {
+              schema: {
+                versioning: {
+                  downcast: (event: ProductAdded) => {
+                    calls += 1;
+                    event.data.productId = `stored-${event.data.productId}`;
+                    return {
+                      ...event,
+                      metadata: { timestamp: downcastTimestamp },
+                    };
+                  },
+                },
+              },
+            },
+          );
+          return store.readStream<ProductAdded>(streamName);
+        })
+        .then(({ spans, result: { events } }) => {
+          assertEqual(calls, 1);
+          assertDeepEqual(
+            events.map((event) => ({
+              productId: event.data.productId,
+              timestamp: event.metadata.timestamp,
+            })),
+            [{ productId: 'stored-p-1', timestamp: downcastTimestamp }],
+          );
+          spans
+            .hasSingleSpanNamed('emmett.stream.message.append ProductItemAdded')
+            .hasAttributes({ 'emmett.message.data.productId': 'stored-p-1' });
+        });
+    });
+
     void it('records the schema-prefixed messages table on the create spans of a store with a schema', async () => {
       const streamName = `shopping_cart-${uuid()}`;
 
@@ -1333,9 +1383,16 @@ void describe('SQLiteEventStore', () => {
         );
 
         const { events } = await store.readStream(streamName);
+        const { messages } = await readAllMessages();
 
         assertDeepEqual(
           events.map((event) => event.metadata.timestamp),
+          [new Date('2026-12-01T08:00:00Z')],
+        );
+        assertDeepEqual(
+          messages
+            .filter((message) => message.metadata.streamName === streamName)
+            .map((message) => message.metadata.timestamp),
           [new Date('2026-12-01T08:00:00Z')],
         );
       } finally {
