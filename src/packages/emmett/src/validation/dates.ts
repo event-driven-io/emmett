@@ -32,3 +32,13 @@ export const parseDateFromUtcYYYYMMDD = (dateString: string) => {
 
   return date;
 };
+
+const validDate = (date: Date): Date | undefined =>
+  isNaN(date.getTime()) ? undefined : date;
+
+export const toTimestamp = (value: unknown): Date | undefined => {
+  if (value instanceof Date) return validDate(value);
+  if (typeof value !== 'string') return undefined;
+  const parsed = validDate(new Date(value));
+  return parsed?.toISOString() === value ? parsed : undefined;
+};

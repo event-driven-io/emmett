@@ -2077,6 +2077,37 @@ void describe('PostgreSQL event store started consumer', () => {
     );
 
     void it(
+      'counts every message for a processor with no stored checkpoint, before it handles a message',
+      withDeadline,
+      async () => {
+        const release = asyncAwaiter();
+        await appendGuests(6);
+
+        await given((observability) => {
+          const consumer = postgreSQLEventStoreConsumer({
+            connectionString,
+            observability,
+          });
+          consumer.reactor<GuestStayEvent>({
+            processorId: 'cart-summary',
+            eachMessage: () => release.wait,
+          });
+          return consumer;
+        })
+          .when(async (consumer, { meter }) => {
+            const running = consumer.start();
+            await consumer.whenStarted();
+            await meter.collect();
+            release.resolve();
+            await consumer.stop();
+            await running;
+            return lagValues(meter, 'cart-summary');
+          })
+          .then(({ result }) => assertDeepEqual(result, [6]));
+      },
+    );
+
+    void it(
       'counts from the stored checkpoint a restarted processor resumes from, before it handles a message',
       withDeadline,
       async () => {

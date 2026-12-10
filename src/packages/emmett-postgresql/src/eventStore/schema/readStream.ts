@@ -11,6 +11,7 @@ import {
   type ReadStreamOptions,
   type ReadStreamResult,
   resolveSchemaVersion,
+  toTimestamp,
   withoutSchemaVersion,
 } from '@event-driven-io/emmett';
 import { PostgreSQLEventStoreDefaultStreamVersion } from '../postgreSQLEventStore';
@@ -87,7 +88,11 @@ export const readStream = async <
           streamPosition: BigInt(row.stream_position),
           globalPosition,
           checkpoint: globalPosition,
-          timestamp: new Date(row.created),
+          timestamp:
+            toTimestamp(
+              (row.message_metadata as { timestamp?: unknown } | undefined)
+                ?.timestamp,
+            ) ?? new Date(row.created),
         };
 
         const event = {
