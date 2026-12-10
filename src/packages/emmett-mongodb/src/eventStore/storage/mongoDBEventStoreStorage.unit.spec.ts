@@ -7,6 +7,7 @@ import { toStreamCollectionName, type StreamType } from '../mongoDBEventStore';
 import {
   DefaultMongoDBEventStoreCollectionName,
   mongoDBEventStoreStorage,
+  singleCollectionName,
   type MongoDBEventStoreCollectionResolution,
 } from './mongoDBEventStoreStorage';
 
@@ -441,6 +442,44 @@ void describe('mongoDBEventStoreStorage', () => {
       );
       assertEqual(collection.dbName, customDatabaseName);
       assertEqual(collection.dbName, customDatabaseName);
+    });
+  });
+
+  void describe('singleCollectionName', () => {
+    void it('names the default collection for SINGLE_COLLECTION passed as string', () => {
+      assertEqual(
+        singleCollectionName('SINGLE_COLLECTION'),
+        DefaultMongoDBEventStoreCollectionName,
+      );
+    });
+
+    void it('names the default collection for SINGLE_COLLECTION passed as object with no collection name', () => {
+      assertEqual(
+        singleCollectionName({ type: 'SINGLE_COLLECTION' }),
+        DefaultMongoDBEventStoreCollectionName,
+      );
+    });
+
+    void it('names the custom collection for SINGLE_COLLECTION passed as object with a collection name', () => {
+      assertEqual(
+        singleCollectionName({
+          type: 'SINGLE_COLLECTION',
+          collectionName: 'guest_stays',
+        }),
+        'guest_stays',
+      );
+    });
+
+    void it('names no collection for COLLECTION_PER_STREAM_TYPE or no storage option', () => {
+      assertEqual(
+        singleCollectionName('COLLECTION_PER_STREAM_TYPE'),
+        undefined,
+      );
+      assertEqual(
+        singleCollectionName({ type: 'COLLECTION_PER_STREAM_TYPE' }),
+        undefined,
+      );
+      assertEqual(singleCollectionName(undefined), undefined);
     });
   });
 });

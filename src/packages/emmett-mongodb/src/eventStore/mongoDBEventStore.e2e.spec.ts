@@ -12,16 +12,19 @@ import {
   assertTrue,
   EmmettAttributes,
   EventStoreBehaviours,
+  MessagingAttributes,
   projections,
+  setupEmmettObservability,
   STREAM_DOES_NOT_EXIST,
   WrapEventStore,
+  type EmmettObservabilityConfig,
   type ProjectionHandlerContext,
   type ReadEvent,
   type Event,
 } from '@event-driven-io/emmett';
 import { MongoClient, type Collection } from 'mongodb';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, it } from 'vitest';
 import type { PricedProductItem, ShoppingCartEvent } from '../testing';
 import {
   sharedMongoDBDatabase,
@@ -33,6 +36,7 @@ import {
   toStreamName,
   type EventStream,
   type MongoDBEventStore,
+  type MongoDBEventStoreStorageOptions,
 } from './';
 
 const naming = {
@@ -552,6 +556,262 @@ void describe('MongoDBEventStore', () => {
       [{ type: 'ProductItemAdded', data: { productItem } }],
     );
     assertTrue(await wrapped.streamExists(streamName));
+  });
+
+  void describe('create spans', () => {
+    type ProductAdded = Event<'ProductItemAdded', { productId: string }>;
+    type ProductRemoved = Event<'ProductItemRemoved', { productId: string }>;
+    const A = EmmettAttributes;
+    const M = MessagingAttributes;
+
+    const givenCreateSpans = ObservabilitySpec.for({
+      naming: {
+        ...EmmettTelemetryNaming,
+        externalNames: ['shop.message.kind'],
+      },
+    });
+
+    afterEach(() => setupEmmettObservability(undefined));
+
+    const storeWith = (
+      observability: EmmettObservabilityConfig,
+      storage?: MongoDBEventStoreStorageOptions,
+    ) => getMongoDBEventStore({ client, observability, storage });
+
+    const appendTwo = (store: MongoDBEventStore, streamName: string) =>
+      store.appendToStream<ProductAdded | ProductRemoved>(streamName, [
+        { type: 'ProductItemAdded', data: { productId: 'p-1' } },
+        { type: 'ProductItemRemoved', data: { productId: 'p-1' } },
+      ]);
+
+    const traceContextsOf = (events: ReadEvent<Event>[]) =>
+      events.map(({ metadata: { traceId, spanId } }) => ({ traceId, spanId }));
+
+    void it('records a PRODUCER create span for each appended message, with the collection it is written to', async () => {
+      const streamName = toStreamName('shopping_cart', uuid());
+      const [first, second] = [uuid(), uuid()];
+
+      await givenCreateSpans((observability) =>
+        storeWith({
+          ...observability,
+          contextGenerator: testObservabilityContextGenerator({
+            traceIds: 'unused-trace',
+            spanIds: 'unused-span',
+            messageIds: [first, second],
+          }),
+        }),
+      )
+        .when((store) =>
+          store.appendToStream<ProductAdded | ProductRemoved>(
+            streamName,
+            [
+              { type: 'ProductItemAdded', data: { productId: 'p-1' } },
+              { type: 'ProductItemRemoved', data: { productId: 'p-1' } },
+            ],
+            {
+              observability: {
+                context: { correlationId: 'corr-1', causationId: 'cmd-1' },
+              },
+            },
+          ),
+        )
+        .then(({ spans }) => {
+          for (const [type, messageId] of [
+            ['ProductItemAdded', first],
+            ['ProductItemRemoved', second],
+          ] as const)
+            spans
+              .hasSingleSpanNamed(`emmett.stream.message.append ${type}`)
+              .hasParentSpanNamed('emmett.stream.append')
+              .hasKind('producer')
+              .hasAttributes({
+                [A.message.id]: messageId,
+                [A.message.type]: type,
+                [A.stream.name]: streamName,
+                [A.message.correlationId]: 'corr-1',
+                [A.message.causationId]: 'cmd-1',
+                [M.system.name]: 'emmett',
+                [M.operation.name]: 'append',
+                [M.operation.type]: 'create',
+                [M.message.id]: messageId,
+                [M.destination.name]: 'emt:shopping_cart',
+                [M.destination.partition.id]: undefined,
+              })
+              .hasNoAttributeStartingWith('emmett.message.data.');
+        });
+    });
+
+    void it('records the single collection on the create spans of a store that keeps all streams in one collection', async () => {
+      const streamName = toStreamName('shopping_cart', uuid());
+
+      await givenCreateSpans((observability) =>
+        storeWith(observability, 'SINGLE_COLLECTION'),
+      )
+        .when((store) =>
+          store.appendToStream<ProductAdded>(streamName, [
+            { type: 'ProductItemAdded', data: { productId: 'p-1' } },
+          ]),
+        )
+        .then(({ spans }) =>
+          spans
+            .hasSingleSpanNamed('emmett.stream.message.append ProductItemAdded')
+            .hasAttributes({ [M.destination.name]: 'emt:streams' }),
+        );
+    });
+
+    void it('stores the trace and span id of its own create span in each message', async () => {
+      const streamName = toStreamName('shopping_cart', uuid());
+
+      await givenCreateSpans((observability) => storeWith(observability))
+        .when(async (store, { tracer }) => {
+          await appendTwo(store, streamName);
+          const { events } = await store.readStream(streamName);
+          return { events, spans: tracer.spans };
+        })
+        .then(({ result: { events, spans } }) => {
+          const createSpanOf = (type: string) =>
+            spans.find(
+              (span) => span.name === `emmett.stream.message.append ${type}`,
+            )!.ownContext;
+          assertDeepEqual(traceContextsOf(events), [
+            createSpanOf('ProductItemAdded'),
+            createSpanOf('ProductItemRemoved'),
+          ]);
+        });
+    });
+
+    void it('keeps the trace context a message already holds and records no create span for it', async () => {
+      const streamName = toStreamName('shopping_cart', uuid());
+
+      await givenCreateSpans((observability) => storeWith(observability))
+        .when(async (store) => {
+          await store.appendToStream<
+            Event<
+              'ProductItemAdded',
+              { productId: string },
+              { traceId: string; spanId: string }
+            >
+          >(streamName, [
+            {
+              type: 'ProductItemAdded',
+              data: { productId: 'p-1' },
+              metadata: { traceId: 'user-trace', spanId: 'user-span' },
+            },
+          ]);
+          return store.readStream(streamName);
+        })
+        .then(({ spans, result: { events } }) => {
+          spans
+            .haveSpansNamed('emmett.stream.message.append ProductItemAdded')
+            .hasCount(0);
+          assertDeepEqual(traceContextsOf(events), [
+            { traceId: 'user-trace', spanId: 'user-span' },
+          ]);
+        });
+    });
+
+    void it("records no create spans and stores the append span's ids when the store setup turns them off, whatever the instrumentation says", async () => {
+      const streamName = toStreamName('shopping_cart', uuid());
+
+      await givenCreateSpans((observability) => {
+        setupEmmettObservability({ spanPerAppendedMessage: true });
+        return storeWith({ ...observability, spanPerAppendedMessage: false });
+      })
+        .when(async (store, { tracer }) => {
+          await appendTwo(store, streamName);
+          const { events } = await store.readStream(streamName);
+          return { events, spans: tracer.spans };
+        })
+        .then(({ spans, result }) => {
+          for (const type of ['ProductItemAdded', 'ProductItemRemoved'])
+            spans
+              .haveSpansNamed(`emmett.stream.message.append ${type}`)
+              .hasCount(0);
+          const append = result.spans.find(
+            (span) => span.name === 'emmett.stream.append',
+          )!.ownContext;
+          assertDeepEqual(traceContextsOf(result.events), [append, append]);
+        });
+    });
+
+    void it("puts the message fields and the messageAttributes output on its create span from the store's setup, with the instrumentation's off", async () => {
+      const streamName = toStreamName('shopping_cart', uuid());
+
+      await givenCreateSpans((observability) => {
+        setupEmmettObservability({ includeMessagePayloads: false });
+        return storeWith({
+          ...observability,
+          includeMessagePayloads: true,
+          messageAttributes: (message) => ({
+            'shop.message.kind': message.type,
+          }),
+        });
+      })
+        .when((store) =>
+          store.appendToStream<ProductAdded>(streamName, [
+            { type: 'ProductItemAdded', data: { productId: 'p-1' } },
+          ]),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.stream.message.append ProductItemAdded')
+            .hasAttributes({
+              'emmett.message.data.productId': 'p-1',
+              'shop.message.kind': 'ProductItemAdded',
+            });
+        });
+    });
+  });
+
+  void describe('timestamp', () => {
+    const appendedAt = new Date('2026-12-09T10:00:00Z');
+    const productItem: PricedProductItem = {
+      productId: '123',
+      quantity: 10,
+      price: 3,
+    };
+
+    const appendAndRead = async (
+      metadata: Record<string, unknown> | undefined,
+    ) => {
+      const store = getMongoDBEventStore({
+        client,
+        clock: { now: () => appendedAt.getTime() },
+      });
+      const streamName = toStreamName('shopping_cart', uuid());
+      await store.appendToStream(streamName, [
+        {
+          type: 'ProductItemAdded',
+          data: { productItem },
+          ...(metadata ? { metadata } : {}),
+        },
+      ]);
+      const { events } = await store.readStream(streamName);
+      return events.map((event) => event.metadata.timestamp);
+    };
+
+    void it('stores the store clock time in the message metadata', async () => {
+      assertDeepEqual(await appendAndRead(undefined), [appendedAt]);
+    });
+
+    void it('keeps the timestamp passed in the message metadata', async () => {
+      const passedIn = new Date('2026-12-01T08:00:00Z');
+
+      assertDeepEqual(await appendAndRead({ timestamp: passedIn }), [passedIn]);
+    });
+
+    void it('stores an ISO 8601 string timestamp passed in the message metadata as a date', async () => {
+      assertDeepEqual(
+        await appendAndRead({ timestamp: '2026-12-01T08:00:00.000Z' }),
+        [new Date('2026-12-01T08:00:00Z')],
+      );
+    });
+
+    void it('stores the store clock time when the timestamp passed in the message metadata is not a date', async () => {
+      assertDeepEqual(await appendAndRead({ timestamp: 'not a date' }), [
+        appendedAt,
+      ]);
+    });
   });
 
   void describe('upcasting', () => {

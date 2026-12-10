@@ -6,6 +6,7 @@ import {
   type Sqlite3Pool,
 } from '@event-driven-io/dumbo/sqlite3';
 import { sqliteTableName } from '@event-driven-io/dumbo/sqlite';
+import { SQL } from '@event-driven-io/dumbo';
 import {
   ObservabilitySpec,
   testObservabilityContextGenerator,
@@ -20,7 +21,11 @@ import {
   assertThrowsAsync,
   assertTrue,
   EmmettAttributes,
+  JSONSerializer,
+  MessagingAttributes,
   projections,
+  setupEmmettObservability,
+  type EmmettObservabilityConfig,
   type ProjectionHandlerContext,
   type ReadEvent,
   type Event,
@@ -44,6 +49,7 @@ import {
   type SQLiteEventStoreOptions,
 } from '../../../eventStore/SQLiteEventStore';
 import { sqliteProjection } from '../../../eventStore/projections';
+import { readMessagesBatch } from '../../../eventStore/schema';
 
 const naming = {
   ...EmmettTelemetryNaming,
@@ -926,6 +932,434 @@ void describe('SQLiteEventStore', () => {
           [EmmettAttributes.stream.read.message.types]: ['ProductItemAdded'],
         });
       });
+  });
+
+  void describe('create spans', () => {
+    type ProductAdded = Event<'ProductItemAdded', { productId: string }>;
+    type ProductRemoved = Event<'ProductItemRemoved', { productId: string }>;
+    const A = EmmettAttributes;
+    const M = MessagingAttributes;
+
+    const givenCreateSpans = ObservabilitySpec.for({
+      naming: {
+        ...EmmettTelemetryNaming,
+        externalNames: ['shop.message.kind'],
+      },
+    });
+
+    afterEach(() => setupEmmettObservability(undefined));
+
+    const storeWith = (
+      observability: EmmettObservabilityConfig,
+      databaseSchemaName?: string,
+    ) =>
+      getSQLiteEventStore({
+        driver: sqlite3EventStoreDriver,
+        schema: { autoMigration: 'CreateOrUpdate', databaseSchemaName },
+        fileName,
+        observability,
+      });
+
+    const appendTwo = (store: SQLiteEventStore, streamName: string) =>
+      store.appendToStream<ProductAdded | ProductRemoved>(streamName, [
+        { type: 'ProductItemAdded', data: { productId: 'p-1' } },
+        { type: 'ProductItemRemoved', data: { productId: 'p-1' } },
+      ]);
+
+    const traceContextsOf = (events: ReadEvent<Event>[]) =>
+      events.map(({ metadata: { traceId, spanId } }) => ({ traceId, spanId }));
+
+    void it('records a PRODUCER create span for each appended message, with the messages table and the default partition', async () => {
+      const streamName = `shopping_cart-${uuid()}`;
+      const [first, second] = [uuid(), uuid()];
+
+      await givenCreateSpans((observability) =>
+        storeWith({
+          ...observability,
+          contextGenerator: testObservabilityContextGenerator({
+            traceIds: 'unused-trace',
+            spanIds: 'unused-span',
+            messageIds: [first, second],
+          }),
+        }),
+      )
+        .when((store) =>
+          store.appendToStream<ProductAdded | ProductRemoved>(
+            streamName,
+            [
+              { type: 'ProductItemAdded', data: { productId: 'p-1' } },
+              { type: 'ProductItemRemoved', data: { productId: 'p-1' } },
+            ],
+            {
+              observability: {
+                context: { correlationId: 'corr-1', causationId: 'cmd-1' },
+              },
+            },
+          ),
+        )
+        .then(({ spans }) => {
+          for (const [type, messageId] of [
+            ['ProductItemAdded', first],
+            ['ProductItemRemoved', second],
+          ] as const)
+            spans
+              .hasSingleSpanNamed(`emmett.stream.message.append ${type}`)
+              .hasParentSpanNamed('emmett.stream.append')
+              .hasKind('producer')
+              .hasAttributes({
+                [A.message.id]: messageId,
+                [A.message.type]: type,
+                [A.stream.name]: streamName,
+                [A.message.correlationId]: 'corr-1',
+                [A.message.causationId]: 'cmd-1',
+                [M.system.name]: 'emmett',
+                [M.operation.name]: 'append',
+                [M.operation.type]: 'create',
+                [M.message.id]: messageId,
+                [M.destination.name]: 'emt_messages',
+                [M.destination.partition.id]: 'emt:default',
+              })
+              .hasNoAttributeStartingWith('emmett.message.data.');
+        });
+    });
+
+    void it('stores the trace and span id of its own create span in each message', async () => {
+      const streamName = `shopping_cart-${uuid()}`;
+
+      await givenCreateSpans((observability) => storeWith(observability))
+        .when(async (store, { tracer }) => {
+          await appendTwo(store, streamName);
+          const { events } = await store.readStream(streamName);
+          return { events, spans: tracer.spans };
+        })
+        .then(({ result: { events, spans } }) => {
+          const createSpanOf = (type: string) =>
+            spans.find(
+              (span) => span.name === `emmett.stream.message.append ${type}`,
+            )!.ownContext;
+          assertDeepEqual(traceContextsOf(events), [
+            createSpanOf('ProductItemAdded'),
+            createSpanOf('ProductItemRemoved'),
+          ]);
+        });
+    });
+
+    void it('keeps the trace context a message already holds and records no create span for it', async () => {
+      const streamName = `shopping_cart-${uuid()}`;
+
+      await givenCreateSpans((observability) => storeWith(observability))
+        .when(async (store) => {
+          await store.appendToStream<
+            Event<
+              'ProductItemAdded',
+              { productId: string },
+              { traceId: string; spanId: string }
+            >
+          >(streamName, [
+            {
+              type: 'ProductItemAdded',
+              data: { productId: 'p-1' },
+              metadata: { traceId: 'user-trace', spanId: 'user-span' },
+            },
+          ]);
+          return store.readStream(streamName);
+        })
+        .then(({ spans, result: { events } }) => {
+          spans
+            .haveSpansNamed('emmett.stream.message.append ProductItemAdded')
+            .hasCount(0);
+          assertDeepEqual(traceContextsOf(events), [
+            { traceId: 'user-trace', spanId: 'user-span' },
+          ]);
+        });
+    });
+
+    void it("records no create spans and stores the append span's ids when the store setup turns them off, whatever the instrumentation says", async () => {
+      const streamName = `shopping_cart-${uuid()}`;
+
+      await givenCreateSpans((observability) => {
+        setupEmmettObservability({ spanPerAppendedMessage: true });
+        return storeWith({ ...observability, spanPerAppendedMessage: false });
+      })
+        .when(async (store, { tracer }) => {
+          await appendTwo(store, streamName);
+          const { events } = await store.readStream(streamName);
+          return { events, spans: tracer.spans };
+        })
+        .then(({ spans, result }) => {
+          for (const type of ['ProductItemAdded', 'ProductItemRemoved'])
+            spans
+              .haveSpansNamed(`emmett.stream.message.append ${type}`)
+              .hasCount(0);
+          const append = result.spans.find(
+            (span) => span.name === 'emmett.stream.append',
+          )!.ownContext;
+          assertDeepEqual(traceContextsOf(result.events), [append, append]);
+        });
+    });
+
+    void it("puts the message fields and the messageAttributes output on its create span from the store's setup, with the instrumentation's off", async () => {
+      const streamName = `shopping_cart-${uuid()}`;
+
+      await givenCreateSpans((observability) => {
+        setupEmmettObservability({ includeMessagePayloads: false });
+        return storeWith({
+          ...observability,
+          includeMessagePayloads: true,
+          messageAttributes: (message) => ({
+            'shop.message.kind': message.type,
+          }),
+        });
+      })
+        .when((store) =>
+          store.appendToStream<ProductAdded>(streamName, [
+            { type: 'ProductItemAdded', data: { productId: 'p-1' } },
+          ]),
+        )
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed('emmett.stream.message.append ProductItemAdded')
+            .hasAttributes({
+              'emmett.message.data.productId': 'p-1',
+              'shop.message.kind': 'ProductItemAdded',
+            });
+        });
+    });
+
+    void it('puts the stored form of a downcast message on its create span', async () => {
+      const streamName = `shopping_cart-${uuid()}`;
+
+      await givenCreateSpans((observability) =>
+        storeWith({ ...observability, includeMessagePayloads: true }),
+      )
+        .when((store) =>
+          store.appendToStream<ProductAdded>(
+            streamName,
+            [{ type: 'ProductItemAdded', data: { productId: 'p-1' } }],
+            {
+              schema: {
+                versioning: {
+                  downcast: (event: ProductAdded) => ({
+                    ...event,
+                    data: { productId: `stored-${event.data.productId}` },
+                  }),
+                },
+              },
+            },
+          ),
+        )
+        .then(({ spans }) =>
+          spans
+            .hasSingleSpanNamed('emmett.stream.message.append ProductItemAdded')
+            .hasAttributes({ 'emmett.message.data.productId': 'stored-p-1' }),
+        );
+    });
+
+    void it('records the schema-prefixed messages table on the create spans of a store with a schema', async () => {
+      const streamName = `shopping_cart-${uuid()}`;
+
+      await givenCreateSpans((observability) =>
+        storeWith(observability, 'events'),
+      )
+        .when((store) =>
+          store.appendToStream<ProductAdded>(streamName, [
+            { type: 'ProductItemAdded', data: { productId: 'p-1' } },
+          ]),
+        )
+        .then(({ spans }) =>
+          spans
+            .hasSingleSpanNamed('emmett.stream.message.append ProductItemAdded')
+            .hasAttributes({
+              [M.destination.name]: 'events.emt_messages',
+              [M.destination.partition.id]: 'emt:default',
+            }),
+        );
+    });
+  });
+
+  void describe('timestamp', () => {
+    const appendedAt = new Date('2026-12-09T10:00:00Z');
+    const productItem: PricedProductItem = {
+      productId: '123',
+      quantity: 10,
+      price: 3,
+    };
+
+    const storeAt = (time: Date) =>
+      getSQLiteEventStore({
+        driver: sqlite3EventStoreDriver,
+        schema: { autoMigration: 'CreateOrUpdate' },
+        fileName,
+        clock: { now: () => time.getTime() },
+      });
+
+    const storedRows = async (streamName: string) => {
+      const pool = sqlite3Pool({ fileName });
+      try {
+        return (
+          await pool.execute.query<{
+            created: string;
+            message_metadata: string;
+          }>(
+            SQL`SELECT created, message_metadata FROM emt_messages WHERE stream_id = ${streamName} ORDER BY stream_position`,
+          )
+        ).rows.map(({ created, message_metadata }) => ({
+          created,
+          hasMetadataTimestamp:
+            'timestamp' in (JSON.parse(message_metadata) as object),
+        }));
+      } finally {
+        await pool.close();
+      }
+    };
+
+    const storeRow = async (
+      streamName: string,
+      metadata: Record<string, unknown>,
+      created: string,
+    ) => {
+      const pool = sqlite3Pool({ fileName });
+      try {
+        await pool.execute.command(
+          SQL`INSERT INTO emt_messages (stream_id, stream_position, partition, message_kind, message_data, message_metadata, message_schema_version, message_type, message_id, is_archived, created)
+              VALUES (${streamName}, 1, 'emt:default', 'E', ${JSON.stringify({ productItem })}, ${JSON.stringify(metadata)}, 1, 'ProductItemAdded', ${uuid()}, false, ${created})`,
+        );
+      } finally {
+        await pool.close();
+      }
+    };
+
+    const appendAndRead = async (
+      metadata: Record<string, unknown> | undefined,
+    ) => {
+      const store = storeAt(appendedAt);
+      const streamName = `shopping_cart-${uuid()}`;
+      try {
+        await store.appendToStream(streamName, [
+          {
+            type: 'ProductItemAdded',
+            data: { productItem },
+            ...(metadata ? { metadata } : {}),
+          },
+        ]);
+        const { events } = await store.readStream(streamName);
+        const { messages } = await readAllMessages();
+        return {
+          rows: await storedRows(streamName),
+          timestamps: events.map((event) => event.metadata.timestamp),
+          batchTimestamps: messages
+            .filter((message) => message.metadata.streamName === streamName)
+            .map((message) => message.metadata.timestamp),
+        };
+      } finally {
+        await store.close();
+      }
+    };
+
+    const readAllMessages = async () => {
+      const pool = sqlite3Pool({ fileName });
+      try {
+        return await readMessagesBatch(pool.execute, {
+          from: 0n,
+          batchSize: 100,
+          serializer: JSONSerializer.from({}),
+        });
+      } finally {
+        await pool.close();
+      }
+    };
+
+    void it('stores the store clock time as the created time and reads it back as the timestamp', async () => {
+      const result = await appendAndRead(undefined);
+
+      assertDeepEqual(result, {
+        rows: [
+          { created: '2026-12-09 10:00:00.000', hasMetadataTimestamp: false },
+        ],
+        timestamps: [appendedAt],
+        batchTimestamps: [appendedAt],
+      });
+    });
+
+    void it('stores the timestamp passed in the message metadata as the created time', async () => {
+      const passedIn = new Date('2026-12-01T08:00:00Z');
+
+      const result = await appendAndRead({ timestamp: passedIn });
+
+      assertDeepEqual(result, {
+        rows: [
+          { created: '2026-12-01 08:00:00.000', hasMetadataTimestamp: false },
+        ],
+        timestamps: [passedIn],
+        batchTimestamps: [passedIn],
+      });
+    });
+
+    void it('stores an ISO 8601 string timestamp passed in the message metadata as the created time', async () => {
+      const result = await appendAndRead({
+        timestamp: '2026-12-01T08:00:00.000Z',
+      });
+
+      assertDeepEqual(result, {
+        rows: [
+          { created: '2026-12-01 08:00:00.000', hasMetadataTimestamp: false },
+        ],
+        timestamps: [new Date('2026-12-01T08:00:00Z')],
+        batchTimestamps: [new Date('2026-12-01T08:00:00Z')],
+      });
+    });
+
+    void it('stores the store clock time when the timestamp passed in the message metadata is not a date', async () => {
+      const result = await appendAndRead({ timestamp: 'not a date' });
+
+      assertDeepEqual(result, {
+        rows: [
+          { created: '2026-12-09 10:00:00.000', hasMetadataTimestamp: false },
+        ],
+        timestamps: [appendedAt],
+        batchTimestamps: [appendedAt],
+      });
+    });
+
+    void it('reads the timestamp a stored row keeps in its metadata before its created time', async () => {
+      const store = storeAt(appendedAt);
+      const streamName = `shopping_cart-${uuid()}`;
+      try {
+        await store.schema.migrate();
+        await storeRow(
+          streamName,
+          { timestamp: '2026-12-01T08:00:00.000Z' },
+          '2026-12-05 09:00:00',
+        );
+
+        const { events } = await store.readStream(streamName);
+
+        assertDeepEqual(
+          events.map((event) => event.metadata.timestamp),
+          [new Date('2026-12-01T08:00:00Z')],
+        );
+      } finally {
+        await store.close();
+      }
+    });
+
+    void it('reads the created time of a row the database timestamped as UTC', async () => {
+      const store = storeAt(appendedAt);
+      const streamName = `shopping_cart-${uuid()}`;
+      try {
+        await store.schema.migrate();
+        await storeRow(streamName, {}, '2026-12-05 09:00:00');
+
+        const { events } = await store.readStream(streamName);
+
+        assertDeepEqual(
+          events.map((event) => event.metadata.timestamp),
+          [new Date('2026-12-05T09:00:00Z')],
+        );
+      } finally {
+        await store.close();
+      }
+    });
   });
 });
 

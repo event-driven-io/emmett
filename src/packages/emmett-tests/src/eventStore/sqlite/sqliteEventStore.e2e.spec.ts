@@ -69,6 +69,7 @@ describe('SQLiteEventStore', () => {
     spanId: expect.any(String) as unknown,
     checkpoint: expect.any(String) as unknown,
     globalPosition: expect.any(String) as unknown,
+    timestamp: expect.any(Date) as unknown,
   };
 
   testSchemaVersion(eventStoreFactory, {

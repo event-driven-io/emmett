@@ -16,6 +16,7 @@ import {
   schemaVersionToAppend,
   STREAM_DOES_NOT_EXIST,
   STREAM_EXISTS,
+  toTimestamp,
   withoutSchemaVersion,
   type AppendToStreamOptions,
   type BeforeEventStoreCommitHandler,
@@ -35,6 +36,7 @@ import {
   streamsTable,
   tableReference,
 } from './typing';
+import { toCreatedColumn } from './messageRows';
 
 const { merge } = SQL;
 
@@ -295,7 +297,10 @@ const buildMessageInsertQuery = (
     const streamPosition =
       BigInt(message.metadata.streamPosition) + BigInt(expectedStreamVersion);
 
-    return SQL`(${streamId},${streamPosition ?? 0n},${partition ?? defaultTag},${message.kind === 'Event' ? 'E' : 'C'},${message.data},${message.metadata},${message.schemaVersion},${message.type},${message.metadata.messageId},${false})`;
+    const { timestamp, ...storedMetadata } = message.metadata;
+    const created = toTimestamp(timestamp);
+
+    return SQL`(${streamId},${streamPosition ?? 0n},${partition ?? defaultTag},${message.kind === 'Event' ? 'E' : 'C'},${message.data},${storedMetadata},${message.schemaVersion},${message.type},${message.metadata.messageId},${false},COALESCE(${created ? toCreatedColumn(created) : null}, CURRENT_TIMESTAMP))`;
   });
 
   return SQL`
@@ -309,7 +314,8 @@ const buildMessageInsertQuery = (
           message_schema_version, 
           message_type, 
           message_id, 
-          is_archived
+          is_archived,
+          created
       ) 
       VALUES ${merge(values, ',')} 
       RETURNING 

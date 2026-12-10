@@ -19,6 +19,7 @@ import {
 } from '../mongoDBEventStore';
 import { mongoDBClient } from '../mongoDBClient';
 import {
+  singleCollectionName,
   storageDatabaseName,
   type MongoDBEventStoreStorageOptions,
 } from '../storage';
@@ -159,6 +160,7 @@ export const mongoDBEventStoreConsumer = <
     : mongoDBMessageSource<ConsumerMessageType>({
         client,
         dbName: storageDatabaseName(options.storage),
+        collectionName: singleCollectionName(options.storage),
         batchSize: options.pulling?.batchSize,
         pullingFrequencyInMs: options.pulling?.pullingFrequencyInMs,
       });

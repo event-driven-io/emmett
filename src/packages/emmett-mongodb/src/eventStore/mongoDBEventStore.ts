@@ -13,12 +13,15 @@ import {
   upcastRecordedMessages,
   withOperationScope,
   schemaVersionToAppend,
+  systemClock,
+  toTimestamp,
   withoutSchemaVersion,
   type AggregateStreamOptions,
   type AggregateStreamResult,
   type AnyMessage,
   type AppendToStreamOptions,
   type AppendToStreamResult,
+  type Clock,
   type Closeable,
   type DefaultEventStoreOptions,
   type Event,
@@ -196,6 +199,7 @@ export type MongoDBEventStoreOptions = {
   >[];
   storage?: MongoDBEventStoreStorageOptions;
   observability?: EventStoreObservabilityConfig;
+  clock?: Clock;
 } & MongoDBEventStoreConnectionOptions &
   DefaultEventStoreOptions<MongoDBEventStore>;
 
@@ -327,6 +331,7 @@ export function getMongoDBEventStore(
 ): MongoDBEventStore | (MongoDBEventStore & Closeable) {
   const observability = eventStoreObservability(options);
   const collector = eventStoreCollector(observability);
+  const clock = options.clock ?? systemClock;
   const { client, close: closeClient } = mongoDBClient(options);
   const { hooks } = options;
   let isClosed = false;
@@ -507,24 +512,23 @@ export function getMongoDBEventStore(
 
         let streamOffset = currentStreamVersion;
 
+        const writtenTo = { name: collection.collectionName };
+        const timestamp = new Date(clock.now());
         const eventsToAppend: ReadEvent<
           EventPayloadType,
           MongoDBReadEventMetadata
-        >[] = events.map((event) => {
-          const messageId = observability.contextGenerator.generateMessageId({
-            streamName,
-            message: event,
-          });
-          const metadata: MongoDBReadEventMetadata = {
-            messageId,
-            streamName,
-            streamPosition: ++streamOffset,
-            correlationId: context.correlationId,
-            causationId: context.causationId,
-            traceId: context.traceId,
-            spanId: context.spanId,
-          };
-          return downcastRecordedMessage(
+        >[] = [];
+        for (const event of events) {
+          const passedInMetadata = withoutSchemaVersion(
+            'metadata' in event ? (event.metadata ?? {}) : {},
+          ) as { messageId?: string; timestamp?: unknown };
+          const messageId =
+            passedInMetadata.messageId ??
+            observability.contextGenerator.generateMessageId({
+              streamName,
+              message: event,
+            });
+          const storedEvent = downcastRecordedMessage(
             {
               type: event.type,
               data: event.data,
@@ -534,15 +538,33 @@ export function getMongoDBEventStore(
                 'metadata' in event ? event.metadata : undefined,
               ),
               metadata: {
-                ...metadata,
-                ...withoutSchemaVersion(
-                  'metadata' in event ? (event.metadata ?? {}) : {},
-                ),
+                streamName,
+                streamPosition: ++streamOffset,
+                correlationId: context.correlationId,
+                causationId: context.causationId,
+                ...passedInMetadata,
+                messageId,
               },
             } as ReadEvent<EventType, MongoDBReadEventMetadata>,
             options?.schema?.versioning,
           );
-        });
+          const { traceId, spanId } = await collector.messageCreationContext(
+            scope,
+            streamName,
+            messageId,
+            storedEvent,
+            writtenTo,
+          );
+          eventsToAppend.push({
+            ...storedEvent,
+            metadata: {
+              ...storedEvent.metadata,
+              traceId,
+              spanId,
+              timestamp: toTimestamp(passedInMetadata.timestamp) ?? timestamp,
+            },
+          });
+        }
 
         const now = new Date();
         const updates: UpdateFilter<EventStream> = {

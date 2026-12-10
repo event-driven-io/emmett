@@ -19,6 +19,7 @@ import {
   assertThrowsAsync,
   assertTrue,
   EmmettAttributes,
+  MessagingAttributes,
   projections,
   type ProjectionHandlerContext,
   type ReadEvent,
@@ -469,6 +470,57 @@ void describe('SQLiteEventStore', () => {
           [EmmettAttributes.stream.append.message.count]: 1,
           [EmmettAttributes.stream.version.after]: 1,
         });
+      });
+  });
+
+  void it('records a PRODUCER create span with the messages table for each appended message and stores its ids and the store clock time in the message', async () => {
+    const streamName = `shopping_cart-${uuid()}`;
+    const appendedAt = new Date('2026-12-09T10:00:00Z');
+
+    await given((observability) =>
+      getSQLiteEventStore({
+        driver: durableObjectEventStoreDriver,
+        schema: {
+          autoMigration: 'CreateOrUpdate',
+        },
+        storage,
+        observability,
+        clock: { now: () => appendedAt.getTime() },
+      }),
+    )
+      .when(async (store, { tracer }) => {
+        await store.appendToStream<Event>(streamName, [
+          { type: 'ItemAdded', data: {} },
+          { type: 'CartOpened', data: {} },
+        ]);
+        const { events } = await store.readStream(streamName);
+        return { events, spans: tracer.spans };
+      })
+      .then(({ spans, result }) => {
+        for (const type of ['ItemAdded', 'CartOpened'])
+          spans
+            .hasSingleSpanNamed(`emmett.stream.message.append ${type}`)
+            .hasParentSpanNamed('emmett.stream.append')
+            .hasKind('producer')
+            .hasAttributes({
+              [MessagingAttributes.destination.name]: 'emt_messages',
+              [MessagingAttributes.destination.partition.id]: 'emt:default',
+            });
+        const createSpanOf = (type: string) =>
+          result.spans.find(
+            (span) => span.name === `emmett.stream.message.append ${type}`,
+          )!.ownContext;
+        assertDeepEqual(
+          result.events.map(({ metadata: { traceId, spanId, timestamp } }) => ({
+            traceId,
+            spanId,
+            timestamp,
+          })),
+          [
+            { ...createSpanOf('ItemAdded'), timestamp: appendedAt },
+            { ...createSpanOf('CartOpened'), timestamp: appendedAt },
+          ],
+        );
       });
   });
 

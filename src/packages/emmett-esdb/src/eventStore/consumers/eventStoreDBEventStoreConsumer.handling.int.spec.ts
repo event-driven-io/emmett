@@ -4,11 +4,14 @@ import {
   assertDeepEqual,
   assertEqual,
   assertFalse,
+  asyncAwaiter,
   asyncRetry,
   bigIntProcessorCheckpoint,
   delay,
   EmmettAttributes,
+  EmmettMetrics,
   EmmettSpans,
+  MessagingAttributes,
   parseBigIntProcessorCheckpoint,
   type Event,
   type ProcessorCheckpoint,
@@ -17,7 +20,7 @@ import {
 } from '@event-driven-io/emmett';
 import { BACKWARDS, END, EventStoreDBClient } from '@eventstore/db-client';
 import { v4 as uuid } from 'uuid';
-import { beforeAll, describe, inject, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, inject, it, vi } from 'vitest';
 import {
   getSharedEventStoreDB,
   type SharedEventStoreDB,
@@ -291,6 +294,280 @@ void describe('EventStoreDB event store started consumer', () => {
         }
 
         assertEqual(calls, 0);
+      },
+    );
+  });
+
+  void describe('messaging destination and lag', () => {
+    const given = ObservabilitySpec.for({ naming: EmmettTelemetryNaming });
+    const M = MessagingAttributes;
+    const S = EmmettSpans;
+    const lag = EmmettMetrics.processor.lag.count.name;
+    const lagDuration = EmmettMetrics.processor.lag.duration.name;
+    const appendedAt = new Date('2026-12-09T10:00:00Z');
+    let processorId: string;
+
+    beforeEach(() => {
+      processorId = `guest-summary-${uuid()}`;
+    });
+
+    const appendGuests = async (
+      streamName: string,
+      count: number,
+      store = eventStore,
+    ) => {
+      for (let i = 0; i < count; i++)
+        await store.appendToStream(streamName, [
+          { type: 'GuestCheckedIn', data: { guestId: uuid() } },
+        ]);
+    };
+
+    const pausedAt = (revision: bigint) => {
+      const reached = asyncAwaiter();
+      const release = asyncAwaiter();
+      return {
+        reached: reached.wait,
+        release: () => release.resolve(),
+        eachMessage: async (event: RecordedMessage<GuestStayEvent>) => {
+          if (event.metadata.streamPosition === revision) {
+            reached.resolve();
+            await release.wait;
+          }
+        },
+      };
+    };
+
+    const handledFrom = (
+      from: EventStoreDBEventStoreConsumerType,
+      streamName: string,
+    ) =>
+      given((observability) => {
+        const consumer = eventStoreDBEventStoreConsumer({
+          connectionString,
+          from,
+          observability,
+        });
+        consumer.reactor<GuestStayEvent>({
+          processorId,
+          stopAfter: (event) => event.metadata.streamName === streamName,
+          eachMessage: () => {},
+        });
+        return consumer;
+      });
+
+    void it(
+      'records $all on the batch and message spans of a consumer subscribed to $all',
+      withDeadline,
+      async () => {
+        const { streamName } = await appendGuestCheckedIn();
+
+        await handledFrom({ stream: $all }, streamName)
+          .when((consumer) => consumer.start())
+          .then(({ spans }) => {
+            spans
+              .haveSpansNamed(`${S.processor.handle.operation} ${processorId}`)
+              .haveAttributes({
+                [M.destination.name]: '$all',
+                [M.destination.partition.id]: undefined,
+              });
+            spans
+              .haveSpansNamed(
+                `${S.processor.message.handle.operation} GuestCheckedIn`,
+              )
+              .haveAttributes({ [M.destination.name]: '$all' });
+          });
+      },
+    );
+
+    void it(
+      'records the subscribed stream on the batch and message spans of a consumer subscribed to one stream',
+      withDeadline,
+      async () => {
+        const { streamName } = await appendGuestCheckedIn();
+
+        await handledFrom({ stream: streamName }, streamName)
+          .when((consumer) => consumer.start())
+          .then(({ spans }) => {
+            spans
+              .hasSingleSpanNamed(
+                `${S.processor.handle.operation} ${processorId}`,
+              )
+              .hasAttributes({ [M.destination.name]: streamName });
+            spans
+              .hasSingleSpanNamed(
+                `${S.processor.message.handle.operation} GuestCheckedIn`,
+              )
+              .hasAttributes({ [M.destination.name]: streamName });
+          });
+      },
+    );
+
+    void it(
+      'counts the revisions a consumer of one stream still has to handle when metrics are collected',
+      withDeadline,
+      async () => {
+        const streamName = `guestStay-${uuid()}`;
+        const handling = pausedAt(2n);
+        await appendGuests(streamName, 2);
+
+        await given((observability) => {
+          const consumer = eventStoreDBEventStoreConsumer({
+            connectionString,
+            from: { stream: streamName },
+            observability,
+          });
+          consumer.reactor<GuestStayEvent>({
+            processorId,
+            eachMessage: handling.eachMessage,
+          });
+          return consumer;
+        })
+          .when(async (consumer, { meter }) => {
+            const running = consumer.start();
+            await consumer.whenProcessed(bigIntProcessorCheckpoint(1n));
+            await appendGuests(streamName, 3);
+            await handling.reached;
+            await meter.collect();
+            handling.release();
+            await consumer.stop();
+            await running;
+          })
+          .then(({ metrics }) =>
+            metrics
+              .haveGaugeNamed(lag)
+              .recordedValues([3])
+              .hasAttributes({
+                [EmmettAttributes.processor.id]: processorId,
+              })
+              .hasUnit('{message}'),
+          );
+      },
+    );
+
+    void it(
+      'counts every revision for a consumer of one stream that has not handled a message yet',
+      withDeadline,
+      async () => {
+        const streamName = `guestStay-${uuid()}`;
+        const handling = pausedAt(0n);
+        await appendGuests(streamName, 5);
+
+        await given((observability) => {
+          const consumer = eventStoreDBEventStoreConsumer({
+            connectionString,
+            from: { stream: streamName },
+            observability,
+          });
+          consumer.reactor<GuestStayEvent>({
+            processorId,
+            eachMessage: handling.eachMessage,
+          });
+          return consumer;
+        })
+          .when(async (consumer, { meter }) => {
+            const running = consumer.start();
+            await handling.reached;
+            await meter.collect();
+            handling.release();
+            await consumer.stop();
+            await running;
+          })
+          .then(({ metrics }) =>
+            metrics.haveGaugeNamed(lag).recordedValues([5]),
+          );
+      },
+    );
+
+    void it(
+      'records how long ago the last handled message was appended, by the processor clock',
+      withDeadline,
+      async () => {
+        const streamName = `guestStay-${uuid()}`;
+        const handling = pausedAt(1n);
+        await appendGuests(
+          streamName,
+          1,
+          getEventStoreDBEventStore(eventStoreDB.getClient(), {
+            clock: { now: () => appendedAt.getTime() },
+          }),
+        );
+
+        await given((observability) => {
+          const consumer = eventStoreDBEventStoreConsumer({
+            connectionString,
+            from: { stream: streamName },
+            observability,
+          });
+          consumer.reactor<GuestStayEvent>({
+            processorId,
+            clock: { now: () => appendedAt.getTime() + 30_000 },
+            eachMessage: handling.eachMessage,
+          });
+          return consumer;
+        })
+          .when(async (consumer, { meter }) => {
+            const running = consumer.start();
+            await consumer.whenProcessed(bigIntProcessorCheckpoint(0n));
+            await appendGuests(streamName, 1);
+            await handling.reached;
+            await meter.collect();
+            handling.release();
+            await consumer.stop();
+            await running;
+          })
+          .then(({ metrics }) =>
+            metrics
+              .haveGaugeNamed(lagDuration)
+              .recordedValues([30])
+              .hasAttributes({
+                [EmmettAttributes.processor.id]: processorId,
+              })
+              .hasUnit('s'),
+          );
+      },
+    );
+
+    void it(
+      'records no processor lag for a consumer of $all, because its positions are transaction log positions',
+      withDeadline,
+      async () => {
+        const streamName = `guestStay-${uuid()}`;
+        await appendGuests(streamName, 1);
+        const reached = asyncAwaiter();
+        const release = asyncAwaiter();
+
+        await given((observability) => {
+          const consumer = eventStoreDBEventStoreConsumer({
+            connectionString,
+            from: { stream: $all },
+            observability,
+          });
+          consumer.reactor<GuestStayEvent>({
+            processorId,
+            stopAfter: (event) => event.metadata.streamName === streamName,
+            eachMessage: async (event) => {
+              if (event.metadata.streamName !== streamName) return;
+              reached.resolve();
+              await release.wait;
+            },
+          });
+          return consumer;
+        })
+          .when(async (consumer, { meter }) => {
+            const running = consumer.start();
+            await reached.wait;
+            await meter.collect();
+            const gauges = meter.gauges.map((gauge) => gauge.name);
+            release.resolve();
+            await running;
+            return gauges;
+          })
+          .then(({ result }) =>
+            assertDeepEqual(
+              result.filter((name) => name === lag || name === lagDuration),
+              [],
+            ),
+          );
       },
     );
   });

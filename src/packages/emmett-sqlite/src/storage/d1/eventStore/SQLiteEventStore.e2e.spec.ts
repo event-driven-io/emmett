@@ -1,5 +1,5 @@
 import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
-import { EmmettAttributes } from '@event-driven-io/emmett';
+import { EmmettAttributes, MessagingAttributes } from '@event-driven-io/emmett';
 import { ObservabilitySpec, spanDefinition } from '@event-driven-io/almanac';
 import type { D1Database } from '@cloudflare/workers-types';
 import type { ExpectedVersionConflictError } from '@event-driven-io/emmett';
@@ -101,6 +101,54 @@ void describe('SQLiteEventStore', () => {
             .hasChildNamed('app.update')
             .hasNoError();
         }
+      });
+  });
+
+  it('records a PRODUCER create span with the messages table for each appended message and stores its ids and the store clock time in the message', async () => {
+    const streamName = `shopping_cart-${uuid()}`;
+    const appendedAt = new Date('2026-12-09T10:00:00Z');
+
+    await ObservabilitySpec.for({ naming })((observability) =>
+      getSQLiteEventStore({
+        driver: d1EventStoreDriver,
+        database,
+        observability,
+        clock: { now: () => appendedAt.getTime() },
+      }),
+    )
+      .when(async (store, { tracer }) => {
+        await store.appendToStream<Event>(streamName, [
+          { type: 'ItemAdded', data: {} },
+          { type: 'CartOpened', data: {} },
+        ]);
+        const { events } = await store.readStream(streamName);
+        return { events, spans: tracer.spans };
+      })
+      .then(({ spans, result }) => {
+        for (const type of ['ItemAdded', 'CartOpened'])
+          spans
+            .hasSingleSpanNamed(`emmett.stream.message.append ${type}`)
+            .hasParentSpanNamed('emmett.stream.append')
+            .hasKind('producer')
+            .hasAttributes({
+              [MessagingAttributes.destination.name]: 'emt_messages',
+              [MessagingAttributes.destination.partition.id]: 'emt:default',
+            });
+        const createSpanOf = (type: string) =>
+          result.spans.find(
+            (span) => span.name === `emmett.stream.message.append ${type}`,
+          )!.ownContext;
+        assertDeepEqual(
+          result.events.map(({ metadata: { traceId, spanId, timestamp } }) => ({
+            traceId,
+            spanId,
+            timestamp,
+          })),
+          [
+            { ...createSpanOf('ItemAdded'), timestamp: appendedAt },
+            { ...createSpanOf('CartOpened'), timestamp: appendedAt },
+          ],
+        );
       });
   });
 

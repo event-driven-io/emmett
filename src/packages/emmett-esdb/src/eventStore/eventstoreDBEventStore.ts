@@ -12,6 +12,8 @@ import {
   resolveSchemaVersion,
   upcastRecordedMessage,
   schemaVersionToAppend,
+  systemClock,
+  toTimestamp,
   withoutSchemaVersion,
   withOperationScope,
   type AggregateStreamOptions,
@@ -19,6 +21,7 @@ import {
   type AnyMessage,
   type AppendToStreamOptions,
   type AppendToStreamResultWithGlobalPosition,
+  type Clock,
   type Event,
   type EventStore,
   type EventStoreObservabilityConfig,
@@ -98,6 +101,7 @@ export interface EventStoreDBEventStore extends EventStore<EventStoreDBReadEvent
 
 export type EventStoreDBEventStoreOptions = {
   observability?: EventStoreObservabilityConfig;
+  clock?: Clock;
 };
 
 const readStreamRevision = async (
@@ -127,6 +131,7 @@ export const getEventStoreDBEventStore = (
 ): EventStoreDBEventStore => {
   const observability = eventStoreObservability(storeOptions);
   const collector = eventStoreCollector(observability);
+  const clock = storeOptions?.clock ?? systemClock;
 
   const store: EventStoreDBEventStore = {
     async aggregateStream<
@@ -308,8 +313,11 @@ export const getEventStoreDBEventStore = (
         async (scope) => {
           const context = scope.context;
           try {
-            const serializedEvents = events.map((message) => {
-              const messageId =
+            const writtenTo = { name: $all };
+            const timestamp = new Date(clock.now());
+            const serializedEvents = [];
+            for (const message of events) {
+              const generatedMessageId =
                 observability.contextGenerator.generateMessageId({
                   streamName,
                   message,
@@ -322,28 +330,40 @@ export const getEventStoreDBEventStore = (
                 'metadata' in event && event.metadata
                   ? (event.metadata as Record<string, unknown>)
                   : {};
-              return jsonEvent({
-                type: event.type,
-                data: event.data,
-                id:
-                  typeof metadata.messageId === 'string'
-                    ? metadata.messageId
-                    : messageId,
-                metadata: {
+              const messageId =
+                typeof metadata.messageId === 'string'
+                  ? metadata.messageId
+                  : generatedMessageId;
+              const { traceId, spanId } =
+                await collector.messageCreationContext(
+                  scope,
+                  streamName,
                   messageId,
-                  correlationId: context.correlationId,
-                  causationId: context.causationId,
-                  traceId: context.traceId,
-                  spanId: context.spanId,
-                  ...metadata,
-                  kind: event.kind ?? 'Event',
-                  schemaVersion: schemaVersionToAppend(
-                    event.schemaVersion,
-                    metadata,
-                  ),
-                },
-              });
-            });
+                  event,
+                  writtenTo,
+                );
+              serializedEvents.push(
+                jsonEvent({
+                  type: event.type,
+                  data: event.data,
+                  id: messageId,
+                  metadata: {
+                    correlationId: context.correlationId,
+                    causationId: context.causationId,
+                    ...metadata,
+                    messageId,
+                    traceId,
+                    spanId,
+                    timestamp: toTimestamp(metadata.timestamp) ?? timestamp,
+                    kind: event.kind ?? 'Event',
+                    schemaVersion: schemaVersionToAppend(
+                      event.schemaVersion,
+                      metadata,
+                    ),
+                  },
+                }),
+              );
+            }
 
             const expectedRevision = toExpectedRevision(
               options?.expectedStreamVersion,
@@ -450,6 +470,7 @@ export const mapFromESDBEvent = <MessageType extends AnyMessage = AnyMessage>(
     schemaVersion: resolveSchemaVersion(storedMetadata.schemaVersion),
     metadata: {
       ...withoutSchemaVersion(storedMetadata),
+      timestamp: toTimestamp(storedMetadata.timestamp) ?? event.created,
       eventId: event.id,
       streamName: event.streamId,
       streamPosition: event.revision,

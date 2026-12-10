@@ -20,6 +20,7 @@ import type {
 import {
   assertExpectedVersionMatchesCurrent,
   bigIntProcessorCheckpoint,
+  downcastRecordedMessage,
   handleInlineProjections,
   eventStoreCollector,
   eventStoreObservability,
@@ -28,6 +29,8 @@ import {
   mergeObservability,
   NO_CONCURRENCY_CHECK,
   noopScope,
+  systemClock,
+  toTimestamp,
   withOperationScope,
   type AggregateStreamOptions,
   type AggregateStreamResult,
@@ -36,6 +39,7 @@ import {
   type AppendToStreamOptions,
   type AppendToStreamResultWithGlobalPosition,
   type BeforeEventStoreCommitHandler,
+  type Clock,
   type EmmettObservabilityConfig,
   type Event,
   type EventStore,
@@ -77,6 +81,8 @@ import {
   eventStoreSchemaComponent,
   eventStoreSchemaSQL,
   readStream,
+  defaultTag,
+  qualifiedMessagesTableName,
   streamExists,
   unknownTag,
   type EventStoreDatabaseSchemaOptions,
@@ -181,6 +187,7 @@ export type SQLiteEventStoreOptions<
     SQLiteProjectionHandlerContext<EventStoreDriver>
   >[];
   observability?: EmmettObservabilityConfig;
+  clock?: Clock;
   schema?: {
     autoMigration?: MigrationStyle;
     components?: ReadonlyArray<AnySchemaComponent>;
@@ -269,6 +276,7 @@ export const getSQLiteEventStore = <
     .map(({ projection }) => projection);
   const observability = eventStoreObservability(options);
   const collector = eventStoreCollector(observability);
+  const clock = options.clock ?? systemClock;
 
   const onBeforeCommitHook = options.hooks?.onBeforeCommit;
 
@@ -482,40 +490,86 @@ export const getSQLiteEventStore = <
           const streamType =
             firstPart && rest.length > 0 ? firstPart : unknownTag;
 
+          const writtenTo = {
+            name: qualifiedMessagesTableName(databaseSchema.databaseSchemaName),
+            partition: defaultTag,
+          };
+          const eventsToAppend: Event[] = [];
+          const timestamp = new Date(clock.now());
+          for (const event of events) {
+            const generatedMessageId =
+              observability.contextGenerator.generateMessageId({
+                streamName,
+                message: event,
+              });
+            const storedEvent = downcastRecordedMessage(
+              event,
+              appendOptions?.schema?.versioning,
+            );
+            const storedMetadata = storedEvent.metadata as
+              { messageId?: string } | undefined;
+            const { metadata } = event as {
+              metadata?: { timestamp?: unknown };
+            };
+            const messageId = storedMetadata?.messageId ?? generatedMessageId;
+            const { traceId, spanId } = await collector.messageCreationContext(
+              scope,
+              streamName,
+              messageId,
+              storedEvent,
+              writtenTo,
+            );
+            eventsToAppend.push({
+              ...event,
+              metadata: {
+                ...metadata,
+                messageId,
+                traceId,
+                spanId,
+                timestamp: toTimestamp(metadata?.timestamp) ?? timestamp,
+              },
+            });
+          }
+
           const appendResult = await pool.withConnection(
             (connection) =>
-              appendToStream(connection, streamName, streamType, events, {
-                ...(appendOptions as AppendToStreamOptions),
-                databaseSchemaName: databaseSchema.databaseSchemaName,
-                messageIdGenerator: (message) =>
-                  observability.contextGenerator.generateMessageId({
-                    streamName,
-                    message,
-                  }),
-                context: scope.context,
-                onBeforeCommit: async (messages, context) => {
-                  const projectionContext =
-                    transactionToSQLiteProjectionHandlerContext(
-                      session,
-                      context.transaction,
-                    );
-                  await handleInlineProjections({
-                    projections: inlineProjections,
-                    events: messages,
-                    streamName,
-                    observabilityScope: scope,
-                    handle: (projection, matchingEvents, observabilityScope) =>
-                      projection.handle(matchingEvents, {
-                        ...projectionContext,
-                        migrationOptions: databaseSchema,
+              appendToStream(
+                connection,
+                streamName,
+                streamType,
+                eventsToAppend,
+                {
+                  ...(appendOptions as AppendToStreamOptions),
+                  databaseSchemaName: databaseSchema.databaseSchemaName,
+                  context: scope.context,
+                  onBeforeCommit: async (messages, context) => {
+                    const projectionContext =
+                      transactionToSQLiteProjectionHandlerContext(
+                        session,
+                        context.transaction,
+                      );
+                    await handleInlineProjections({
+                      projections: inlineProjections,
+                      events: messages,
+                      streamName,
+                      observabilityScope: scope,
+                      handle: (
+                        projection,
+                        matchingEvents,
                         observabilityScope,
-                      }),
-                  });
+                      ) =>
+                        projection.handle(matchingEvents, {
+                          ...projectionContext,
+                          migrationOptions: databaseSchema,
+                          observabilityScope,
+                        }),
+                    });
 
-                  if (onBeforeCommitHook)
-                    await onBeforeCommitHook(messages, context);
+                    if (onBeforeCommitHook)
+                      await onBeforeCommitHook(messages, context);
+                  },
                 },
-              }),
+              ),
             { readonly: false },
           );
 
