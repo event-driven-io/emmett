@@ -56,6 +56,7 @@ Run development commands from `src`.
 - Do not run `npm run build` unless the user explicitly requests a complete package build.
 - Use `npm run agent:check` to apply formatting and lint fixes, then type-check.
 - Use `npm run docs:build` to build the documentation.
+- Use `npm run version:set -- --emmett <version>` to bump the version, for example `--emmett 1.0.0-rc.2`. It sets the version of every package, the pins between packages, the quick start snippet and the instrumentation version, then refreshes the lockfile. Do not edit versions by hand. If a new file has to carry the version, add it to `scripts/setVersion.ts`.
 
 ### Testing
 
