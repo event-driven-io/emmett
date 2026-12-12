@@ -46,7 +46,6 @@
   "files": [
     "dist"
   ],
-  "dependencies": {},
   "devDependencies": {
     "@event-driven-io/emmett-testcontainers": "0.43.0-rc.3"
   },
