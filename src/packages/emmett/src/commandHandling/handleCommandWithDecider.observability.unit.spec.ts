@@ -38,39 +38,29 @@ type ShoppingCartEvent =
   | Event<'ShoppingCartTotalsCalculated', { itemCount: number }>;
 type ShoppingCart = { itemCount: number };
 
-const shoppingCartHandler = (
-  observability: DeciderCommandHandlerObservability,
-) =>
-  DeciderCommandHandler<ShoppingCart, ShoppingCartCommand, ShoppingCartEvent>({
-    evolve: (state, event) =>
-      event.type === 'ProductItemAdded'
-        ? { itemCount: state.itemCount + 1 }
-        : state,
-    initialState: () => ({ itemCount: 0 }),
-    decide: (command, state): ShoppingCartEvent | ShoppingCartEvent[] =>
-      command.type === 'AddProductItem'
-        ? { type: 'ProductItemAdded', data: command.data }
-        : [
-            { type: 'ShoppingCartConfirmed', data: command.data },
-            {
-              type: 'ShoppingCartTotalsCalculated',
-              data: { itemCount: state.itemCount },
-            },
-          ],
-    middleware: {
-      decision: [
-        rejectOn(
-          (event) =>
-            event.type === 'ShoppingCartConfirmed' && event.data.reject,
-        ),
-      ],
-    },
-    observability,
-  });
+const evolveShoppingCart = (
+  state: ShoppingCart,
+  event: ShoppingCartEvent,
+): ShoppingCart =>
+  event.type === 'ProductItemAdded'
+    ? { itemCount: state.itemCount + 1 }
+    : state;
 
-type DeciderCommandHandlerObservability = Parameters<
-  typeof DeciderCommandHandler
->[0]['observability'];
+const initialShoppingCartState = (): ShoppingCart => ({ itemCount: 0 });
+
+const decideShoppingCart = (
+  command: ShoppingCartCommand,
+  state: ShoppingCart,
+): ShoppingCartEvent | ShoppingCartEvent[] =>
+  command.type === 'AddProductItem'
+    ? { type: 'ProductItemAdded', data: command.data }
+    : [
+        { type: 'ShoppingCartConfirmed', data: command.data },
+        {
+          type: 'ShoppingCartTotalsCalculated',
+          data: { itemCount: state.itemCount },
+        },
+      ];
 
 describe('DeciderCommandHandler observability', () => {
   const given = ObservabilitySpec.for({
@@ -103,7 +93,16 @@ describe('DeciderCommandHandler observability', () => {
 
   void it('records each command decision on its own decide span and keeps the totals on the command span', () =>
     given((observability) =>
-      shoppingCartHandler({ ...observability, includeMessagePayloads: true }),
+      DeciderCommandHandler<
+        ShoppingCart,
+        ShoppingCartCommand,
+        ShoppingCartEvent
+      >({
+        evolve: evolveShoppingCart,
+        initialState: initialShoppingCartState,
+        decide: decideShoppingCart,
+        observability: { ...observability, includeMessagePayloads: true },
+      }),
     )
       .when((handler) =>
         handler(getInMemoryEventStore(), randomUUID(), [
@@ -144,7 +143,18 @@ describe('DeciderCommandHandler observability', () => {
       }));
 
   void it('records one decide span for a single command', () =>
-    given((observability) => shoppingCartHandler(observability))
+    given((observability) =>
+      DeciderCommandHandler<
+        ShoppingCart,
+        ShoppingCartCommand,
+        ShoppingCartEvent
+      >({
+        evolve: evolveShoppingCart,
+        initialState: initialShoppingCartState,
+        decide: decideShoppingCart,
+        observability,
+      }),
+    )
       .when((handler) =>
         handler(getInMemoryEventStore(), randomUUID(), {
           type: 'AddProductItem',
@@ -159,7 +169,18 @@ describe('DeciderCommandHandler observability', () => {
       }));
 
   void it('labels the handling duration with the command type for a single command', () =>
-    given((observability) => shoppingCartHandler(observability))
+    given((observability) =>
+      DeciderCommandHandler<
+        ShoppingCart,
+        ShoppingCartCommand,
+        ShoppingCartEvent
+      >({
+        evolve: evolveShoppingCart,
+        initialState: initialShoppingCartState,
+        decide: decideShoppingCart,
+        observability,
+      }),
+    )
       .when((handler) =>
         handler(getInMemoryEventStore(), randomUUID(), {
           type: 'AddProductItem',
@@ -177,7 +198,18 @@ describe('DeciderCommandHandler observability', () => {
       }));
 
   void it('leaves the command type off the handling duration for several commands', () =>
-    given((observability) => shoppingCartHandler(observability))
+    given((observability) =>
+      DeciderCommandHandler<
+        ShoppingCart,
+        ShoppingCartCommand,
+        ShoppingCartEvent
+      >({
+        evolve: evolveShoppingCart,
+        initialState: initialShoppingCartState,
+        decide: decideShoppingCart,
+        observability,
+      }),
+    )
       .when((handler) =>
         handler(getInMemoryEventStore(), randomUUID(), [
           { type: 'AddProductItem', data: { productId: 'p-1' } },
@@ -192,7 +224,26 @@ describe('DeciderCommandHandler observability', () => {
       }));
 
   void it('records the decide duration per command type and result', () =>
-    given((observability) => shoppingCartHandler(observability))
+    given((observability) =>
+      DeciderCommandHandler<
+        ShoppingCart,
+        ShoppingCartCommand,
+        ShoppingCartEvent
+      >({
+        evolve: evolveShoppingCart,
+        initialState: initialShoppingCartState,
+        decide: decideShoppingCart,
+        middleware: {
+          decision: [
+            rejectOn(
+              (event) =>
+                event.type === 'ShoppingCartConfirmed' && event.data.reject,
+            ),
+          ],
+        },
+        observability,
+      }),
+    )
       .when((handler) =>
         handler(getInMemoryEventStore(), randomUUID(), [
           { type: 'AddProductItem', data: { productId: 'p-1' } },
@@ -230,7 +281,16 @@ describe('DeciderCommandHandler observability', () => {
 
   void it('puts the command fields on its decide span when payloads are on', () =>
     given((observability) =>
-      shoppingCartHandler({ ...observability, includeMessagePayloads: true }),
+      DeciderCommandHandler<
+        ShoppingCart,
+        ShoppingCartCommand,
+        ShoppingCartEvent
+      >({
+        evolve: evolveShoppingCart,
+        initialState: initialShoppingCartState,
+        decide: decideShoppingCart,
+        observability: { ...observability, includeMessagePayloads: true },
+      }),
     )
       .when((handler) =>
         handler(getInMemoryEventStore(), randomUUID(), {
@@ -253,7 +313,16 @@ describe('DeciderCommandHandler observability', () => {
 
   void it('keeps each command payload on its own decide span and off the command span', () =>
     given((observability) =>
-      shoppingCartHandler({ ...observability, includeMessagePayloads: true }),
+      DeciderCommandHandler<
+        ShoppingCart,
+        ShoppingCartCommand,
+        ShoppingCartEvent
+      >({
+        evolve: evolveShoppingCart,
+        initialState: initialShoppingCartState,
+        decide: decideShoppingCart,
+        observability: { ...observability, includeMessagePayloads: true },
+      }),
     )
       .when((handler) =>
         handler(getInMemoryEventStore(), randomUUID(), [
@@ -281,9 +350,15 @@ describe('DeciderCommandHandler observability', () => {
 
   void it('records the command fields on the decide span and none on the create span when only the handler setup turns payloads on', () =>
     given((observability) => ({
-      handler: shoppingCartHandler({
-        ...observability,
-        includeMessagePayloads: true,
+      handler: DeciderCommandHandler<
+        ShoppingCart,
+        ShoppingCartCommand,
+        ShoppingCartEvent
+      >({
+        evolve: evolveShoppingCart,
+        initialState: initialShoppingCartState,
+        decide: decideShoppingCart,
+        observability: { ...observability, includeMessagePayloads: true },
       }),
       eventStore: getInMemoryEventStore({
         observability: { ...observability, includeMessagePayloads: false },
@@ -309,11 +384,20 @@ describe('DeciderCommandHandler observability', () => {
 
   void it('puts the messageAttributes output for the command on its decide span', () =>
     given((observability) =>
-      shoppingCartHandler({
-        ...observability,
-        messageAttributes: (message) => ({
-          'shop.message.kind': message.type,
-        }),
+      DeciderCommandHandler<
+        ShoppingCart,
+        ShoppingCartCommand,
+        ShoppingCartEvent
+      >({
+        evolve: evolveShoppingCart,
+        initialState: initialShoppingCartState,
+        decide: decideShoppingCart,
+        observability: {
+          ...observability,
+          messageAttributes: (message) => ({
+            'shop.message.kind': message.type,
+          }),
+        },
       }),
     )
       .when((handler) =>
@@ -334,11 +418,20 @@ describe('DeciderCommandHandler observability', () => {
   void it('appends the decided events, keeps the command payload fields and logs a warning when messageAttributes throws', () => {
     const failure = new Error('attributes failed');
     return given((observability) =>
-      shoppingCartHandler({
-        ...observability,
-        includeMessagePayloads: true,
-        messageAttributes: () => {
-          throw failure;
+      DeciderCommandHandler<
+        ShoppingCart,
+        ShoppingCartCommand,
+        ShoppingCartEvent
+      >({
+        evolve: evolveShoppingCart,
+        initialState: initialShoppingCartState,
+        decide: decideShoppingCart,
+        observability: {
+          ...observability,
+          includeMessagePayloads: true,
+          messageAttributes: () => {
+            throw failure;
+          },
         },
       }),
     )

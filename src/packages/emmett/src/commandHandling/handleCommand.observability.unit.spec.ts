@@ -831,9 +831,9 @@ describe('handler observability', () => {
               [EmmettAttributes.command.result]: 'skip',
               [EmmettAttributes.command.event.count]: 1,
             });
-          expect(result.events.map((event) => event.data.productId)).toEqual([
-            'p1',
-          ]);
+          expect(
+            result.events.map(({ type, data }) => ({ type, data })),
+          ).toEqual([{ type: 'ItemAdded', data: { productId: 'p1' } }]);
         });
     });
 
@@ -872,9 +872,9 @@ describe('handler observability', () => {
               [EmmettAttributes.command.event.types]: ['ItemAdded'],
             });
           spans.haveSpansNamed('emmett.command.decide Reserve').hasCount(0);
-          expect(result.events.map((event) => event.data.productId)).toEqual([
-            'p1',
-          ]);
+          expect(
+            result.events.map(({ type, data }) => ({ type, data })),
+          ).toEqual([{ type: 'ItemAdded', data: { productId: 'p1' } }]);
         });
     });
 
