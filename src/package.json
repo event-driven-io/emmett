@@ -49,7 +49,7 @@
     "types:cloudflare:check": "wrangler types packages/emmett-sqlite/worker-configuration.d.ts --config packages/emmett-sqlite/wrangler.durable-object.jsonc --include-runtime=false --check",
     "test:e2e": "vitest run \".e2e.spec\"",
     "test:bundle": "vitest run --project bundle",
-    "version:set": "node scripts/setVersion.ts",
+    "version:set": "node scripts/version/setVersion.ts",
     "test:compat": "run-s test:compat:esm test:compat:browser test:compat:declarations:commonjs test:compat:declarations:esm test:compat:bun",
     "test:compat:local": "run-s build test:compat",
     "test:compat:esm": "node e2e/installLocalPackages.ts npm e2e/esmCompatibility almanac emmett",
