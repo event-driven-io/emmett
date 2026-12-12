@@ -31,6 +31,8 @@ Tooling:
 
 Besides that:
 
+- `design`: living design and convention documents.
+- `specs`: work-in-progress specifications.
 - `src/docs`: documentation.
 - `src/e2e`: end-to-end and bundle tests.
 - `src/rfc`: design RFCs.
@@ -112,4 +114,4 @@ Report which verification commands were run, whether they passed, and why any re
 
 - Use the module pattern with functions, closures, and object literals instead of classes.
 - Never use `Reflect.setPrototypeOf` or `Object.setPrototypeOf`.
-- Name spans, metrics, attributes and logs as described in [Telemetry naming](src/packages/almanac/TELEMETRY_NAMING.md). Add spans, metrics and attributes to the constants in `src/packages/emmett/src/observability/attributes.ts`. Name a log after the span definition of the operation it is about.
+- Name spans, metrics, attributes and logs as described in [Telemetry naming](design/telemetry-naming.md). Add spans, metrics and attributes to the constants in `src/packages/emmett/src/observability/attributes.ts`. Name a log after the span definition of the operation it is about.

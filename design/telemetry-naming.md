@@ -106,7 +106,7 @@ Why: OpenTelemetry gives `create` the kind PRODUCER, `receive` CLIENT and `proce
 
 ### Set the messaging attributes on messaging spans only
 
-Give a messaging span `messaging.system.name = emmett`, `messaging.operation.name`, `messaging.operation.type` and the destination. A batch span also gets `messaging.batch.message_count` and `messaging.consumer.group.name`; a message span gets `messaging.message.id` and `messaging.message.conversation_id`. Almanac's naming check fails a span whose definition has no messaging kind and that carries a `messaging.` attribute.
+Give a messaging span `messaging.system.name = emmett`, `messaging.operation.name`, `messaging.operation.type` and the destination. A poll span also gets `messaging.batch.message_count` and `messaging.client.id`; a batch span gets `messaging.batch.message_count` and `messaging.consumer.group.name`; a create span gets `messaging.message.id`; and a processor message span gets `messaging.message.id` and `messaging.message.conversation_id`. Almanac's naming check fails a span whose definition has no messaging kind and that carries a `messaging.` attribute.
 
 Why: these are the attributes the messaging spans define, `messaging.operation.name` and `messaging.system.name` being Required ([messaging-spans.md:405-406](https://github.com/open-telemetry/semantic-conventions/blob/c5d086c70a51511cc290d562e1fb884a4cad9696/docs/messaging/messaging-spans.md#L405-L406)).
 
@@ -248,9 +248,9 @@ A name inside an OpenTelemetry namespace passes only if `MessagingAttributes` de
 
 ## How Emmett applies them
 
-Emmett keeps every span, metric and attribute name in [attributes.ts](../emmett/src/observability/attributes.ts): `EmmettSpans`, `EmmettMetrics` and `EmmettAttributes`. Code uses these constants and never writes a name as a string literal. Log names are built from the span definition, such as `` `${EmmettSpans.processor.close.operation}.exception` ``.
+Emmett keeps every span, metric and attribute name in [attributes.ts](../src/packages/emmett/src/observability/attributes.ts): `EmmettSpans`, `EmmettMetrics` and `EmmettAttributes`. Code uses these constants and never writes a name as a string literal. Log names are built from the span definition, such as `` `${EmmettSpans.processor.close.operation}.exception` ``.
 
-`EmmettTelemetryNaming` is the convention for Emmett, and [attributes.unit.spec.ts](../emmett/src/observability/attributes.unit.spec.ts) checks every constant against it. Observability tests use `ObservabilitySpec.for({ naming: EmmettTelemetryNaming })` and list names that stand in for application code in `externalNames`.
+`EmmettTelemetryNaming` is the convention for Emmett, and [attributes.unit.spec.ts](../src/packages/emmett/src/observability/attributes.unit.spec.ts) checks every constant against it. Observability tests use `ObservabilitySpec.for({ naming: EmmettTelemetryNaming })` and list names that stand in for application code in `externalNames`.
 
 To add a span, metric or attribute:
 
