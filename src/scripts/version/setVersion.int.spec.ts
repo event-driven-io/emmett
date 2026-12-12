@@ -2,66 +2,91 @@ import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { rootDirectory, versionLines } from './setVersion.ts';
+import { rootDirectory, versionConfig } from './setVersion.ts';
 import { setVersions } from './versioning.ts';
 
-const copyRoot = mkdtempSync(join(tmpdir(), 'set-version-'));
 const version = '9.9.9-test.1';
-const { manifests, pinnedIn, sources } = versionLines.emmett;
+const copyRoot = mkdtempSync(join(tmpdir(), 'set-version-'));
 
-type Manifest = Record<string, unknown> & { name: string; version: string };
+type Manifest = Record<string, unknown> & { name: string };
 
 const read = (root: string, file: string) =>
   readFileSync(join(root, file), 'utf8');
 const readManifest = (root: string, file: string) =>
   JSON.parse(read(root, file)) as Manifest;
 
-const localPackages = manifests.map(
+const workspaceManifests = (
+  JSON.parse(read(rootDirectory, 'package.json')) as { workspaces: string[] }
+).workspaces.map((workspace) => `${workspace}/package.json`);
+const { pinnedIn } = versionConfig;
+const { sources } = versionConfig.lines.emmett;
+const files = [
+  'package.json',
+  'package-lock.json',
+  ...workspaceManifests,
+  ...pinnedIn,
+  ...sources.map(({ file }) => file),
+];
+const localPackages = workspaceManifests.map(
   (file) => readManifest(rootDirectory, file).name,
 );
+const dependencyTypes = ['dependencies', 'devDependencies', 'peerDependencies'];
 
-const withLocalPins = (manifest: Manifest) =>
-  Object.fromEntries(
-    Object.entries(manifest).map(([field, value]) => [
-      field,
-      ['dependencies', 'devDependencies', 'peerDependencies'].includes(field)
-        ? Object.fromEntries(
-            Object.entries(value as Record<string, string>).map(
-              ([name, pin]) => [
-                name,
-                localPackages.includes(name) ? version : pin,
-              ],
-            ),
-          )
-        : value,
+const dependencies = (manifest: Manifest, type: string) =>
+  Object.entries((manifest[type] ?? {}) as Record<string, string>);
+
+const withAllDependencyTypes = (manifest: Manifest) => ({
+  ...manifest,
+  ...Object.fromEntries(
+    dependencyTypes.map((type) => [
+      type,
+      Object.fromEntries(dependencies(manifest, type)),
     ]),
-  );
+  ),
+});
+
+const expectedManifest = (manifest: Manifest, ownVersion?: string) => ({
+  ...manifest,
+  ...(ownVersion && { version: ownVersion }),
+  ...Object.fromEntries(
+    dependencyTypes.map((type) => [
+      type,
+      Object.fromEntries(
+        dependencies(manifest, type).map(([name, pin]) => [
+          name,
+          localPackages.includes(name) ? version : pin,
+        ]),
+      ),
+    ]),
+  ),
+});
+
+const originals = files.map((file) => [file, read(rootDirectory, file)]);
 
 beforeAll(() => {
-  for (const file of [...manifests, ...pinnedIn, ...sources.map((s) => s.file)])
+  for (const file of files)
     cpSync(join(rootDirectory, file), join(copyRoot, file), {
       recursive: true,
     });
 
-  setVersions(copyRoot, versionLines, { emmett: version });
-});
+  setVersions(copyRoot, versionConfig, { emmett: version });
+}, 60_000);
 
 afterAll(() => rmSync(copyRoot, { recursive: true, force: true }));
 
 describe('setVersions on a copy of the repository', () => {
-  it.each(manifests)(
+  it.each(['package.json', ...workspaceManifests])(
     'sets the version and the local pins in %s and keeps the rest',
     (file) => {
-      expect(readManifest(copyRoot, file)).toEqual({
-        ...withLocalPins(readManifest(rootDirectory, file)),
-        version,
-      });
+      expect(withAllDependencyTypes(readManifest(copyRoot, file))).toEqual(
+        expectedManifest(readManifest(rootDirectory, file), version),
+      );
     },
   );
 
   it.each(pinnedIn)('sets only the local pins in %s', (file) => {
-    expect(readManifest(copyRoot, file)).toEqual(
-      withLocalPins(readManifest(rootDirectory, file)),
+    expect(withAllDependencyTypes(readManifest(copyRoot, file))).toEqual(
+      expectedManifest(readManifest(rootDirectory, file)),
     );
   });
 
@@ -75,20 +100,28 @@ describe('setVersions on a copy of the repository', () => {
     );
   });
 
-  it('fails when a file does not contain the version text', () => {
+  it.each(originals)('leaves the real %s unchanged', (file, original) => {
+    expect(read(rootDirectory, file)).toBe(original);
+  });
+
+  it('fails before changing anything when a file does not contain the version text', () => {
+    const before = read(copyRoot, 'package.json');
+
     expect(() =>
       setVersions(
         copyRoot,
         {
-          emmett: {
-            manifests: [],
-            sources: [
-              { file: 'package.json', before: 'MISSING = ', after: ';' },
-            ],
+          lines: {
+            emmett: {
+              sources: [
+                { file: 'package.json', before: 'MISSING = ', after: ';' },
+              ],
+            },
           },
         },
-        { emmett: version },
+        { emmett: '8.8.8-test.1' },
       ),
     ).toThrow('"MISSING = " not found in package.json');
+    expect(read(copyRoot, 'package.json')).toBe(before);
   });
 });
