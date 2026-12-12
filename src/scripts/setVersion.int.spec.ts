@@ -2,7 +2,8 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { setVersion, versionedFiles } from './setVersion.ts';
+import { versionConfig } from './setVersion.ts';
+import { setVersions } from './versioning.ts';
 
 const repositoryRoot = resolve(import.meta.dirname, '..');
 const copyRoot = mkdtempSync(join(tmpdir(), 'set-version-int-'));
@@ -27,36 +28,32 @@ const pins = (manifest: Manifest) => ({
   ...manifest.peerDependencies,
 });
 
-const files = versionedFiles(repositoryRoot);
-const localPackageNames = files.workspaces.map(
+const config = versionConfig(repositoryRoot);
+const manifests = config.lines.emmett.manifests;
+const pinnedIn = config.pinnedIn;
+const sourceFiles = config.lines.emmett.sources.map(({ file }) => file);
+const localPackageNames = manifests.map(
   (file) => (JSON.parse(read(repositoryRoot, file)) as { name: string }).name,
 );
+const allFiles = [...manifests, ...pinnedIn, ...sourceFiles];
 
 beforeAll(() => {
-  for (const file of [
-    ...files.workspaces,
-    files.root,
-    files.docsSnippet,
-    files.instrumentation,
-  ]) {
+  for (const file of allFiles) {
     mkdirSync(dirname(join(copyRoot, file)), { recursive: true });
     cpSync(join(repositoryRoot, file), join(copyRoot, file));
   }
 
-  setVersion(copyRoot, version);
+  setVersions(copyRoot, config, { emmett: version });
 });
 
 afterAll(() => rmSync(copyRoot, { recursive: true, force: true }));
 
 describe('set version on a copy of the repository', () => {
-  it.each([files.root, ...files.workspaces])(
-    'sets the version of %s',
-    (file) => {
-      expect(readManifest(copyRoot, file).version).toBe(version);
-    },
-  );
+  it.each(manifests)('sets the version of %s', (file) => {
+    expect(readManifest(copyRoot, file).version).toBe(version);
+  });
 
-  it.each([...files.workspaces, files.docsSnippet])(
+  it.each([...manifests, ...pinnedIn])(
     'pins local packages to the version in %s and keeps other pins',
     (file) => {
       const before = pins(readManifest(repositoryRoot, file));
@@ -71,18 +68,13 @@ describe('set version on a copy of the repository', () => {
     },
   );
 
-  it('sets the instrumentation version', () => {
-    expect(read(copyRoot, files.instrumentation)).toContain(
+  it.each(sourceFiles)('sets the instrumentation version in %s', (file) => {
+    expect(read(copyRoot, file)).toContain(
       `const EMMETT_INSTRUMENTATION_VERSION = '${version}';`,
     );
   });
 
-  it.each([
-    files.root,
-    ...files.workspaces,
-    files.docsSnippet,
-    files.instrumentation,
-  ])('changes only version strings in %s', (file) => {
+  it.each(allFiles)('changes only version strings in %s', (file) => {
     const linesBefore = read(repositoryRoot, file).split('\n');
     const linesAfter = read(copyRoot, file).split('\n');
 
