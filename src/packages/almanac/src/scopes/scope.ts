@@ -326,11 +326,12 @@ export const ObservabilityScope = (
     attributePrefix: string,
     attributes: TelemetryAttributes,
     context: MessageContext | undefined,
+    meter = observability.meter,
   ): ObservabilityScope => {
     const scope = makeScope(
       rootSpan,
       rootSpan,
-      { ...observability, attributePrefix },
+      { ...observability, meter, attributePrefix },
       context,
     );
     rootSpan.setAttributes({
@@ -378,25 +379,51 @@ export const ObservabilityScope = (
         childSpan: SpanDefinition,
         childFn: (child: ObservabilityScope) => Promise<C>,
         childOpts?: AnyScopeOptions,
-      ): Promise<C> =>
-        unrecorded.scope(childSpan as SpanDefinitionWithoutTarget, childFn, {
-          ...childOpts,
-          propagation: childOpts?.propagation ?? 'links',
-        } as ScopeOptions),
+      ): Promise<C> => {
+        const childPrefix = childOpts?.attributePrefix ?? attributePrefix;
+        const childAttributes = childOpts?.attributes ?? {};
+        const childContext: MessageContext = {
+          correlationId: unrecorded.context.correlationId,
+          causationId: unrecorded.context.causationId,
+          ...childOpts?.context,
+        };
+        return observability.tracer.startSpan(
+          spanName(childSpan, childOpts?.target),
+          (rootSpan) =>
+            childFn(
+              rootScope(
+                rootSpan,
+                childPrefix,
+                childAttributes,
+                childContext,
+                childOpts?.meter,
+              ),
+            ),
+          {
+            kind: childSpan.kind,
+            attributePrefix: childPrefix,
+            attributes: childAttributes,
+            ...connectTrace(
+              childOpts?.parent,
+              childOpts?.links,
+              childOpts?.propagation ?? 'links',
+            ),
+          },
+        );
+      },
       get context() {
         return unrecorded.context;
       },
     };
 
-    const execution = fn(pending);
-    let succeeded: { result: T } | undefined;
+    let outcome: { ok: true; result: T } | { ok: false; error: unknown };
     try {
-      succeeded = { result: await execution };
-    } catch {
-      succeeded = undefined;
+      outcome = { ok: true, result: await fn(pending) };
+    } catch (error) {
+      outcome = { ok: false, error };
     }
 
-    if (succeeded && !recordIf(succeeded.result)) return succeeded.result;
+    if (outcome.ok && !recordIf(outcome.result)) return outcome.result;
 
     return observability.tracer.startSpan(
       spanName(span, options.target),
@@ -406,7 +433,10 @@ export const ObservabilityScope = (
           causationId: unrecorded.context.causationId,
         });
         calls.forEach((call) => call(scope));
-        return execution;
+        return Promise.resolve().then(() => {
+          if (outcome.ok) return outcome.result;
+          throw outcome.error;
+        });
       },
       {
         kind: span.kind,

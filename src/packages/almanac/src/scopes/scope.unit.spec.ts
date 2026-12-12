@@ -1494,6 +1494,26 @@ describe('ObservabilityScope with recordIf', () => {
     expect(tracer.spans[0]!.startOptions.startTime).toBe(100);
   });
 
+  it('records the span with status Error and rethrows when the function throws synchronously', async () => {
+    const { tracer, startScope } = givenScope();
+    const failure = new Error('sync failure');
+
+    await expect(
+      startScope(
+        poll,
+        () => {
+          throw failure;
+        },
+        { recordIf: recordIfAny },
+      ),
+    ).rejects.toBe(failure);
+
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.poll')
+      .hasError(failure);
+    expect(tracer.spans[0]!.startOptions.startTime).toBe(100);
+  });
+
   it('starts child scopes as roots', async () => {
     const { tracer, startScope } = givenScope();
 
@@ -1508,9 +1528,35 @@ describe('ObservabilityScope with recordIf', () => {
       { recordIf: recordIfAny },
     );
 
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.child')
+      .hasNoParent();
+    const pollSpan = tracer.spans.find(({ name }) => name === 'test.poll')!;
     const child = tracer.spans.find(({ name }) => name === 'test.child')!;
-    expect(child.startOptions.parent).toBeUndefined();
-    expect(child.startOptions.propagation).toBe('links');
+    expect(child.ownContext.traceId).not.toBe(pollSpan.ownContext.traceId);
+  });
+
+  it('gives child scopes of a recordIf scope their own main span', async () => {
+    const { tracer, startScope } = givenScope();
+
+    await startScope(
+      poll,
+      async (scope) => {
+        await scope.scope(spanDefinition('test.child'), (child) => {
+          child.setAttributes({ 'test.main': 'kept' }, { target: 'mainSpan' });
+          return Promise.resolve();
+        });
+        return { items: [] };
+      },
+      { recordIf: recordIfAny },
+    );
+
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.child')
+      .hasAttributes({
+        'almanac.scope.main': true,
+        'test.main': 'kept',
+      });
   });
 
   it('writes logs straight away, whether or not the span is recorded', async () => {

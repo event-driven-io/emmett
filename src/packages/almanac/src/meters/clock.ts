@@ -16,12 +16,9 @@ export type Stopwatch = {
 export const startStopwatch = (
   clock: Clock = systemClock,
   startedAt: number = clock.now(),
-): Stopwatch => {
-  const start = startedAt;
-  return {
-    elapsedSeconds: () => (clock.now() - start) / 1000,
-  };
-};
+): Stopwatch => ({
+  elapsedSeconds: () => (clock.now() - startedAt) / 1000,
+});
 
 type ClockAnchor = {
   epochMilliseconds: number;
