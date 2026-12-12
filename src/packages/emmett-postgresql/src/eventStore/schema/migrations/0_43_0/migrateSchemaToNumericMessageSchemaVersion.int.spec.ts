@@ -43,8 +43,8 @@ import {
   migrations_0_43_0_rc_2,
   readStream_0_43_0_rc_2,
 } from './legacyApi';
-import { migration_0_44_0_numericMessageSchemaVersionFor } from '../0_44_0/0_44_0.migration';
-import { migrations_0_44_0 } from '../0_44_0';
+import { migration_1_1_0_numericMessageSchemaVersionFor } from '../1_1_0/1_1_0.migration';
+import { migrations_1_1_0 } from '../1_1_0';
 import {
   PostgreSQLEventStoreCheckpoint,
   readMessagesBatch,
@@ -330,7 +330,7 @@ void describe('Numeric message schema version migrations', () => {
       run: (options) =>
         runSQLMigrations(
           pool as Dumbo,
-          [migration_0_44_0_numericMessageSchemaVersionFor(options)],
+          [migration_1_1_0_numericMessageSchemaVersionFor(options)],
           { migrationTable: eventStoreDatabaseSchema(options).migrationTable },
         ),
     },
@@ -800,7 +800,7 @@ void describe('Numeric message schema version migrations', () => {
       );
       assertEqual('text', await readColumnType());
       const recorded = await pool.execute.query<{ name: string }>(
-        SQL`SELECT name FROM dmb_migrations WHERE name IN ('emt:postgresql:eventstore:0.43.0:numeric-message-schema-version', 'emt:postgresql:eventstore:0.44.0:numeric-message-schema-version')`,
+        SQL`SELECT name FROM dmb_migrations WHERE name IN ('emt:postgresql:eventstore:0.43.0:numeric-message-schema-version', 'emt:postgresql:eventstore:1.1.0:numeric-message-schema-version')`,
       );
       assertThatArray(recorded.rows).isEmpty();
 
@@ -815,14 +815,14 @@ void describe('Numeric message schema version migrations', () => {
 
       const { applied } = await runSQLMigrations(
         pool as Dumbo,
-        migrations_0_44_0,
+        migrations_1_1_0,
       );
 
       assertTrue(
         applied.some(
           ({ name }) =>
             name ===
-            'emt:postgresql:eventstore:0.44.0:numeric-message-schema-version',
+            'emt:postgresql:eventstore:1.1.0:numeric-message-schema-version',
         ),
       );
       assertEqual('integer', await readColumnType());

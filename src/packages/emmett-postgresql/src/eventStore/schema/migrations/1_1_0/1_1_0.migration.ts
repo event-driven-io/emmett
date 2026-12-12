@@ -9,7 +9,7 @@ import { defaultTag, processorsTable, unknownTag } from '../../typing';
 // Removes the mixed-format checkpoint fallback from store_processor_checkpoint.
 // All deployments that ran 0.43.0 have their checkpoints migrated to txid:globalpos format,
 // so the blue-green compat code is no longer needed.
-const migration_0_44_0_cleanupObsoleteCheckpointCompatSQL = SQL`
+const migration_1_1_0_cleanupObsoleteCheckpointCompatSQL = SQL`
 CREATE OR REPLACE FUNCTION store_processor_checkpoint(
   p_processor_id           TEXT,
   p_version                BIGINT,
@@ -89,19 +89,19 @@ END;
 $spc$ LANGUAGE plpgsql;
 `;
 
-export const migration_0_44_0_cleanupObsoleteCheckpointCompat: SQLMigration =
+export const migration_1_1_0_cleanupObsoleteCheckpointCompat: SQLMigration =
   sqlMigration(
-    'emt:postgresql:eventstore:0.44.0:cleanup-obsolete-checkpoint-compat',
-    [migration_0_44_0_cleanupObsoleteCheckpointCompatSQL],
+    'emt:postgresql:eventstore:1.1.0:cleanup-obsolete-checkpoint-compat',
+    [migration_1_1_0_cleanupObsoleteCheckpointCompatSQL],
   );
 
-export const migration_0_44_0_numericMessageSchemaVersionFor = (
+export const migration_1_1_0_numericMessageSchemaVersionFor = (
   options?: NumericMessageSchemaVersionMigrationOptions,
 ): SQLMigration =>
   numericMessageSchemaVersionMigrationFor(
-    'emt:postgresql:eventstore:0.44.0:numeric-message-schema-version',
+    'emt:postgresql:eventstore:1.1.0:numeric-message-schema-version',
     options,
   );
 
-export const migration_0_44_0_numericMessageSchemaVersion: SQLMigration =
-  migration_0_44_0_numericMessageSchemaVersionFor();
+export const migration_1_1_0_numericMessageSchemaVersion: SQLMigration =
+  migration_1_1_0_numericMessageSchemaVersionFor();
