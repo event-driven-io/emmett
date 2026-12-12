@@ -16,7 +16,7 @@ import {
   ConsumerStartPositions,
   type CurrentMessageProcessorPosition,
   type MessageProcessor,
-  type ProcessorCheckpoint,
+  ProcessorCheckpoint,
   type RegisterMessageProcessor,
   type WaitOptions,
   withMessageProcessorFactory,
@@ -26,6 +26,7 @@ import {
   EmmettSpans,
   mergeObservability,
 } from '../observability';
+import type { Clock } from '../utils/clock';
 import { FusionStreams } from '../streaming';
 import {
   withSourceBehaviours,
@@ -85,6 +86,7 @@ export type MessageConsumerOptions<
   processorDefaults?: { retry?: AsyncRetryOptions };
   behaviours?: EventStoreBehaviour[];
   resilience?: MessageConsumerResilienceOptions;
+  clock?: Clock;
 };
 
 export type MessageConsumer<
@@ -301,6 +303,7 @@ export const consumer = <
     ),
     retry: processorOptions.retry ?? options.processorDefaults?.retry,
     behaviours: processorOptions.behaviours ?? options.behaviours,
+    clock: processorOptions.clock ?? options.clock,
   });
 
   // A processor that fails to initialise is closed there and then, so the
@@ -338,7 +341,7 @@ export const consumer = <
                   `${EmmettSpans.processor.close.operation}.exception`,
                   {
                     body: 'Processor cleanup after failed init failed',
-                    error: closeError as Error,
+                    error: closeError,
                     attributes: {
                       [EmmettAttributes.processor.id]: processor.id,
                     },
@@ -365,7 +368,7 @@ export const consumer = <
   ) =>
     LogEvent.warn(event, {
       body,
-      error: error as Error,
+      error,
       attributes: {
         [EmmettAttributes.consumer.id]: consumerId,
         [EmmettAttributes.consumer.retry.attempt]: attempt,
@@ -383,16 +386,38 @@ export const consumer = <
         lagDuration: processor.lastHandledMessageAge?.(),
       }));
       const lastCheckpoint = await source.readLastMessageCheckpoint();
-      return Promise.all(
-        handled.map(async ({ processorId, checkpoint, lagDuration }) => ({
+      if (lastCheckpoint === null)
+        return handled.map(({ processorId, lagDuration }) => ({
           processorId,
-          lag:
-            lastCheckpoint === null
-              ? 0
-              : await countMessagesBetween(checkpoint, lastCheckpoint),
+          lag: 0,
           lagDuration,
-        })),
-      );
+        }));
+
+      const lagByCheckpoint = new Map<ProcessorCheckpoint | null, number>();
+      const results: {
+        processorId: string;
+        lag: number;
+        lagDuration: number | undefined;
+      }[] = [];
+
+      for (const { processorId, checkpoint, lagDuration } of handled) {
+        let lag: number;
+        if (
+          checkpoint !== null &&
+          ProcessorCheckpoint.compare(checkpoint, lastCheckpoint) >= 0
+        ) {
+          lag = 0;
+        } else if (lagByCheckpoint.has(checkpoint)) {
+          lag = lagByCheckpoint.get(checkpoint)!;
+        } else {
+          lag = await countMessagesBetween(checkpoint, lastCheckpoint);
+          lagByCheckpoint.set(checkpoint, lag);
+        }
+
+        results.push({ processorId, lag, lagDuration });
+      }
+
+      return results;
     });
   };
 
@@ -508,6 +533,7 @@ export const consumer = <
                 {
                   signal: controller.signal,
                   retryOptions: options.resilience?.retryOptions,
+                  clock: options.clock,
                   onRetry: (error, attempt) =>
                     startScope.log(
                       retryLog(
@@ -593,6 +619,7 @@ export const consumer = <
               batchSize,
               signal: controller.signal,
               retryOptions: options.resilience?.retryOptions,
+              clock: options.clock,
               tracePoll: (fetch) =>
                 collector.tracePoll(
                   {
@@ -633,7 +660,7 @@ export const consumer = <
             deadlineInMs: batchDeadlineInMs ?? DefaultConsumerBatchDeadlineInMs,
           });
 
-          let waitingForBatch = startStopwatch();
+          let waitingForBatch = startStopwatch(options.clock);
           for await (const batch of batches) {
             const { messages, caughtUp } = splitControlMessages(batch);
 
@@ -655,7 +682,7 @@ export const consumer = <
               break;
             }
 
-            waitingForBatch = startStopwatch();
+            waitingForBatch = startStopwatch(options.clock);
           }
         } catch (error) {
           failure = error;
@@ -675,9 +702,7 @@ export const consumer = <
                   `${EmmettSpans.consumer.stop.operation}.completed`,
                   {
                     body: 'Consumer stopped',
-                    ...(failure !== undefined
-                      ? { error: failure as Error }
-                      : {}),
+                    ...(failure !== undefined ? { error: failure } : {}),
                     attributes: {
                       [EmmettAttributes.consumer.id]: consumerId,
                       ...(failure !== undefined &&

@@ -1,5 +1,6 @@
 import {
   defaultObservabilityContextGenerator,
+  isNoopTracer,
   LogEvent,
   noopLogger,
   noopMeter,
@@ -29,7 +30,6 @@ import {
   withOperationAttributes,
 } from '../../observability';
 import {
-  asError,
   exceptionLogLevel,
   failureAttributes,
 } from '../../observability/failures';
@@ -44,10 +44,17 @@ import { messageSourceAttributes } from '../../observability/messageSourceAttrib
 import type { MessageSource } from '../../consumers/messageSources/messageSource';
 import type {
   AnyReadEventMetadata,
+  AnyRecordedMessageMetadata,
   Event,
   Message,
   ReadEvent,
+  RecordedMessage,
 } from '../../typing';
+import { toTimestamp } from '../../validation';
+import {
+  downcastRecordedMessage,
+  type MessageDowncast,
+} from '../versioning/downcasting';
 
 export type EventStoreObservabilityConfig = Pick<
   EmmettObservabilityConfig,
@@ -131,11 +138,66 @@ export const eventStoreCollector = (
         `${span.operation}.exception`,
         {
           body: 'Stream operation failed',
-          error: asError(error),
+          error,
           attributes: { [A.stream.name]: streamName },
         },
         { level: exceptionLogLevel(error) },
       ),
+    );
+  };
+
+  const messageCreationContext = (
+    scope: ObservabilityScope,
+    streamName: string,
+    messageId: string,
+    message: Message & { metadata?: unknown },
+    writtenTo?: Pick<MessageSource, 'name' | 'partition'>,
+  ): Promise<MessageCreationContext> => {
+    const existing = traceContextOf(message);
+    if (existing) return Promise.resolve(existing);
+
+    if (observability.spanPerAppendedMessage === false) {
+      const { traceId, spanId } = scope.context;
+      return Promise.resolve({ traceId, spanId });
+    }
+
+    if (
+      isNoopTracer(observability.tracer) &&
+      !observability.includeMessagePayloads &&
+      observability.messageAttributes === undefined
+    ) {
+      return Promise.resolve({
+        traceId: scope.context.traceId,
+        spanId: observability.contextGenerator.generateSpanId(),
+      });
+    }
+
+    const span = EmmettSpans.stream.message.append;
+    const { attributes, logFailure } = messageSpanAttributes(
+      observability,
+      message,
+    );
+    return scope.scope(
+      span,
+      (createScope) => {
+        logFailure(createScope, span);
+        const { traceId, spanId } = createScope.context;
+        return Promise.resolve({ traceId, spanId });
+      },
+      {
+        target: message.type,
+        attributes: {
+          ...attributes,
+          [A.message.id]: messageId,
+          [A.message.type]: message.type,
+          [A.stream.name]: streamName,
+          [MessagingAttributes.system.name]: MessagingSystemName,
+          [MessagingAttributes.operation.name]: 'append',
+          [MessagingAttributes.operation.type]: 'create',
+          [MessagingAttributes.message.id]: messageId,
+          ...messageSourceAttributes(writtenTo),
+        },
+      },
     );
   };
 
@@ -243,48 +305,79 @@ export const eventStoreCollector = (
       }
     },
 
-    messageCreationContext: (
+    messageCreationContext,
+
+    prepareMessagesToAppend: async <
+      MessageType extends Message,
+      MessagePayloadType extends Message = MessageType,
+      RecordedMessageMetadataType extends AnyRecordedMessageMetadata =
+        AnyRecordedMessageMetadata,
+    >(
       scope: ObservabilityScope,
       streamName: string,
-      messageId: string,
-      message: Message & { metadata?: unknown },
-      writtenTo?: Pick<MessageSource, 'name' | 'partition'>,
-    ): Promise<MessageCreationContext> => {
-      const existing = traceContextOf(message);
-      if (existing) return Promise.resolve(existing);
+      events: MessageType[],
+      options: {
+        writtenTo?: Pick<MessageSource, 'name' | 'partition'>;
+        timestamp: Date;
+        versioning?: {
+          downcast?: MessageDowncast<
+            MessageType,
+            MessagePayloadType,
+            RecordedMessageMetadataType
+          >;
+        };
+      },
+    ): Promise<
+      {
+        storedEvent: RecordedMessage<
+          MessagePayloadType,
+          RecordedMessageMetadataType
+        >;
+        messageId: string;
+        traceId: string;
+        spanId: string;
+        timestamp: Date;
+      }[]
+    > => {
+      const prepared: {
+        storedEvent: RecordedMessage<
+          MessagePayloadType,
+          RecordedMessageMetadataType
+        >;
+        messageId: string;
+        traceId: string;
+        spanId: string;
+        timestamp: Date;
+      }[] = [];
 
-      if (observability.spanPerAppendedMessage === false) {
-        const { traceId, spanId } = scope.context;
-        return Promise.resolve({ traceId, spanId });
+      for (const event of events) {
+        const storedEvent = downcastRecordedMessage(event, options.versioning);
+        const storedMetadata = storedEvent.metadata as
+          { messageId?: string; timestamp?: unknown } | undefined;
+        const messageId =
+          storedMetadata?.messageId ??
+          observability.contextGenerator.generateMessageId({
+            streamName,
+            message: event,
+          });
+        const { traceId, spanId } = await messageCreationContext(
+          scope,
+          streamName,
+          messageId,
+          storedEvent,
+          options.writtenTo,
+        );
+        prepared.push({
+          storedEvent,
+          messageId,
+          traceId,
+          spanId,
+          timestamp:
+            toTimestamp(storedMetadata?.timestamp) ?? options.timestamp,
+        });
       }
 
-      const span = EmmettSpans.stream.message.append;
-      const { attributes, logFailure } = messageSpanAttributes(
-        observability,
-        message,
-      );
-      return scope.scope(
-        span,
-        (createScope) => {
-          logFailure(createScope, span);
-          const { traceId, spanId } = createScope.context;
-          return Promise.resolve({ traceId, spanId });
-        },
-        {
-          target: message.type,
-          attributes: {
-            ...attributes,
-            [A.message.id]: messageId,
-            [A.message.type]: message.type,
-            [A.stream.name]: streamName,
-            [MessagingAttributes.system.name]: MessagingSystemName,
-            [MessagingAttributes.operation.name]: 'append',
-            [MessagingAttributes.operation.type]: 'create',
-            [MessagingAttributes.message.id]: messageId,
-            ...messageSourceAttributes(writtenTo),
-          },
-        },
-      );
+      return prepared;
     },
 
     instrumentAggregate: async <Result extends AggregateStreamResult<unknown>>(

@@ -61,8 +61,11 @@ export const addProductItemToCurrentShoppingCart = async (options: {
     metadata: { clientId, now: getCurrentTime() },
   };
 
-  await handleShoppingCartCommand(eventStore, shoppingCartId, (state) =>
-    addProductItem(command, state),
+  await handleShoppingCartCommand(
+    eventStore,
+    shoppingCartId,
+    (state) => addProductItem(command, state),
+    { commandType: command.type },
   );
 };
 
@@ -96,8 +99,11 @@ export const removeProductItemFromCurrentShoppingCart = async (options: {
     metadata: { clientId, now: getCurrentTime() },
   };
 
-  await handleShoppingCartCommand(eventStore, shoppingCartId, (state) =>
-    removeProductItem(command, state),
+  await handleShoppingCartCommand(
+    eventStore,
+    shoppingCartId,
+    (state) => removeProductItem(command, state),
+    { commandType: command.type },
   );
 };
 
@@ -124,8 +130,11 @@ export const confirmCurrentShoppingCart = async (options: {
 
   const {
     newEvents: [confirmed, ..._rest],
-  } = await handleShoppingCartCommand(eventStore, shoppingCartId, (state) =>
-    confirm(command, state),
+  } = await handleShoppingCartCommand(
+    eventStore,
+    shoppingCartId,
+    (state) => confirm(command, state),
+    { commandType: command.type },
   );
 
   // This is just an example, it'll run in-proc, so don't do that if you care
@@ -148,7 +157,10 @@ export const cancelCurrentShoppingCart = async (options: {
     metadata: { clientId, now: getCurrentTime() },
   };
 
-  await handleShoppingCartCommand(eventStore, shoppingCartId, (state) =>
-    cancel(command, state),
+  await handleShoppingCartCommand(
+    eventStore,
+    shoppingCartId,
+    (state) => cancel(command, state),
+    { commandType: command.type },
   );
 };

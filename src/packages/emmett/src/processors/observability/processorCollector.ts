@@ -1,6 +1,7 @@
 import {
   type SpanDefinitionWithoutTarget,
   defaultObservabilityContextGenerator,
+  isNoopTracer,
   MessagingAttributes,
   noopLogger,
   noopMeter,
@@ -23,7 +24,6 @@ import {
   MessagingSystemName,
 } from '../../observability/attributes';
 import {
-  asError,
   failureAttributes,
   returnedFailure,
 } from '../../observability/failures';
@@ -111,7 +111,7 @@ const markReturnedFailure = (scope: ObservabilityScope, result: unknown) => {
   const failure = returnedFailure(result);
   if (failure)
     scope.setStatus(
-      { code: 'error', error: asError(failure.error) },
+      { code: 'error', error: failure.error },
       { target: 'currentSpan' },
     );
   return failure;
@@ -140,15 +140,20 @@ export const processorCollector = (
       messages: RecordedMessage<MessageType, MessageMetadataType>[],
       fn: (scope: ObservabilityScope) => Promise<T>,
     ): Promise<T> => {
-      const sourceLinks = messages
-        .map(traceContextOf)
-        .filter((link) => link !== undefined)
-        .filter(
-          (link, index, links) =>
-            links.findIndex(
-              (l) => l.traceId === link.traceId && l.spanId === link.spanId,
-            ) === index,
-        );
+      const sourceLinks = (() => {
+        if (isNoopTracer(observability.tracer)) return [];
+        const seen = new Set<string>();
+        const links: { traceId: string; spanId: string }[] = [];
+        for (const message of messages) {
+          const link = traceContextOf(message);
+          if (!link) continue;
+          const key = `${link.traceId}:${link.spanId}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          links.push(link);
+        }
+        return links;
+      })();
 
       const timer = processingDuration.startTimer();
       return startScope(
@@ -180,6 +185,7 @@ export const processorCollector = (
           }
         },
         {
+          parent: rootContext,
           links: sourceLinks,
           target: context.processorId,
           attributes: {
@@ -204,10 +210,13 @@ export const processorCollector = (
       fn: (scope: ObservabilityScope) => Promise<T>,
     ): Promise<T> => {
       const meta = message.metadata as Record<string, unknown>;
-      const batch = {
-        traceId: batchScope.context.traceId,
-        spanId: batchScope.context.spanId,
-      };
+      const tracingEnabled = !isNoopTracer(observability.tracer);
+      const batch = tracingEnabled
+        ? {
+            traceId: batchScope.context.traceId,
+            spanId: batchScope.context.spanId,
+          }
+        : undefined;
       const span = EmmettSpans.processor.message.handle;
       const { attributes, logFailure } = messageSpanAttributes(
         observability,
@@ -218,18 +227,20 @@ export const processorCollector = (
         span,
         async (scope) => {
           logFailure(scope, span);
-          // TODO: use Emmett's own conversation id once it exists
-          scope.setAttributes(
-            { [M.message.conversationId]: scope.context.correlationId },
-            { target: 'currentSpan' },
-          );
+          if (tracingEnabled) {
+            // TODO: use Emmett's own conversation id once it exists
+            scope.setAttributes(
+              { [M.message.conversationId]: scope.context.correlationId },
+              { target: 'currentSpan' },
+            );
+          }
           const result = await fn(scope);
           markReturnedFailure(scope, result);
           return result;
         },
         {
           parent: traceContextOf(message) ?? rootContext,
-          links: [batch],
+          links: batch ? [batch] : undefined,
           target: message.type,
           attributes: {
             ...attributes,

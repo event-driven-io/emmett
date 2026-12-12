@@ -64,8 +64,11 @@ export const shoppingCartApi =
           metadata: { clientId, now: getCurrentTime() },
         };
 
-        await handle(eventStore, shoppingCartId, (state) =>
-          addProductItem(command, state),
+        await handle(
+          eventStore,
+          shoppingCartId,
+          (state) => addProductItem(command, state),
+          { commandType: command.type },
         );
 
         return NoContent();
@@ -94,8 +97,11 @@ export const shoppingCartApi =
           metadata: { clientId, now: getCurrentTime() },
         };
 
-        await handle(eventStore, shoppingCartId, (state) =>
-          removeProductItem(command, state),
+        await handle(
+          eventStore,
+          shoppingCartId,
+          (state) => removeProductItem(command, state),
+          { commandType: command.type },
         );
 
         return NoContent();
@@ -119,8 +125,11 @@ export const shoppingCartApi =
 
         const {
           newEvents: [confirmed, ..._rest],
-        } = await handle(eventStore, shoppingCartId, (state) =>
-          confirm(command, state),
+        } = await handle(
+          eventStore,
+          shoppingCartId,
+          (state) => confirm(command, state),
+          { commandType: command.type },
         );
 
         // This is just example, it'll run in-proc
@@ -146,8 +155,11 @@ export const shoppingCartApi =
           metadata: { clientId, now: getCurrentTime() },
         };
 
-        await handle(eventStore, shoppingCartId, (state) =>
-          cancel(command, state),
+        await handle(
+          eventStore,
+          shoppingCartId,
+          (state) => cancel(command, state),
+          { commandType: command.type },
         );
 
         return NoContent();

@@ -1621,7 +1621,36 @@ describe('ObservabilityScope with recordIf', () => {
       { recordIf: recordIfAny },
     );
 
-    expect(tracer.spans[0]!.links).toEqual([link]);
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.poll')
+      .hasLinks([link]);
+  });
+
+  it('keeps an explicit parent on a child scope of a recordIf scope in propagate mode', async () => {
+    const tracer = collectingTracer();
+    const { startScope } = ObservabilityScope({
+      tracer,
+      propagation: 'propagate',
+    });
+    const parent = { traceId: 'a'.repeat(32), spanId: 'b'.repeat(16) };
+
+    await startScope(
+      poll,
+      async (scope) => {
+        await scope.scope(
+          spanDefinition('test.child'),
+          () => Promise.resolve(),
+          { parent },
+        );
+        return { items: [] };
+      },
+      { recordIf: recordIfAny },
+    );
+
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.child')
+      .hasParent(parent)
+      .hasLinks([]);
   });
 
   it('passes the function result to the check', () => {
@@ -1669,6 +1698,43 @@ describe('ObservabilityScope connecting a trace', () => {
     const [span] = tracer.spans;
     expect(span!.startOptions.parent).toBeUndefined();
     expect(span!.startOptions.links).toEqual([existingLink, upstream]);
+  });
+
+  it('starts a child scope with rootContext as its parent in a new trace with no parent', async () => {
+    const tracer = collectingTracer();
+    const { startScope } = ObservabilityScope({ tracer });
+    const child = spanDefinition('test.child');
+
+    await startScope(operation, async (scope) => {
+      await scope.scope(child, () => Promise.resolve(), {
+        parent: rootContext,
+        links: [existingLink],
+      });
+    });
+
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.child')
+      .hasNoParent()
+      .hasLinks([existingLink])
+      .hasPropagation('links');
+  });
+
+  it('turns an explicit parent on a child scope into a link in links mode', async () => {
+    const tracer = collectingTracer();
+    const { startScope } = ObservabilityScope({ tracer, propagation: 'links' });
+    const child = spanDefinition('test.child');
+
+    await startScope(operation, async (scope) => {
+      await scope.scope(child, () => Promise.resolve(), {
+        parent: upstream,
+        links: [existingLink],
+      });
+    });
+
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('test.child')
+      .hasNoParent()
+      .hasLinks([existingLink, upstream]);
   });
 
   it('keeps the parent of a root scope in propagate mode', async () => {

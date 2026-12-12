@@ -147,6 +147,46 @@ describe('consoleTracer', () => {
     assert.strictEqual(parsed.status.code, 'UNSET');
   });
 
+  it('omits undefined attributes from startSpan options and setAttributes', async () => {
+    const tracer = consoleTracer();
+    await tracer.startSpan(
+      'my-span',
+      (span) => {
+        span.setAttributes({ present: 'after', omittedLater: undefined });
+        return Promise.resolve();
+      },
+      { attributes: { initial: 'before', omittedInitial: undefined } },
+    );
+
+    const [output] = consoleSpy.mock.calls[0] as [string];
+    const parsed = JSON.parse(output) as OtlpSpan;
+    expect(parsed.attributes).toEqual({
+      initial: 'before',
+      present: 'after',
+    });
+    expect('omittedInitial' in parsed.attributes).toBe(false);
+    expect('omittedLater' in parsed.attributes).toBe(false);
+  });
+
+  it('records error.type _OTHER when a non-Error value is thrown', async () => {
+    const tracer = consoleTracer();
+
+    await expect(
+      tracer.startSpan('my-span', () => {
+        const failure: unknown = 'string failure';
+        throw failure;
+      }),
+    ).rejects.toBe('string failure');
+
+    const [output] = consoleSpy.mock.calls[0] as [string];
+    const parsed = JSON.parse(output) as OtlpSpan;
+    expect(parsed.status).toEqual({
+      code: 'ERROR',
+      message: 'string failure',
+    });
+    expect(parsed.attributes).toEqual({ 'error.type': '_OTHER' });
+  });
+
   it('span summary has status ERROR and error.type after setStatus marks the span failed', async () => {
     class EmmettError extends Error {}
     const tracer = consoleTracer();

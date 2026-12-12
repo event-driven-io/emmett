@@ -75,7 +75,7 @@ export const telemetryNameViolations = (
         (prefix) => name === prefix.slice(0, -1) || name.startsWith(prefix),
       );
     if (template !== undefined)
-      return name.startsWith(template)
+      return name.startsWith(template) && name.length > template.length
         ? []
         : [`${kind} "${name}" is a template prefix, not a name`];
   }

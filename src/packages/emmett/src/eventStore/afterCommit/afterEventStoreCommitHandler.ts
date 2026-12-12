@@ -92,7 +92,7 @@ export async function tryPublishMessagesAfterCommit<
               `${EmmettSpans.eventStore.hooks.onAfterCommit.operation}.exception`,
               {
                 body: 'onAfterCommit hook failed',
-                error: error as Error,
+                error,
                 attributes,
               },
             ),

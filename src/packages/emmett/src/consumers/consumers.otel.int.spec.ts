@@ -198,6 +198,10 @@ describe('consumer with OTel', () => {
     const spans = tracing.spans();
     otelAssertions
       .spans(spans)
+      .hasSingleSpanNamed(S.consumer.read.operation)
+      .hasNoParent();
+    otelAssertions
+      .spans(spans)
       .hasSingleSpanNamed(`${S.consumer.deliver.operation} cart-summary`)
       .hasNoParent();
     const polls = named(spans, S.consumer.poll.operation);

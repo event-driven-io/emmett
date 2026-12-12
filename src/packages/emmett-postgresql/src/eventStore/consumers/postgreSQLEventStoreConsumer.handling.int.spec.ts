@@ -2292,6 +2292,55 @@ void describe('PostgreSQL event store started consumer', () => {
     );
 
     void it(
+      'forwards the store clock to consumers even when clock is undefined',
+      withDeadline,
+      async () => {
+        const handling = pausedAt(2n);
+        const handledUpTo = await appendGuestAt(appendedAt);
+        const clockedStore = getPostgreSQLEventStore({
+          driver: pgEventStoreDriver,
+          connectionString,
+          clock: { now: () => appendedAt.getTime() + 30_000 },
+        });
+
+        try {
+          await given((observability) => {
+            const consumer = clockedStore.consumer({
+              observability,
+              clock: undefined,
+            });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'inherited-clock',
+              eachMessage: handling.eachMessage,
+            });
+            return consumer;
+          })
+            .when(async (consumer, { meter }) => {
+              const running = consumer.start();
+              await consumer.whenProcessed(handledUpTo);
+              await appendGuests(2);
+              await handling.reached;
+              await meter.collect();
+              handling.release();
+              await consumer.stop();
+              await running;
+            })
+            .then(({ metrics }) =>
+              metrics
+                .haveGaugeNamed(lagDuration)
+                .recordedValues([30])
+                .hasAttributes({
+                  [EmmettAttributes.processor.id]: 'inherited-clock',
+                })
+                .hasUnit('s'),
+            );
+        } finally {
+          await clockedStore.close();
+        }
+      },
+    );
+
+    void it(
       'records zero lag duration once the processor has handled up to the last message',
       withDeadline,
       async () => {

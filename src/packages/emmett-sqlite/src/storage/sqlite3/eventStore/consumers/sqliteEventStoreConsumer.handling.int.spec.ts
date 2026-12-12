@@ -714,6 +714,86 @@ void describe('SQLite event store started consumer', () => {
           );
       },
     );
+
+    void it(
+      'forwards the store clock to consumers even when clock is undefined and lets consumer options override it',
+      withDeadline,
+      async () => {
+        const handledUpTo = await appendGuestAt(appendedAt);
+        const clockedStore = getSQLiteEventStore({
+          ...config,
+          clock: { now: () => appendedAt.getTime() + 30_000 },
+        });
+
+        try {
+          const inheritedHandling = pausedAt(2n);
+          await given((observability) => {
+            const consumer = clockedStore.consumer({
+              observability,
+              clock: undefined,
+            });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'inherited-clock',
+              eachMessage: inheritedHandling.eachMessage,
+            });
+            return consumer;
+          })
+            .when(async (consumer, { meter }) => {
+              const running = consumer.start();
+              await consumer.whenProcessed(handledUpTo);
+              await appendGuestAt(appendedAt);
+              await inheritedHandling.reached;
+              await meter.collect();
+              inheritedHandling.release();
+              await consumer.stop();
+              await running;
+            })
+            .then(({ metrics }) =>
+              metrics
+                .haveGaugeNamed(lagDuration)
+                .recordedValues([30])
+                .hasAttributes({
+                  [EmmettAttributes.processor.id]: 'inherited-clock',
+                })
+                .hasUnit('s'),
+            );
+
+          const overrideHandling = pausedAt(3n);
+          await given((observability) => {
+            const consumer = clockedStore.consumer({
+              observability,
+              clock: { now: () => appendedAt.getTime() + 45_000 },
+            });
+            consumer.reactor<GuestStayEvent>({
+              processorId: 'override-clock',
+              eachMessage: overrideHandling.eachMessage,
+            });
+            return consumer;
+          })
+            .when(async (consumer, { meter }) => {
+              const running = consumer.start();
+              await consumer.whenProcessed(bigIntProcessorCheckpoint(2n));
+              await appendGuestAt(appendedAt);
+              await overrideHandling.reached;
+              await meter.collect();
+              overrideHandling.release();
+              await consumer.stop();
+              await running;
+            })
+            .then(({ metrics }) =>
+              metrics
+                .haveGaugeNamed(lagDuration)
+                .recordedValues([45])
+                .hasAttributes({
+                  [EmmettAttributes.processor.id]: 'override-clock',
+                })
+                .hasUnit('s'),
+            );
+        } finally {
+          await clockedStore.close();
+        }
+      },
+    );
   });
 
   void describe('eachMessage', () => {

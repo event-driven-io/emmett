@@ -2,9 +2,11 @@ import {
   ProcessorCheckpoint,
   defaultProcessorPartition,
   getCheckpoint,
+  systemClock,
   type AnyMessage,
   type AnyReadEventMetadata,
   type Checkpointer,
+  type Clock,
   type DefaultRecord,
   type ReadProcessorCheckpointResult,
   type StoreProcessorCheckpointResult,
@@ -70,13 +72,14 @@ export const getEventStoreDBCheckpointStreamName = (
 const checkpointStored = (
   subscriptionId: string,
   position: ProcessorCheckpoint | null,
+  clock: Clock = systemClock,
 ) =>
   jsonEvent<EventStoreDBCheckpointStoredEvent>({
     type: CheckpointStoredEventType,
     data: {
       subscriptionId,
       position,
-      checkpointedAt: new Date().toISOString(),
+      checkpointedAt: new Date(clock.now()).toISOString(),
     },
   });
 
@@ -126,6 +129,7 @@ export const storeEventStoreDBProcessorCheckpoint = async (
   options: EventStoreDBProcessorCheckpointOptions & {
     newCheckpoint: ProcessorCheckpoint | null;
     previousCheckpoint: EventStoreDBStoredProcessorCheckpoint;
+    clock?: Clock;
   },
 ): Promise<EventStoreDBStoreProcessorCheckpointResult> => {
   const subscriptionId = getEventStoreDBCheckpointSubscriptionId(options);
@@ -146,7 +150,7 @@ export const storeEventStoreDBProcessorCheckpoint = async (
   try {
     const result = await client.appendToStream(
       streamName,
-      checkpointStored(subscriptionId, options.newCheckpoint),
+      checkpointStored(subscriptionId, options.newCheckpoint, options.clock),
       {
         expectedRevision: options.previousCheckpoint.storeRevision ?? NO_STREAM,
       },
@@ -167,12 +171,14 @@ export const storeEventStoreDBProcessorCheckpoint = async (
 
 export const resetEventStoreDBProcessorCheckpoint = async (
   client: EventStoreDBClient,
-  options: EventStoreDBProcessorCheckpointOptions,
+  options: EventStoreDBProcessorCheckpointOptions & {
+    clock?: Clock;
+  },
 ): Promise<EventStoreDBStoredProcessorCheckpoint> => {
   const subscriptionId = getEventStoreDBCheckpointSubscriptionId(options);
   const result = await client.appendToStream(
     getEventStoreDBCheckpointStreamName(options),
-    checkpointStored(subscriptionId, null),
+    checkpointStored(subscriptionId, null, options.clock),
     { expectedRevision: ANY },
   );
 
@@ -199,12 +205,15 @@ export const eventStoreDBCheckpointer = <
   MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
   HandlerContext extends EventStoreDBCheckpointerContext =
     EventStoreDBCheckpointerContext,
->(): EventStoreDBCheckpointer<
+>(checkpointerOptions?: {
+  clock?: Clock;
+}): EventStoreDBCheckpointer<
   MessageType,
   MessageMetadataType,
   HandlerContext
 > => {
   const checkpoints = new Map<string, EventStoreDBStoredProcessorCheckpoint>();
+  const clock = checkpointerOptions?.clock;
 
   return {
     read: async (options, context) => {
@@ -240,6 +249,7 @@ export const eventStoreDBCheckpointer = <
           ...options,
           newCheckpoint: getCheckpoint(options.message),
           previousCheckpoint,
+          clock,
         },
       );
 
@@ -255,7 +265,7 @@ export const eventStoreDBCheckpointer = <
     reset: async (options, context) => {
       const checkpoint = await resetEventStoreDBProcessorCheckpoint(
         context.session.client,
-        options,
+        { ...options, clock },
       );
 
       checkpoints.set(getEventStoreDBCheckpointStreamName(options), checkpoint);

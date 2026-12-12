@@ -70,6 +70,20 @@ describe('collectingTracer', () => {
       });
   });
 
+  it('records error.type _OTHER when setStatus receives a non-Error value', async () => {
+    const tracer = collectingTracer();
+
+    await tracer.startSpan('emmett.command.handle', (span) => {
+      span.setStatus({ code: 'error', error: 'plain failure' });
+      return Promise.resolve();
+    });
+
+    assertThatSpans(tracer.spans)
+      .hasSingleSpanNamed('emmett.command.handle')
+      .hasStatus('error')
+      .hasAttribute('error.type', '_OTHER');
+  });
+
   it('records the error status and error.type of a span whose callback throws', async () => {
     class EmmettError extends Error {}
     const tracer = collectingTracer();
@@ -162,5 +176,35 @@ describe('collectingTracer', () => {
     await tracer.startSpan('ok-span', () => Promise.resolve());
 
     expect(tracer.spans[0]!.error).toBeUndefined();
+  });
+
+  it('records error.type as _OTHER when a non-Error value is thrown', async () => {
+    const tracer = collectingTracer();
+    const failure: unknown = 'string failure';
+
+    await expect(
+      tracer.startSpan('failing-span', () =>
+        Promise.resolve().then(() => {
+          throw failure;
+        }),
+      ),
+    ).rejects.toBe('string failure');
+
+    expect(tracer.spans[0]!.attributes['error.type']).toBe('_OTHER');
+  });
+
+  it('seeds defined startOptions.attributes and omits undefined attribute values', async () => {
+    const tracer = collectingTracer();
+
+    await tracer.startSpan(
+      'attr-span',
+      (span) => {
+        span.setAttributes({ kept: 'yes', dropped: undefined });
+        return Promise.resolve();
+      },
+      { attributes: { initial: 1, skipped: undefined } },
+    );
+
+    expect(tracer.spans[0]!.attributes).toEqual({ initial: 1, kept: 'yes' });
   });
 });

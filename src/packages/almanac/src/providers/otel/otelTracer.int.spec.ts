@@ -886,6 +886,42 @@ describe('otelTracer integration', () => {
         .hasSingleSpanNamed('test.child')
         .hasNoParent();
     });
+
+    it('exports links added via scope.addLink inside a recordIf scope', async () => {
+      const { startScope } = ObservabilityScope({
+        tracer: otelTracer('test'),
+      });
+      const link = { traceId: 'a'.repeat(32), spanId: 'b'.repeat(16) };
+
+      await startScope(
+        spanDefinition('test.poll'),
+        (scope) => {
+          scope.addLink(link);
+          return Promise.resolve({ items: ['a'] });
+        },
+        { recordIf: hasItems },
+      );
+
+      otelAssertions
+        .spans(tracing.spans())
+        .hasSingleSpanNamed('test.poll')
+        .hasLinks([link]);
+    });
+
+    it('exports links added via span.addLink on an active span', async () => {
+      const tracer = otelTracer('test');
+      const link = { traceId: 'c'.repeat(32), spanId: 'd'.repeat(16) };
+
+      await tracer.startSpan('test.operation', (span) => {
+        span.addLink(link);
+        return Promise.resolve();
+      });
+
+      otelAssertions
+        .spans(tracing.spans())
+        .hasSingleSpanNamed('test.operation')
+        .hasLinks([link]);
+    });
   });
 
   describe('records the shapes Emmett uses as the collecting tracer does', () => {

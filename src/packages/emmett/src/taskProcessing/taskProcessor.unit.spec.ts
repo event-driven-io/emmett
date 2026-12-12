@@ -7,7 +7,7 @@ import {
   heapUsedAfterCollecting,
   retainedIndexes,
 } from '../testing/garbageCollection.testHelpers';
-import { systemClock } from './clock';
+import { systemClock } from '../utils/clock';
 import { taskProcessor, type TaskProcessor, type Task } from './taskProcessor';
 
 describe('TaskProcessor', () => {

@@ -1,12 +1,14 @@
 import {
   assertEqual,
   assertFalse,
+  assertRejects,
   assertThrowsAsync,
   EmmettError,
   assertThatArray,
   inMemoryMessageSource,
   inMemoryReactor,
   ProcessorCheckpoint,
+  TransientError,
   type Event,
   type MessageSource,
   type RecordedMessage,
@@ -324,6 +326,80 @@ void describe('mongoDB event store consumer created by the event store', () => {
 
       assertFalse(first === second);
       assertFalse(first.consumerId === second.consumerId);
+    } finally {
+      await eventStore.close();
+    }
+  });
+
+  void it('forwards the store clock to consumers even when clock is undefined and lets consumer options override it', async () => {
+    const failure = new TransientError('Lost');
+    let storeNow = 1_000;
+    const eventStore = getMongoDBEventStore({
+      connectionString,
+      clock: { now: () => storeNow },
+    });
+
+    const failingInitProcessor = (onInit: () => void) =>
+      inMemoryReactor<NumberRecorded>({
+        processorId: uuid(),
+        eachMessage: () => {},
+        hooks: {
+          onInit: () => {
+            onInit();
+            return Promise.reject(failure);
+          },
+        },
+      });
+
+    try {
+      let inheritedAttempts = 0;
+      const inheritedConsumer = eventStore.consumer({
+        clock: undefined,
+        processors: [
+          failingInitProcessor(() => {
+            inheritedAttempts++;
+          }),
+        ],
+        resilience: {
+          retryOptions: {
+            forever: true,
+            minTimeout: 0,
+            maxRetryTime: 500,
+            shouldRetryError: () => true,
+            onRetry: () => {
+              storeNow += 300;
+            },
+          },
+        },
+      });
+
+      await assertRejects(inheritedConsumer.start(), failure);
+      assertEqual(inheritedAttempts, 3);
+
+      let overrideNow = 1_000;
+      let overrideAttempts = 0;
+      const overrideConsumer = eventStore.consumer({
+        clock: { now: () => overrideNow },
+        processors: [
+          failingInitProcessor(() => {
+            overrideAttempts++;
+          }),
+        ],
+        resilience: {
+          retryOptions: {
+            forever: true,
+            minTimeout: 0,
+            maxRetryTime: 500,
+            shouldRetryError: () => true,
+            onRetry: () => {
+              overrideNow += 600;
+            },
+          },
+        },
+      });
+
+      await assertRejects(overrideConsumer.start(), failure);
+      assertEqual(overrideAttempts, 2);
     } finally {
       await eventStore.close();
     }

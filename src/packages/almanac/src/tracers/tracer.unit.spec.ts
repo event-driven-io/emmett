@@ -9,6 +9,11 @@ describe('noopTracer', () => {
     expect(result).toBe(42);
   });
 
+  it('reads current time from the injected clock', () => {
+    const tracer = noopTracer({ clock: { now: () => 98_765 } });
+    expect(tracer.now()).toBe(98_765);
+  });
+
   it('passes a noop ActiveSpan with setAttributes and spanContext', async () => {
     const tracer = noopTracer();
     await tracer.startSpan('test', (span) => {

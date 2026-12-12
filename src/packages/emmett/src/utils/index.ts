@@ -1,4 +1,5 @@
 export * from './async';
+export { systemClock, type Clock } from './clock';
 export * from './closeable';
 export * from './collections';
 export * from './deepEquals';

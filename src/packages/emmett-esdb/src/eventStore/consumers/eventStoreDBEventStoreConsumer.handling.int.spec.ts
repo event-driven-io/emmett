@@ -528,6 +528,56 @@ void describe('EventStoreDB event store started consumer', () => {
     );
 
     void it(
+      'forwards the store clock to consumers even when clock is undefined',
+      withDeadline,
+      async () => {
+        const streamName = `guestStay-${uuid()}`;
+        const handling = pausedAt(1n);
+        let storeNow = appendedAt.getTime();
+        const clockedStore = getEventStoreDBEventStore(
+          eventStoreDB.getClient(),
+          {
+            clock: { now: () => storeNow },
+          },
+        );
+        await appendGuests(streamName, 1, clockedStore);
+        storeNow = appendedAt.getTime() + 30_000;
+
+        await given((observability) => {
+          const consumer = clockedStore.consumer({
+            from: { stream: streamName },
+            observability,
+            clock: undefined,
+          });
+          consumer.reactor<GuestStayEvent>({
+            processorId,
+            eachMessage: handling.eachMessage,
+          });
+          return consumer;
+        })
+          .when(async (consumer, { meter }) => {
+            const running = consumer.start();
+            await consumer.whenProcessed(bigIntProcessorCheckpoint(0n));
+            await appendGuests(streamName, 1);
+            await handling.reached;
+            await meter.collect();
+            handling.release();
+            await consumer.stop();
+            await running;
+          })
+          .then(({ metrics }) =>
+            metrics
+              .haveGaugeNamed(lagDuration)
+              .recordedValues([30])
+              .hasAttributes({
+                [EmmettAttributes.processor.id]: processorId,
+              })
+              .hasUnit('s'),
+          );
+      },
+    );
+
+    void it(
       'records no processor lag for a consumer of $all, because its positions are transaction log positions',
       withDeadline,
       async () => {

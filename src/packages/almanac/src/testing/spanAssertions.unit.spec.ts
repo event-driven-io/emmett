@@ -469,4 +469,19 @@ describe('spanAssertions', () => {
       `Expected span "test.message.handle" to have links ${JSON.stringify([linkA])}, got []`,
     );
   });
+
+  it('includes links added with addLink in hasLinks and hasCreationLinks', () => {
+    const startLink = { traceId: 'trace-A', spanId: 'span-a' };
+    const addedLink = { traceId: 'trace-B', spanId: 'span-b' };
+    const linked: CollectedSpan = {
+      ...span('test.message.handle'),
+      startOptions: { links: [startLink] },
+      links: [addedLink],
+    };
+
+    assertThatSpans([linked])
+      .hasSingleSpanNamed('test.message.handle')
+      .hasLinks([startLink, addedLink])
+      .hasCreationLinks([startLink, addedLink]);
+  });
 });

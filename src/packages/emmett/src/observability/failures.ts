@@ -15,13 +15,12 @@ const isExpectedFailure = (error: unknown): boolean =>
 export const exceptionLogLevel = (error: unknown): 'debug' | 'error' =>
   isExpectedFailure(error) ? 'debug' : 'error';
 
-export const asError = (error: unknown): Error =>
-  error instanceof Error ? error : new Error(String(error));
+const emptyAttributes: MetricAttributes = {};
 
 export const failureAttributes = (
   failure: { error: unknown } | undefined,
 ): MetricAttributes =>
-  failure ? { 'error.type': errorType(failure.error) } : {};
+  failure ? { 'error.type': errorType(failure.error) } : emptyAttributes;
 
 export const returnedFailure = (
   result: unknown,

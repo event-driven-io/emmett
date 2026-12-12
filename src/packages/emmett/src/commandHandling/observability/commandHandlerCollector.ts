@@ -19,7 +19,6 @@ import {
   EmmettSpans,
 } from '../../observability/attributes';
 import {
-  asError,
   exceptionLogLevel,
   failureAttributes,
 } from '../../observability/failures';
@@ -124,7 +123,7 @@ export const commandHandlerCollector = (
                   `${EmmettSpans.command.handle.operation}.exception`,
                   {
                     body: 'Command handling failed',
-                    error: asError(error),
+                    error,
                     attributes: {
                       [A.stream.name]: context.streamName,
                       ...commandType,

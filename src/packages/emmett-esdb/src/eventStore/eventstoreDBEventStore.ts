@@ -407,6 +407,7 @@ export const getEventStoreDBEventStore = (
     ): EventStoreDBEventStoreConsumer<ConsumerMessageType> =>
       eventStoreDBEventStoreConsumer<ConsumerMessageType>({
         ...(consumerOptions ?? {}),
+        clock: consumerOptions?.clock ?? storeOptions?.clock,
         observability: mergeObservability(
           storeOptions?.observability,
           consumerOptions?.observability,

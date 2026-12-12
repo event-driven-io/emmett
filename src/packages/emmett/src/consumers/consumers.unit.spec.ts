@@ -27,6 +27,7 @@ import {
   EmmettAttributes,
   EmmettMetrics,
   EmmettSpans,
+  type Clock,
   type EmmettObservabilityConfig,
 } from '../observability';
 import { reactor } from '../processors';
@@ -449,6 +450,81 @@ void describe('consumer', () => {
       assertEqual(factoryOptions.observability?.tracer, processorTracer);
       assertEqual(factoryOptions.observability?.meter, meter);
     }
+  });
+
+  void it('forwards the consumer clock to processor factories unless the processor sets its own', () => {
+    const { source } = testSource([]);
+    const consumerClock: Clock = { now: () => 1_000 };
+    const processorClock: Clock = { now: () => 2_000 };
+    const receivedClocks: (Clock | undefined)[] = [];
+
+    const processorFactory = (factoryOptions: {
+      processor: AnyMessageProcessor;
+      clock?: Clock;
+    }) => {
+      receivedClocks.push(factoryOptions.clock);
+      return factoryOptions.processor;
+    };
+
+    const messageConsumer = consumer({
+      source,
+      clock: consumerClock,
+      reactorFactory: processorFactory,
+      projectorFactory: processorFactory,
+      workflowProcessorFactory: processorFactory,
+    });
+
+    messageConsumer.reactor({ processor: testProcessor('a').processor });
+    messageConsumer.projector({
+      processor: testProcessor('b').processor,
+      clock: processorClock,
+    });
+    messageConsumer.workflowProcessor({
+      processor: testProcessor('c').processor,
+    });
+
+    assertDeepEqual(receivedClocks, [
+      consumerClock,
+      processorClock,
+      consumerClock,
+    ]);
+  });
+
+  void it('stops retrying reads once maxRetryTime has passed on the consumer clock', async () => {
+    const failure = new TransientError('Lost');
+    let now = 1_000;
+    let reads = 0;
+
+    const source: MessageSource = {
+      read: async function* () {
+        reads++;
+        await Promise.resolve();
+        yield* [];
+        throw failure;
+      },
+      readLastMessageCheckpoint: () => Promise.resolve(null),
+      close: () => Promise.resolve(),
+    };
+
+    const messageConsumer = testConsumer({
+      source,
+      processors: [testProcessor('a').processor],
+      clock: { now: () => now },
+      resilience: {
+        retryOptions: {
+          forever: true,
+          minTimeout: 0,
+          maxRetryTime: 500,
+          shouldRetryError: () => true,
+          onRetry: () => {
+            now += 300;
+          },
+        },
+      },
+    });
+
+    await assertRejects(messageConsumer.start(), failure);
+    assertEqual(reads, 3);
   });
 
   void describe('processor defaults', () => {

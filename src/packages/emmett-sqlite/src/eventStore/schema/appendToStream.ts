@@ -81,7 +81,13 @@ export const appendToStream = async <MessageType extends Message>(
       m: Message,
       i: number,
     ): RecordedMessage<MessageType, SQLiteReadEventMetadata> => {
-      const messageId = options?.messageIdGenerator?.(m) ?? uuid();
+      const existingMetadata = withoutSchemaVersion(
+        'metadata' in m ? (m.metadata ?? {}) : {},
+      );
+      const messageId =
+        (existingMetadata as { messageId?: string }).messageId ??
+        options?.messageIdGenerator?.(m) ??
+        uuid();
       return {
         ...m,
         kind: m.kind ?? 'Event',
@@ -97,7 +103,7 @@ export const appendToStream = async <MessageType extends Message>(
           causationId: options?.context?.causationId,
           traceId: options?.context?.traceId,
           spanId: options?.context?.spanId,
-          ...withoutSchemaVersion('metadata' in m ? (m.metadata ?? {}) : {}),
+          ...existingMetadata,
         },
       } as RecordedMessage<MessageType, SQLiteReadEventMetadata>;
     },

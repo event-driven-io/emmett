@@ -21,7 +21,6 @@ import {
   withOperationAttributes,
 } from '../../observability';
 import {
-  asError,
   exceptionLogLevel,
   failureAttributes,
 } from '../../observability/failures';
@@ -126,7 +125,7 @@ export const workflowCollector = (
                   `${EmmettSpans.workflow.handle.operation}.exception`,
                   {
                     body: 'Workflow handling failed',
-                    error: asError(error),
+                    error,
                     attributes: workflowIds,
                   },
                   { level: exceptionLogLevel(error) },

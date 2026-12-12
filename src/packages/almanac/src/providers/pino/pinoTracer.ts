@@ -70,7 +70,13 @@ export const pinoTracer = (
     spanOptions?: StartSpanOptions,
   ): Promise<T> => {
     const stopwatch = startStopwatch(clock, spanOptions?.startTime);
-    const attrs: Record<string, unknown> = { ...spanOptions?.attributes };
+    const attrs: Record<string, unknown> = {};
+    const setDefinedAttributes = (values: Record<string, unknown>) => {
+      for (const [key, value] of Object.entries(values)) {
+        if (value !== undefined) attrs[key] = value;
+      }
+    };
+    if (spanOptions?.attributes) setDefinedAttributes(spanOptions.attributes);
     let status: SpanStatus | undefined;
     const context = {
       traceId:
@@ -95,11 +101,10 @@ export const pinoTracer = (
     });
 
     const span: ActiveSpan = {
-      setAttributes: (a) => Object.assign(attrs, a),
+      setAttributes: setDefinedAttributes,
       setStatus: (spanStatus) => {
         status = spanStatus;
-        Object.assign(
-          attrs,
+        setDefinedAttributes(
           errorAttributes(spanStatus.error, spanOptions?.attributePrefix),
         );
       },

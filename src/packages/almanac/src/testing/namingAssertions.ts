@@ -22,9 +22,10 @@ export const assertTelemetryNames = (
       ...telemetryNameViolations('span', span.name, naming),
       ...attributeViolations(span.attributes, naming),
       ...messagingKindViolations(span),
-      ...span.logs.flatMap((log) =>
-        telemetryNameViolations('event', log.name, naming),
-      ),
+      ...span.logs.flatMap((log) => [
+        ...telemetryNameViolations('event', log.name, naming),
+        ...attributeViolations(log.data.attributes, naming),
+      ]),
     ]),
     ...metrics.flatMap((metric) => [
       ...telemetryNameViolations(metric.kind, metric.name, naming),

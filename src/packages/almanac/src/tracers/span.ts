@@ -21,7 +21,7 @@ export type SpanKind = 'client' | 'producer' | 'consumer';
 
 export type SpanStatus = {
   code: 'error';
-  error: Error;
+  error: unknown;
 };
 
 export type ActiveSpan = {

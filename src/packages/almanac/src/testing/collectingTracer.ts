@@ -56,17 +56,25 @@ export const collectingTracer = (
         startOptions: options ?? {},
         ownContext: context,
       };
+      const setDefinedAttributes = (attrs: Record<string, unknown>) => {
+        for (const [key, value] of Object.entries(attrs)) {
+          if (value !== undefined) collected.attributes[key] = value;
+        }
+      };
+      if (options?.attributes) setDefinedAttributes(options.attributes);
       spans.push(collected);
 
+      const recordFailure = (error: unknown) => {
+        collected.status = {
+          code: 'error',
+          error: error instanceof Error ? error : new Error(String(error)),
+        };
+        setDefinedAttributes(errorAttributes(error, options?.attributePrefix));
+      };
+
       const span: ActiveSpan = {
-        setAttributes: (attrs) => Object.assign(collected.attributes, attrs),
-        setStatus: (status) => {
-          collected.status = status;
-          Object.assign(
-            collected.attributes,
-            errorAttributes(status.error, options?.attributePrefix),
-          );
-        },
+        setAttributes: setDefinedAttributes,
+        setStatus: ({ error }) => recordFailure(error),
         spanContext: () => context,
         addLink: (link) => collected.links.push(link),
         log: (event) => {
@@ -79,10 +87,7 @@ export const collectingTracer = (
         return await fn(span);
       } catch (error) {
         collected.error = error;
-        span.setStatus({
-          code: 'error',
-          error: error instanceof Error ? error : new Error(String(error)),
-        });
+        recordFailure(error);
         throw error;
       }
     },

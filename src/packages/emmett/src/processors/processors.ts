@@ -45,7 +45,7 @@ import {
   type SingleMessageHandlerResult,
   type SingleRecordedMessageHandlerWithContext,
 } from '../typing';
-import { systemClock, type Clock } from '../taskProcessing/clock';
+import { systemClock, type Clock } from '../utils/clock';
 import { onShutdown } from '../utils/lifecycle';
 import { asyncAwaiter } from '../utils/promises';
 import { asyncRetry, type AsyncRetryOptions } from '../utils/retry';
@@ -290,6 +290,7 @@ export type ProcessorFactoryDefaults = {
   observability?: EmmettObservabilityConfig;
   retry?: AsyncRetryOptions;
   behaviours?: EventStoreBehaviour[];
+  clock?: Clock;
 };
 
 export const withMessageProcessorFactory = <
@@ -712,7 +713,7 @@ export const reactor = <
       retrying ? `${operation}.retry` : `${operation}.exception`,
       {
         body: `Processor ${retrying ? 'retrying' : 'stopped'}: ${failure}`,
-        error: err as Error,
+        error: err,
         attributes: retrying
           ? {
               ...attributes,

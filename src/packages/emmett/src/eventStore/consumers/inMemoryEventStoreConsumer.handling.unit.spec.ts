@@ -15,6 +15,7 @@ import {
   EmmettMetrics,
   EmmettSpans,
 } from '../../observability';
+import type { Clock } from '../../utils/clock';
 import {
   bigIntProcessorCheckpoint,
   getCheckpoint,
@@ -626,6 +627,71 @@ void describe('In-memory event store started consumer', () => {
                 .hasAttributes({ [EmmettAttributes.processor.id]: 'guests' })
                 .hasUnit('s');
             });
+        },
+      );
+
+      void it(
+        'forwards the store clock to consumers and lets consumer options override it',
+        withDeadline,
+        async () => {
+          const appendedAt = new Date('2026-12-09T10:00:00Z');
+          const runWith = async (
+            processorId: string,
+            consumerClock: Clock | undefined,
+            expectedLag: number,
+          ) => {
+            let storeNow = appendedAt.getTime();
+            const store = getInMemoryEventStore({
+              clock: { now: () => storeNow },
+            });
+            const guestId = uuid();
+            const appendGuest = () =>
+              store.appendToStream(`guestStay-${guestId}`, [
+                { type: 'GuestCheckedIn', data: { guestId } },
+              ]);
+            const handling = pausedAt(2n);
+            const { lastEventGlobalPosition: handledUpTo } =
+              await appendGuest();
+            storeNow = appendedAt.getTime() + 30_000;
+
+            await given((observability) => {
+              const consumer = store.consumer({
+                observability,
+                clock: consumerClock,
+              });
+              consumer.reactor<GuestStayEvent>({
+                processorId,
+                eachMessage: handling.eachMessage,
+              });
+              return consumer;
+            })
+              .when(async (consumer, { meter }) => {
+                const running = consumer.start();
+                await consumer.whenProcessed(handledUpTo);
+                await appendGuest();
+                await handling.reached;
+                await meter.collect();
+                handling.release();
+                await consumer.close();
+                await running;
+              })
+              .then(({ metrics }) => {
+                metrics
+                  .haveGaugeNamed(lagDuration)
+                  .recordedValues([expectedLag])
+                  .hasAttributes({
+                    [EmmettAttributes.processor.id]: processorId,
+                  })
+                  .hasUnit('s');
+              });
+          };
+
+          await runWith('inherited-clock', undefined, 30);
+          await runWith(
+            'override-clock',
+            { now: () => appendedAt.getTime() + 45_000 },
+            45,
+          );
         },
       );
 
