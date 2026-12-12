@@ -5,5 +5,6 @@ export * from './eventStore';
 export * from './expectedVersion';
 export * from './inMemoryEventStore';
 export * from './observability';
+export * from './prepareMessagesToAppend';
 export * from './projections';
 export * from './versioning';

@@ -26,6 +26,7 @@ export {
   errorType,
   gaugeDefinition,
   histogramDefinition,
+  isNoopTracer,
   lifecycle,
   logger,
   mergeObservability,

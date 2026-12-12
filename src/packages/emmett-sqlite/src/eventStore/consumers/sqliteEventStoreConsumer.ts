@@ -193,6 +193,7 @@ export const sqliteEventStoreConsumer = <
     getSQLiteEventStore({
       driver: options.driver,
       pool,
+      clock: options.clock,
       schema: { ...processorMetadataSchema, autoMigration: 'None' },
     });
 

@@ -1488,6 +1488,98 @@ void describe('consumer observability', () => {
       );
   });
 
+  void it('skips countMessagesBetween for caught-up processors and deduplicates shared checkpoints in one scrape', async () => {
+    const countCalls: [ProcessorCheckpoint | null, ProcessorCheckpoint][] = [];
+    const lastCheckpoint = ProcessorCheckpoint('2');
+
+    await given((config) =>
+      testConsumer({
+        source: {
+          ...testSource([messageAt('1')], { lastCheckpoint: '2' }).source,
+          countMessagesBetween: (after, upTo) => {
+            countCalls.push([after, upTo]);
+            return 1;
+          },
+        },
+        processors: [
+          reactor({
+            processorId: 'behind-a',
+            checkpoints: 'DISABLED',
+            eachMessage: () => {},
+            observability: config,
+          }),
+          reactor({
+            processorId: 'behind-b',
+            checkpoints: 'DISABLED',
+            eachMessage: () => {},
+            observability: config,
+          }),
+        ],
+        observability: config,
+      }),
+    )
+      .when(async (consumer, { meter }) => {
+        const running = consumer.start();
+        await consumer.whenProcessed(ProcessorCheckpoint('1'));
+        await meter.collect();
+        await consumer.stop();
+        await running;
+        return meter.gauges
+          .filter(({ name }) => name === EmmettMetrics.processor.lag.count.name)
+          .map(({ value, attributes }) => ({
+            processorId: attributes?.[EmmettAttributes.processor.id],
+            value,
+          }));
+      })
+      .then(({ result }) => {
+        assertDeepEqual(result, [
+          { processorId: 'behind-a', value: 1 },
+          { processorId: 'behind-b', value: 1 },
+        ]);
+        assertDeepEqual(countCalls, [
+          [ProcessorCheckpoint('1'), lastCheckpoint],
+        ]);
+      });
+
+    const caughtUpCalls: [ProcessorCheckpoint | null, ProcessorCheckpoint][] =
+      [];
+
+    await given((config) =>
+      testConsumer({
+        source: {
+          ...testSource([messageAt('1')], { lastCheckpoint: '1' }).source,
+          countMessagesBetween: (after, upTo) => {
+            caughtUpCalls.push([after, upTo]);
+            return 0;
+          },
+        },
+        processors: [
+          reactor({
+            processorId: 'caught-up',
+            checkpoints: 'DISABLED',
+            eachMessage: () => {},
+            observability: config,
+          }),
+        ],
+        observability: config,
+      }),
+    )
+      .when(async (consumer, { meter }) => {
+        const running = consumer.start();
+        await consumer.whenProcessed(ProcessorCheckpoint('1'));
+        await meter.collect();
+        await consumer.stop();
+        await running;
+        return meter.gauges
+          .filter(({ name }) => name === EmmettMetrics.processor.lag.count.name)
+          .map(({ value }) => value);
+      })
+      .then(({ result }) => {
+        assertDeepEqual(result, [0]);
+        assertDeepEqual(caughtUpCalls, []);
+      });
+  });
+
   void it('records the poll message and processor counts on the poll span', async () => {
     await given((config) =>
       testConsumer({

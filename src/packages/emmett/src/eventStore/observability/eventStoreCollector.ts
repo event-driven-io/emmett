@@ -9,6 +9,7 @@ import {
   type AttributeTarget,
   type Logger,
   type Meter,
+  type ObservabilityContext,
   type ObservabilityContextGenerator,
   type SpanDefinitionWithoutTarget,
   type TelemetryName,
@@ -44,17 +45,10 @@ import { messageSourceAttributes } from '../../observability/messageSourceAttrib
 import type { MessageSource } from '../../consumers/messageSources/messageSource';
 import type {
   AnyReadEventMetadata,
-  AnyRecordedMessageMetadata,
   Event,
   Message,
   ReadEvent,
-  RecordedMessage,
 } from '../../typing';
-import { toTimestamp } from '../../validation';
-import {
-  downcastRecordedMessage,
-  type MessageDowncast,
-} from '../versioning/downcasting';
 
 export type EventStoreObservabilityConfig = Pick<
   EmmettObservabilityConfig,
@@ -79,9 +73,16 @@ export type ResolvedEventStoreObservability =
     spanPerAppendedMessage?: boolean;
   };
 
-export type MessageCreationContext = {
-  traceId: string;
-  spanId: string;
+export type EventStoreDestination = Pick<MessageSource, 'name' | 'partition'>;
+
+export type AppendObservabilityOptions = OperationObservabilityOptions & {
+  destination?: EventStoreDestination;
+};
+
+export type AppendObservabilityScope = ObservabilityScope & {
+  recordMessages: (
+    messages: ReadonlyArray<Message & { metadata?: unknown }>,
+  ) => Promise<ObservabilityContext[]>;
 };
 
 export const eventStoreObservability = (
@@ -108,6 +109,7 @@ export const eventStoreObservability = (
 
 export const eventStoreCollector = (
   observability: ResolvedEventStoreObservability,
+  collectorOptions?: { destination?: EventStoreDestination },
 ) => {
   const { startScope } = ObservabilityScope({
     ...observability,
@@ -146,27 +148,44 @@ export const eventStoreCollector = (
     );
   };
 
-  const messageCreationContext = (
+  const recordMessage = (
     scope: ObservabilityScope,
     streamName: string,
-    messageId: string,
     message: Message & { metadata?: unknown },
-    writtenTo?: Pick<MessageSource, 'name' | 'partition'>,
-  ): Promise<MessageCreationContext> => {
+    destination: EventStoreDestination | undefined,
+    hasCallerScope: boolean,
+  ): Promise<ObservabilityContext> => {
+    const meta = message.metadata as Record<string, unknown> | undefined;
+    const baseContext = () => {
+      const ctx = scope.context;
+      return {
+        correlationId:
+          typeof meta?.correlationId === 'string'
+            ? meta.correlationId
+            : ctx.correlationId,
+        causationId:
+          typeof meta?.causationId === 'string'
+            ? meta.causationId
+            : ctx.causationId,
+      };
+    };
+
     const existing = traceContextOf(message);
-    if (existing) return Promise.resolve(existing);
+    if (existing) return Promise.resolve({ ...baseContext(), ...existing });
 
     if (observability.spanPerAppendedMessage === false) {
       const { traceId, spanId } = scope.context;
-      return Promise.resolve({ traceId, spanId });
+      return Promise.resolve({ ...baseContext(), traceId, spanId });
     }
 
     if (
+      !hasCallerScope &&
       isNoopTracer(observability.tracer) &&
       !observability.includeMessagePayloads &&
       observability.messageAttributes === undefined
     ) {
       return Promise.resolve({
+        ...baseContext(),
         traceId: scope.context.traceId,
         spanId: observability.contextGenerator.generateSpanId(),
       });
@@ -177,29 +196,73 @@ export const eventStoreCollector = (
       observability,
       message,
     );
+    const messageId =
+      typeof meta?.messageId === 'string' ? meta.messageId : undefined;
     return scope.scope(
       span,
       (createScope) => {
         logFailure(createScope, span);
         const { traceId, spanId } = createScope.context;
-        return Promise.resolve({ traceId, spanId });
+        return Promise.resolve({ ...baseContext(), traceId, spanId });
       },
       {
         target: message.type,
         attributes: {
           ...attributes,
-          [A.message.id]: messageId,
+          ...(messageId !== undefined
+            ? {
+                [A.message.id]: messageId,
+                [MessagingAttributes.message.id]: messageId,
+              }
+            : {}),
           [A.message.type]: message.type,
           [A.stream.name]: streamName,
           [MessagingAttributes.system.name]: MessagingSystemName,
           [MessagingAttributes.operation.name]: 'append',
           [MessagingAttributes.operation.type]: 'create',
-          [MessagingAttributes.message.id]: messageId,
-          ...messageSourceAttributes(writtenTo),
+          ...messageSourceAttributes(destination),
         },
       },
     );
   };
+
+  const makeAppendScope = (
+    scope: ObservabilityScope,
+    streamName: string,
+    destination: EventStoreDestination | undefined,
+    hasCallerScope: boolean,
+  ): AppendObservabilityScope => ({
+    meter: scope.meter,
+    setAttributes: (attrs, opts) => scope.setAttributes(attrs, opts),
+    setStatus: (status, opts) => scope.setStatus(status, opts),
+    scope: ((...args: Parameters<ObservabilityScope['scope']>) =>
+      (
+        scope.scope as (
+          ...scopeArgs: Parameters<ObservabilityScope['scope']>
+        ) => Promise<unknown>
+      )(...args)) as ObservabilityScope['scope'],
+    log: scope.log,
+    addLink: (link) => scope.addLink(link),
+    get context() {
+      return scope.context;
+    },
+    recordMessages: async (messages) => {
+      if (messages.length === 0) return [];
+      const contexts: ObservabilityContext[] = [];
+      for (const message of messages) {
+        contexts.push(
+          await recordMessage(
+            scope,
+            streamName,
+            message,
+            destination,
+            hasCallerScope,
+          ),
+        );
+      }
+      return contexts;
+    },
+  });
 
   return {
     instrumentRead: async <
@@ -261,9 +324,11 @@ export const eventStoreCollector = (
     >(
       streamName: string,
       events: EventType[],
-      fn: (scope: ObservabilityScope) => Promise<Result>,
-      options?: OperationObservabilityOptions,
+      fn: (scope: AppendObservabilityScope) => Promise<Result>,
+      options?: AppendObservabilityOptions,
     ): Promise<Result> => {
+      const { destination, ...operationOptions } = options ?? {};
+      const resolvedDestination = destination ?? collectorOptions?.destination;
       const timer = appendDuration.startTimer();
       let failure: { error: unknown } | undefined;
       try {
@@ -271,7 +336,14 @@ export const eventStoreCollector = (
           EmmettSpans.stream.append,
           async (scope) => {
             try {
-              const result = await fn(scope);
+              const result = await fn(
+                makeAppendScope(
+                  scope,
+                  streamName,
+                  resolvedDestination,
+                  operationOptions.scope !== undefined,
+                ),
+              );
               scope.setAttributes({
                 [A.stream.version.after]: Number(
                   result.nextExpectedStreamVersion,
@@ -289,12 +361,12 @@ export const eventStoreCollector = (
                 EmmettSpans.stream.append,
                 streamName,
                 error,
-                options,
+                options ? operationOptions : undefined,
               );
               throw error;
             }
           },
-          withOperationAttributes(options, {
+          withOperationAttributes(options ? operationOptions : undefined, {
             [A.stream.name]: streamName,
             [A.stream.operation]: 'append',
             [A.stream.append.message.count]: events.length,
@@ -303,81 +375,6 @@ export const eventStoreCollector = (
       } finally {
         timer.stop(failureAttributes(failure));
       }
-    },
-
-    messageCreationContext,
-
-    prepareMessagesToAppend: async <
-      MessageType extends Message,
-      MessagePayloadType extends Message = MessageType,
-      RecordedMessageMetadataType extends AnyRecordedMessageMetadata =
-        AnyRecordedMessageMetadata,
-    >(
-      scope: ObservabilityScope,
-      streamName: string,
-      events: MessageType[],
-      options: {
-        writtenTo?: Pick<MessageSource, 'name' | 'partition'>;
-        timestamp: Date;
-        versioning?: {
-          downcast?: MessageDowncast<
-            MessageType,
-            MessagePayloadType,
-            RecordedMessageMetadataType
-          >;
-        };
-      },
-    ): Promise<
-      {
-        storedEvent: RecordedMessage<
-          MessagePayloadType,
-          RecordedMessageMetadataType
-        >;
-        messageId: string;
-        traceId: string;
-        spanId: string;
-        timestamp: Date;
-      }[]
-    > => {
-      const prepared: {
-        storedEvent: RecordedMessage<
-          MessagePayloadType,
-          RecordedMessageMetadataType
-        >;
-        messageId: string;
-        traceId: string;
-        spanId: string;
-        timestamp: Date;
-      }[] = [];
-
-      for (const event of events) {
-        const storedEvent = downcastRecordedMessage(event, options.versioning);
-        const storedMetadata = storedEvent.metadata as
-          { messageId?: string; timestamp?: unknown } | undefined;
-        const messageId =
-          storedMetadata?.messageId ??
-          observability.contextGenerator.generateMessageId({
-            streamName,
-            message: event,
-          });
-        const { traceId, spanId } = await messageCreationContext(
-          scope,
-          streamName,
-          messageId,
-          storedEvent,
-          options.writtenTo,
-        );
-        prepared.push({
-          storedEvent,
-          messageId,
-          traceId,
-          spanId,
-          timestamp:
-            toTimestamp(storedMetadata?.timestamp) ?? options.timestamp,
-        });
-      }
-
-      return prepared;
     },
 
     instrumentAggregate: async <Result extends AggregateStreamResult<unknown>>(

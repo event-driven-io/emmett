@@ -6,6 +6,7 @@ import {
   defaultObservabilityContextGenerator,
   LogEvent,
   noopLogger,
+  noopTracer,
   ObservabilityScope,
   ObservabilitySpec,
   testObservabilityContextGenerator,
@@ -18,6 +19,7 @@ import {
   EmmettMetrics,
   EmmettSpans,
 } from '../../observability/attributes';
+import { ProcessorCheckpoint } from '..';
 import type { AnyRecordedMessageMetadata } from '../../typing';
 import {
   processorCollector,
@@ -353,6 +355,60 @@ describe('processorCollector', () => {
       [],
       () => Promise.resolve(),
     );
+  });
+
+  it('does not generate trace or span ids per message under noopTracer when the handler does not read scope.context', async () => {
+    let generatedTraceIds = 0;
+    let generatedSpanIds = 0;
+    const collector = processorCollector(
+      processorObservability({
+        observability: {
+          tracer: noopTracer(),
+          contextGenerator: {
+            ...defaultObservabilityContextGenerator,
+            generateTraceId: () => {
+              generatedTraceIds++;
+              return 'trace-1';
+            },
+            generateSpanId: () => {
+              generatedSpanIds++;
+              return 'span-1';
+            },
+          },
+        },
+      }),
+    );
+    const message = {
+      kind: 'Event' as const,
+      schemaVersion: 1,
+      type: 'OrderPlaced',
+      data: {},
+      metadata: {
+        messageId: 'msg-1',
+        streamName: 'orders-1',
+        streamPosition: 1n,
+        globalPosition: ProcessorCheckpoint('1'),
+        checkpoint: ProcessorCheckpoint('1'),
+        traceId: 'upstream-trace',
+        spanId: 'upstream-span',
+      },
+    };
+
+    await collector.startScope(
+      { processorId: 'p1', type: 'reactor', checkpoint: null },
+      [message],
+      async (batchScope) => {
+        await collector.startMessageScope(
+          { processorId: 'p1', type: 'reactor', checkpoint: null },
+          message,
+          batchScope,
+          () => Promise.resolve(),
+        );
+      },
+    );
+
+    expect(generatedTraceIds).toBe(0);
+    expect(generatedSpanIds).toBe(0);
   });
 });
 

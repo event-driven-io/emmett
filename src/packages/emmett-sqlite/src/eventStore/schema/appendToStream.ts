@@ -9,7 +9,6 @@ import {
 } from '@event-driven-io/dumbo';
 import type { AnySQLiteConnection } from '@event-driven-io/dumbo/sqlite';
 import {
-  downcastRecordedMessages,
   ExpectedVersionConflictError,
   isExpectedVersionConflictError,
   NO_CONCURRENCY_CHECK,
@@ -116,10 +115,7 @@ export const appendToStream = async <MessageType extends Message>(
           transaction.execute,
           streamName,
           streamType,
-          downcastRecordedMessages(
-            messagesToAppend,
-            options?.schema?.versioning,
-          ),
+          messagesToAppend,
           {
             expectedStreamVersion,
             databaseSchemaName: options?.databaseSchemaName,

@@ -141,7 +141,8 @@ export const eventStoreDBEventStoreConsumer = <
     EventStoreDBClient.connectionString(options.connectionString);
 
   const messageStore =
-    options.messageStore ?? getEventStoreDBEventStore(client);
+    options.messageStore ??
+    getEventStoreDBEventStore(client, { clock: options.clock });
 
   const source = options.source
     ? { ...options.source, close: () => Promise.resolve() }
