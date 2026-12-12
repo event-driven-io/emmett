@@ -9,7 +9,6 @@ import {
 import { JSONSerializer } from '../serialization';
 import type { Message } from '../typing';
 import { EmmettAttributes, EmmettAttributeTemplates } from './attributes';
-import { asError } from './failures';
 import type {
   EmmettObservabilityConfig,
   IncludeMessagePayloads,
@@ -51,8 +50,17 @@ const payloadAttributes = (
       : includeMessagePayloads[message.type];
   if (includeMessagePayloads !== true && fields === undefined) return {};
 
+  const rawData =
+    fields !== undefined && isRecord(message.data)
+      ? Object.fromEntries(
+          fields
+            .filter((field) => field in message.data)
+            .map((field) => [field, message.data[field]]),
+        )
+      : message.data;
+
   const data: unknown = JSONSerializer.deserialize(
-    JSONSerializer.serialize(message.data),
+    JSONSerializer.serialize(rawData),
   );
   if (!isRecord(data)) return {};
 
@@ -82,10 +90,21 @@ const attempt = (
   }
 };
 
+const emptyMessageSpanAttributes: MessageSpanAttributes = {
+  attributes: {},
+  logFailure: () => {},
+};
+
 export const messageSpanAttributes = (
   observability: ResolvedMessageSpanObservability,
   message: Message,
 ): MessageSpanAttributes => {
+  if (
+    !observability.includeMessagePayloads &&
+    observability.messageAttributes === undefined
+  )
+    return emptyMessageSpanAttributes;
+
   const payload = attempt(
     () => payloadAttributes(observability.includeMessagePayloads, message),
     'Message payload could not be recorded',
@@ -107,7 +126,7 @@ export const messageSpanAttributes = (
             `${span.operation}.attributes.exception`,
             {
               body,
-              error: asError(error),
+              error,
               attributes: { [EmmettAttributes.message.type]: message.type },
             },
             { level: 'warn' },

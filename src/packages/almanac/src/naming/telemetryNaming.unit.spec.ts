@@ -215,11 +215,20 @@ describe('telemetryNameViolations with a template prefix', () => {
     ).toEqual([]);
   });
 
-  it('rejects a template prefix used as a name', () => {
+  it('rejects a template prefix used as a name, with or without its trailing dot', () => {
     expect(
       telemetryNameViolations('attribute', 'emmett.message.data', withTemplate),
     ).toEqual([
       'attribute "emmett.message.data" is a template prefix, not a name',
+    ]);
+    expect(
+      telemetryNameViolations(
+        'attribute',
+        'emmett.message.data.',
+        withTemplate,
+      ),
+    ).toEqual([
+      'attribute "emmett.message.data." is a template prefix, not a name',
     ]);
   });
 });

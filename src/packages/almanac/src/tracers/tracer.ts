@@ -13,10 +13,19 @@ export type Tracer = Clock & {
   ): Promise<T>;
 };
 
-const noTracing: Tracer = {
+const NoopTracerSymbol = Symbol.for('@event-driven-io/almanac/NoopTracer');
+
+const noTracing: Tracer & { [NoopTracerSymbol]: true } = {
+  [NoopTracerSymbol]: true,
   now: () => systemClock.now(),
   log: noopLogger,
   startSpan: async (_name, fn, _options?) => fn(noopSpan),
 };
 
-export const noopTracer = (): Tracer => noTracing;
+export const noopTracer = (options?: { clock?: Clock }): Tracer =>
+  options?.clock
+    ? { ...noTracing, now: () => options.clock!.now() }
+    : noTracing;
+
+export const isNoopTracer = (tracer: Tracer): boolean =>
+  NoopTracerSymbol in tracer;

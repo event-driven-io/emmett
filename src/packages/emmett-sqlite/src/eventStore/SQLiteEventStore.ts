@@ -610,6 +610,7 @@ export const getSQLiteEventStore = <
       const consumer = sqliteEventStoreConsumer<ConsumerMessageType, Driver>({
         ...(options ?? {}),
         ...consumerOptions,
+        clock: consumerOptions?.clock ?? options.clock,
         schema: {
           ...consumerOptions?.schema,
           components:

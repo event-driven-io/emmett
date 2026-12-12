@@ -15,6 +15,7 @@ import type {
 } from '../tracers';
 import {
   defaultObservabilityContextGenerator,
+  isNoopTracer,
   noopSpan,
   noopTracer,
   rootContext,
@@ -207,29 +208,43 @@ const makeScope = (
     return context;
   };
 
-  const targetSpans = (opts?: SetAttributesOptions): ActiveSpan[] => {
-    if (span === root) return [root];
-    const target = opts?.target ?? observability.attributeTarget ?? 'both';
-    if (target === 'mainSpan') return [root];
-    if (target === 'currentSpan') return [span];
-    return [root, span];
-  };
-
   return {
     meter: observability.meter ?? noopMeter(),
-    setAttributes: (attrs, opts?) =>
-      targetSpans(opts).forEach((target) => target.setAttributes(attrs)),
-    setStatus: (status, opts?) =>
-      targetSpans(opts).forEach((target) => target.setStatus(status)),
+    setAttributes: (attrs, opts?) => {
+      if (span === root) {
+        root.setAttributes(attrs);
+        return;
+      }
+      const target = opts?.target ?? observability.attributeTarget ?? 'both';
+      if (target !== 'currentSpan') root.setAttributes(attrs);
+      if (target !== 'mainSpan') span.setAttributes(attrs);
+    },
+    setStatus: (status, opts?) => {
+      if (span === root) {
+        root.setStatus(status);
+        return;
+      }
+      const target = opts?.target ?? observability.attributeTarget ?? 'both';
+      if (target !== 'currentSpan') root.setStatus(status);
+      if (target !== 'mainSpan') span.setStatus(status);
+    },
     scope: <T>(
       childSpan: SpanDefinition,
       childFn: (child: ObservabilityScope) => Promise<T>,
       childOpts?: AnyScopeOptions,
     ): Promise<T> => {
       const currentContext = span.spanContext();
-      const parent =
-        childOpts?.parent ??
-        (hasSpanContext(currentContext) ? currentContext : undefined);
+      const propagation = childOpts?.propagation ?? observability.propagation;
+      const connection =
+        childOpts?.parent !== undefined
+          ? connectTrace(childOpts.parent, childOpts.links, propagation)
+          : {
+              parent: hasSpanContext(currentContext)
+                ? currentContext
+                : undefined,
+              links: childOpts?.links,
+              propagation,
+            };
       const childContext: Partial<ObservabilityContext> = {
         ...getContext(),
         ...childOpts?.context,
@@ -253,18 +268,13 @@ const makeScope = (
             activeChildSpan.setAttributes(
               messageContextAttributes(childPrefix, child.context),
             );
-          if (childOpts?.attributes) {
-            activeChildSpan.setAttributes(childOpts.attributes);
-          }
           return childFn(child);
         },
         {
           kind: childSpan.kind,
           attributePrefix: childPrefix,
           attributes: childOpts?.attributes,
-          links: childOpts?.links,
-          parent,
-          propagation: childOpts?.propagation ?? observability.propagation,
+          ...connection,
         },
       );
     },
@@ -324,7 +334,6 @@ export const ObservabilityScope = (
   const rootScope = (
     rootSpan: ActiveSpan,
     attributePrefix: string,
-    attributes: TelemetryAttributes,
     context: MessageContext | undefined,
     meter = observability.meter,
   ): ObservabilityScope => {
@@ -334,15 +343,11 @@ export const ObservabilityScope = (
       { ...observability, meter, attributePrefix },
       context,
     );
-    rootSpan.setAttributes({
-      [scopeAttributes(attributePrefix).main]: true,
-    });
-    if (rootSpan !== noopSpan)
-      rootSpan.setAttributes(
-        messageContextAttributes(attributePrefix, scope.context),
-      );
-    if (Object.keys(attributes).length > 0) {
-      rootSpan.setAttributes(attributes);
+    if (rootSpan !== noopSpan) {
+      rootSpan.setAttributes({
+        [scopeAttributes(attributePrefix).main]: true,
+        ...messageContextAttributes(attributePrefix, scope.context),
+      });
     }
     return scope;
   };
@@ -355,6 +360,14 @@ export const ObservabilityScope = (
     attributePrefix: string,
     attributes: TelemetryAttributes,
   ): Promise<T> => {
+    if (isNoopTracer(observability.tracer))
+      return fn(
+        makeNoTraceScope(
+          { ...observability, attributePrefix },
+          options.context,
+        ),
+      );
+
     const startTime = observability.tracer.now();
     const unrecorded = makeScope(
       noopSpan,
@@ -367,6 +380,7 @@ export const ObservabilityScope = (
       options.context,
     );
     const calls: ((scope: ObservabilityScope) => void)[] = [];
+    const collectedLinks: SpanLink[] = [];
     const pending: ObservabilityScope = {
       meter: unrecorded.meter,
       setAttributes: (attrs, opts?) =>
@@ -374,7 +388,7 @@ export const ObservabilityScope = (
       setStatus: (status, opts?) =>
         calls.push((scope) => scope.setStatus(status, opts)),
       log: (event) => unrecorded.log(event),
-      addLink: (link) => calls.push((scope) => scope.addLink(link)),
+      addLink: (link) => collectedLinks.push(link),
       scope: <C>(
         childSpan: SpanDefinition,
         childFn: (child: ObservabilityScope) => Promise<C>,
@@ -391,22 +405,16 @@ export const ObservabilityScope = (
           spanName(childSpan, childOpts?.target),
           (rootSpan) =>
             childFn(
-              rootScope(
-                rootSpan,
-                childPrefix,
-                childAttributes,
-                childContext,
-                childOpts?.meter,
-              ),
+              rootScope(rootSpan, childPrefix, childContext, childOpts?.meter),
             ),
           {
             kind: childSpan.kind,
             attributePrefix: childPrefix,
             attributes: childAttributes,
             ...connectTrace(
-              childOpts?.parent,
+              childOpts?.parent ?? rootContext,
               childOpts?.links,
-              childOpts?.propagation ?? 'links',
+              childOpts?.propagation ?? observability.propagation,
             ),
           },
         );
@@ -425,10 +433,12 @@ export const ObservabilityScope = (
 
     if (outcome.ok && !recordIf(outcome.result)) return outcome.result;
 
+    const mergedLinks = [...(options.links ?? []), ...collectedLinks];
+
     return observability.tracer.startSpan(
       spanName(span, options.target),
       (rootSpan) => {
-        const scope = rootScope(rootSpan, attributePrefix, attributes, {
+        const scope = rootScope(rootSpan, attributePrefix, {
           correlationId: unrecorded.context.correlationId,
           causationId: unrecorded.context.causationId,
         });
@@ -444,7 +454,7 @@ export const ObservabilityScope = (
         attributes,
         ...connectTrace(
           options.parent,
-          options.links,
+          mergedLinks.length > 0 ? mergedLinks : undefined,
           options.propagation ?? observability.propagation,
         ),
         startTime,
@@ -495,8 +505,7 @@ export const ObservabilityScope = (
 
     return observability.tracer.startSpan(
       spanName(span, options?.target),
-      (rootSpan) =>
-        fn(rootScope(rootSpan, attributePrefix, mergedAttrs, options?.context)),
+      (rootSpan) => fn(rootScope(rootSpan, attributePrefix, options?.context)),
       {
         kind: span.kind,
         attributePrefix,

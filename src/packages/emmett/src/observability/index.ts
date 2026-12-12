@@ -48,7 +48,7 @@ export {
   telemetryNamespaceViolations,
   testObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
-export { systemClock, type Clock } from '../taskProcessing/clock';
+export { systemClock, type Clock } from '../utils/clock';
 export * from './attributes';
 export {
   currentDefaultObservability,

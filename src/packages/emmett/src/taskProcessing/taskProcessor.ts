@@ -8,7 +8,12 @@ import { EmmettError } from '../errors';
 import { EmmettAttributes } from '../observability/attributes';
 import { Abort } from './abort';
 import type { AbortOptions } from './abort';
-import { systemClock, unrefTimer, type Clock, type TimerHandle } from './clock';
+import {
+  systemClock,
+  unrefTimer,
+  type Clock,
+  type TimerHandle,
+} from '../utils/clock';
 import { taskScheduler } from './taskScheduler';
 
 export type TaskQueueItem = {
@@ -236,7 +241,7 @@ export const taskProcessor = (processorOptions: TaskProcessorOptions) => {
           logger(
             LogEvent.error('emmett.task_processor.task.exception', {
               body: 'TaskProcessor caught unhandled task rejection',
-              error: err as Error,
+              error: err,
               attributes:
                 item.options?.taskGroupId !== undefined
                   ? {

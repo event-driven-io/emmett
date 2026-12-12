@@ -12,7 +12,7 @@ import {
   trace,
 } from '@opentelemetry/api';
 import { type Logger, noopLogger } from '../../loggers/logger';
-import { systemClock } from '../../meters/clock';
+import { systemClock, type Clock } from '../../meters/clock';
 import type {
   ActiveSpan,
   SpanContext,
@@ -39,18 +39,42 @@ const markFailed = (
   otelSpan.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
 };
 
+const toOtelLink = (link: {
+  traceId: string;
+  spanId: string;
+  attributes?: Record<string, unknown>;
+}) => ({
+  context: { traceId: link.traceId, spanId: link.spanId, traceFlags: 1 },
+  attributes: link.attributes as
+    Record<string, string | number | boolean> | undefined,
+});
+
+const resolveParentContext = (options?: StartSpanOptions) => {
+  const baseCtx =
+    options?.propagation === 'links' ? ROOT_CONTEXT : context.active();
+  return options?.parent
+    ? trace.setSpanContext(baseCtx, {
+        traceId: options.parent.traceId,
+        spanId: options.parent.spanId,
+        traceFlags: 1,
+      })
+    : baseCtx;
+};
+
 export const otelTracer = (
   tracerName = 'almanac',
   tracerOptions?: {
     logger?: Logger;
     tracer?: OtelApiTracer;
     tracerProvider?: TracerProvider;
+    clock?: Clock;
   },
 ): Tracer => {
   const log = tracerOptions?.logger ?? noopLogger;
+  const clock = tracerOptions?.clock ?? systemClock;
 
   return {
-    now: () => systemClock.now(),
+    now: () => clock.now(),
     log,
     startSpan: async <T>(
       name: string,
@@ -66,26 +90,11 @@ export const otelTracer = (
       if (options?.startTime !== undefined)
         spanOptions.startTime = options.startTime;
 
-      // Links always added as-is: OTel requires them at creation time.
       if (options?.links?.length) {
-        spanOptions.links = options.links.map((l) => ({
-          context: { traceId: l.traceId, spanId: l.spanId, traceFlags: 1 },
-          attributes: l.attributes as
-            Record<string, string | number | boolean> | undefined,
-        }));
+        spanOptions.links = options.links.map(toOtelLink);
       }
 
-      // An explicit parent is always the real parent. Without one, 'links'
-      // starts a new trace and any other mode inherits the active context.
-      const baseCtx =
-        options?.propagation === 'links' ? ROOT_CONTEXT : context.active();
-      const ctx = options?.parent
-        ? trace.setSpanContext(baseCtx, {
-            traceId: options.parent.traceId,
-            spanId: options.parent.spanId,
-            traceFlags: 1,
-          })
-        : baseCtx;
+      const ctx = resolveParentContext(options);
 
       return tracer.startActiveSpan(
         name,
@@ -109,12 +118,12 @@ export const otelTracer = (
             setStatus: ({ error }) =>
               markFailed(otelSpan, error, options?.attributePrefix),
             spanContext: () => ({ traceId, spanId }),
-            addLink: () => {
-              // No-op for OTel: links are passed at creation time via SpanOptions.
-              // Non-OTel strategies (ClickHouse, Pino) can still accept addLink after creation.
+            addLink: (link) => {
+              otelSpan.addLink(toOtelLink(link));
             },
             log: spanLog,
           };
+          if (options?.attributes) span.setAttributes(options.attributes);
           try {
             return await fn(span);
           } catch (err) {

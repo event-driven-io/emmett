@@ -157,7 +157,7 @@ export const eventStoreDBWorkflowProcessor = <
             Input | Output,
             MetaDataType,
             HandlerContext
-          >(),
+          >({ clock: options.clock }),
   }) as EventStoreDBProcessor<Input | Output>;
 };
 
@@ -197,6 +197,6 @@ export const eventStoreDBReactor = <
             MessageType,
             ReadEventMetadataWithGlobalPosition,
             EventStoreDBProcessorHandlerContext
-          >(),
+          >({ clock: options.clock }),
   });
 };

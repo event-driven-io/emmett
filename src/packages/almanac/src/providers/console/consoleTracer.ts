@@ -53,29 +53,33 @@ export const consoleTracer = (options?: ConsoleTracerOptions): Tracer => {
         spanOptions?.parent?.traceId ?? contextGenerator.generateTraceId();
       const spanId = contextGenerator.generateSpanId();
       const context = { traceId, spanId };
-      const stopwatch = startStopwatch(clock, spanOptions?.startTime);
-      const startUnixMs = Math.round(
-        Date.now() - stopwatch.elapsedSeconds() * 1000,
-      );
-      const attributes: Record<string, unknown> = {
-        ...spanOptions?.attributes,
+      const startedAt = spanOptions?.startTime ?? clock.now();
+      const stopwatch = startStopwatch(clock, startedAt);
+      const startUnixMs = Math.round(startedAt);
+      const attributes: Record<string, unknown> = {};
+      const setDefinedAttributes = (attrs: Record<string, unknown>) => {
+        for (const [key, value] of Object.entries(attrs)) {
+          if (value !== undefined) attributes[key] = value;
+        }
       };
+      if (spanOptions?.attributes) setDefinedAttributes(spanOptions.attributes);
       const links: SpanLink[] = [...(spanOptions?.links ?? [])];
 
       let ok = true;
       let spanError: Error | undefined;
 
+      const recordFailure = (error: unknown) => {
+        ok = false;
+        spanError = error instanceof Error ? error : new Error(String(error));
+        setDefinedAttributes(
+          errorAttributes(error, spanOptions?.attributePrefix),
+        );
+      };
+
       const span: ActiveSpan = {
         spanContext: () => context,
-        setAttributes: (attrs) => Object.assign(attributes, attrs),
-        setStatus: ({ error }) => {
-          ok = false;
-          spanError = error;
-          Object.assign(
-            attributes,
-            errorAttributes(error, spanOptions?.attributePrefix),
-          );
-        },
+        setAttributes: setDefinedAttributes,
+        setStatus: ({ error }) => recordFailure(error),
         addLink: (link) => links.push(link),
         log: (event) => log(logEventForSpan(event, context)),
       };
@@ -83,10 +87,7 @@ export const consoleTracer = (options?: ConsoleTracerOptions): Tracer => {
       try {
         return await fn(span);
       } catch (e) {
-        span.setStatus({
-          code: 'error',
-          error: e instanceof Error ? e : new Error(String(e)),
-        });
+        recordFailure(e);
         throw e;
       } finally {
         const durationInSeconds = stopwatch.elapsedSeconds();

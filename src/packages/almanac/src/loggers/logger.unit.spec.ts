@@ -110,6 +110,22 @@ describe('LogEvent', () => {
     expect(errorEvent.metadata.traceId).toBeUndefined();
     expect(errorEvent.metadata.spanId).toBeUndefined();
   });
+
+  it('normalizes non-Error values passed as error while keeping Error and error-like objects', () => {
+    const realError = new TypeError('bad input');
+    const errorLike = { name: 'OrderNotFound', message: 'missing' };
+
+    const fromError = LogEvent.error('test.failed', { error: realError });
+    const fromErrorLike = LogEvent.error('test.failed', { error: errorLike });
+    const fromString = LogEvent.error('test.failed', {
+      error: 'payment declined',
+    });
+
+    expect(fromError.data.error).toBe(realError);
+    expect(fromErrorLike.data.error).toBe(errorLike);
+    expect(fromString.data.error).toBeInstanceOf(Error);
+    expect(fromString.data.error?.message).toBe('payment declined');
+  });
 });
 
 describe('shouldLog', () => {

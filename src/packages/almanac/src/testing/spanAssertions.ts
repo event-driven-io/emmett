@@ -254,7 +254,7 @@ export const assertThatSpan = (
     hasLinks(links) {
       if (!span)
         throw new Error('Expected span to have links but span was not found');
-      const actual = (span.startOptions.links ?? []).map(
+      const actual = [...(span.startOptions.links ?? []), ...span.links].map(
         ({ traceId, spanId }) => ({ traceId, spanId }),
       );
       if (JSON.stringify(actual) !== JSON.stringify(links))
@@ -268,7 +268,7 @@ export const assertThatSpan = (
         throw new Error(
           'Expected span to have creation links but span was not found',
         );
-      const actual = span.startOptions.links ?? [];
+      const actual = [...(span.startOptions.links ?? []), ...span.links];
       for (const expected of links) {
         const found = actual.some(
           (l) => l.traceId === expected.traceId && l.spanId === expected.spanId,

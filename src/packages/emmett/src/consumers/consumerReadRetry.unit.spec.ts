@@ -329,6 +329,32 @@ void describe('readWithRetry', () => {
     assertDeepEqual(received, []);
     assertEqual(froms.length, 1);
   });
+
+  void it('stops retrying once maxRetryTime has passed on the injected clock', async () => {
+    const failure = new TransientError('Lost');
+    let now = 1_000;
+    const { source, froms } = sourceReading([{ messages: [], error: failure }]);
+
+    await assertRejects(
+      readAll(
+        readWithRetry(source, {
+          from: 'BEGINNING',
+          signal: new AbortController().signal,
+          clock: { now: () => now },
+          retryOptions: {
+            ...fastRetries,
+            maxRetryTime: 500,
+          },
+          onRetry: () => {
+            now += 300;
+          },
+        }),
+      ),
+      failure,
+    );
+
+    assertEqual(froms.length, 3);
+  });
 });
 
 void describe('withRetry', () => {
@@ -391,6 +417,34 @@ void describe('withRetry', () => {
     );
 
     assertEqual(calls(), 2);
+  });
+
+  void it('stops retrying once maxRetryTime has passed on the injected clock', async () => {
+    const failure = new TransientError('Lost');
+    let now = 1_000;
+    const { operation, calls } = failingFirst([
+      failure,
+      failure,
+      failure,
+      failure,
+    ]);
+
+    await assertRejects(
+      withRetry(operation, {
+        signal: new AbortController().signal,
+        clock: { now: () => now },
+        retryOptions: {
+          ...fastRetries,
+          maxRetryTime: 500,
+        },
+        onRetry: () => {
+          now += 300;
+        },
+      }),
+      failure,
+    );
+
+    assertEqual(calls(), 3);
   });
 });
 

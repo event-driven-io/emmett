@@ -16,6 +16,7 @@ import {
   readEventStoreDBProcessorCheckpoint,
   resetEventStoreDBProcessorCheckpoint,
   storeEventStoreDBProcessorCheckpoint,
+  type EventStoreDBCheckpointStored,
 } from './eventStoreDBCheckpointer';
 
 void describe('EventStoreDB processor checkpointer', () => {
@@ -238,5 +239,67 @@ void describe('EventStoreDB processor checkpointer', () => {
       await secondCheckpointer.read({ processorId }, { session: { client } }),
       { lastCheckpoint: checkpoint },
     );
+  });
+
+  void it('records checkpointedAt from the injected clock when storing and resetting checkpoints', async () => {
+    type TestEvent = Event<'TestEvent', Record<string, never>>;
+
+    const processorId = uuid();
+    const storedAt = new Date('2026-12-09T10:00:00.000Z');
+    const resetAt = new Date('2026-12-09T11:30:00.000Z');
+    let now = storedAt.getTime();
+    const checkpointer = eventStoreDBCheckpointer<
+      TestEvent,
+      ReadEventMetadataWithGlobalPosition
+    >({ clock: { now: () => now } });
+    const checkpoint = ProcessorCheckpoint('10');
+    const message: RecordedMessage<
+      TestEvent,
+      ReadEventMetadataWithGlobalPosition
+    > = {
+      kind: 'Event',
+      schemaVersion: 1,
+      type: 'TestEvent',
+      data: {},
+      metadata: {
+        messageId: uuid(),
+        streamName: `test-${uuid()}`,
+        streamPosition: 0n,
+        globalPosition: checkpoint,
+        checkpoint,
+      },
+    };
+    const streamName = getEventStoreDBCheckpointStreamName({ processorId });
+
+    const readLastCheckpointedAt = async () => {
+      let checkpointedAt: string | undefined;
+      for await (const resolved of client.readStream(streamName)) {
+        const data = resolved.event?.data as
+          EventStoreDBCheckpointStored | undefined;
+        if (data) checkpointedAt = data.checkpointedAt;
+      }
+      return checkpointedAt;
+    };
+
+    const initial = await checkpointer.read(
+      { processorId },
+      { session: { client } },
+    );
+    await checkpointer.store(
+      {
+        processorId,
+        version: 1,
+        message,
+        lastCheckpoint: initial.lastCheckpoint,
+      },
+      { session: { client } },
+    );
+
+    assertEqual(await readLastCheckpointedAt(), storedAt.toISOString());
+
+    now = resetAt.getTime();
+    await checkpointer.reset({ processorId }, { session: { client } });
+
+    assertEqual(await readLastCheckpointedAt(), resetAt.toISOString());
   });
 });

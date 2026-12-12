@@ -30,8 +30,7 @@ import {
   type ReadEvent,
   type ReadEventMetadataWithGlobalPosition,
 } from '../typing';
-import { systemClock, type Clock } from '../taskProcessing/clock';
-import { toTimestamp } from '../validation';
+import { systemClock, type Clock } from '../utils/clock';
 import { tryPublishMessagesAfterCommit } from './afterCommit';
 import {
   inMemoryEventStoreConsumer,
@@ -57,7 +56,6 @@ import {
 } from './observability';
 import { handleInlineProjections } from './projections/handleInlineProjections';
 import {
-  downcastRecordedMessage,
   resolveSchemaVersion,
   upcastRecordedMessages,
   schemaVersionToAppend,
@@ -88,13 +86,6 @@ export type InMemoryReadEventMetadata = ReadEventMetadataWithGlobalPosition;
 export type InMemoryProjectionHandlerContext = MessageHandlerContext<{
   database?: InMemoryDatabase;
 }>;
-
-const passedInTimestamp = (event: Event): Date | undefined =>
-  'metadata' in event
-    ? toTimestamp(
-        (event.metadata as { timestamp?: unknown } | undefined)?.timestamp,
-      )
-    : undefined;
 
 const inMemoryOrigin = {
   name: `${emmettPrefix}:in_memory`,
@@ -284,37 +275,16 @@ export const getInMemoryEventStore = (
         events,
         async (scope) => {
           const context = scope.context;
-          const appendedMessages: {
-            storedEvent: EventPayloadType;
-            messageId: string;
-            traceId: string;
-            spanId: string;
-          }[] = [];
-          for (const event of events) {
-            const generatedMessageId =
-              observability.contextGenerator.generateMessageId({
-                streamName,
-                message: event,
-              });
-            const storedEvent = downcastRecordedMessage(
-              event,
-              options?.schema?.versioning,
-            );
-            const storedMetadata = storedEvent.metadata as
-              { messageId?: string } | undefined;
-            const messageId = storedMetadata?.messageId ?? generatedMessageId;
-            appendedMessages.push({
-              storedEvent,
-              messageId,
-              ...(await collector.messageCreationContext(
-                scope,
-                streamName,
-                messageId,
-                storedEvent,
-                inMemoryOrigin,
-              )),
-            });
-          }
+          const appendedMessages = await collector.prepareMessagesToAppend(
+            scope,
+            streamName,
+            events,
+            {
+              writtenTo: inMemoryOrigin,
+              timestamp: new Date(clock.now()),
+              versioning: options?.schema?.versioning,
+            },
+          );
 
           const currentStreamVersion = BigInt(streamEvents(streamName).length);
           assertExpectedVersionMatchesCurrent(
@@ -324,12 +294,11 @@ export const getInMemoryEventStore = (
           );
 
           const allEventsCount = allEvents.length;
-          const timestamp = new Date(clock.now());
           const storedEvents: ReadEvent<
             EventPayloadType,
             ReadEventMetadataWithGlobalPosition
           >[] = appendedMessages.map(
-            ({ storedEvent, messageId, traceId, spanId }, index) => {
+            ({ storedEvent, messageId, traceId, spanId, timestamp }, index) => {
               const globalPosition = BigInt(allEventsCount + index + 1);
               const metadata: ReadEventMetadataWithGlobalPosition = {
                 streamName,
@@ -341,7 +310,7 @@ export const getInMemoryEventStore = (
                 causationId: context.causationId,
                 traceId,
                 spanId,
-                timestamp: passedInTimestamp(storedEvent) ?? timestamp,
+                timestamp,
               };
               return {
                 ...storedEvent,
@@ -426,6 +395,7 @@ export const getInMemoryEventStore = (
       const source = subscribeToAllEvents();
       const consumer = inMemoryEventStoreConsumer<ConsumerMessageType>({
         ...consumerOptions,
+        clock: consumerOptions?.clock ?? eventStoreOptions?.clock,
         observability: mergeObservability(
           eventStoreOptions?.observability,
           consumerOptions?.observability,

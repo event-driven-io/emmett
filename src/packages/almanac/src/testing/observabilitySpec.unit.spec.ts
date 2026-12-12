@@ -261,4 +261,49 @@ describe('ObservabilitySpec', () => {
           .hasAttribute('messaging.operation.type', 'process');
       });
   });
+
+  it('rejects a log attribute name that breaks the configured naming convention', async () => {
+    const given = ObservabilitySpec.for({ naming: { prefix: 'emmett' } });
+
+    await expect(
+      given(({ tracer }) => ({ tracer }))
+        .when(({ tracer }) =>
+          tracer.startSpan('emmett.stream.append', (span) => {
+            span.log(
+              LogEvent.warn('emmett.stream.append.retry', {
+                attributes: { 'messaging.system': 'emmett' },
+              }),
+            );
+            return Promise.resolve();
+          }),
+        )
+        .then(() => {}),
+    ).rejects.toThrow(
+      [
+        'Telemetry names break the naming convention:',
+        'attribute "messaging.system" is not defined in the "messaging" namespace',
+      ].join('\n'),
+    );
+  });
+
+  it('passes its clock option to the collecting tracer as well as the meter', async () => {
+    let now = 500;
+    const given = ObservabilitySpec.for({ clock: { now: () => now } });
+
+    await given(({ tracer }) => ObservabilityScope({ tracer }))
+      .when(async ({ startScope }, { tracer }) => {
+        await startScope(
+          spanDefinition('emmett.consumer.poll'),
+          () => {
+            now = 650;
+            return Promise.resolve({ items: ['a'] });
+          },
+          { recordIf: (result) => result.items.length > 0 },
+        );
+        return tracer.spans;
+      })
+      .then(({ result }) => {
+        expect(result[0]?.startOptions.startTime).toBe(500);
+      });
+  });
 });

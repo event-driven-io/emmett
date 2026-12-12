@@ -805,6 +805,7 @@ export function getPostgreSQLEventStore(
         consumerOptions?.schema?.autoMigration === undefined;
       const consumer = postgreSQLEventStoreConsumer<ConsumerMessageType>({
         ...consumerOptions,
+        clock: consumerOptions?.clock ?? options.clock,
         schema: {
           ...consumerOptions?.schema,
           components:

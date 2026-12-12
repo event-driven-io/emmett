@@ -1,3 +1,4 @@
+import { systemClock } from '../meters/clock';
 import type { TelemetryName } from '../naming';
 
 export type LogLevel =
@@ -64,6 +65,14 @@ export type LogEventData<Attributes extends LogAttributes = LogAttributes> = {
   attributes?: Attributes;
 };
 
+export type LogEventDataInput<
+  Attributes extends LogAttributes = LogAttributes,
+> = {
+  error?: unknown;
+  body?: string;
+  attributes?: Attributes;
+};
+
 export type LogEventMetadata = {
   level: LogLevel;
   timestamp: number;
@@ -109,20 +118,39 @@ export type LogEvent<
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyLogEvent = LogEvent<any, any>;
 
+const normalizeError = (error: unknown): Error => {
+  if (error instanceof Error) return error;
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    typeof error.name === 'string' &&
+    'message' in error &&
+    typeof error.message === 'string'
+  )
+    return error as Error;
+  return new Error(String(error));
+};
+
 const logEvent = <
   Attributes extends LogAttributes = LogAttributes,
   EventName extends TelemetryName = TelemetryName,
 >(
   eventName: EventName,
-  data: LogEventData<Attributes>,
+  data: LogEventDataInput<Attributes>,
   eventMetadata: LogEventMetadataInput,
 ): LogEvent<EventName, Attributes> => {
+  const normalizedData: LogEventData<Attributes> =
+    data.error === undefined
+      ? (data as LogEventData<Attributes>)
+      : { ...data, error: normalizeError(data.error) };
+
   return {
     name: eventName,
-    data,
+    data: normalizedData,
     metadata: {
       ...eventMetadata,
-      timestamp: eventMetadata.timestamp ?? Date.now(),
+      timestamp: eventMetadata.timestamp ?? systemClock.now(),
     },
   };
 };
@@ -134,7 +162,7 @@ const forLevel =
     Attributes extends LogAttributes = LogAttributes,
   >(
     eventName: EventName,
-    data: LogEventData<Attributes> = {},
+    data: LogEventDataInput<Attributes> = {},
     eventMetadata?: LogEventMetadataOverrides,
   ): LogEvent<EventName, Attributes> =>
     logEvent(eventName, data, { level, ...eventMetadata });

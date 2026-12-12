@@ -105,13 +105,24 @@ describe('processor traces with OTel', () => {
     );
   });
 
-  it('records each message span in propagate mode in the trace that created its message, linking the batch span', async () => {
-    const spans = await handleBatch('propagate');
+  it('records each message span in propagate mode in the trace that created its message, linking the batch span, and keeps the batch span out of an active outer span', async () => {
+    const spans = await trace
+      .getTracer('caller')
+      .startActiveSpan('caller.deliver', async (outerSpan) => {
+        try {
+          return await handleBatch('propagate');
+        } finally {
+          outerSpan.end();
+        }
+      });
     const assertSpans = otelAssertions.spans(spans);
     const batch = spanNamed(spans, batchSpan).spanContext();
     const batchLink = { traceId: batch.traceId, spanId: batch.spanId };
 
-    assertSpans.hasSingleSpanNamed(batchSpan).hasLinks([creationA, creationB]);
+    assertSpans
+      .hasSingleSpanNamed(batchSpan)
+      .hasNoParent()
+      .hasLinks([creationA, creationB]);
     assertSpans
       .hasSingleSpanNamed(added)
       .hasParent(creationA)

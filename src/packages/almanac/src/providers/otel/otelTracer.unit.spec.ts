@@ -50,6 +50,12 @@ describe('otelTracer', () => {
     expect(spans[0]!.name).toBe('test-span');
   });
 
+  it('reads current time from the injected clock', () => {
+    const tracer = otelTracer('almanac', { clock: { now: () => 123_456 } });
+
+    expect(tracer.now()).toBe(123_456);
+  });
+
   it('uses an injected tracer instead of the global provider', async () => {
     const injectedExporter = new InMemorySpanExporter();
     const injectedProvider = new TracerProvider({
@@ -102,6 +108,17 @@ describe('otelTracer', () => {
     await tracer.startSpan('test-span', (span) => {
       span.setAttributes({ 'foo.bar': 'baz', count: 42 });
       return Promise.resolve();
+    });
+
+    const span = exporter.getFinishedSpans()[0]!;
+    expect(span.attributes['foo.bar']).toBe('baz');
+    expect(span.attributes['count']).toBe(42);
+  });
+
+  it('records attributes passed in startSpan options', async () => {
+    const tracer = otelTracer();
+    await tracer.startSpan('test-span', () => Promise.resolve(), {
+      attributes: { 'foo.bar': 'baz', count: 42 },
     });
 
     const span = exporter.getFinishedSpans()[0]!;

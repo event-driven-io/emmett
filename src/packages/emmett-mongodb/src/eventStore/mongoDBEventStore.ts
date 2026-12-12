@@ -570,11 +570,10 @@ export function getMongoDBEventStore(
           });
         }
 
-        const now = new Date();
         const updates: UpdateFilter<EventStream> = {
           $push: { messages: { $each: eventsToAppend } },
           $set: {
-            'metadata.updatedAt': now,
+            'metadata.updatedAt': timestamp,
             'metadata.streamPosition':
               currentStreamVersion + BigInt(events.length),
           },
@@ -582,7 +581,7 @@ export function getMongoDBEventStore(
             streamName,
             'metadata.streamId': streamId,
             'metadata.streamType': streamType,
-            'metadata.createdAt': now,
+            'metadata.createdAt': timestamp,
           },
         };
 
@@ -806,6 +805,7 @@ export function getMongoDBEventStore(
     ): MongoDBEventStoreConsumer<ConsumerMessageType> =>
       mongoDBEventStoreConsumer<ConsumerMessageType>({
         ...consumerOptions,
+        clock: consumerOptions?.clock ?? options.clock,
         observability: mergeObservability(
           options.observability,
           consumerOptions?.observability,

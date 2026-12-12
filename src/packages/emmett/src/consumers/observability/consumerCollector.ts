@@ -6,6 +6,7 @@ import {
   noopMeter,
   noopTracer,
   ObservabilityScope,
+  rootContext,
   type AttributeTarget,
   type Logger,
   type Meter,
@@ -24,7 +25,6 @@ import {
   type PollTracing,
 } from '../../observability';
 import {
-  asError,
   failureAttributes,
   returnedFailure,
 } from '../../observability/failures';
@@ -138,11 +138,11 @@ export const consumerCollector = (
       fetch: () => Promise<Result>,
     ): Promise<Result> => {
       const timer = pollDuration.startTimer();
-      const processorCount = context.processorCount();
       let failure: { error: unknown } | undefined;
       try {
         if (observability.pollTracing === 'off') return await fetch();
 
+        const processorCount = context.processorCount();
         return await startScope(
           EmmettSpans.consumer.poll,
           async (scope) => {
@@ -224,9 +224,10 @@ export const consumerCollector = (
             [A.consumer.read.message.count]: read.messages,
           });
           if (read.error !== undefined)
-            scope.setStatus({ code: 'error', error: asError(read.error) });
+            scope.setStatus({ code: 'error', error: read.error });
         },
         {
+          parent: rootContext,
           attributes: {
             [A.consumer.id]: context.consumerId,
             [A.consumer.processor.count]: context.processorCount,
@@ -257,7 +258,7 @@ export const consumerCollector = (
             const result = await fn();
             failure = returnedFailure(result);
             if (failure)
-              scope.setStatus({ code: 'error', error: asError(failure.error) });
+              scope.setStatus({ code: 'error', error: failure.error });
             return result;
           },
           {

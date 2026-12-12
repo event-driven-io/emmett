@@ -54,6 +54,18 @@ Name a counter `emmett.stream.append.messages` or `emmett.projection.handle.refu
 
 Why: counters "SHOULD prefer pluralization", up-down values use `.count`, and neither appends `_total` because up-down counters would look like monotonic sums and counters would be confusing in delta backends ([naming.md:340-358](https://github.com/open-telemetry/semantic-conventions/blob/c5d086c70a51511cc290d562e1fb884a4cad9696/docs/general/naming.md#L340-L358)).
 
+### Start every operation metric with its span name, and match span count attributes
+
+Start every metric about an operation with its span's operation name: `emmett.stream.append.duration`, `emmett.stream.append.messages` and `emmett.stream.append.message.count` for `emmett.stream.append`. Name a count attribute `{object}.{thing}.count` (`emmett.stream.append.message.count`, not `batch_size`), and give a histogram of the same value that exact attribute name.
+
+Why: a span type and the metrics describing the same operation "SHOULD share a prefix" ([naming.md:452-454](https://github.com/open-telemetry/semantic-conventions/blob/c5d086c70a51511cc290d562e1fb884a4cad9696/docs/general/naming.md#L452-L454)), and using `{object}.{property}` keeps related count attributes and histograms under one namespace ([naming.md:74-77](https://github.com/open-telemetry/semantic-conventions/blob/c5d086c70a51511cc290d562e1fb884a4cad9696/docs/general/naming.md#L74-L77)).
+
+### Use `message` for store and consumer operations, and `event` only where types guarantee events
+
+Name store, consumer and processor telemetry with `message` (`emmett.stream.append.messages`, `emmett.processor.batch.message.count`), and use `event` only for what `decide` and command handlers return and what projections handle (`emmett.command.event.count`, `emmett.projection.event.count`).
+
+Why: Emmett's stores and consumers carry both events and commands as `Message` values (`src/packages/emmett/src/typing/message.ts`), while OpenTelemetry's messaging conventions name units of transport `message` ([messaging-spans.md:235](https://github.com/open-telemetry/semantic-conventions/blob/c5d086c70a51511cc290d562e1fb884a4cad9696/docs/messaging/messaging-spans.md#L235)).
+
 ### Name a duration `{operation}.duration` and record it in seconds
 
 Name the duration of an operation after its span, `emmett.stream.append.duration` for `emmett.stream.append`, and record seconds with the unit `s`.

@@ -85,9 +85,10 @@ export const ObservabilitySpec = {
                 ...config,
                 ...testConfig,
               };
-              const tracer = collectingTracer(
-                contextGenerator ? { contextGenerator } : undefined,
-              );
+              const tracer = collectingTracer({
+                ...(contextGenerator ? { contextGenerator } : {}),
+                ...(clock ? { clock } : {}),
+              });
               const meter = collectingMeter(clock ? { clock } : {});
               const logger: Logger = (log) => {
                 const span = tracer.spans.find(

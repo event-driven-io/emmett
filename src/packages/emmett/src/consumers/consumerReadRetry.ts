@@ -4,6 +4,7 @@ import {
   getCheckpoint,
   type CurrentMessageProcessorPosition,
 } from '../processors';
+import { systemClock, type Clock } from '../utils/clock';
 import type { AnyReadEventMetadata, Message } from '../typing';
 import { delayOrAbort, type AsyncRetryOptions } from '../utils';
 import type {
@@ -43,12 +44,14 @@ type ConsumerRetryOptions = {
   signal: AbortSignal;
   retryOptions?: AsyncRetryOptions;
   onRetry?: (error: unknown, attempt: number) => void;
+  clock?: Clock;
 };
 
 const consumerRetry = ({
   signal,
   retryOptions: options,
   onRetry,
+  clock = systemClock,
 }: ConsumerRetryOptions) => {
   const retryOptions = options ?? DefaultConsumerReadRetryOptions;
   const shouldRetryError = retryOptions.shouldRetryError ?? (() => true);
@@ -65,12 +68,12 @@ const consumerRetry = ({
       failingSince = undefined;
     },
     waitOrThrow: async (error: unknown): Promise<void> => {
-      failingSince ??= Date.now();
+      failingSince ??= clock.now();
 
       if (
         !shouldRetryError(error) ||
         attempt >= retries ||
-        Date.now() - failingSince >= (retryOptions.maxRetryTime ?? Infinity)
+        clock.now() - failingSince >= (retryOptions.maxRetryTime ?? Infinity)
       )
         throw error;
 

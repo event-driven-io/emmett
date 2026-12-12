@@ -264,7 +264,13 @@ export const appendToStream = (
       );
 
       const messagesToAppend: RecordedMessage[] = messages.map((e) => {
-        const messageId = options?.messageIdGenerator?.() ?? uuid();
+        const existingMetadata = withoutSchemaVersion(
+          'metadata' in e ? (e.metadata ?? {}) : {},
+        );
+        const messageId =
+          (existingMetadata as { messageId?: string }).messageId ??
+          options?.messageIdGenerator?.() ??
+          uuid();
         return {
           ...e,
           kind: e.kind ?? 'Event',
@@ -278,7 +284,7 @@ export const appendToStream = (
             causationId: options?.context?.causationId,
             traceId: options?.context?.traceId,
             spanId: options?.context?.spanId,
-            ...withoutSchemaVersion('metadata' in e ? (e.metadata ?? {}) : {}),
+            ...existingMetadata,
           },
         };
       }) as RecordedMessage[];

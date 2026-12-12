@@ -149,6 +149,7 @@ describe('EmmettAttributes for processor and consumer lifecycle logs', () => {
     const values = collectLeafValues(EmmettAttributes);
     expect(values).not.toContain('emmett.workflow.stream_position');
     expect(values).not.toContain('emmett.workflow.state_rebuild.event_count');
+    expect(values).not.toContain('emmett.processor.lag');
     expect(values).not.toContain('emmett.processor.lag.count');
   });
 

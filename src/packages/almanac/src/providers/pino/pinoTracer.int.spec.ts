@@ -102,6 +102,31 @@ describe('pinoTracer', () => {
     ]);
   });
 
+  it('omits undefined attributes from startSpan options and setAttributes', async () => {
+    const stream = pinoTest.sink();
+    const logger = pino(stream);
+    const tracer = pinoTracer(logger);
+
+    await tracer.startSpan(
+      'test.operation',
+      (span) => {
+        span.setAttributes({ kept: 'after', omittedLater: undefined });
+        return Promise.resolve();
+      },
+      { attributes: { initial: 'before', omittedInitial: undefined } },
+    );
+
+    await pinoTest.once(stream, (received: Record<string, unknown>) => {
+      expect(received).toMatchObject({
+        msg: 'test.operation',
+        initial: 'before',
+        kept: 'after',
+      });
+      expect('omittedInitial' in received).toBe(false);
+      expect('omittedLater' in received).toBe(false);
+    });
+  });
+
   it('logs command.handle failure with all exception attributes', async () => {
     const stream = pinoTest.sink();
     const logger = pino(stream);
