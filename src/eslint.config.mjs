@@ -83,6 +83,7 @@ export default [
       '**/**.spec.ts',
       'packages/**/src/testing/**',
       'docs/**',
+      'scripts/**',
       'packages/emmett-postgresql/**',
       'packages/emmett-mongodb/**',
       'packages/emmett-esdb/**',
