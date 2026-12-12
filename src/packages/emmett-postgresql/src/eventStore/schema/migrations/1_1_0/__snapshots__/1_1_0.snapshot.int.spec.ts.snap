@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`0.44.0 schema migration > 0.44.0 schema is the latest one 1`] = `
+exports[`1.1.0 schema migration > 1.1.0 schema is the latest one 1`] = `
 {
   "ignoreHashMismatch": true,
   "name": "emt:postgresql:eventstore:initial",
@@ -1492,10 +1492,10 @@ END $$;
 }
 `;
 
-exports[`0.44.0 schema migration > 0.44.0 schema is unchanged 1`] = `
+exports[`1.1.0 schema migration > 1.1.0 schema is unchanged 1`] = `
 [
   {
-    "name": "emt:postgresql:eventstore:0.44.0:cleanup-obsolete-checkpoint-compat",
+    "name": "emt:postgresql:eventstore:1.1.0:cleanup-obsolete-checkpoint-compat",
     "sqls": [
       {
         "__brand": "tokenized-sql",
@@ -1602,7 +1602,7 @@ $spc$ LANGUAGE plpgsql;
   },
   {
     "ignoreHashMismatch": true,
-    "name": "emt:postgresql:eventstore:0.44.0:numeric-message-schema-version",
+    "name": "emt:postgresql:eventstore:1.1.0:numeric-message-schema-version",
     "sqls": [
       {
         "__brand": "tokenized-sql",

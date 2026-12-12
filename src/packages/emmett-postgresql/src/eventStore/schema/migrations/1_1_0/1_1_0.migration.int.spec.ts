@@ -35,7 +35,7 @@ import { migrations_0_38_7 } from '../0_38_7';
 import { migrations_0_42_0 } from '../0_42_0';
 import { migrations_0_43_0 } from '../0_43_0';
 import { appendToStream, readEvents } from '../0_43_0/legacyApi';
-import { migrations_0_44_0 } from './';
+import { migrations_1_1_0 } from './';
 import { pgEventStoreDriver } from '../../../../pg';
 
 export type ProductItemAdded = Event<
@@ -105,13 +105,10 @@ void describe('Schema migrations tests', () => {
     ]);
 
     // When
-    const { applied, skipped } = await runSQLMigrations(
-      pool,
-      migrations_0_44_0,
-    );
+    const { applied, skipped } = await runSQLMigrations(pool, migrations_1_1_0);
 
     // Then
-    assertDeepEqual(applied, migrations_0_44_0);
+    assertDeepEqual(applied, migrations_1_1_0);
     assertThatArray(skipped).isEmpty();
     const { data_type } = await single(
       pool.execute.query<{ data_type: string }>(
@@ -124,25 +121,22 @@ void describe('Schema migrations tests', () => {
     await assertCanStoreAndReadCheckpoints(pool, result);
   });
 
-  void it('migrates from 0.44.0 schema', async () => {
+  void it('migrates from 1.1.0 schema', async () => {
     // Given
     await runSQLMigrations(pool, [
       ...migrations_0_36_0,
       ...migrations_0_38_7,
       ...migrations_0_42_0,
       ...migrations_0_43_0,
-      ...migrations_0_44_0,
+      ...migrations_1_1_0,
     ]);
 
     // When
-    const { applied, skipped } = await runSQLMigrations(
-      pool,
-      migrations_0_44_0,
-    );
+    const { applied, skipped } = await runSQLMigrations(pool, migrations_1_1_0);
 
     // Then
     assertThatArray(applied).isEmpty();
-    assertDeepEqual(skipped, migrations_0_44_0);
+    assertDeepEqual(skipped, migrations_1_1_0);
   });
 
   void it('stores the first checkpoint over the processor lock placeholder after migrating from 0.43.0 schema', async () => {
@@ -156,7 +150,7 @@ void describe('Schema migrations tests', () => {
     const result = await assertCanAppendAndRead();
 
     // When
-    await runSQLMigrations(pool, migrations_0_44_0);
+    await runSQLMigrations(pool, migrations_1_1_0);
 
     const processorId = `processor-lock-placeholder-${result.shoppingCart.streamId}`;
     const lock = await tryAcquireProcessorLock(pool.execute, {
@@ -193,7 +187,7 @@ void describe('Schema migrations tests', () => {
     );
   });
 
-  void it('checkpoints stored before 0.44.0 still work after migration', async () => {
+  void it('checkpoints stored before 1.1.0 still work after migration', async () => {
     // Given
     await runSQLMigrations(pool, [
       ...migrations_0_36_0,
@@ -213,7 +207,7 @@ void describe('Schema migrations tests', () => {
     assertTrue(storeResult.success);
 
     // When
-    await runSQLMigrations(pool, migrations_0_44_0);
+    await runSQLMigrations(pool, migrations_1_1_0);
 
     const { lastProcessedCheckpoint } = await readProcessorCheckpoint(
       pool.execute,
