@@ -794,6 +794,47 @@ void describe('SQLite event store started consumer', () => {
         }
       },
     );
+
+    void it(
+      'forwards the consumer clock to the fallback messageStore on a standalone consumer',
+      withDeadline,
+      async () => {
+        const consumerTime = new Date('2026-12-09T12:00:00Z');
+        const outputStream = `audit-${uuid()}`;
+        const triggerPosition = await appendGuestAt(appendedAt);
+        const consumer = sqliteEventStoreConsumer({
+          driver: sqlite3EventStoreDriver,
+          fileName,
+          clock: { now: () => consumerTime.getTime() },
+        });
+        consumer.reactor<GuestStayEvent>({
+          processorId: 'audit-writer',
+          eachMessage: async (message, { session }) => {
+            if (message.type !== 'GuestCheckedIn') return;
+            await session.messageStore.appendToStream(outputStream, [
+              {
+                type: 'GuestCheckedOut',
+                data: { guestId: message.data.guestId },
+              },
+            ]);
+          },
+        });
+
+        const running = consumer.start();
+        try {
+          await consumer.whenProcessed(triggerPosition);
+        } finally {
+          await consumer.close();
+          await running;
+        }
+
+        const { events } = await eventStore.readStream(outputStream);
+        assertDeepEqual(
+          events.map((event) => event.metadata.timestamp),
+          [consumerTime],
+        );
+      },
+    );
   });
 
   void describe('eachMessage', () => {

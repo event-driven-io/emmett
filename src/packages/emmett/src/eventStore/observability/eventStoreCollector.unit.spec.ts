@@ -889,26 +889,32 @@ describe('eventStoreObservability', () => {
   });
 });
 
-describe('eventStoreCollector message creation context', () => {
+describe('eventStoreCollector recordMessages', () => {
   const appendWith = (
     collector: EventStoreCollector,
     message: {
       type: string;
       data: Record<string, unknown>;
-      metadata?: unknown;
+      metadata?: Record<string, unknown>;
     },
   ) =>
-    collector.instrumentAppend('shopping_cart-123', [], async (scope) => ({
-      nextExpectedStreamVersion: 1n,
-      createdNewStream: true,
-      creation: await collector.messageCreationContext(
-        scope,
-        'shopping_cart-123',
-        'msg-1',
-        message,
-      ),
-      append: { traceId: scope.context.traceId, spanId: scope.context.spanId },
-    }));
+    collector.instrumentAppend('shopping_cart-123', [], async (scope) => {
+      const [creation] = await scope.recordMessages([
+        {
+          ...message,
+          metadata: { messageId: 'msg-1', ...message.metadata },
+        },
+      ]);
+      return {
+        nextExpectedStreamVersion: 1n,
+        createdNewStream: true,
+        creation: { traceId: creation!.traceId, spanId: creation!.spanId },
+        append: {
+          traceId: scope.context.traceId,
+          spanId: scope.context.spanId,
+        },
+      };
+    });
 
   it('records a create span under the append span and returns its context', () =>
     given((config) => eventStoreCollector(config))

@@ -148,6 +148,7 @@ export const mongoDBEventStoreConsumer = <
     getMongoDBEventStore({
       client,
       storage: options.storage,
+      clock: options.clock,
     });
 
   // A provided source is borrowed, the same way a provided client is. As the

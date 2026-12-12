@@ -158,6 +158,42 @@ describe('inMemoryEventStore observability context', () => {
     ]);
   });
 
+  it('does not call generateMessageId when an appended event already carries a messageId', async () => {
+    let generated = 0;
+    const baseGenerator = testObservabilityContextGenerator({
+      traceIds: 'trace-1',
+      spanIds: 'span-1',
+      correlationIds: 'corr-1',
+      messageIds: ['generated-1'],
+    });
+    const eventStore = getInMemoryEventStore({
+      observability: {
+        tracer: noopTracer(),
+        contextGenerator: {
+          ...baseGenerator,
+          generateMessageId: (input) => {
+            generated++;
+            return baseGenerator.generateMessageId(input);
+          },
+        },
+      },
+    });
+
+    await eventStore.appendToStream('shopping_cart-1', [
+      {
+        type: 'ProductItemAdded',
+        kind: 'Event',
+        data: { productId: 'product-1' },
+        metadata: { messageId: 'caller-message-1' },
+      },
+    ]);
+
+    const { events } = await eventStore.readStream('shopping_cart-1');
+
+    expect(generated).toBe(0);
+    expect(events[0]!.metadata.messageId).toBe('caller-message-1');
+  });
+
   it('a raw append seeds correlation from observability.context', async () => {
     const eventStore = getInMemoryEventStore({
       observability: {

@@ -144,4 +144,29 @@ describe('message payloads across append and processing', () => {
           result.filter(({ dataAttributes }) => dataAttributes.length > 0),
         ).toEqual([]);
       }));
+
+  it('picks allowlisted fields before serializing so un-allowlisted non-serializable fields do not fail', () => {
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+
+    return given((observability) => ({
+      ...observability,
+      includeMessagePayloads: { ProductItemAdded: ['productId'] },
+    }))
+      .when(async (observability) => {
+        const eventStore = getInMemoryEventStore({ observability });
+        await eventStore.appendToStream('shopping_cart-123', [
+          {
+            type: 'ProductItemAdded',
+            data: { productId: 'p-1', extra: circular },
+          },
+        ]);
+      })
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed('emmett.stream.message.append ProductItemAdded')
+          .hasAttribute('emmett.message.data.productId', 'p-1')
+          .noLogs();
+      });
+  });
 });

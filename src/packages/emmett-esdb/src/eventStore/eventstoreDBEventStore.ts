@@ -5,13 +5,12 @@ import {
   STREAM_EXISTS,
   assertExpectedVersionMatchesCurrent,
   bigIntProcessorCheckpoint,
-  downcastRecordedMessage,
   eventStoreCollector,
   eventStoreObservability,
   mergeObservability,
+  prepareMessagesToAppend,
   resolveSchemaVersion,
   upcastRecordedMessage,
-  schemaVersionToAppend,
   systemClock,
   toTimestamp,
   withoutSchemaVersion,
@@ -130,7 +129,11 @@ export const getEventStoreDBEventStore = (
   storeOptions?: EventStoreDBEventStoreOptions,
 ): EventStoreDBEventStore => {
   const observability = eventStoreObservability(storeOptions);
-  const collector = eventStoreCollector(observability);
+  const generateMessageId = (input: { streamName: string; message: Message }) =>
+    observability.contextGenerator.generateMessageId(input);
+  const collector = eventStoreCollector(observability, {
+    destination: { name: $all },
+  });
   const clock = storeOptions?.clock ?? systemClock;
 
   const store: EventStoreDBEventStore = {
@@ -311,59 +314,26 @@ export const getEventStoreDBEventStore = (
         streamName,
         events,
         async (scope) => {
-          const context = scope.context;
           try {
-            const writtenTo = { name: $all };
-            const timestamp = new Date(clock.now());
-            const serializedEvents = [];
-            for (const message of events) {
-              const generatedMessageId =
-                observability.contextGenerator.generateMessageId({
-                  streamName,
-                  message,
-                });
-              const event = downcastRecordedMessage(
-                message,
-                options?.schema?.versioning,
-              );
-              const metadata =
-                'metadata' in event && event.metadata
-                  ? (event.metadata as Record<string, unknown>)
-                  : {};
-              const messageId =
-                typeof metadata.messageId === 'string'
-                  ? metadata.messageId
-                  : generatedMessageId;
-              const { traceId, spanId } =
-                await collector.messageCreationContext(
-                  scope,
-                  streamName,
-                  messageId,
-                  event,
-                  writtenTo,
-                );
-              serializedEvents.push(
-                jsonEvent({
-                  type: event.type,
-                  data: event.data,
-                  id: messageId,
-                  metadata: {
-                    correlationId: context.correlationId,
-                    causationId: context.causationId,
-                    ...metadata,
-                    messageId,
-                    traceId,
-                    spanId,
-                    timestamp: toTimestamp(metadata.timestamp) ?? timestamp,
-                    kind: event.kind ?? 'Event',
-                    schemaVersion: schemaVersionToAppend(
-                      event.schemaVersion,
-                      metadata,
-                    ),
-                  },
-                }),
-              );
-            }
+            const prepared = prepareMessagesToAppend(streamName, events, {
+              clock,
+              generateMessageId,
+              versioning: options?.schema?.versioning,
+            });
+            const traceContexts = await scope.recordMessages(prepared);
+            const serializedEvents = prepared.map((message, index) =>
+              jsonEvent({
+                type: message.type,
+                data: message.data,
+                id: message.metadata.messageId,
+                metadata: {
+                  ...message.metadata,
+                  ...traceContexts[index],
+                  kind: message.kind,
+                  schemaVersion: message.schemaVersion,
+                },
+              }),
+            );
 
             const expectedRevision = toExpectedRevision(
               options?.expectedStreamVersion,

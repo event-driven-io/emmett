@@ -20,7 +20,6 @@ import type {
 import {
   assertExpectedVersionMatchesCurrent,
   bigIntProcessorCheckpoint,
-  downcastRecordedMessage,
   handleInlineProjections,
   eventStoreCollector,
   eventStoreObservability,
@@ -29,8 +28,8 @@ import {
   mergeObservability,
   NO_CONCURRENCY_CHECK,
   noopScope,
+  prepareMessagesToAppend,
   systemClock,
-  toTimestamp,
   withOperationScope,
   type AggregateStreamOptions,
   type AggregateStreamResult,
@@ -275,7 +274,14 @@ export const getSQLiteEventStore = <
     .filter(({ type }) => type === 'async')
     .map(({ projection }) => projection);
   const observability = eventStoreObservability(options);
-  const collector = eventStoreCollector(observability);
+  const generateMessageId = (input: { streamName: string; message: Message }) =>
+    observability.contextGenerator.generateMessageId(input);
+  const collector = eventStoreCollector(observability, {
+    destination: {
+      name: qualifiedMessagesTableName(databaseSchema.databaseSchemaName),
+      partition: defaultTag,
+    },
+  });
   const clock = options.clock ?? systemClock;
 
   const onBeforeCommitHook = options.hooks?.onBeforeCommit;
@@ -490,43 +496,19 @@ export const getSQLiteEventStore = <
           const streamType =
             firstPart && rest.length > 0 ? firstPart : unknownTag;
 
-          const writtenTo = {
-            name: qualifiedMessagesTableName(databaseSchema.databaseSchemaName),
-            partition: defaultTag,
-          };
-          const eventsToAppend: Event[] = [];
-          const timestamp = new Date(clock.now());
-          for (const event of events) {
-            const generatedMessageId =
-              observability.contextGenerator.generateMessageId({
-                streamName,
-                message: event,
-              });
-            const storedEvent = downcastRecordedMessage(
-              event,
-              appendOptions?.schema?.versioning,
-            );
-            const storedMetadata = storedEvent.metadata as
-              { messageId?: string; timestamp?: unknown } | undefined;
-            const messageId = storedMetadata?.messageId ?? generatedMessageId;
-            const { traceId, spanId } = await collector.messageCreationContext(
-              scope,
-              streamName,
-              messageId,
-              storedEvent,
-              writtenTo,
-            );
-            eventsToAppend.push({
-              ...storedEvent,
-              metadata: {
-                ...storedEvent.metadata,
-                messageId,
-                traceId,
-                spanId,
-                timestamp: toTimestamp(storedMetadata?.timestamp) ?? timestamp,
-              },
-            });
-          }
+          const prepared = prepareMessagesToAppend(streamName, events, {
+            clock,
+            generateMessageId,
+            versioning: appendOptions?.schema?.versioning,
+          });
+          const traceContexts = await scope.recordMessages(prepared);
+          const eventsToAppend: Event[] = prepared.map((message, index) => ({
+            ...message,
+            metadata: {
+              ...message.metadata,
+              ...traceContexts[index],
+            },
+          }));
 
           const appendResult = await pool.withConnection(
             (connection) =>
@@ -537,7 +519,6 @@ export const getSQLiteEventStore = <
                 eventsToAppend,
                 {
                   ...(appendOptions as AppendToStreamOptions),
-                  schema: undefined,
                   databaseSchemaName: databaseSchema.databaseSchemaName,
                   context: scope.context,
                   onBeforeCommit: async (messages, context) => {

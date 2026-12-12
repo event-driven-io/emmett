@@ -54,13 +54,9 @@ import {
   eventStoreObservability,
   type EventStoreObservabilityConfig,
 } from './observability';
+import { prepareMessagesToAppend } from './prepareMessagesToAppend';
 import { handleInlineProjections } from './projections/handleInlineProjections';
-import {
-  resolveSchemaVersion,
-  upcastRecordedMessages,
-  schemaVersionToAppend,
-  withoutSchemaVersion,
-} from './versioning';
+import { upcastRecordedMessages } from './versioning';
 
 export const InMemoryEventStoreDefaultStreamVersion = 0n;
 
@@ -153,7 +149,11 @@ export const getInMemoryEventStore = (
 
   const observability = eventStoreObservability(eventStoreOptions);
   const clock = eventStoreOptions?.clock ?? systemClock;
-  const collector = eventStoreCollector(observability);
+  const generateMessageId = (input: { streamName: string; message: Message }) =>
+    observability.contextGenerator.generateMessageId(input);
+  const collector = eventStoreCollector(observability, {
+    destination: inMemoryOrigin,
+  });
   const readStreamFromMemory = <
     EventType extends Event,
     EventPayloadType extends Event = EventType,
@@ -274,17 +274,12 @@ export const getInMemoryEventStore = (
         streamName,
         events,
         async (scope) => {
-          const context = scope.context;
-          const appendedMessages = await collector.prepareMessagesToAppend(
-            scope,
-            streamName,
-            events,
-            {
-              writtenTo: inMemoryOrigin,
-              timestamp: new Date(clock.now()),
-              versioning: options?.schema?.versioning,
-            },
-          );
+          const prepared = prepareMessagesToAppend(streamName, events, {
+            clock,
+            generateMessageId,
+            versioning: options?.schema?.versioning,
+          });
+          const traceContexts = await scope.recordMessages(prepared);
 
           const currentStreamVersion = BigInt(streamEvents(streamName).length);
           assertExpectedVersionMatchesCurrent(
@@ -297,44 +292,25 @@ export const getInMemoryEventStore = (
           const storedEvents: ReadEvent<
             EventPayloadType,
             ReadEventMetadataWithGlobalPosition
-          >[] = appendedMessages.map(
-            ({ storedEvent, messageId, traceId, spanId, timestamp }, index) => {
-              const globalPosition = BigInt(allEventsCount + index + 1);
-              const metadata: ReadEventMetadataWithGlobalPosition = {
+          >[] = prepared.map((message, index) => {
+            const globalPosition = bigIntProcessorCheckpoint(
+              BigInt(allEventsCount + index + 1),
+            );
+            return {
+              ...message,
+              metadata: {
+                ...message.metadata,
+                ...traceContexts[index],
                 streamName,
-                messageId,
                 streamPosition: currentStreamVersion + BigInt(index + 1),
-                globalPosition: bigIntProcessorCheckpoint(globalPosition),
-                checkpoint: bigIntProcessorCheckpoint(globalPosition),
-                correlationId: context.correlationId,
-                causationId: context.causationId,
-                traceId,
-                spanId,
-                timestamp,
-              };
-              return {
-                ...storedEvent,
-                kind: storedEvent.kind ?? 'Event',
-                schemaVersion: resolveSchemaVersion(
-                  schemaVersionToAppend(
-                    storedEvent.schemaVersion,
-                    'metadata' in storedEvent
-                      ? storedEvent.metadata
-                      : undefined,
-                  ),
-                ),
-                metadata: {
-                  ...('metadata' in storedEvent
-                    ? withoutSchemaVersion(storedEvent.metadata ?? {})
-                    : {}),
-                  ...metadata,
-                } as CombinedReadEventMetadata<
-                  EventPayloadType,
-                  ReadEventMetadataWithGlobalPosition
-                >,
-              };
-            },
-          );
+                globalPosition,
+                checkpoint: globalPosition,
+              } as CombinedReadEventMetadata<
+                EventPayloadType,
+                ReadEventMetadataWithGlobalPosition
+              >,
+            };
+          });
 
           const positionOfLastEventInTheStream = BigInt(
             storedEvents.slice(-1)[0]!.metadata.streamPosition,

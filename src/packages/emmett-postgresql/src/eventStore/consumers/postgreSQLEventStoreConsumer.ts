@@ -205,6 +205,7 @@ export const postgreSQLEventStoreConsumer = <
     getPostgreSQLEventStore({
       driver: options.driver ?? pgEventStoreDriver,
       pool,
+      clock: options.clock,
       schema: { ...processorMetadataSchema, autoMigration: 'None' },
     });
 
