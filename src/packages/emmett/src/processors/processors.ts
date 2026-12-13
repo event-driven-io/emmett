@@ -895,10 +895,13 @@ export const reactor = <
     if (!isActive || isClosed || !isLockAcquired || !lockOptions.lock?.renew)
       return;
 
+    const intervalMs = lockRenewIntervalMs();
+    if (intervalMs <= 0) return;
+
     lockRenewTimer = setTimeout(() => {
       lockRenewTimer = null;
       void runLockRenew();
-    }, lockRenewIntervalMs());
+    }, intervalMs);
     unrefTimer(lockRenewTimer);
   };
 
@@ -1510,91 +1513,88 @@ export const reactor = <
             };
           }
 
-          try {
-            return await processingScope(async (context) => {
-              const { lock } = lockOptions;
-              if (lock) {
-                isLockAcquired = await context.observabilityScope.scope(
-                  EmmettSpans.processor.lock.acquire,
-                  (lockScope) =>
-                    acquireProcessorLock(
-                      {
-                        processorId,
-                        lock,
-                        acquisitionPolicy: lockOptions.acquisitionPolicy,
-                      },
-                      { ...context, observabilityScope: lockScope },
-                    ),
-                );
-                if (isLockAcquired) scheduleLockRenew();
-              }
+          const startPosition = await processingScope(async (context) => {
+            const { lock } = lockOptions;
+            if (lock) {
+              isLockAcquired = await context.observabilityScope.scope(
+                EmmettSpans.processor.lock.acquire,
+                (lockScope) =>
+                  acquireProcessorLock(
+                    {
+                      processorId,
+                      lock,
+                      acquisitionPolicy: lockOptions.acquisitionPolicy,
+                    },
+                    { ...context, observabilityScope: lockScope },
+                  ),
+              );
+            }
 
-              const { onStart } = hooks;
-              if (onStart) {
-                await context.observabilityScope.scope(
-                  EmmettSpans.processor.hooks.onStart,
-                  (hookScope) =>
-                    onStart({ ...context, observabilityScope: hookScope }),
-                );
-              }
+            const { onStart } = hooks;
+            if (onStart) {
+              await context.observabilityScope.scope(
+                EmmettSpans.processor.hooks.onStart,
+                (hookScope) =>
+                  onStart({ ...context, observabilityScope: hookScope }),
+              );
+            }
 
-              if (checkpointer) {
-                lastStoredCheckpoint = await context.observabilityScope.scope(
-                  EmmettSpans.processor.checkpoint.read,
-                  async (readScope) => {
-                    const { lastCheckpoint } = await checkpointer.read(
+            if (checkpointer) {
+              lastStoredCheckpoint = await context.observabilityScope.scope(
+                EmmettSpans.processor.checkpoint.read,
+                async (readScope) => {
+                  const { lastCheckpoint } = await checkpointer.read(
+                    {
+                      processorId: processorId,
+                      partition,
+                      version,
+                    },
+                    {
+                      ...startOptions,
+                      ...context,
+                      observabilityScope: readScope,
+                    },
+                  );
+                  if (lastCheckpoint !== null)
+                    readScope.setAttributes(
                       {
-                        processorId: processorId,
-                        partition,
-                        version,
+                        [EmmettAttributes.processor.checkpoint.last]:
+                          lastCheckpoint,
                       },
-                      {
-                        ...startOptions,
-                        ...context,
-                        observabilityScope: readScope,
-                      },
+                      { target: 'currentSpan' },
                     );
-                    if (lastCheckpoint !== null)
-                      readScope.setAttributes(
-                        {
-                          [EmmettAttributes.processor.checkpoint.last]:
-                            lastCheckpoint,
-                        },
-                        { target: 'currentSpan' },
-                      );
-                    return lastCheckpoint;
-                  },
-                );
-              }
+                  return lastCheckpoint;
+                },
+              );
+            }
 
-              lastCheckpoint = lastStoredCheckpoint;
-              lastHandledCheckpoint = lastStoredCheckpoint;
-              lastHandledTimestamp = undefined;
+            lastCheckpoint = lastStoredCheckpoint;
+            lastHandledCheckpoint = lastStoredCheckpoint;
+            lastHandledTimestamp = undefined;
 
-              if (lastCheckpoint !== null) {
-                started('checkpoint', lastCheckpoint);
-                return { lastCheckpoint };
-              }
+            if (lastCheckpoint !== null) {
+              started('checkpoint', lastCheckpoint);
+              return { lastCheckpoint };
+            }
 
-              if (startFrom !== undefined && typeof startFrom !== 'string') {
-                lastCheckpoint = startFrom.lastCheckpoint;
-                lastHandledCheckpoint = startFrom.lastCheckpoint;
-                started('explicit', startFrom.lastCheckpoint);
-                return startFrom;
-              }
+            if (startFrom !== undefined && typeof startFrom !== 'string') {
+              lastCheckpoint = startFrom.lastCheckpoint;
+              lastHandledCheckpoint = startFrom.lastCheckpoint;
+              started('explicit', startFrom.lastCheckpoint);
+              return startFrom;
+            }
 
-              if (startFrom === 'BEGINNING' || startFrom === 'END') {
-                started(startFrom, null);
-                return startFrom;
-              }
+            if (startFrom === 'BEGINNING' || startFrom === 'END') {
+              started(startFrom, null);
+              return startFrom;
+            }
 
-              started('BEGINNING', null);
-              return 'BEGINNING';
-            }, startOptions);
-          } catch (err) {
-            clearLockRenewTimer();
-            throw err;
-          }
+            started('BEGINNING', null);
+            return 'BEGINNING';
+          }, startOptions);
+
+          if (isLockAcquired) scheduleLockRenew();
+          return startPosition;
         },
         callerOptions.observabilityScope,
       );

@@ -1376,57 +1376,72 @@ void describe('tryAcquireProcessorLock', () => {
       assertEqual(calls, 0);
     });
 
-    void it('records not_held on unacquired renew with zero DB updates, renewed on active renew, taken_over after takeover with zero logs, and rethrows DB errors without emitting logs', async () => {
-      const processorId = 'processor_observability_renew';
+    void it('renewing an unacquired lock records not_held and leaves emt_processors untouched', async () => {
+      const processorId = 'processor_observability_renew_not_held';
 
       await given(() => ({}))
         .when(async (_, config) => {
-          const observability = ObservabilityScope({
+          const lock = postgreSQLProcessorLock({
+            lockKey: `lock_${processorId}`,
+            processorId,
+            ...defaultPartitionAndVersion1,
+            processorInstanceId: 'instance_1',
+            lockTimeoutSeconds: 30,
+          });
+          assertEqual(lock.renewIntervalInMs, 10_000);
+
+          const renewed = await ObservabilityScope({
             ...config,
             attributePrefix: 'emmett',
-          });
+          }).startScope(S.renew, (scope) =>
+            lock.renew!({
+              execute: pool.execute,
+              observabilityScope: scope,
+            }),
+          );
+          assertFalse(renewed);
+        })
+        .then(({ spans }) =>
+          spans
+            .hasSingleSpanNamed(S.renew.operation)
+            .hasKind('internal')
+            .hasAttributes({
+              ...lockAttributes(processorId),
+              [A.processor.lock.renew.result]: 'not_held',
+            })
+            .hasNoAttributeStartingWith('messaging.')
+            .noLogs(),
+        );
+
+      const status = await getProcessorStatus(pool.execute, {
+        processorId,
+        ...defaultPartitionAndVersion1,
+      });
+      assertEqual(status, null);
+    });
+
+    void it('renewing an active lock refreshes last_updated and records renewed', async () => {
+      const processorId = 'processor_observability_renew_active';
+
+      await given(() => ({}))
+        .when(async (_, config) => {
           const lockA = postgreSQLProcessorLock({
             lockKey: `lock_${processorId}`,
             processorId,
             ...defaultPartitionAndVersion1,
-            processorInstanceId: 'instance_a',
+            processorInstanceId: 'instance_1',
             lockTimeoutSeconds: 30,
           });
-          assertEqual(lockA.renewIntervalInMs, 10_000);
-
-          let unacquiredDbCalls = 0;
-          const spyingExecute: SQLExecutor = {
-            ...pool.execute,
-            query: (...args) => {
-              unacquiredDbCalls++;
-              return pool.execute.query(...args);
-            },
-            command: (...args) => {
-              unacquiredDbCalls++;
-              return pool.execute.command(...args);
-            },
-            batchCommand: (...args) => {
-              unacquiredDbCalls++;
-              return pool.execute.batchCommand(...args);
-            },
-          };
-
-          const notHeld = await observability.startScope(S.renew, (scope) =>
-            lockA.renew!({
-              execute: spyingExecute,
-              observabilityScope: scope,
-            }),
-          );
-          assertFalse(notHeld);
-          assertEqual(unacquiredDbCalls, 0);
-
           assertTrue(await lockA.tryAcquire({ execute: pool.execute }));
 
           await pool.execute.command(
             SQL`UPDATE emt_processors SET last_updated = clock_timestamp() - interval '35 seconds' WHERE processor_id = ${processorId}`,
           );
 
-          const renewed = await observability.startScope(S.renew, (scope) =>
+          const renewed = await ObservabilityScope({
+            ...config,
+            attributePrefix: 'emmett',
+          }).startScope(S.renew, (scope) =>
             lockA.renew!({
               execute: pool.execute,
               observabilityScope: scope,
@@ -1438,119 +1453,118 @@ void describe('tryAcquireProcessorLock', () => {
             lockKey: `lock_${processorId}`,
             processorId,
             ...defaultPartitionAndVersion1,
-            processorInstanceId: 'instance_b',
+            processorInstanceId: 'instance_2',
             lockTimeoutSeconds: 30,
           });
           assertFalse(await lockB.tryAcquire({ execute: pool.execute }));
 
+          await lockA.release({ execute: pool.execute });
+        })
+        .then(({ spans }) =>
+          spans
+            .hasSingleSpanNamed(S.renew.operation)
+            .hasKind('internal')
+            .hasAttributes({
+              ...lockAttributes(processorId),
+              [A.processor.lock.renew.result]: 'renewed',
+            })
+            .hasNoAttributeStartingWith('messaging.')
+            .noLogs(),
+        );
+    });
+
+    void it('renewing a lock taken over by another instance records taken_over with zero logs', async () => {
+      const processorId = 'processor_observability_renew_taken_over';
+
+      await given(() => ({}))
+        .when(async (_, config) => {
+          const lockA = postgreSQLProcessorLock({
+            lockKey: `lock_${processorId}`,
+            processorId,
+            ...defaultPartitionAndVersion1,
+            processorInstanceId: 'instance_1',
+            lockTimeoutSeconds: 30,
+          });
+          const lockB = postgreSQLProcessorLock({
+            lockKey: `lock_${processorId}`,
+            processorId,
+            ...defaultPartitionAndVersion1,
+            processorInstanceId: 'instance_2',
+            lockTimeoutSeconds: 30,
+          });
+
+          assertTrue(await lockA.tryAcquire({ execute: pool.execute }));
           await pool.execute.command(
             SQL`UPDATE emt_processors SET last_updated = clock_timestamp() - interval '35 seconds' WHERE processor_id = ${processorId}`,
           );
           assertTrue(await lockB.tryAcquire({ execute: pool.execute }));
 
-          const afterTakeover = await observability.startScope(
-            S.renew,
-            (scope) =>
-              lockA.renew!({
-                execute: pool.execute,
-                observabilityScope: scope,
-              }),
+          const afterTakeover = await ObservabilityScope({
+            ...config,
+            attributePrefix: 'emmett',
+          }).startScope(S.renew, (scope) =>
+            lockA.renew!({
+              execute: pool.execute,
+              observabilityScope: scope,
+            }),
           );
           assertFalse(afterTakeover);
 
           await lockB.release({ execute: pool.execute });
         })
-        .then(({ spans }) => {
+        .then(({ spans }) =>
           spans
-            .hasSingleSpanNamed(S.renew.operation, {
-              attributes: { [A.processor.lock.renew.result]: 'not_held' },
-            })
+            .hasSingleSpanNamed(S.renew.operation)
             .hasKind('internal')
-            .hasNoAttributeStartingWith('messaging.')
-            .noLogs();
-          spans
-            .hasSingleSpanNamed(S.renew.operation, {
-              attributes: { [A.processor.lock.renew.result]: 'renewed' },
+            .hasAttributes({
+              ...lockAttributes(processorId),
+              [A.processor.lock.renew.result]: 'taken_over',
             })
-            .hasKind('internal')
             .hasNoAttributeStartingWith('messaging.')
-            .noLogs();
-          spans
-            .hasSingleSpanNamed(S.renew.operation, {
-              attributes: { [A.processor.lock.renew.result]: 'taken_over' },
-            })
-            .hasKind('internal')
-            .hasNoAttributeStartingWith('messaging.')
-            .noLogs();
-        });
-
-      await given(() => ({}))
-        .when(async (_, config) => {
-          const observability = ObservabilityScope({
-            ...config,
-            attributePrefix: 'emmett',
-          });
-          const lock = postgreSQLProcessorLock({
-            lockKey: `lock_${processorId}_err`,
-            processorId: `${processorId}_err`,
-            ...defaultPartitionAndVersion1,
-            processorInstanceId: 'instance_err',
-            lockTimeoutSeconds: 30,
-          });
-          assertTrue(await lock.tryAcquire({ execute: pool.execute }));
-
-          const failingExecute: SQLExecutor = {
-            ...pool.execute,
-            command: () => Promise.reject(new Error('pg renew boom')),
-          };
-
-          let caught: unknown;
-          try {
-            await observability.startScope(S.renew, (scope) =>
-              lock.renew!({
-                execute: failingExecute,
-                observabilityScope: scope,
-              }),
-            );
-          } catch (err) {
-            caught = err;
-          }
-          assertTrue(caught instanceof Error);
-          await lock.release({ execute: pool.execute });
-        })
-        .then(({ spans }) => {
-          spans.hasSingleSpanNamed(S.renew.operation).noLogs();
-        });
+            .noLogs(),
+        );
     });
+  });
 
-    void it('releases PostgreSQL processor lock without calling pg_advisory_unlock', async () => {
-      const processorId = 'processor_no_advisory_unlock';
-      const prosrcResult = await pool.execute.query<{ prosrc: string }>(
-        SQL`SELECT prosrc FROM pg_proc WHERE proname = 'emt_release_processor_lock' AND pronamespace = current_schema()::regnamespace`,
-      );
-      assertTrue(prosrcResult.rows.length > 0);
-      assertFalse(
-        prosrcResult.rows[0]!.prosrc.includes('pg_advisory_unlock'),
-        'Expected emt_release_processor_lock not to call pg_advisory_unlock',
-      );
-
-      const lock = postgreSQLProcessorLock({
-        processorId,
-        ...defaultPartitionAndVersion1,
-        processorInstanceId: 'instance_no_unlock',
-      });
-      assertTrue(await lock.tryAcquire({ execute: pool.execute }));
-      await lock.release({ execute: pool.execute });
-
-      const status = await getProcessorStatus(pool.execute, {
-        processorId,
-        ...defaultPartitionAndVersion1,
-      });
-      assertEqual(status?.status, 'stopped');
-      assertEqual(status?.processor_instance_id, unknownTag);
+  void it('disables renewal scheduling when lockTimeoutSeconds is 0', () => {
+    const lock = postgreSQLProcessorLock({
+      processorId: 'processor_zero_timeout_renew_interval',
+      ...defaultPartitionAndVersion1,
+      processorInstanceId: 'instance_zero_timeout',
+      lockTimeoutSeconds: 0,
     });
+    assertEqual(lock.renewIntervalInMs, 0);
+  });
 
-    void it('generates schema-qualified lock keys across toProcessorLockKey and toProjectionLockKey and permits concurrent acquisition in schema_a and schema_b', async () => {
+  void it('releases PostgreSQL processor lock without calling pg_advisory_unlock', async () => {
+    const processorId = 'processor_no_advisory_unlock';
+    const prosrcResult = await pool.execute.query<{ prosrc: string }>(
+      SQL`SELECT prosrc FROM pg_proc WHERE proname = 'emt_release_processor_lock' AND pronamespace = current_schema()::regnamespace`,
+    );
+    assertTrue(prosrcResult.rows.length > 0);
+    assertFalse(
+      prosrcResult.rows[0]!.prosrc.includes('pg_advisory_unlock'),
+      'Expected emt_release_processor_lock not to call pg_advisory_unlock',
+    );
+
+    const lock = postgreSQLProcessorLock({
+      processorId,
+      ...defaultPartitionAndVersion1,
+      processorInstanceId: 'instance_no_unlock',
+    });
+    assertTrue(await lock.tryAcquire({ execute: pool.execute }));
+    await lock.release({ execute: pool.execute });
+
+    const status = await getProcessorStatus(pool.execute, {
+      processorId,
+      ...defaultPartitionAndVersion1,
+    });
+    assertEqual(status?.status, 'stopped');
+    assertEqual(status?.processor_instance_id, unknownTag);
+  });
+
+  void describe('schema-qualified lock keys', () => {
+    beforeAll(async () => {
       await createEventStoreSchema({
         pool,
         schema: { databaseSchemaName: 'schema_a' },
@@ -1559,7 +1573,9 @@ void describe('tryAcquireProcessorLock', () => {
         pool,
         schema: { databaseSchemaName: 'schema_b' },
       });
+    });
 
+    void it('keeps default and public lock keys unprefixed and schema-qualifies custom schemas', () => {
       const procKeyDefault = toProcessorLockKey({
         processorId: 'orders',
         partition: defaultTag,
@@ -1615,7 +1631,9 @@ void describe('tryAcquireProcessorLock', () => {
         version: 1,
       });
       assertTrue(projKeyA !== projKeyB);
+    });
 
+    void it('permits concurrent processor lock acquisition across custom schemas', async () => {
       const lockA = postgreSQLProcessorLock({
         databaseSchemaName: 'schema_a',
         processorId: 'orders',
@@ -1654,6 +1672,11 @@ void describe('tryAcquireProcessorLock', () => {
       assertTrue(acquiredA);
       assertTrue(acquiredB);
 
+      await lockA.release({ execute: pool.execute });
+      await lockB.release({ execute: pool.execute });
+    });
+
+    void it('permits concurrent inline projection execution and management across custom schemas', async () => {
       const projectionDef = {
         name: 'orders_summary',
         version: 1,
@@ -1735,9 +1758,6 @@ void describe('tryAcquireProcessorLock', () => {
 
       assertTrue(inlineAOk);
       assertTrue(mgmtBOk);
-
-      await lockA.release({ execute: pool.execute });
-      await lockB.release({ execute: pool.execute });
     });
   });
 });

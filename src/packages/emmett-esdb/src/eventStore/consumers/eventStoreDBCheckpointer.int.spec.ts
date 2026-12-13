@@ -436,6 +436,13 @@ void describe('EventStoreDB processor checkpointer', () => {
         { session: { client } },
       );
       assertDeepEqual(mismatched, { success: false, reason: 'MISMATCH' });
+
+      const mismatchedNull = await checkpointer.reset(
+        { processorId, toPosition: 'BEGINNING', expectedCheckpoint: null },
+        { session: { client } },
+      );
+      assertDeepEqual(mismatchedNull, { success: false, reason: 'MISMATCH' });
+
       assertDeepEqual(
         await checkpointer.read({ processorId }, { session: { client } }),
         { lastCheckpoint: pos3 },

@@ -230,6 +230,28 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
         context(),
       );
       assertDeepEqual(mismatched, { success: false, reason: 'MISMATCH' });
+
+      const mismatchedNull = await checkpointer.reset(
+        {
+          processorId: resetProcessorId,
+          toPosition: 'BEGINNING',
+          expectedCheckpoint: null,
+        },
+        context(),
+      );
+      assertDeepEqual(mismatchedNull, { success: false, reason: 'MISMATCH' });
+
+      const missingDocMismatch = await storeProcessorCheckpoint(client, {
+        processorId: 'processor-reset-mongodb-missing-doc',
+        lastStoredCheckpoint: resumeToken1,
+        newCheckpoint: resumeToken3,
+        version: 1,
+      });
+      assertDeepEqual(missingDocMismatch, {
+        success: false,
+        reason: 'MISMATCH',
+      });
+
       assertDeepEqual(
         await checkpointer.read({ processorId: resetProcessorId }, context()),
         { lastCheckpoint: resumeToken3 },
