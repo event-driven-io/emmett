@@ -2,21 +2,20 @@ import {
   runSQLMigrations,
   schemaComponent,
   type AnySchemaComponent,
-  type Dumbo,
-  type MigrationDryRun,
   type MigrationStyle,
+  type MigratorOptions,
   type RunSQLMigrationsResult,
   type SQLMigration,
 } from '@event-driven-io/dumbo';
 import type {
   AnySQLiteEventStoreDriver,
   InferDumboOptionsFromEventStoreDriver,
+  InferPoolFromEventStoreDriver,
 } from '../eventStoreDriver';
 import {
   transactionToSQLiteProjectionHandlerContext,
   type SQLiteProjectionHandlerContext,
 } from '../projections';
-import type { SQLiteEventStoreOptions } from '../SQLiteEventStore';
 import {
   eventStoreDatabaseSchema,
   type EventStoreDatabaseSchemaOptions,
@@ -40,10 +39,8 @@ export * from './typing';
 export type CreateEventStoreSchemaOptions = {
   components?: ReadonlyArray<AnySchemaComponent>;
   migrations?: SQLMigration[];
-  dryRun?: MigrationDryRun | undefined;
-  ignoreMigrationHashMismatch?: boolean | undefined;
-  migrationTimeoutMS?: number | undefined;
-} & EventStoreDatabaseSchemaOptions;
+} & Omit<MigratorOptions, 'migrationTable' | 'execute'> &
+  EventStoreDatabaseSchemaOptions;
 
 export const eventStoreSchemaComponent = (
   options?: CreateEventStoreSchemaOptions,
@@ -74,10 +71,17 @@ export const createEventStoreSchema = <
   components,
   ...session
 }: {
-  pool: Dumbo;
+  pool: InferPoolFromEventStoreDriver<Driver>;
   driver?: Driver;
   connectionOptions?: InferDumboOptionsFromEventStoreDriver<Driver>;
-  hooks?: SQLiteEventStoreOptions['hooks'];
+  hooks?: {
+    onBeforeSchemaCreated?: (
+      context: SQLiteProjectionHandlerContext<Driver>,
+    ) => Promise<void> | void;
+    onAfterSchemaCreated?: (
+      context: SQLiteProjectionHandlerContext<Driver>,
+    ) => Promise<void> | void;
+  };
   schema?: CreateEventStoreSchemaOptions;
   components?: ReadonlyArray<AnySchemaComponent>;
 }): Promise<RunSQLMigrationsResult> => {

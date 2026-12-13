@@ -10,14 +10,14 @@ import {
   type AnyDatabaseTransaction,
   type AnySchemaComponent,
   type DatabaseDriverType,
-  type Dumbo,
-  type MigratorOptions,
   type RunSQLMigrationsResult,
   type SchemaComponentMigrateOptions,
+  type SchemaComponentMigrator,
   type SQL,
   type SQLExecutor,
   type SQLMigration,
 } from '@event-driven-io/dumbo';
+import type { SQLitePool } from '@event-driven-io/dumbo/sqlite';
 
 import {
   noopScope,
@@ -63,7 +63,7 @@ export const transactionToSQLiteProjectionHandlerContext = <
   Driver extends AnySQLiteEventStoreDriver = AnySQLiteEventStoreDriver,
 >(
   session: {
-    pool: Dumbo;
+    pool: InferPoolFromEventStoreDriver<Driver>;
     driver?: Driver;
     connectionOptions?: InferDumboOptionsFromEventStoreDriver<Driver>;
   },
@@ -116,14 +116,13 @@ export const sqliteProjection = <
     EventPayloadType
   >(definition);
 
-export type SQLiteProjectionEnsureMigratedOptions = Pick<
-  MigratorOptions,
-  'dryRun' | 'ignoreMigrationHashMismatch' | 'migrationTimeoutMS'
->;
+export type SQLiteProjectionEnsureMigratedOptions = Parameters<
+  SchemaComponentMigrator<AnySchemaComponent>['ensureMigrated']
+>[0];
 
 export type SQLiteProjectionSchemaContext = {
   execute: SQLExecutor;
-  session: { pool: Dumbo };
+  session: { pool: SQLitePool };
 } & EventStoreSchemaMigrationOptions;
 
 export type SQLiteProjectionSchema = {
@@ -192,16 +191,17 @@ export const sqliteProjectionSchema = (
       JSONSerializer,
     );
 
-  const migrator = (context: SQLiteProjectionSchemaContext) =>
-    schemaComponentMigrator({
+  const migrator = (context: SQLiteProjectionSchemaContext) => {
+    const { dryRun: _dryRun, ...migrationOptions } =
+      context.migrationOptions ?? {};
+
+    return schemaComponentMigrator({
+      ...migrationOptions,
       pool: context.session.pool,
       component,
-      migrationTable: context.migrationOptions?.migrationTable,
-      ignoreMigrationHashMismatch:
-        context.migrationOptions?.ignoreMigrationHashMismatch,
-      migrationTimeoutMS: context.migrationOptions?.migrationTimeoutMS,
       execute: context.execute,
     });
+  };
 
   const schema: SQLiteProjectionSchema = {
     component,

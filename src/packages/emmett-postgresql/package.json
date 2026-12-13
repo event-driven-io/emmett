@@ -68,8 +68,8 @@
   ],
   "devDependencies": {
     "@event-driven-io/emmett-testcontainers": "0.43.0-rc.3",
-    "@testcontainers/postgresql": "^12.2.1",
-    "@types/node": "^24.19.2",
+    "@testcontainers/postgresql": "^12.2.2",
+    "@types/node": "^24.19.4",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1"
   },
@@ -77,9 +77,9 @@
     "uuid": "^14.0.3"
   },
   "peerDependencies": {
-    "@event-driven-io/dumbo": "0.13.0-rc.3",
+    "@event-driven-io/dumbo": "1.0.0-rc.2",
     "@event-driven-io/emmett": "0.43.0-rc.3",
-    "@event-driven-io/pongo": "0.17.0-rc.3",
+    "@event-driven-io/pongo": "1.0.0-rc.2",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1"
   },

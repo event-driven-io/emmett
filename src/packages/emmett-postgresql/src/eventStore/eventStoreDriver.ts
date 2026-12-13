@@ -1,11 +1,15 @@
 import { EmmettError } from '@event-driven-io/emmett';
-import type { AnyPongoDriver } from '@event-driven-io/pongo';
-import type { PostgreSQLDriverType } from '@event-driven-io/dumbo/pg';
 import type {
-  AnyDatabaseTransaction,
+  AnyPongoDriverOptions,
+  PongoDriver,
+} from '@event-driven-io/pongo';
+import type { AnyPostgreSQLPongoDb } from '@event-driven-io/pongo/pg';
+import type {
+  AnyPostgreSQLConnection,
+  PostgreSQLDriverType,
+} from '@event-driven-io/dumbo/pg';
+import type {
   AnyDumboDatabaseDriver,
-  Connection,
-  Dumbo,
   DumboDatabaseDriver,
   ExtractDumboDatabaseDriverOptions,
   ExtractDumboTypeFromDriver,
@@ -19,7 +23,7 @@ export interface EventStoreDriver<
 > {
   driverType: DatabaseDriver['driverType'];
   dumboDriver: DatabaseDriver;
-  pongoDriver?: AnyPongoDriver;
+  pongoDriver?: AnyPostgreSQLPongoDriver;
   mapToDumboOptions(
     options: DriverOptions,
   ): ExtractDumboDatabaseDriverOptions<DatabaseDriver>;
@@ -40,7 +44,7 @@ export const eventStoreDriverOf = <
 
 export const pongoDriverOf = (
   driver: AnyPostgreSQLEventStoreDriver | undefined,
-): AnyPongoDriver => {
+): AnyPostgreSQLPongoDriver => {
   const pongoDriver = eventStoreDriverOf(driver).pongoDriver;
 
   if (!pongoDriver)
@@ -67,19 +71,6 @@ export type AnyEventStoreDriver = EventStoreDriver<
 >;
 
 /**
- * Mirrors `AnySQLiteConnection`, which Dumbo ships and its PostgreSQL side does
- * not. Move to Dumbo's own once it has one.
- */
-export type AnyPostgreSQLConnection = Connection<
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  any,
-  PostgreSQLDriverType,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  any,
-  AnyDatabaseTransaction
->;
-
-/**
  * Any driver this package can actually talk to. Constraining on it keeps
  * `context.session.connection` a PostgreSQL connection, whichever PostgreSQL
  * driver you picked.
@@ -92,6 +83,12 @@ export type AnyPostgreSQLEventStoreDriver = Omit<
   >,
   'driverType'
 > & { driverType: PostgreSQLDriverType };
+
+export type AnyPostgreSQLPongoDriver = PongoDriver<
+  AnyPostgreSQLPongoDb,
+  AnyDumboDatabaseDriver,
+  AnyPongoDriverOptions
+>;
 
 export type InferOptionsFromEventStoreDriver<
   C extends AnyPostgreSQLEventStoreDriver,
@@ -112,7 +109,7 @@ export type InferDumboConnectionFromEventStoreDriver<
   Driver extends AnyPostgreSQLEventStoreDriver,
 > =
   Driver['dumboDriver'] extends DumboDatabaseDriver<
-    infer ConnectionType,
+    infer ConnectionType extends AnyPostgreSQLConnection,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     any,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -141,4 +138,6 @@ export type PoolOrConnectionOptions<
   Driver extends AnyPostgreSQLEventStoreDriver = AnyPostgreSQLEventStoreDriver,
 > =
   | ({ pool?: undefined } & InferOptionsFromEventStoreDriver<Driver>)
-  | ({ pool: Dumbo } & Partial<InferOptionsFromEventStoreDriver<Driver>>);
+  | ({ pool: InferPoolFromEventStoreDriver<Driver> } & Partial<
+      InferOptionsFromEventStoreDriver<Driver>
+    >);

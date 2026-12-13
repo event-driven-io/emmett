@@ -847,6 +847,7 @@ export function getPostgreSQLEventStore(
               pool: dumbo({
                 serialization: options.serialization,
                 ...dumboOptions,
+                driver: optionsWithDriver.driver.dumboDriver,
                 connection,
               }),
               schema: {

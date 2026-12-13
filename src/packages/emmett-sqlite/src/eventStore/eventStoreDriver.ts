@@ -1,15 +1,18 @@
 import { EmmettError } from '@event-driven-io/emmett';
-import type { AnyPongoDriver } from '@event-driven-io/pongo';
+import type {
+  AnyPongoDriverOptions,
+  PongoDriver,
+} from '@event-driven-io/pongo';
+import type { AnySQLitePongoDb } from '@event-driven-io/pongo/sqlite3';
 import type {
   AnySQLiteConnection,
   SQLiteDriverType,
+  SQLitePool,
 } from '@event-driven-io/dumbo/sqlite';
 import type {
   AnyDumboDatabaseDriver,
-  Dumbo,
   DumboDatabaseDriver,
   ExtractDumboDatabaseDriverOptions,
-  ExtractDumboTypeFromDriver,
   InferDbClientFromConnection,
   InferTransactionFromConnection,
 } from '@event-driven-io/dumbo';
@@ -20,7 +23,7 @@ export interface EventStoreDriver<
 > {
   driverType: DatabaseDriver['driverType'];
   dumboDriver: DatabaseDriver;
-  pongoDriver?: AnyPongoDriver;
+  pongoDriver?: AnySQLitePongoDriver;
   mapToDumboOptions(
     options: DriverOptions,
   ): ExtractDumboDatabaseDriverOptions<DatabaseDriver>;
@@ -41,7 +44,7 @@ export const eventStoreDriverOf = <
 
 export const pongoDriverOf = (
   driver: AnySQLiteEventStoreDriver | undefined,
-): AnyPongoDriver => {
+): AnySQLitePongoDriver => {
   const pongoDriver = eventStoreDriverOf(driver).pongoDriver;
 
   if (!pongoDriver)
@@ -81,6 +84,12 @@ export type AnySQLiteEventStoreDriver = Omit<
   'driverType'
 > & { driverType: SQLiteDriverType };
 
+export type AnySQLitePongoDriver = PongoDriver<
+  AnySQLitePongoDb,
+  AnyDumboDatabaseDriver,
+  AnyPongoDriverOptions
+>;
+
 export type InferOptionsFromEventStoreDriver<
   C extends AnySQLiteEventStoreDriver,
 > =
@@ -100,7 +109,7 @@ export type InferDumboConnectionFromEventStoreDriver<
   Driver extends AnySQLiteEventStoreDriver,
 > =
   Driver['dumboDriver'] extends DumboDatabaseDriver<
-    infer ConnectionType,
+    infer ConnectionType extends AnySQLiteConnection,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     any,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -111,7 +120,7 @@ export type InferDumboConnectionFromEventStoreDriver<
 
 export type InferPoolFromEventStoreDriver<
   Driver extends AnySQLiteEventStoreDriver,
-> = ExtractDumboTypeFromDriver<Driver['dumboDriver']>;
+> = SQLitePool<InferDumboConnectionFromEventStoreDriver<Driver>>;
 
 export type InferDbClientFromEventStoreDriver<
   Driver extends AnySQLiteEventStoreDriver,
@@ -129,4 +138,9 @@ export type PoolOrConnectionOptions<
   Driver extends AnySQLiteEventStoreDriver = AnySQLiteEventStoreDriver,
 > =
   | ({ pool?: undefined } & InferOptionsFromEventStoreDriver<Driver>)
-  | ({ pool: Dumbo } & Partial<InferOptionsFromEventStoreDriver<Driver>>);
+  | ({
+      pool: InferPoolFromEventStoreDriver<Driver>;
+    } & EventStoreDriverOptions<Driver>)
+  | ({ pool: InferPoolFromEventStoreDriver<Driver> } & Partial<
+      InferOptionsFromEventStoreDriver<Driver>
+    >);

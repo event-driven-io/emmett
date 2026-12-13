@@ -186,7 +186,8 @@ export const sqliteEventStoreConsumer = <
     ...options.driver.mapToDumboOptions(options),
   } as InferDumboOptionsFromEventStoreDriver<Driver>;
 
-  const pool = options.pool ?? dumbo(dumboOptions);
+  const pool: InferPoolFromEventStoreDriver<Driver> =
+    options.pool ?? dumbo<Driver['dumboDriver']>(dumboOptions);
 
   const messageStore =
     options.messageStore ??
@@ -278,9 +279,8 @@ export const sqliteEventStoreConsumer = <
     batchDeadlineInMs: options.pulling?.batchDeadlineInMs,
     scope: (handler) =>
       handler({
-        // TODO: Fix this cast when the pool plumbing is driver-generic
         session: {
-          pool: pool as InferPoolFromEventStoreDriver<Driver>,
+          pool,
           connectionOptions: dumboOptions,
           messageStore,
         },

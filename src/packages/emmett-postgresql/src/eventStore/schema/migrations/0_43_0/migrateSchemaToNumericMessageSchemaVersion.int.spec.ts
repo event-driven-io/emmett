@@ -5,6 +5,7 @@ import {
   SQL,
   sqlMigration,
   DumboError,
+  LockNotAvailableError,
   QueryCanceledError,
   type Dumbo,
   type RunSQLMigrationsResult,
@@ -625,6 +626,7 @@ void describe('Numeric message schema version migrations', () => {
       options?: MigrationOptions & {
         dryRun?: 'diff' | 'transactional';
         migrationTimeoutMS?: number;
+        lockTimeoutMS?: number;
       },
     ) => migrateSchemaToNumericMessageSchemaVersion({ pool, ...options });
 
@@ -733,6 +735,34 @@ void describe('Numeric message schema version migrations', () => {
             (error) =>
               DumboError.isInstanceOf(error, {
                 errorType: QueryCanceledError.ErrorType,
+              }),
+          );
+          return { success: false, result: undefined };
+        });
+      } finally {
+        await locker.close();
+      }
+
+      assertEqual('text', await readColumnType());
+      assertDeepEqual(await readVersions(), ['1', '1', '2', '3']);
+    });
+
+    void it('fails on the lock timeout while another transaction holds a lock', async () => {
+      await build_16_1_store();
+      const locker = dumbo({
+        driver: pgDumboDriver,
+        connectionString: database.connectionString,
+      });
+      try {
+        await locker.withTransaction(async ({ execute }) => {
+          await execute.command(
+            SQL`LOCK TABLE emt_messages IN ACCESS SHARE MODE`,
+          );
+          await assertThrowsAsync(
+            () => migrate({ lockTimeoutMS: 10 }),
+            (error) =>
+              DumboError.isInstanceOf(error, {
+                errorType: LockNotAvailableError.ErrorType,
               }),
           );
           return { success: false, result: undefined };

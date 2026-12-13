@@ -3,11 +3,12 @@ import {
   schemaComponent,
   type AnySchemaComponent,
   type Dumbo,
-  type MigrationDryRun,
   type MigrationStyle,
+  type MigratorOptions,
   type RunSQLMigrationsResult,
   type SQLMigration,
 } from '@event-driven-io/dumbo';
+import type { PgTimeouts } from '@event-driven-io/dumbo/pg';
 import type { JSONSerializationOptions } from '@event-driven-io/emmett';
 import type { PostgresEventStoreOptions } from '../postgreSQLEventStore';
 import {
@@ -45,10 +46,8 @@ export { schemaSQL };
 export type CreateEventStoreSchemaOptions = {
   components?: ReadonlyArray<AnySchemaComponent>;
   migrations?: SQLMigration[];
-  dryRun?: MigrationDryRun | undefined;
-  ignoreMigrationHashMismatch?: boolean | undefined;
-  migrationTimeoutMS?: number | undefined;
-} & JSONSerializationOptions &
+} & Omit<MigratorOptions<PgTimeouts>, 'migrationTable' | 'execute'> &
+  JSONSerializationOptions &
   EventStoreDatabaseSchemaOptions;
 
 export const eventStoreSchemaComponent = (

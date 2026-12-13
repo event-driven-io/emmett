@@ -3,13 +3,13 @@
   "module": "index.ts",
   "type": "module",
   "devDependencies": {
-    "@types/bun": "1.4.4"
+    "@types/bun": "1.4.5"
   },
   "peerDependencies": {
     "typescript": "^7.0.2"
   },
   "dependencies": {
     "@event-driven-io/emmett": "0.43.0-beta.54",
-    "web-streams-polyfill": "^4.3.0"
+    "web-streams-polyfill": "^4.5.1"
   }
 }

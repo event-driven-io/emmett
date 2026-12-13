@@ -133,10 +133,10 @@ void describe('Emmett ESLint dumbo SQLite import restrictions', () => {
 });
 
 const nodeBuiltinViolationsIn = async (file: string) => {
-  const config = (await new ESLint({ cwd: repoRoot }).calculateConfigForFile(
+  const config = await new ESLint({ cwd: repoRoot }).calculateConfigForFile(
     path.join(repoRoot, file),
-  )) as Linter.Config;
-  const rule = config.rules?.['no-restricted-imports'];
+  );
+  const rule = config?.rules?.['no-restricted-imports'];
 
   return new Linter()
     .verify(`import fs from 'node:fs';\n`, {

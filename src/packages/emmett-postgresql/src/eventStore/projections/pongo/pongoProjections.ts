@@ -10,10 +10,10 @@ import {
 import {
   pongoClient,
   pongoSchema,
-  type PongoClient,
   type PongoDBCollectionOptions,
   type PongoDocument,
 } from '@event-driven-io/pongo';
+import type { AnyPostgreSQLPongoClient } from '@event-driven-io/pongo/pg';
 import {
   postgreSQLProjection,
   postgreSQLProjectionSchema,
@@ -26,7 +26,7 @@ import { pongoDriverOf } from '../../eventStoreDriver';
 
 export type PongoProjectionHandlerContext =
   PostgreSQLProjectionHandlerContext & {
-    pongo: PongoClient;
+    pongo: AnyPostgreSQLPongoClient;
   };
 
 const pongoSchemaOptions = (context: PostgreSQLProjectionHandlerContext) => ({

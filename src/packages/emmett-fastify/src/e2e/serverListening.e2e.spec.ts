@@ -1,6 +1,12 @@
 import { assertThatArray } from '@event-driven-io/emmett';
+import type { AddressInfo } from 'node:net';
 import { describe, it } from 'vitest';
 import { getApplication, startAPI } from '..';
+
+const listeningAt = (address: AddressInfo | string) =>
+  typeof address === 'string'
+    ? address
+    : `http://${address.family === 'IPv6' ? `[${address.address}]` : address.address}:${address.port}`;
 
 void describe('Server listening E2E', () => {
   void it("logs the listening line through Fastify's logger enabled in serverOptions", async () => {
@@ -21,9 +27,9 @@ void describe('Server listening E2E', () => {
           .filter(({ msg }) => msg.startsWith('Server listening'))
           .map(({ level, msg }) => ({ level, msg })),
       ).containsExactlyInAnyOrder(
-        app.addresses().map(({ address, family, port }) => ({
+        app.addresses().map((address) => ({
           level: 30,
-          msg: `Server listening at http://${family === 'IPv6' ? `[${address}]` : address}:${port}`,
+          msg: `Server listening at ${listeningAt(address)}`,
         })),
       );
     } finally {
