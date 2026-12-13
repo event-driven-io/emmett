@@ -93,6 +93,7 @@ export type StoreProcessorCheckpoint<
     version: number | undefined;
     lastCheckpoint: ProcessorCheckpoint | null;
     partition?: string;
+    processorInstanceId?: string;
   },
   context: HandlerContext,
 ) => Promise<StoreProcessorCheckpointResult>;
@@ -102,7 +103,10 @@ export type StoreProcessorCheckpointResult =
       success: true;
       newCheckpoint: ProcessorCheckpoint | null;
     }
-  | { success: false; reason: 'IGNORED' | 'MISMATCH' | 'CURRENT_AHEAD' };
+  | {
+      success: false;
+      reason: 'IGNORED' | 'MISMATCH' | 'CURRENT_AHEAD' | 'TAKEN_OVER';
+    };
 
 export type ReadProcessorCheckpointResult = {
   lastCheckpoint: ProcessorCheckpoint | null;

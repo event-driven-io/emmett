@@ -88,10 +88,9 @@ $emt_try_acquire_processor_lock$;
 
 export const tryAcquireProcessorLockSQL = tryAcquireProcessorLockSQLFor();
 
-export const releaseProcessorLockSQLFor = (databaseSchemaName?: string) =>
-  createFunctionIfDoesNotExistSQL(
-    'emt_release_processor_lock',
-    SQL`
+export const releaseProcessorLockFunctionSQLFor = (
+  databaseSchemaName?: string,
+) => SQL`
 CREATE OR REPLACE FUNCTION ${postgreSQLFunctionName(databaseSchemaName, 'emt_release_processor_lock')}(
     p_lock_key              BIGINT,
     p_processor_id          TEXT,
@@ -109,7 +108,7 @@ BEGIN
     IF p_projection_name IS NOT NULL THEN
         UPDATE ${tableReference(databaseSchemaName, projectionsTable.name)}
         SET status = 'active',
-            last_updated = now()
+            last_updated = clock_timestamp()
         WHERE partition = p_partition
           AND name = p_projection_name
           AND version = p_version;
@@ -118,7 +117,7 @@ BEGIN
     UPDATE ${tableReference(databaseSchemaName, processorsTable.name)}
     SET status = 'stopped',
         processor_instance_id = '${SQL.plain(unknownTag)}',
-        last_updated = now()
+        last_updated = clock_timestamp()
     WHERE processor_id = p_processor_id
       AND partition = p_partition
       AND version = p_version
@@ -126,16 +125,38 @@ BEGIN
 
     GET DIAGNOSTICS v_rows_updated = ROW_COUNT;
 
-    PERFORM pg_advisory_unlock(p_lock_key);
-
     RETURN v_rows_updated > 0;
 END;
 $emt_release_processor_lock$;
-`,
+`;
+
+export const releaseProcessorLockSQLFor = (databaseSchemaName?: string) =>
+  createFunctionIfDoesNotExistSQL(
+    'emt_release_processor_lock',
+    releaseProcessorLockFunctionSQLFor(databaseSchemaName),
     databaseSchemaName,
   );
 
 export const releaseProcessorLockSQL = releaseProcessorLockSQLFor();
+
+export type RenewProcessorLockParams = {
+  databaseSchemaName?: string;
+  processorId: string;
+  partition: string;
+  version: number;
+  processorInstanceId: string;
+};
+
+export const renewProcessorLockSQL = (params: RenewProcessorLockParams) =>
+  SQL`
+    UPDATE ${tableReference(params.databaseSchemaName, processorsTable.name)}
+    SET last_updated = clock_timestamp()
+    WHERE processor_id = ${params.processorId}
+      AND partition = ${params.partition}
+      AND version = ${params.version}
+      AND processor_instance_id = ${params.processorInstanceId}
+      AND status = 'running';
+  `;
 
 type CallTryAcquireProcessorLockParams = {
   databaseSchemaName?: string;

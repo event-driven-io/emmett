@@ -7,6 +7,7 @@ import {
   assertThrowsAsync,
   assertTrue,
   defaultTag,
+  unknownTag,
 } from '@event-driven-io/emmett';
 import { afterAll, beforeAll, describe, it, vi } from 'vitest';
 import { createEventStoreSchema, PostgreSQLEventStoreCheckpoint } from '.';
@@ -14,7 +15,10 @@ import {
   sharedPostgreSQLDatabase,
   type PostgreSQLTestDatabase,
 } from '../../testing/postgreSQLTestDatabase';
-import { tryAcquireProcessorLock } from '../projections/locks/tryAcquireProcessorLock';
+import {
+  releaseProcessorLock,
+  tryAcquireProcessorLock,
+} from '../projections/locks/tryAcquireProcessorLock';
 import { readProcessorCheckpoint } from './readProcessorCheckpoint';
 import { storeProcessorCheckpoint } from './storeProcessorCheckpoint';
 
@@ -492,6 +496,96 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
     }
 
     assertEqual(calls, 0);
+  });
+
+  void it('stores processor_instance_id on initial insert and returns TAKEN_OVER on owner mismatch', async () => {
+    const processorId = 'processor-fenced-owner';
+
+    const insertResult = await storeProcessorCheckpoint(pool.execute, {
+      processorId,
+      lastProcessedCheckpoint: null,
+      newCheckpoint: checkpoint1,
+      version: 1,
+      processorInstanceId: 'inst-a',
+    });
+    assertDeepEqual(insertResult, {
+      success: true,
+      newCheckpoint: checkpoint1,
+    });
+
+    const row = await pool.execute.query<{ processor_instance_id: string }>(
+      SQL`SELECT processor_instance_id FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
+    );
+    assertEqual(row.rows[0]?.processor_instance_id, 'inst-a');
+
+    const takenOverResult = await storeProcessorCheckpoint(pool.execute, {
+      processorId,
+      lastProcessedCheckpoint: checkpoint1,
+      newCheckpoint: checkpoint2,
+      version: 1,
+      processorInstanceId: 'inst-b',
+    });
+    assertDeepEqual(takenOverResult, {
+      success: false,
+      reason: 'TAKEN_OVER',
+    });
+
+    const stored = await readProcessorCheckpoint(pool.execute, { processorId });
+    assertDeepEqual(stored, { lastProcessedCheckpoint: checkpoint1 });
+  });
+
+  void it('rejects stalled Replica A with TAKEN_OVER even after Replica B cleanly released its lock back to unknownTag', async () => {
+    const processorId = 'processor-taken-over-after-release';
+
+    const acquiredA = await tryAcquireProcessorLock(pool.execute, {
+      lockKey: processorId,
+      processorId,
+      version: 1,
+      partition: defaultTag,
+      processorInstanceId: 'inst-a',
+      lockTimeoutSeconds: 30,
+    });
+    assertTrue(acquiredA.acquired);
+
+    await pool.execute.command(
+      SQL`UPDATE emt_processors SET last_updated = clock_timestamp() - interval '35 seconds' WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
+    );
+
+    const acquiredB = await tryAcquireProcessorLock(pool.execute, {
+      lockKey: processorId,
+      processorId,
+      version: 1,
+      partition: defaultTag,
+      processorInstanceId: 'inst-b',
+      lockTimeoutSeconds: 30,
+    });
+    assertTrue(acquiredB.acquired);
+
+    const releasedB = await releaseProcessorLock(pool.execute, {
+      lockKey: processorId,
+      processorId,
+      version: 1,
+      partition: defaultTag,
+      processorInstanceId: 'inst-b',
+    });
+    assertTrue(releasedB);
+
+    const row = await pool.execute.query<{ processor_instance_id: string }>(
+      SQL`SELECT processor_instance_id FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
+    );
+    assertEqual(row.rows[0]?.processor_instance_id, unknownTag);
+
+    const stalledAResult = await storeProcessorCheckpoint(pool.execute, {
+      processorId,
+      lastProcessedCheckpoint: null,
+      newCheckpoint: checkpoint1,
+      version: 1,
+      processorInstanceId: 'inst-a',
+    });
+    assertDeepEqual(stalledAResult, {
+      success: false,
+      reason: 'TAKEN_OVER',
+    });
   });
 });
 

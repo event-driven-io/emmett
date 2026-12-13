@@ -7,6 +7,7 @@ import {
 import {
   callReleaseProcessorLock,
   callTryAcquireProcessorLock,
+  renewProcessorLockSQL,
 } from '../../schema/processors/processorsLocks';
 
 export type TryAcquireProcessorLockOptions = {
@@ -102,4 +103,21 @@ export const releaseProcessorLock = async (
   );
 
   return result;
+};
+
+export type RenewProcessorLockOptions = {
+  databaseSchemaName?: string;
+  processorId: string;
+  version: number;
+  partition: string;
+  processorInstanceId: string;
+};
+
+export const renewProcessorLock = async (
+  execute: SQLExecutor,
+  options: RenewProcessorLockOptions,
+): Promise<boolean> => {
+  const result = await execute.command(renewProcessorLockSQL(options));
+
+  return (result.rowCount ?? 0) > 0;
 };

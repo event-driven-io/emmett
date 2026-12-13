@@ -12,11 +12,19 @@ import {
   migration_0_43_0_addNumericSchemaVersionAppendFor,
   migration_0_43_0_enforceStreamExistenceFor,
 } from './0_43_0/0_43_0.migration';
+import {
+  migration_1_1_0_processorLockFencing,
+  migration_1_1_0_processorLockFencingFor,
+} from './1_1_0/1_1_0.migration';
 
 export { eventStoreSchemaSQL, schemaSQL };
 export * from './0_43_0/migrateSchemaToNumericMessageSchemaVersion';
+export {
+  migration_1_1_0_processorLockFencing,
+  migration_1_1_0_processorLockFencingFor,
+};
 
-export const currentPostgreSQLEventStoreSchemaVersion = '0.43.0';
+export const currentPostgreSQLEventStoreSchemaVersion = '1.1.0';
 
 export const schemaMigrationFor = (
   options?: EventStoreDatabaseSchemaOptions,
@@ -33,6 +41,7 @@ export const pastEventStoreSchemaMigrations: SQLMigration[] = [
   ...migrations_0_38_7,
   ...migrations_0_42_0,
   ...migrations_0_43_0,
+  migration_1_1_0_processorLockFencing,
 ];
 
 export const eventStoreSchemaMigrations: SQLMigration[] = [
@@ -51,6 +60,7 @@ export const eventStoreSchemaMigrationsFor = (
         migration_0_43_0_enforceStreamExistenceFor(options),
         migration_0_43_0_addNumericSchemaVersionAppendFor(options),
         migration_0_43_0_addMessageTimestampsAppendFor(options),
+        migration_1_1_0_processorLockFencingFor(options),
         schemaMigrationFor(options),
       ];
 };

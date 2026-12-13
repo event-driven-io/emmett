@@ -134,7 +134,8 @@ export type SQLiteWorkflowProcessorFactory<
       Output,
       MetaDataType,
       HandlerContext,
-      StoredMessage
+      StoredMessage,
+      Driver
     >,
     'messageStore'
   >,
@@ -210,7 +211,8 @@ export const sqliteEventStoreConsumer = <
       });
 
   const workflowProcessorFactory: SQLiteWorkflowProcessorFactory<
-    ConsumerMessageType
+    ConsumerMessageType,
+    Driver
   > = (processorOptions) => {
     const migrationOptions =
       processorOptions.migrationOptions ?? processorMetadataSchema;

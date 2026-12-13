@@ -34,6 +34,7 @@ import { getSQLiteEventStore } from '../../../../eventStore/SQLiteEventStore';
 import { createEventStoreSchema } from '../../../../eventStore/schema';
 import {
   migration_0_43_0_numericMessageSchemaVersionFor,
+  migration_1_1_0_processorLockTimestampsFor,
   schemaMigrationFor,
 } from '../../../../eventStore/schema/migrations';
 
@@ -139,6 +140,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
       }),
       [
         migration_0_43_0_numericMessageSchemaVersionFor(schemaOptions).name,
+        migration_1_1_0_processorLockTimestampsFor(schemaOptions).name,
         schemaMigrationFor(schemaOptions).name,
       ],
     );
@@ -167,6 +169,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
 
       assertDeepEqual(dryRunResult.applied, [
         migration_0_43_0_numericMessageSchemaVersionFor(schemaOptions),
+        migration_1_1_0_processorLockTimestampsFor(schemaOptions),
         schemaMigrationFor(schemaOptions),
       ]);
       assertFalse(await configuredTableExists('events', 'emt_streams'));
@@ -178,6 +181,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
 
       assertDeepEqual(applied, [
         migration_0_43_0_numericMessageSchemaVersionFor(schemaOptions),
+        migration_1_1_0_processorLockTimestampsFor(schemaOptions),
         schemaMigrationFor(schemaOptions),
       ]);
       assertTrue(await configuredTableExists('events', 'emt_streams'));
@@ -188,6 +192,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
         }),
         [
           migration_0_43_0_numericMessageSchemaVersionFor(schemaOptions).name,
+          migration_1_1_0_processorLockTimestampsFor(schemaOptions).name,
           schemaMigrationFor(schemaOptions).name,
         ],
       );

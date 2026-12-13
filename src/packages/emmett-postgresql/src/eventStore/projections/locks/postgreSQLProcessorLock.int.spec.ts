@@ -22,11 +22,24 @@ import {
   type PostgreSQLTestDatabase,
 } from '../../../testing/postgreSQLTestDatabase';
 import { createEventStoreSchema } from '../../schema';
-import { postgreSQLProcessorLock } from './postgreSQLProcessorLock';
+import {
+  postgreSQLProcessorLock,
+  toProcessorLockKey,
+} from './postgreSQLProcessorLock';
 import {
   postgreSQLProjectionLock,
   toProjectionLockKey,
 } from './postgreSQLProjectionLock';
+import {
+  handleProjections,
+  transactionToPostgreSQLProjectionHandlerContext,
+} from '../postgreSQLProjection';
+import {
+  activateProjection,
+  deactivateProjection,
+  registerProjection,
+} from '../management';
+import { pgEventStoreDriver } from '../../../pg';
 
 const naming = {
   ...EmmettTelemetryNaming,
@@ -1361,6 +1374,327 @@ void describe('tryAcquireProcessorLock', () => {
       }
 
       assertEqual(calls, 0);
+    });
+
+    void it('records not_held on unacquired renew with zero DB updates, renewed on active renew, taken_over after takeover with zero logs, and exception log on thrown error', async () => {
+      const processorId = 'processor_observability_renew';
+
+      await given(() => ({}))
+        .when(async (_, config) => {
+          const observability = ObservabilityScope({
+            ...config,
+            attributePrefix: 'emmett',
+          });
+          const lockA = postgreSQLProcessorLock({
+            lockKey: `lock_${processorId}`,
+            processorId,
+            ...defaultPartitionAndVersion1,
+            processorInstanceId: 'instance_a',
+            lockTimeoutSeconds: 30,
+          });
+          assertEqual(lockA.renewIntervalInMs, 10_000);
+
+          const notHeld = await observability.startScope(S.renew, (scope) =>
+            lockA.renew!({
+              execute: pool.execute,
+              observabilityScope: scope,
+            }),
+          );
+          assertFalse(notHeld);
+
+          assertTrue(await lockA.tryAcquire({ execute: pool.execute }));
+
+          await pool.execute.command(
+            SQL`UPDATE emt_processors SET last_updated = clock_timestamp() - interval '35 seconds' WHERE processor_id = ${processorId}`,
+          );
+
+          const renewed = await observability.startScope(S.renew, (scope) =>
+            lockA.renew!({
+              execute: pool.execute,
+              observabilityScope: scope,
+            }),
+          );
+          assertTrue(renewed);
+
+          const lockB = postgreSQLProcessorLock({
+            lockKey: `lock_${processorId}`,
+            processorId,
+            ...defaultPartitionAndVersion1,
+            processorInstanceId: 'instance_b',
+            lockTimeoutSeconds: 30,
+          });
+          assertFalse(await lockB.tryAcquire({ execute: pool.execute }));
+
+          await pool.execute.command(
+            SQL`UPDATE emt_processors SET last_updated = clock_timestamp() - interval '35 seconds' WHERE processor_id = ${processorId}`,
+          );
+          assertTrue(await lockB.tryAcquire({ execute: pool.execute }));
+
+          const afterTakeover = await observability.startScope(
+            S.renew,
+            (scope) =>
+              lockA.renew!({
+                execute: pool.execute,
+                observabilityScope: scope,
+              }),
+          );
+          assertFalse(afterTakeover);
+
+          await lockB.release({ execute: pool.execute });
+        })
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed(S.renew.operation, {
+              attributes: { [A.processor.lock.renew.result]: 'not_held' },
+            })
+            .hasKind('internal')
+            .hasNoAttributeStartingWith('messaging.')
+            .noLogs();
+          spans
+            .hasSingleSpanNamed(S.renew.operation, {
+              attributes: { [A.processor.lock.renew.result]: 'renewed' },
+            })
+            .hasKind('internal')
+            .hasNoAttributeStartingWith('messaging.')
+            .noLogs();
+          spans
+            .hasSingleSpanNamed(S.renew.operation, {
+              attributes: { [A.processor.lock.renew.result]: 'taken_over' },
+            })
+            .hasKind('internal')
+            .hasNoAttributeStartingWith('messaging.')
+            .noLogs();
+        });
+
+      await given(() => ({}))
+        .when(async (_, config) => {
+          const observability = ObservabilityScope({
+            ...config,
+            attributePrefix: 'emmett',
+          });
+          const lock = postgreSQLProcessorLock({
+            lockKey: `lock_${processorId}_err`,
+            processorId: `${processorId}_err`,
+            ...defaultPartitionAndVersion1,
+            processorInstanceId: 'instance_err',
+            lockTimeoutSeconds: 30,
+          });
+          assertTrue(await lock.tryAcquire({ execute: pool.execute }));
+
+          const failingExecute: SQLExecutor = {
+            ...pool.execute,
+            command: () => Promise.reject(new Error('pg renew boom')),
+          };
+
+          let caught: unknown;
+          try {
+            await observability.startScope(S.renew, (scope) =>
+              lock.renew!({
+                execute: failingExecute,
+                observabilityScope: scope,
+              }),
+            );
+          } catch (err) {
+            caught = err;
+          }
+          assertTrue(caught instanceof Error);
+          await lock.release({ execute: pool.execute });
+        })
+        .then(({ spans }) => {
+          spans
+            .hasSingleSpanNamed(S.renew.operation)
+            .logged('error', `${S.renew.operation}.exception`)
+            .loggedCount(1);
+        });
+    });
+
+    void it('releases PostgreSQL processor lock without calling pg_advisory_unlock', async () => {
+      const processorId = 'processor_no_advisory_unlock';
+      const prosrcResult = await pool.execute.query<{ prosrc: string }>(
+        SQL`SELECT prosrc FROM pg_proc WHERE proname = 'emt_release_processor_lock' AND pronamespace = current_schema()::regnamespace`,
+      );
+      assertTrue(prosrcResult.rows.length > 0);
+      assertFalse(
+        prosrcResult.rows[0]!.prosrc.includes('pg_advisory_unlock'),
+        'Expected emt_release_processor_lock not to call pg_advisory_unlock',
+      );
+
+      const lock = postgreSQLProcessorLock({
+        processorId,
+        ...defaultPartitionAndVersion1,
+        processorInstanceId: 'instance_no_unlock',
+      });
+      assertTrue(await lock.tryAcquire({ execute: pool.execute }));
+      await lock.release({ execute: pool.execute });
+
+      const status = await getProcessorStatus(pool.execute, {
+        processorId,
+        ...defaultPartitionAndVersion1,
+      });
+      assertEqual(status?.status, 'stopped');
+      assertEqual(status?.processor_instance_id, unknownTag);
+    });
+
+    void it('generates schema-qualified lock keys across toProcessorLockKey and toProjectionLockKey and permits concurrent acquisition in schema_a and schema_b', async () => {
+      await createEventStoreSchema({
+        pool,
+        schema: { databaseSchemaName: 'schema_a' },
+      });
+      await createEventStoreSchema({
+        pool,
+        schema: { databaseSchemaName: 'schema_b' },
+      });
+
+      const procKeyA = toProcessorLockKey({
+        databaseSchemaName: 'schema_a',
+        processorId: 'orders',
+        partition: defaultTag,
+        version: 1,
+      });
+      const procKeyB = toProcessorLockKey({
+        databaseSchemaName: 'schema_b',
+        processorId: 'orders',
+        partition: defaultTag,
+        version: 1,
+      });
+      assertTrue(procKeyA !== procKeyB);
+
+      const projKeyA = toProjectionLockKey({
+        databaseSchemaName: 'schema_a',
+        projectionName: 'orders_summary',
+        partition: defaultTag,
+        version: 1,
+      });
+      const projKeyB = toProjectionLockKey({
+        databaseSchemaName: 'schema_b',
+        projectionName: 'orders_summary',
+        partition: defaultTag,
+        version: 1,
+      });
+      assertTrue(projKeyA !== projKeyB);
+
+      const lockA = postgreSQLProcessorLock({
+        databaseSchemaName: 'schema_a',
+        processorId: 'orders',
+        partition: defaultTag,
+        version: 1,
+        processorInstanceId: 'inst-a',
+      });
+      const lockB = postgreSQLProcessorLock({
+        databaseSchemaName: 'schema_b',
+        processorId: 'orders',
+        partition: defaultTag,
+        version: 1,
+        processorInstanceId: 'inst-b',
+      });
+
+      const aHeld = asyncAwaiter();
+      const bDone = asyncAwaiter();
+
+      const [acquiredA, acquiredB] = await Promise.all([
+        pool.withTransaction(async (tx) => {
+          const ok = await lockA.tryAcquire({ execute: tx.execute });
+          aHeld.resolve();
+          await bDone.wait;
+          return ok;
+        }),
+        (async () => {
+          await aHeld.wait;
+          const ok = await pool.withTransaction((tx) =>
+            lockB.tryAcquire({ execute: tx.execute }),
+          );
+          bDone.resolve();
+          return ok;
+        })(),
+      ]);
+
+      assertTrue(acquiredA);
+      assertTrue(acquiredB);
+
+      const projectionDef = {
+        name: 'orders_summary',
+        version: 1,
+        canHandle: ['OrderPlaced'],
+        handle: () => Promise.resolve(),
+      };
+      await registerProjection(pool.execute, {
+        databaseSchemaName: 'schema_a',
+        partition: defaultTag,
+        status: 'active',
+        registration: { type: 'inline', projection: projectionDef },
+      });
+      await registerProjection(pool.execute, {
+        databaseSchemaName: 'schema_b',
+        partition: defaultTag,
+        status: 'active',
+        registration: { type: 'inline', projection: projectionDef },
+      });
+
+      const projAHeld = asyncAwaiter();
+      const projBDone = asyncAwaiter();
+
+      const [inlineAOk, mgmtBOk] = await Promise.all([
+        pool.withTransaction(async (tx) => {
+          await handleProjections({
+            ...transactionToPostgreSQLProjectionHandlerContext(
+              { pool, driver: pgEventStoreDriver },
+              tx,
+            ),
+            migrationOptions: { databaseSchemaName: 'schema_a' },
+            projections: [
+              {
+                ...projectionDef,
+                handle: async () => {
+                  projAHeld.resolve();
+                  await projBDone.wait;
+                },
+              },
+            ],
+            partition: defaultTag,
+            onInlineProjectionRefused: 'fail',
+            events: [
+              {
+                type: 'OrderPlaced',
+                kind: 'Event',
+                schemaVersion: 1,
+                data: {},
+                metadata: {
+                  messageId: 'msg-1',
+                  streamName: 'order-1',
+                  streamPosition: 1n,
+                  globalPosition: '1:1',
+                  checkpoint:
+                    '00000000000000000001:0000000000000000001' as never,
+                },
+              },
+            ],
+          });
+          return true;
+        }),
+        (async () => {
+          await projAHeld.wait;
+          const deactivated = await deactivateProjection(pool.execute, {
+            databaseSchemaName: 'schema_b',
+            name: 'orders_summary',
+            partition: defaultTag,
+            version: 1,
+          });
+          const activated = await activateProjection(pool.execute, {
+            databaseSchemaName: 'schema_b',
+            name: 'orders_summary',
+            partition: defaultTag,
+            version: 1,
+          });
+          projBDone.resolve();
+          return deactivated.deactivated && activated.activated;
+        })(),
+      ]);
+
+      assertTrue(inlineAOk);
+      assertTrue(mgmtBOk);
+
+      await lockA.release({ execute: pool.execute });
+      await lockB.release({ execute: pool.execute });
     });
   });
 });

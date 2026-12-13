@@ -34,6 +34,10 @@ import { readProcessorCheckpoint } from '../../../../../../eventStore/schema/rea
 import { migrations_0_42_0 } from '../../../../../../eventStore/schema/migrations/0_42_0';
 import { migrations_0_43_0 } from '../../../../../../eventStore/schema/migrations/0_43_0';
 import {
+  migration_1_1_0_processorLockTimestampsFor,
+  migrations_1_1_0,
+} from '../../../../../../eventStore/schema/migrations/1_1_0';
+import {
   schemaMigration,
   migration_0_43_0_numericMessageSchemaVersionFor,
   schemaMigrationFor,
@@ -108,6 +112,7 @@ void describe('Schema migrations tests', () => {
     assertDeepEqual(applied, [
       ...migrations_0_42_0,
       ...migrations_0_43_0,
+      ...migrations_1_1_0,
       schemaMigration,
     ]);
     assertThatArray(skipped).isEmpty();
@@ -145,6 +150,7 @@ void describe('Schema migrations tests', () => {
     // Then
     assertDeepEqual(applied, [
       migration_0_43_0_numericMessageSchemaVersionFor(schemaOptions),
+      migration_1_1_0_processorLockTimestampsFor(schemaOptions),
       schemaMigrationFor(schemaOptions),
     ]);
     assertThatArray(skipped).isEmpty();
@@ -180,6 +186,7 @@ void describe('Schema migrations tests', () => {
     assertDeepEqual(skipped, [
       ...migrations_0_42_0,
       ...migrations_0_43_0,
+      ...migrations_1_1_0,
       schemaMigration,
     ]);
   });
@@ -207,6 +214,7 @@ void describe('Schema migrations tests', () => {
     assertDeepEqual(dryRun.applied, [
       ...migrations_0_42_0,
       ...migrations_0_43_0,
+      ...migrations_1_1_0,
       schemaMigration,
     ]);
     assertFalse(await tableExists(connection.execute, 'dmb_migrations'));
@@ -219,6 +227,7 @@ void describe('Schema migrations tests', () => {
     assertDeepEqual(applied, [
       ...migrations_0_42_0,
       ...migrations_0_43_0,
+      ...migrations_1_1_0,
       schemaMigration,
     ]);
     assertThatArray(skipped).isEmpty();

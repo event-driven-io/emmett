@@ -45,7 +45,7 @@ import {
   type SingleMessageHandlerResult,
   type SingleRecordedMessageHandlerWithContext,
 } from '../typing';
-import { systemClock, type Clock } from '../utils/clock';
+import { systemClock, unrefTimer, type Clock } from '../utils/clock';
 import { onShutdown } from '../utils/lifecycle';
 import { asyncAwaiter } from '../utils/promises';
 import { asyncRetry, type AsyncRetryOptions } from '../utils/retry';
@@ -60,6 +60,7 @@ import { inMemoryCheckpointer } from './inMemoryProcessors';
 import { processorCollector, processorObservability } from './observability';
 import {
   DefaultProcessorLockPolicy,
+  DefaultProcessorLockRenewIntervalInMs,
   type LockAcquisitionPolicy,
   type ProcessorLock,
   type ProcessorLockOptions,
@@ -189,6 +190,9 @@ export type MessageProcessor<
   close: (
     closeOptions?: PartialHandlerContext<HandlerContext>,
   ) => Promise<void>;
+  renewLock?: (
+    options?: PartialHandlerContext<HandlerContext>,
+  ) => Promise<boolean>;
   isActive: boolean;
   lastHandledCheckpoint: ProcessorCheckpoint | null;
   /**
@@ -871,6 +875,100 @@ export const reactor = <
   let isActive = false;
   let isClosed = false;
   let isLockAcquired = false;
+  let lastLockRenewedAt = 0;
+  let isRenewingLock = false;
+  let batchRenewTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearBatchRenewTimer = () => {
+    if (batchRenewTimer !== null) {
+      clearTimeout(batchRenewTimer);
+      batchRenewTimer = null;
+    }
+  };
+
+  const lockRenewIntervalMs = (): number =>
+    lockOptions.lock?.renewIntervalInMs ??
+    DefaultProcessorLockRenewIntervalInMs;
+
+  const renewExceptionEventName: TelemetryName = `${EmmettSpans.processor.lock.renew.operation}.exception`;
+
+  const executeLockRenew = async (
+    partialOptions?: PartialHandlerContext<HandlerContext>,
+  ): Promise<boolean> => {
+    const lock = lockOptions.lock;
+    if (!isActive || !isLockAcquired || !lock?.renew) return isActive;
+    if (isRenewingLock) return isActive;
+
+    isRenewingLock = true;
+    const callerOptions: PartialHandlerContext<HandlerContext> =
+      partialOptions ?? {};
+    try {
+      return await collector.lifecycleScope(
+        EmmettSpans.processor.lock.renew,
+        { processorId, instanceId, type },
+        async (renewScope) => {
+          let loggedRenewException = false;
+          const trackedScope: ObservabilityScope = {
+            ...renewScope,
+            log: (event) => {
+              if (event.name === renewExceptionEventName) {
+                loggedRenewException = true;
+              }
+              renewScope.log(event);
+            },
+          };
+
+          try {
+            const renewed = await processingScope<boolean>(
+              (context) =>
+                lock.renew!({
+                  ...context,
+                  observabilityScope: trackedScope,
+                }),
+              { ...callerOptions, observabilityScope: trackedScope },
+            );
+
+            if (!renewed) {
+              isActive = false;
+              isLockAcquired = false;
+              lastCheckpoint = null;
+              clearBatchRenewTimer();
+              return false;
+            }
+
+            lastLockRenewedAt = clock.now();
+            return true;
+          } catch (err) {
+            if (!loggedRenewException) {
+              renewScope.log(
+                LogEvent.error(renewExceptionEventName, {
+                  body: 'Processor lock renewal failed',
+                  error: err,
+                  attributes: { ...processorIds },
+                }),
+              );
+            }
+            throw err;
+          }
+        },
+        callerOptions.observabilityScope,
+      );
+    } finally {
+      isRenewingLock = false;
+    }
+  };
+
+  const renewLock = async (
+    partialOptions?: PartialHandlerContext<HandlerContext>,
+  ): Promise<boolean> => {
+    if (!isActive) return false;
+    const lock = lockOptions.lock;
+    if (!isLockAcquired || !lock?.renew) return true;
+
+    if (clock.now() - lastLockRenewedAt < lockRenewIntervalMs()) return true;
+
+    return executeLockRenew(partialOptions);
+  };
 
   let lastCheckpoint: ProcessorCheckpoint | null = null;
   let lastStoredCheckpoint: ProcessorCheckpoint | null = null;
@@ -962,6 +1060,7 @@ export const reactor = <
 
         isActive = false;
         isClosed = true;
+        clearBatchRenewTimer();
 
         if (closeSignal) {
           closeSignal();
@@ -1008,6 +1107,40 @@ export const reactor = <
   ): Promise<BatchMessageHandlerResult> => {
     let failedBatch:
       RecordedMessage<MessageType, MessageMetadataType>[] | undefined;
+    let takenOver = false;
+    let batchFinished = false;
+
+    const scheduleBatchRenew = (delayMs: number) => {
+      if (
+        batchFinished ||
+        !isActive ||
+        !isLockAcquired ||
+        !lockOptions.lock?.renew
+      )
+        return;
+
+      clearBatchRenewTimer();
+      batchRenewTimer = setTimeout(() => {
+        batchRenewTimer = null;
+        if (batchFinished || !isActive || !isLockAcquired) return;
+
+        void executeLockRenew(partialContext)
+          .catch(() => true)
+          .then((keepGoing) => {
+            if (keepGoing && !batchFinished && isActive && isLockAcquired) {
+              scheduleBatchRenew(lockRenewIntervalMs());
+            }
+          });
+      }, delayMs);
+      unrefTimer(batchRenewTimer);
+    };
+
+    if (isLockAcquired && lockOptions.lock?.renew) {
+      const elapsed = Math.max(0, clock.now() - lastLockRenewedAt);
+      const initialDelay = Math.max(1, lockRenewIntervalMs() - elapsed);
+      scheduleBatchRenew(initialDelay);
+    }
+
     try {
       const result = await processingScope(
         async (context) => {
@@ -1075,6 +1208,9 @@ export const reactor = <
               ? messageProcessingResult.lastSuccessfulMessage
               : messagesAboveCheckpoint[messagesAboveCheckpoint.length - 1];
 
+          const previousHandledCheckpoint = lastHandledCheckpoint;
+          const previousHandledTimestamp = lastHandledTimestamp;
+
           if (checkpointMessage) {
             lastHandledCheckpoint =
               getCheckpoint(
@@ -1103,19 +1239,34 @@ export const reactor = <
                   >,
                   lastCheckpoint: lastStoredCheckpoint,
                   partition,
+                  processorInstanceId: instanceId,
                 },
                 context,
               );
 
-            // TODO: Handle a checkpoint store that returns success: false
             if (storeCheckpointResult.success) {
-              // TODO: Add correct handling of the storing checkpoint
               lastCheckpoint = storeCheckpointResult.newCheckpoint;
               lastStoredCheckpoint = storeCheckpointResult.newCheckpoint;
               scope.setAttributes({
                 [EmmettAttributes.processor.checkpoint.after]:
                   storeCheckpointResult.newCheckpoint ?? undefined,
               });
+            } else if (storeCheckpointResult.reason === 'TAKEN_OVER') {
+              takenOver = true;
+              isActive = false;
+              isLockAcquired = false;
+              lastHandledCheckpoint = previousHandledCheckpoint;
+              lastHandledTimestamp = previousHandledTimestamp;
+              scope.setAttributes({
+                [EmmettAttributes.processor.result]: 'stop',
+              });
+              return {
+                type: 'STOP' as const,
+                reason: 'TAKEN_OVER',
+                error: new EmmettError(
+                  `Processor '${processorId}' lock was taken over by another instance`,
+                ),
+              };
             }
           }
 
@@ -1133,6 +1284,11 @@ export const reactor = <
         },
         { ...partialContext, observabilityScope: scope },
       );
+
+      if (takenOver) {
+        lastCheckpoint = null;
+        return { type: 'STOP', reason: 'TAKEN_OVER' };
+      }
 
       if (MessageProcessor.result.isError(result)) lastCheckpoint = null;
 
@@ -1154,6 +1310,9 @@ export const reactor = <
             ),
       );
       throw err;
+    } finally {
+      batchFinished = true;
+      clearBatchRenewTimer();
     }
   };
 
@@ -1339,7 +1498,10 @@ export const reactor = <
             );
           };
 
-          if (lastCheckpoint !== null) {
+          if (
+            lastCheckpoint !== null &&
+            (!lockOptions.lock || isLockAcquired)
+          ) {
             started('checkpoint', lastCheckpoint);
             return {
               lastCheckpoint,
@@ -1361,6 +1523,7 @@ export const reactor = <
                     { ...context, observabilityScope: lockScope },
                   ),
               );
+              if (isLockAcquired) lastLockRenewedAt = clock.now();
             }
 
             const { onStart } = hooks;
@@ -1436,6 +1599,7 @@ export const reactor = <
         observabilityScope: partialOptions.observabilityScope ?? noopScope,
       });
     },
+    renewLock,
     get isActive() {
       return isActive;
     },

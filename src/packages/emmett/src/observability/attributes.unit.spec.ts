@@ -170,11 +170,13 @@ describe('EmmettAttributes for processor and consumer lifecycle logs', () => {
       consumerStart: EmmettAttributes.consumer.start.result,
       lockAcquire: EmmettAttributes.processor.lock.acquire.result,
       lockRelease: EmmettAttributes.processor.lock.release.result,
+      lockRenew: EmmettAttributes.processor.lock.renew.result,
     }).toEqual({
       processorStart: 'emmett.processor.start.result',
       consumerStart: 'emmett.consumer.start.result',
       lockAcquire: 'emmett.processor.lock.acquire.result',
       lockRelease: 'emmett.processor.lock.release.result',
+      lockRenew: 'emmett.processor.lock.renew.result',
     });
   });
 
@@ -235,6 +237,10 @@ describe('EmmettSpans', () => {
           },
           release: {
             operation: 'emmett.processor.lock.release',
+            requiresTarget: false,
+          },
+          renew: {
+            operation: 'emmett.processor.lock.renew',
             requiresTarget: false,
           },
         },

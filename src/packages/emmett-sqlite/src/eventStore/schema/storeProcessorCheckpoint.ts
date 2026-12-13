@@ -5,7 +5,12 @@ import {
   UniqueConstraintError,
   type SQLExecutor,
 } from '@event-driven-io/dumbo';
-import type { ProcessorCheckpoint } from '@event-driven-io/emmett';
+import {
+  bigInt,
+  systemClock,
+  type Clock,
+  type ProcessorCheckpoint,
+} from '@event-driven-io/emmett';
 import {
   defaultTag,
   processorsTable,
@@ -13,7 +18,8 @@ import {
   unknownTag,
 } from './typing';
 
-// for more infos see the postgresql stored procedure version
+const placeholderCheckpoint = bigInt.toNormalizedString(0n);
+
 async function storeSubscriptionCheckpointSQLite(
   execute: SQLExecutor,
   processorId: string,
@@ -23,52 +29,65 @@ async function storeSubscriptionCheckpointSQLite(
   partition: string,
   databaseSchemaName?: string,
   processorInstanceId?: string,
-): Promise<0 | 1 | 2> {
-  processorInstanceId ??= unknownTag;
+  clock: Clock = systemClock,
+): Promise<0 | 1 | 2 | 4> {
+  const instanceId = processorInstanceId ?? unknownTag;
+  const table = tableReference(databaseSchemaName, processorsTable.name);
+  const nowMs = clock.now();
+
   if (checkPosition !== null) {
     const updateResult = await execute.command(
       SQL`
-          UPDATE ${tableReference(databaseSchemaName, processorsTable.name)}
-          SET 
+          UPDATE ${table}
+          SET
             last_processed_checkpoint = ${position},
-            processor_instance_id = ${processorInstanceId}
-          WHERE processor_id = ${processorId} 
-            AND last_processed_checkpoint = ${checkPosition} 
+            last_updated = ${nowMs}
+          WHERE processor_id = ${processorId}
+            AND last_processed_checkpoint = ${checkPosition}
             AND partition = ${partition}
+            AND version = ${version}
+            AND (${instanceId} = ${unknownTag} OR processor_instance_id = ${instanceId})
         `,
     );
     if (updateResult.rowCount && updateResult.rowCount > 0) {
       return 1;
     }
-    const current_position = await singleOrNull(
-      execute.query<{ last_processed_checkpoint: string }>(
+
+    const current = await singleOrNull(
+      execute.query<{
+        last_processed_checkpoint: string;
+        processor_instance_id: string | null;
+      }>(
         SQL`
-          SELECT last_processed_checkpoint FROM ${tableReference(databaseSchemaName, processorsTable.name)} 
-               WHERE processor_id = ${processorId} AND partition = ${partition}`,
+          SELECT last_processed_checkpoint, processor_instance_id
+          FROM ${table}
+          WHERE processor_id = ${processorId}
+            AND partition = ${partition}
+            AND version = ${version}
+          LIMIT 1`,
       ),
     );
 
-    const currentPosition =
-      current_position && current_position?.last_processed_checkpoint !== null
-        ? current_position.last_processed_checkpoint
-        : null;
+    if (
+      current !== null &&
+      instanceId !== unknownTag &&
+      current.processor_instance_id !== instanceId
+    ) {
+      return 4;
+    }
+
+    const currentPosition = current?.last_processed_checkpoint ?? null;
 
     if (currentPosition === position) {
       return 0;
-    } else if (
-      position !== null &&
-      currentPosition !== null &&
-      currentPosition > position
-    ) {
-      return 2;
-    } else {
-      return 2;
     }
+
+    return 2;
   } else {
     try {
       await execute.command(
-        SQL`INSERT INTO ${tableReference(databaseSchemaName, processorsTable.name)} (processor_id, version, last_processed_checkpoint, partition, processor_instance_id) 
-        VALUES (${processorId}, ${version}, ${position}, ${partition}, ${processorInstanceId})`,
+        SQL`INSERT INTO ${table} (processor_id, version, last_processed_checkpoint, partition, processor_instance_id, created_at, last_updated)
+        VALUES (${processorId}, ${version}, ${position}, ${partition}, ${instanceId}, ${nowMs}, ${nowMs})`,
       );
       return 1;
     } catch (err) {
@@ -80,23 +99,53 @@ async function storeSubscriptionCheckpointSQLite(
         throw err;
       }
 
+      const placeholderUpdate = await execute.command(
+        SQL`
+          UPDATE ${table}
+          SET
+            last_processed_checkpoint = ${position},
+            last_updated = ${nowMs}
+          WHERE processor_id = ${processorId}
+            AND last_processed_checkpoint = ${placeholderCheckpoint}
+            AND partition = ${partition}
+            AND version = ${version}
+            AND (${instanceId} = ${unknownTag} OR processor_instance_id = ${instanceId})
+        `,
+      );
+      if (placeholderUpdate.rowCount && placeholderUpdate.rowCount > 0) {
+        return 1;
+      }
+
       const current = await singleOrNull(
-        execute.query<{ last_processed_checkpoint: string }>(
+        execute.query<{
+          last_processed_checkpoint: string;
+          processor_instance_id: string | null;
+        }>(
           SQL`
-            SELECT last_processed_checkpoint FROM ${tableReference(databaseSchemaName, processorsTable.name)} 
-            WHERE processor_id = ${processorId} AND partition = ${partition}`,
+            SELECT last_processed_checkpoint, processor_instance_id
+            FROM ${table}
+            WHERE processor_id = ${processorId}
+              AND partition = ${partition}
+              AND version = ${version}
+            LIMIT 1`,
         ),
       );
-      const currentPosition =
-        current && current?.last_processed_checkpoint !== null
-          ? BigInt(current.last_processed_checkpoint)
-          : null;
+
+      if (
+        current !== null &&
+        instanceId !== unknownTag &&
+        current.processor_instance_id !== instanceId
+      ) {
+        return 4;
+      }
+
+      const currentPosition = current?.last_processed_checkpoint ?? null;
 
       if (currentPosition === position) {
         return 0;
-      } else {
-        return 2;
       }
+
+      return 2;
     }
   }
 }
@@ -106,7 +155,7 @@ export type StoreProcessorCheckpointResult =
       success: true;
       newCheckpoint: ProcessorCheckpoint | null;
     }
-  | { success: false; reason: 'IGNORED' | 'MISMATCH' };
+  | { success: false; reason: 'IGNORED' | 'MISMATCH' | 'TAKEN_OVER' };
 
 export async function storeProcessorCheckpoint(
   execute: SQLExecutor,
@@ -118,6 +167,7 @@ export async function storeProcessorCheckpoint(
     partition?: string;
     processorInstanceId?: string;
     databaseSchemaName?: string;
+    clock?: Clock;
   },
 ): Promise<StoreProcessorCheckpointResult> {
   const result = await storeSubscriptionCheckpointSQLite(
@@ -128,9 +178,15 @@ export async function storeProcessorCheckpoint(
     options.lastProcessedCheckpoint,
     options.partition ?? defaultTag,
     options.databaseSchemaName,
+    options.processorInstanceId,
+    options.clock,
   );
 
   return result === 1
     ? { success: true, newCheckpoint: options.newCheckpoint }
-    : { success: false, reason: result === 0 ? 'IGNORED' : 'MISMATCH' };
+    : {
+        success: false,
+        reason:
+          result === 0 ? 'IGNORED' : result === 4 ? 'TAKEN_OVER' : 'MISMATCH',
+      };
 }

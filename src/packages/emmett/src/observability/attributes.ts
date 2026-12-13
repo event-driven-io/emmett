@@ -103,6 +103,9 @@ export const EmmettAttributes = {
       release: {
         result: 'emmett.processor.lock.release.result',
       },
+      renew: {
+        result: 'emmett.processor.lock.renew.result',
+      },
     },
   },
   workflow: {
@@ -254,6 +257,7 @@ export const EmmettSpans = {
     lock: {
       acquire: spanDefinition('emmett.processor.lock.acquire'),
       release: spanDefinition('emmett.processor.lock.release'),
+      renew: spanDefinition('emmett.processor.lock.renew'),
     },
     checkpoint: {
       read: spanDefinition('emmett.processor.checkpoint.read'),

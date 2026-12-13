@@ -13,7 +13,11 @@ export type ProcessorLock<
 > = {
   tryAcquire: (context: HandlerContext) => Promise<boolean>;
   release: (context: HandlerContext) => Promise<void>;
+  renew?: (context: HandlerContext) => Promise<boolean>;
+  renewIntervalInMs?: number;
 };
+
+export const DefaultProcessorLockRenewIntervalInMs = 100_000;
 
 export type LockAcquisitionPolicy =
   | { type: 'fail' }
