@@ -12,6 +12,7 @@ import type {
   AnyEvent,
   AnyMessage,
   AnyRecordedMessageMetadata,
+  AsyncRetryOptions,
   BatchRecordedMessageHandlerWithContext,
   Checkpointer,
   Clock,
@@ -42,12 +43,10 @@ import {
   deepEquals,
   EmmettAttributes,
   EmmettError,
-  EmmettSpans,
   getProcessorInstanceId,
   getProjectorId,
   getWorkflowId,
   inMemoryCheckpointer,
-  LogEvent,
   MessageProcessor,
   noopScope,
   projector,
@@ -284,39 +283,25 @@ export const sqliteProcessorLock = (
         return false;
       }
 
-      try {
-        const result = await context.execute.command(
-          SQL`
-            UPDATE ${table}
-            SET last_updated = ${clock.now()}
-            WHERE processor_id = ${options.processorId}
-              AND partition = ${options.partition}
-              AND version = ${options.version}
-              AND processor_instance_id = ${options.processorInstanceId}
-              AND status = 'running'
-          `,
-        );
+      const result = await context.execute.command(
+        SQL`
+          UPDATE ${table}
+          SET last_updated = ${clock.now()}
+          WHERE processor_id = ${options.processorId}
+            AND partition = ${options.partition}
+            AND version = ${options.version}
+            AND processor_instance_id = ${options.processorInstanceId}
+            AND status = 'running'
+        `,
+      );
 
-        const renewed = (result.rowCount ?? 0) > 0;
-        if (!renewed) acquired = false;
+      const renewed = (result.rowCount ?? 0) > 0;
+      if (!renewed) acquired = false;
 
-        recordOutcome(context, {
-          [renew.result]: renewed ? 'renewed' : 'taken_over',
-        });
-        return renewed;
-      } catch (err) {
-        context.observabilityScope?.log(
-          LogEvent.error(
-            `${EmmettSpans.processor.lock.renew.operation}.exception`,
-            {
-              body: 'Processor lock renewal failed',
-              error: err,
-              attributes: { ...lockAttributes },
-            },
-          ),
-        );
-        throw err;
-      }
+      recordOutcome(context, {
+        [renew.result]: renewed ? 'renewed' : 'taken_over',
+      });
+      return renewed;
     },
 
     release: async (context: SQLiteProcessorLockContext): Promise<void> => {
@@ -358,6 +343,7 @@ export type SQLiteProcessorLockOption<
   | {
       lock?: ProcessorLock<SQLiteProcessorHandlerContext<Driver>>;
       acquisitionPolicy?: LockAcquisitionPolicy;
+      renewRetry?: AsyncRetryOptions;
       timeoutSeconds?: number;
     };
 
@@ -606,6 +592,7 @@ const resolveSQLiteLock = <
       lock: {
         lock: lock.lock,
         acquisitionPolicy: lock.acquisitionPolicy ?? DefaultProcessorLockPolicy,
+        renewRetry: lock.renewRetry,
       },
       usesInternalLock: false,
     };
@@ -623,6 +610,7 @@ const resolveSQLiteLock = <
         clock: options.clock,
       }),
       acquisitionPolicy: lock.acquisitionPolicy ?? DefaultProcessorLockPolicy,
+      renewRetry: lock.renewRetry,
     },
     usesInternalLock: true,
   };

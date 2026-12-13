@@ -761,6 +761,7 @@ describe('processor start observability', () => {
         checkpoints: {
           read: () => Promise.resolve({ lastCheckpoint: checkpoint }),
           store: () => Promise.resolve({ success: true, newCheckpoint: null }),
+          reset: () => Promise.resolve({ lastCheckpoint: null }),
         },
         observability: config,
       }),
@@ -937,6 +938,7 @@ describe('processor start steps observability', () => {
         checkpoints: {
           read: () => Promise.resolve({ lastCheckpoint: checkpoint }),
           store: () => Promise.resolve({ success: true, newCheckpoint: null }),
+          reset: () => Promise.resolve({ lastCheckpoint: null }),
         },
         observability: config,
       }),
@@ -959,6 +961,7 @@ describe('processor start steps observability', () => {
         checkpoints: {
           read: () => Promise.resolve({ lastCheckpoint: null }),
           store: () => Promise.resolve({ success: true, newCheckpoint: null }),
+          reset: () => Promise.resolve({ lastCheckpoint: null }),
         },
         observability: config,
       }),
@@ -1270,6 +1273,7 @@ describe('processor failure observability', () => {
         checkpoints: {
           read: () => Promise.resolve({ lastCheckpoint: null }),
           store: () => Promise.reject(failure),
+          reset: () => Promise.resolve({ lastCheckpoint: null }),
         },
         observability: config,
       }),
@@ -1862,6 +1866,7 @@ describe('processor result and failure status', () => {
               success: true,
               newCheckpoint: ProcessorCheckpoint('15'),
             }),
+          reset: () => Promise.resolve({ lastCheckpoint: null }),
         },
         observability: config,
       }),
@@ -1886,6 +1891,7 @@ describe('processor result and failure status', () => {
           read: () => Promise.resolve({ lastCheckpoint: null }),
           store: () =>
             Promise.resolve({ success: false, reason: 'IGNORED' as const }),
+          reset: () => Promise.resolve({ lastCheckpoint: null }),
         },
         observability: config,
       }),

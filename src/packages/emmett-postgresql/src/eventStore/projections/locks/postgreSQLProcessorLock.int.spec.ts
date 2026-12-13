@@ -1376,7 +1376,7 @@ void describe('tryAcquireProcessorLock', () => {
       assertEqual(calls, 0);
     });
 
-    void it('records not_held on unacquired renew with zero DB updates, renewed on active renew, taken_over after takeover with zero logs, and exception log on thrown error', async () => {
+    void it('records not_held on unacquired renew with zero DB updates, renewed on active renew, taken_over after takeover with zero logs, and rethrows DB errors without emitting logs', async () => {
       const processorId = 'processor_observability_renew';
 
       await given(() => ({}))
@@ -1394,13 +1394,31 @@ void describe('tryAcquireProcessorLock', () => {
           });
           assertEqual(lockA.renewIntervalInMs, 10_000);
 
+          let unacquiredDbCalls = 0;
+          const spyingExecute: SQLExecutor = {
+            ...pool.execute,
+            query: (...args) => {
+              unacquiredDbCalls++;
+              return pool.execute.query(...args);
+            },
+            command: (...args) => {
+              unacquiredDbCalls++;
+              return pool.execute.command(...args);
+            },
+            batchCommand: (...args) => {
+              unacquiredDbCalls++;
+              return pool.execute.batchCommand(...args);
+            },
+          };
+
           const notHeld = await observability.startScope(S.renew, (scope) =>
             lockA.renew!({
-              execute: pool.execute,
+              execute: spyingExecute,
               observabilityScope: scope,
             }),
           );
           assertFalse(notHeld);
+          assertEqual(unacquiredDbCalls, 0);
 
           assertTrue(await lockA.tryAcquire({ execute: pool.execute }));
 
@@ -1501,10 +1519,7 @@ void describe('tryAcquireProcessorLock', () => {
           await lock.release({ execute: pool.execute });
         })
         .then(({ spans }) => {
-          spans
-            .hasSingleSpanNamed(S.renew.operation)
-            .logged('error', `${S.renew.operation}.exception`)
-            .loggedCount(1);
+          spans.hasSingleSpanNamed(S.renew.operation).noLogs();
         });
     });
 

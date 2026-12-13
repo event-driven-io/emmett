@@ -3,11 +3,16 @@ import {
   bigInt,
   getCheckpoint,
   unknownTag,
+  withCheckpointResetSpan,
   type Checkpointer,
   type ReadEventMetadataWithGlobalPosition,
 } from '@event-driven-io/emmett';
 import type { AnySQLiteEventStoreDriver } from '../eventStoreDriver';
-import { readProcessorCheckpoint, storeProcessorCheckpoint } from '../schema';
+import {
+  readProcessorCheckpoint,
+  resetProcessorCheckpoint,
+  storeProcessorCheckpoint,
+} from '../schema';
 import type { SQLiteProcessorHandlerContext } from './sqliteProcessor';
 
 const placeholderCheckpoint = bigInt.toNormalizedString(0n);
@@ -62,4 +67,12 @@ export const sqliteCheckpointer = <
       ? { success: true, newCheckpoint: result.newCheckpoint }
       : result;
   },
+  reset: (options, context) =>
+    withCheckpointResetSpan(options, context, () =>
+      resetProcessorCheckpoint(context.execute, {
+        ...options,
+        databaseSchemaName: context.migrationOptions?.databaseSchemaName,
+        clock: config?.clock,
+      }),
+    ),
 });

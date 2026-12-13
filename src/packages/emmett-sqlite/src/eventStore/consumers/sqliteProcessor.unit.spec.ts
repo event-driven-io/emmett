@@ -1,4 +1,5 @@
 import type {
+  AsyncRetryOptions,
   Event,
   LockAcquisitionPolicy,
   ProcessorLock,
@@ -24,6 +25,7 @@ describe('SQLite processor lock option types', () => {
             SQLiteProcessorHandlerContext<AnySQLiteEventStoreDriver>
           >;
           acquisitionPolicy?: LockAcquisitionPolicy;
+          renewRetry?: AsyncRetryOptions;
           timeoutSeconds?: number;
         }
       | undefined;

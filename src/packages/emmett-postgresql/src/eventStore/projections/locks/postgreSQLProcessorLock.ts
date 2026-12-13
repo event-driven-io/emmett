@@ -2,8 +2,6 @@ import type { SQLExecutor } from '@event-driven-io/dumbo';
 import {
   DefaultProcessorLockPolicy,
   EmmettAttributes,
-  EmmettSpans,
-  LogEvent,
   type LockAcquisitionPolicy,
   type ObservabilityScope,
   type ProcessorLock,
@@ -104,34 +102,20 @@ export const postgreSQLProcessorLock = (
         return false;
       }
 
-      try {
-        const renewed = await renewProcessorLock(context.execute, {
-          databaseSchemaName: options.databaseSchemaName,
-          processorId: options.processorId,
-          partition: options.partition,
-          version: options.version,
-          processorInstanceId: options.processorInstanceId,
-        });
+      const renewed = await renewProcessorLock(context.execute, {
+        databaseSchemaName: options.databaseSchemaName,
+        processorId: options.processorId,
+        partition: options.partition,
+        version: options.version,
+        processorInstanceId: options.processorInstanceId,
+      });
 
-        if (!renewed) acquired = false;
+      if (!renewed) acquired = false;
 
-        recordOutcome(context, {
-          [renew.result]: renewed ? 'renewed' : 'taken_over',
-        });
-        return renewed;
-      } catch (err) {
-        context.observabilityScope?.log(
-          LogEvent.error(
-            `${EmmettSpans.processor.lock.renew.operation}.exception`,
-            {
-              body: 'Processor lock renewal failed',
-              error: err,
-              attributes: { ...lockAttributes },
-            },
-          ),
-        );
-        throw err;
-      }
+      recordOutcome(context, {
+        [renew.result]: renewed ? 'renewed' : 'taken_over',
+      });
+      return renewed;
     },
 
     release: async (context: PostgreSQLProcessorLockContext): Promise<void> => {

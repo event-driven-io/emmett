@@ -946,6 +946,7 @@ void describe('In-memory event store started consumer', () => {
                         success: true,
                         newCheckpoint: getCheckpoint(message),
                       }),
+                    reset: () => Promise.resolve({ lastCheckpoint: null }),
                   },
                   eachMessage: () => release.wait,
                 }),
@@ -1091,6 +1092,7 @@ void describe('In-memory event store started consumer', () => {
                     read: () => Promise.resolve({ lastCheckpoint: null }),
                     store: () =>
                       Promise.resolve({ success: false, reason: 'IGNORED' }),
+                    reset: () => Promise.resolve({ lastCheckpoint: null }),
                   },
                   eachMessage: async (event) => {
                     if (isAt(event, 2n)) handled.notStoring.resolve();

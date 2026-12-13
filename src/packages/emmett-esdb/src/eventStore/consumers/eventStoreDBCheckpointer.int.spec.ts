@@ -1,4 +1,11 @@
 import {
+  ObservabilityScope,
+  ObservabilitySpec,
+} from '@event-driven-io/almanac';
+import {
+  EmmettAttributes,
+  EmmettSpans,
+  EmmettTelemetryNaming,
   ProcessorCheckpoint,
   assertDeepEqual,
   assertEqual,
@@ -301,5 +308,152 @@ void describe('EventStoreDB processor checkpointer', () => {
     await checkpointer.reset({ processorId }, { session: { client } });
 
     assertEqual(await readLastCheckpointedAt(), resetAt.toISOString());
+  });
+
+  void it('resets stored checkpoint to an explicit position and to BEGINNING, handles unknown processors idempotently, and emits INTERNAL reset span', async () => {
+    type TestEvent = Event<'TestEvent', Record<string, never>>;
+
+    const processorId = uuid();
+    const unknownBeginning = uuid();
+    const unknownExplicit = uuid();
+    const pos1 = ProcessorCheckpoint('10');
+    const pos3 = ProcessorCheckpoint('30');
+    const checkpointer = eventStoreDBCheckpointer<
+      TestEvent,
+      ReadEventMetadataWithGlobalPosition
+    >();
+    const message: RecordedMessage<
+      TestEvent,
+      ReadEventMetadataWithGlobalPosition
+    > = {
+      kind: 'Event',
+      schemaVersion: 1,
+      type: 'TestEvent',
+      data: {},
+      metadata: {
+        messageId: uuid(),
+        streamName: `test-${uuid()}`,
+        streamPosition: 0n,
+        globalPosition: pos3,
+        checkpoint: pos3,
+      },
+    };
+
+    const initial = await checkpointer.read(
+      { processorId },
+      { session: { client } },
+    );
+    await checkpointer.store(
+      {
+        processorId,
+        version: 1,
+        message,
+        lastCheckpoint: initial.lastCheckpoint,
+      },
+      { session: { client } },
+    );
+
+    assertDeepEqual(
+      await checkpointer.reset(
+        { processorId, toPosition: pos1 },
+        { session: { client } },
+      ),
+      { lastCheckpoint: pos1 },
+    );
+    assertDeepEqual(
+      await checkpointer.read({ processorId }, { session: { client } }),
+      { lastCheckpoint: pos1 },
+    );
+
+    assertDeepEqual(
+      await checkpointer.reset({ processorId }, { session: { client } }),
+      { lastCheckpoint: null },
+    );
+    assertDeepEqual(
+      await checkpointer.read({ processorId }, { session: { client } }),
+      { lastCheckpoint: null },
+    );
+
+    await checkpointer.reset(
+      { processorId, toPosition: pos1 },
+      { session: { client } },
+    );
+
+    assertDeepEqual(
+      await checkpointer.reset(
+        { processorId, toPosition: 'BEGINNING' },
+        { session: { client } },
+      ),
+      { lastCheckpoint: null },
+    );
+    assertDeepEqual(
+      await checkpointer.read({ processorId }, { session: { client } }),
+      { lastCheckpoint: null },
+    );
+
+    assertDeepEqual(
+      await checkpointer.reset(
+        { processorId: unknownBeginning },
+        { session: { client } },
+      ),
+      { lastCheckpoint: null },
+    );
+    assertDeepEqual(
+      await checkpointer.read(
+        { processorId: unknownBeginning },
+        { session: { client } },
+      ),
+      { lastCheckpoint: null },
+    );
+    assertDeepEqual(
+      await readEventStoreDBProcessorCheckpoint(client, {
+        processorId: unknownBeginning,
+      }),
+      { lastCheckpoint: null, storeRevision: null },
+    );
+
+    const naming = {
+      ...EmmettTelemetryNaming,
+      externalNames: ['almanac.scope.main'],
+    };
+
+    await ObservabilitySpec.for({ naming })((config) =>
+      ObservabilityScope({
+        ...config,
+        attributePrefix: 'emmett',
+      }),
+    )
+      .when((observability) =>
+        observability.startScope(EmmettSpans.processor.start, (scope) =>
+          checkpointer.reset(
+            { processorId: unknownExplicit, toPosition: pos1 },
+            { session: { client }, observabilityScope: scope },
+          ),
+        ),
+      )
+      .then(({ spans }) => {
+        spans
+          .hasSingleSpanNamed(EmmettSpans.processor.checkpoint.reset.operation)
+          .hasKind('internal')
+          .hasAttributes({
+            [EmmettAttributes.processor.id]: unknownExplicit,
+            [EmmettAttributes.processor.checkpoint.last]: pos1,
+          })
+          .hasNoAttributeStartingWith('messaging.');
+      });
+
+    assertDeepEqual(
+      await checkpointer.read(
+        { processorId: unknownExplicit },
+        { session: { client } },
+      ),
+      { lastCheckpoint: pos1 },
+    );
+
+    const explicitStreamName = getEventStoreDBCheckpointStreamName({
+      processorId: unknownExplicit,
+    });
+    const explicitMetadata = await client.getStreamMetadata(explicitStreamName);
+    assertEqual(explicitMetadata.metadata?.maxCount, 1);
   });
 });

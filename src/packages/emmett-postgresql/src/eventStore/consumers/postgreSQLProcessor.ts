@@ -15,6 +15,7 @@ import type {
   AnyEvent,
   AnyMessage,
   AnyRecordedMessageMetadata,
+  AsyncRetryOptions,
   BatchRecordedMessageHandlerWithContext,
   Checkpointer,
   CurrentMessageProcessorPosition,
@@ -50,6 +51,7 @@ import {
   projector,
   reactor,
   unknownTag,
+  withCheckpointResetSpan,
   workflowProcessor,
 } from '@event-driven-io/emmett';
 import type pg from 'pg';
@@ -81,6 +83,7 @@ import {
   eventStoreDatabaseSchema,
   PostgreSQLEventStoreCheckpoint,
   readProcessorCheckpoint,
+  resetProcessorCheckpoint,
   storeProcessorCheckpoint,
   type EventStoreSchemaMigrationOptions,
 } from '../schema';
@@ -251,6 +254,13 @@ export const postgreSQLCheckpointer = <
       ? { success: true, newCheckpoint: result.newCheckpoint }
       : result;
   },
+  reset: (options, context) =>
+    withCheckpointResetSpan(options, context, () =>
+      resetProcessorCheckpoint(context.execute, {
+        ...options,
+        databaseSchemaName: context.migrationOptions?.databaseSchemaName,
+      }),
+    ),
 });
 
 type PostgreSQLConnectionOptions<
@@ -267,6 +277,7 @@ type PostgreSQLProcessorOptionsBase<
     /** Defaults to the PostgreSQL processor lock backed by the message store */
     lock?: ProcessorLock<PostgreSQLProcessorHandlerContext<Driver>>;
     acquisitionPolicy?: LockAcquisitionPolicy;
+    renewRetry?: AsyncRetryOptions;
     timeoutSeconds?: number;
   };
   partition?: string;
@@ -470,6 +481,7 @@ const toProcessorLockOptions = <
   lock: lock?.lock ?? processorLock,
   acquisitionPolicy:
     lock?.acquisitionPolicy ?? DefaultPostgreSQLProcessorLockPolicy,
+  renewRetry: lock?.renewRetry,
 });
 
 const setupPostgreSQLReactor = <

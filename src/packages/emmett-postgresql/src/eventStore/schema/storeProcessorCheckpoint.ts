@@ -9,7 +9,7 @@ import {
   unknownTag,
 } from './typing';
 
-export const storeProcessorCheckpointFunctionSQLFor = (
+const storeProcessorCheckpointFunctionSQLFor = (
   databaseSchemaName?: string,
 ) => SQL`
 CREATE OR REPLACE FUNCTION ${postgreSQLFunctionName(databaseSchemaName, 'store_processor_checkpoint')}(

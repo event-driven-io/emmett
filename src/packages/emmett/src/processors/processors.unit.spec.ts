@@ -72,6 +72,14 @@ const database = ({ rollsBackErrors }: { rollsBackErrors: boolean }) => {
       );
       return Promise.resolve({ success: true, newCheckpoint: written });
     },
+    reset: (options) => {
+      committed =
+        options.toPosition === undefined || options.toPosition === 'BEGINNING'
+          ? null
+          : options.toPosition;
+      written = committed;
+      return Promise.resolve({ lastCheckpoint: committed });
+    },
   };
 
   const processingScope: MessageProcessingScope = async (
@@ -637,6 +645,7 @@ void describe('Processors', () => {
         checkpoints: {
           read: () => Promise.resolve({ lastCheckpoint: checkpoint }),
           store: () => Promise.resolve({ success: true, newCheckpoint: null }),
+          reset: () => Promise.resolve({ lastCheckpoint: null }),
         },
       });
 
@@ -665,6 +674,7 @@ void describe('Processors', () => {
           storedCheckpoint = newCheckpoint;
           return Promise.resolve({ success: true, newCheckpoint });
         },
+        reset: () => Promise.resolve({ lastCheckpoint: null }),
       };
 
       const processor = reactor({
@@ -717,6 +727,7 @@ void describe('Processors', () => {
           storedCheckpoint = newCheckpoint;
           return Promise.resolve({ success: true, newCheckpoint });
         },
+        reset: () => Promise.resolve({ lastCheckpoint: null }),
       };
 
       const processor = reactor({
@@ -1031,6 +1042,7 @@ void describe('Processors', () => {
               options.message.metadata.globalPosition,
             ),
           }),
+        reset: () => Promise.resolve({ lastCheckpoint: null }),
       };
       const processor = reactor({
         processorId: uuid(),
@@ -1170,6 +1182,7 @@ void describe('Processors', () => {
             options.message.metadata.globalPosition,
           ),
         }),
+      reset: () => Promise.resolve({ lastCheckpoint: null }),
     });
 
     const recordedEvent = (
@@ -1577,6 +1590,7 @@ void describe('Processors', () => {
             return Promise.resolve({ lastCheckpoint: stored });
           },
           store: () => Promise.resolve({ success: true, newCheckpoint: null }),
+          reset: () => Promise.resolve({ lastCheckpoint: null }),
         },
         wasRead: () => read,
       };
