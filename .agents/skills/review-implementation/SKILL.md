@@ -20,11 +20,32 @@ Confirm that `plan.md` has the step, that `spec.md` is in the same folder, and t
 
 Start each with a fresh context. Give it the file paths, the step number, the diff command, the earlier review files for this step, the shared rules and its brief.
 
-**Shared rules**: "On a first review, go through every changed file and every test the step lists, and apply every check to each. On a re-review, first check each earlier finding against the diff, then review what changed since and what it affects. Report a finding only when you can name its consequence: a wrong behaviour, a missed case, a design flaw, or a rule broken. Skip cosmetic formatting that the linter enforces, and skip anything resolved in an earlier review. For each finding, give a title, the quotes, the consequence, and where it belongs. If there are none, write `No findings`. End with a `Checked:` line that lists what you went through."
+**Shared rules**:
 
-**Step brief**: "Report: (a) tests the step lists that are missing or check less than the step says; (b) tests that would pass without the change and do not guard behaviour the change could break; (c) new `if`, `else` or error paths that no test runs; (d) decisions on behaviour, public API, stored data or the work an operation does that the step and the spec leave open; (e) work added each time an existing operation runs, such as an extra database query, that the spec does not allow; (f) changes the step does not ask for. Quote the diff and the step or spec for each finding."
+- On a first review, go through every changed file and every test the step lists, and apply every check to each.
+- On a re-review, first check each earlier finding against the diff, then review what changed since and what it affects.
+- Report a finding only when you can name its consequence: a wrong behaviour, a missed case, a design flaw, or a rule broken.
+- Skip cosmetic formatting that the linter enforces, and skip anything resolved in an earlier review.
+- For each finding, give a title, the quotes, the consequence, and where it belongs. If there are none, write `No findings`. End with a `Checked:` line listing what you went through.
 
-**Standards brief**: "Report: (a) every place the diff breaks a rule in `AGENTS.md`; (b) every place it differs from the local conventions: the similar code and tests the step points to, and the code around the change, in structure, error handling, and test design (flag monolithic multi-behavior tests, fake timers on I/O tests, unnecessary real timeouts, or mocks/spies); (c) bolted-on solutions that do not fit the existing design or layer boundaries, not reusing existing concepts or primitives when possible, useless abstractions and overengineering, and oversimplification that drops guarantees (such as concurrency checks or backward/rolling-upgrade compatibility across persisted formats, keys, migrations, and exports); (d) monkey-patching of globals, prototypes or third-party modules. Cite the rule or quote the existing code for each finding. Skip what the linter and the type checker already enforce."
+**Step brief** — report (quoting the diff and the step or spec):
+
+- tests the step lists that are missing or check less than the step says;
+- tests that would pass without the change and do not guard behaviour the change could break;
+- new `if`, `else`, or error paths that no test runs;
+- decisions on behaviour, public API, stored data, or the work an operation does that the step and the spec leave open;
+- work added each time an existing operation runs (such as an extra database query) that the spec does not allow;
+- changes the step does not ask for.
+
+**Standards brief** — report (citing the rule or quoting existing code; skip what the linter and type checker already enforce):
+
+- every place the diff breaks a rule in `AGENTS.md`;
+- every place it differs from local conventions and sibling tests in structure, error handling, or test design (monolithic multi-behavior tests, duplicated setups splitting tightly related assertions, unnecessary new test files when an existing suite fits, fake timers on I/O tests, unnecessary real timeouts, or mocks/spies);
+- bolted-on solutions that do not fit the existing design or layer boundaries;
+- not reusing existing concepts or primitives when possible;
+- useless abstractions and overengineering;
+- oversimplification that drops guarantees (such as concurrency checks or backward/rolling-upgrade compatibility across persisted formats, keys, migrations, and exports);
+- monkey-patching of globals, prototypes, or third-party modules.
 
 ### 3. Save the review
 

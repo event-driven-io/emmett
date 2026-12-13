@@ -27,7 +27,7 @@ You decide how the code is written. The spec decides behaviour, public API, stor
 ## While you implement
 
 - Work test-first: write the failing test, run it, see it fail for the expected reason, make it pass, then refactor.
-- Keep tests focused on one behavior or cohesive scenario. Split unrelated scenarios into separate tests without duplicating identical setups just to separate tightly related assertions, and follow `AGENTS.md` testing rules and sibling test style.
+- Keep tests focused on one behavior or cohesive scenario. Split unrelated scenarios into separate tests without duplicating identical setups just to separate tightly related assertions. Prefer adding tests to existing test suites unless they are too long or unfitting, and follow `AGENTS.md` testing rules and sibling test style.
 - A step is a full red-green cycle. Tests are green when it ends.
 - Continuously append brief milestone notes to `progress.md` under a heading for the step as you work (starting an area, test runs, fixes, starting/finishing review), not only at the end.
 - Run the smallest relevant tests while you work, then the checks that `AGENTS.md` requires before a step is complete. Build and lint must never be broken.

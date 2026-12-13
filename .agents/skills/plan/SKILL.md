@@ -32,7 +32,7 @@ The spec is in the file called: $ARGUMENTS
 
 13. After finishing please review for consistency with spec. Ensure you didn't make anything up, and all features/scenarios/acceptance criteria are covered and other rules defined in spec. Check if you didn't provide hacks and that you follow the state of the art in repo and you didn't try to monkey patch without acceptance.
 
-Store `plan.md` and `todo.md` inside `specs/<feature>/` alongside `spec.md` (create `specs/<feature>/` if it does not exist — always under `specs/`, never under `plans/` or `brainstorms/`). Use the templates below for both.
+Store `plan.md` and `todo.md` in `specs/<feature>/` alongside `spec.md` (create `specs/<feature>/` if it does not exist). Use the templates below for both.
 
 After each write or update of the plan, bump its revision. Check your edits against the briefs in `review-plan`, then run that skill before showing the plan to the user. When you add an answer to `qa.md`, name the plan revision that holds it, for example `## Q12 (plan r2)`.
 

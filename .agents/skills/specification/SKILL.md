@@ -31,7 +31,7 @@ Check with the user that these seams match their expectations.
 
 10. When you add an answer to `qa.md`, name the spec revision that holds it, for example `## Q12 (spec r3)`.
 
-Store `spec.md` inside `specs/<feature>/` (reuse the subfolder holding `qa.md` if it already exists, or create `specs/<feature>/` if it does not — always under `specs/`, never under `brainstorms/` or `plans/`).
+Store `spec.md` in `specs/<feature>/` (reuse the subfolder holding `qa.md` if it exists, or create `specs/<feature>/` if not).
 
 <spec-template>
 
