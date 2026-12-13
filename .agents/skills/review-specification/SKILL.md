@@ -43,9 +43,10 @@ Start each with a fresh context. Give it the file paths, the earlier review file
 - places where the goal is unclear (you cannot tell from the spec alone what problem it solves and what changes when it is done);
 - places where `## Solution` fails to explain how the design works, why key choices exist, or how it stays fast and safe before the acceptance criteria;
 - missing or vague public API and storage contracts (types, functions, options, return types, message types, tables/indexes, or boundaries) where a developer would have to guess or choose between options (name the options without recommending one);
+- state-mutating operations whose concurrency and conflict behavior is left unspecified;
 - agreed research or performance practices left only in `Further Notes` instead of encoded in the design;
 - work added each time an existing operation runs (such as an extra database query) with no answer in `qa.md` allowing it;
-- acceptance criteria without GIVEN, WHEN and THEN, without an observable result and concrete values, or that would pass even if the feature were missing (unless they protect existing behaviour);
+- acceptance criteria that do not follow BDD / Example Mapping (missing GIVEN/WHEN/THEN, vague or missing concrete values, bolted-on or made-up filler not derived from a real requirement, or criteria that would pass even if the feature were missing unless they protect existing behaviour);
 - decisions with no acceptance criterion;
 - one thing with two names, or one name for two things;
 - jargon, strawman arguments, handwaving, over-technical gibberish, or filler that obscures what is being built or why.

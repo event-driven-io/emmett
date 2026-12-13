@@ -49,35 +49,55 @@ The solution to the problem, from the user's perspective. Use simple, direct exp
 
 ## Acceptance criteria
 
-A LONG, numbered list of scenarios focused on the usage and user (system can also be a user) for the discussed feature. Break down writing a scenario (or test) into three sections:
+Follow BDD and Example Mapping: group scenarios by concrete rules derived from the requirements (business or technical — never vague, bolted-on, or invented just to pad the list). Under each rule, list concrete examples in three parts:
 
-- The given part describes the state of the world before you begin the behavior you're specifying in this scenario. You can think of it as the pre-conditions to the test.
-- The when section is that behavior that you're specifying.
-- Finally the then section describes the changes you expect due to the specified behavior.
+- `GIVEN` — the state of the world before the behavior starts.
+- `WHEN` — the action or event being specified.
+- `THEN` — the observable result with concrete values.
 
 <feature>
-1. <actor> <action> <condition>, so that <benefit>
-  1.1 Given <example>
+1. <rule derived from a requirement>
+   1.1. GIVEN <concrete state> WHEN <action> THEN <observable outcome>
 
 Example:
 
 Projection rebuild
 
-1. User requests single stream projection rebuild, so they can get read model with new logic and data.
-   1.1. GIVEN no other rebuild for this projection is running AND rebuild doesn't truncate the storage WHEN rebuild is started through consumer THEN new storage for read model is created AND old model is untouched after consumer processed all existing events
-
-This list of user stories should be extremely extensive and cover all aspects of the feature.
+1. Rebuilding a single-stream projection builds into separate storage without disturbing the active read model.
+   1.1. GIVEN no rebuild is running for `orders_summary` and `truncate` is `false` WHEN rebuild runs for stream `order-1` THEN new storage is populated with the rebuilt read model AND the previous read model remains untouched until cutover.
 
 ## Implementation Decisions
 
 A list of implementation decisions and public API contracts that were made so a developer and planner can use them without guessing. Include:
 
 - Public API contracts: types, functions, options, return types, message types, events, commands, and errors
+- Concurrency and conflict behavior for any operation that writes or mutates shared state (for example optimistic concurrency, fencing, or idempotent overwrite)
 - Data and storage contracts: tables, columns, indexes, keys, and migration boundaries (such as SQL vs. stored functions or batching rules)
 - Modules and existing operations being extended or changed, and how existing invariants and backward/rolling-upgrade compatibility are preserved
 - Technical clarifications, architectural decisions, and specific interactions from research and discussions
 
-Do NOT include `src/` file paths or full working demos, as they go stale quickly. Inline compact contract snippets (type shapes, table/index DDL, state machines, non-trivial query or batching templates) whenever prose alone would leave an implementer guessing. Trim snippets to the decision-rich parts only.
+Include the agreed public API contracts (types, function signatures, message shapes, schemas, or key query patterns) and short usage snippets where they clarify how the API is called. Mention file paths only when they clarify context without swamping the text or overspecifying implementation layout. Do not include full implementation code.
+
+Example contract format:
+
+```ts
+export type PublishOptions = {
+  batchSize?: number; // default: 100
+  expectedVersion?: bigint;
+};
+
+export type PublishResult =
+  | { success: true; nextVersion: bigint }
+  | { success: false; reason: 'CONFLICT' };
+```
+
+Usage:
+
+```ts
+const result = await publisher.publish(messages, { expectedVersion: 3n });
+```
+
+Storage contract: table `outbox_messages (id BIGINT PRIMARY KEY, payload JSONB NOT NULL, visible_at TIMESTAMPTZ)` with index `(visible_at, id) WHERE visible_at IS NOT NULL`.
 
 ## Testing Decisions
 

@@ -13,6 +13,6 @@ Ask exactly one question at a time. Each question should build on the previous a
 
 Before asking the next question, append the previous question and itsverbatim answer to `qa.md` stored in subfolder created for this q&a. Do not combine multiple questions into one message.
 
-Continue until the goals, scope, behavior, constraints, edge cases, and relevant technical decisions are clear. Then ask whether the user is ready for the specification to be written. Only after confirmation, call the Skill tool with `specification`.
+Continue until the goals, scope, behavior, constraints, edge cases, concurrency and conflict behavior for any state-mutating operations, and relevant technical decisions are clear. Then ask whether the user is ready for the specification to be written. Only after confirmation, call the Skill tool with `specification`.
 
 When you are asked to do research or doublecheck, please do it through subagent with a fresh context and store all findings in the subfolder of this q&a named by the research topic. This subagent should continuously update progress.md in their research subfolder.

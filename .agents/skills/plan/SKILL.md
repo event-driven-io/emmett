@@ -59,7 +59,7 @@ What to build
 The behaviour this step makes work, from the user's perspective.
 
 Context
-The existing code this step changes or builds on, plus the spec contracts (public API, schemas/indexes, and performance or compatibility invariants) this step uses.
+The existing code this step changes or builds on, plus references to the exact contracts, schemas/indexes, and invariants in `spec.md` this step implements (reference `spec.md` rather than duplicating full contract definitions, for example: `Contracts from spec.md: PublishOptions, PublishResult, outbox_messages`).
 
 Similar code
 Existing code and tests that do something similar, to follow as the pattern.
