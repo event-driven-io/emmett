@@ -249,6 +249,10 @@ describe('EmmettSpans', () => {
             operation: 'emmett.processor.checkpoint.read',
             requiresTarget: false,
           },
+          reset: {
+            operation: 'emmett.processor.checkpoint.reset',
+            requiresTarget: false,
+          },
         },
         hooks: {
           onStart: {

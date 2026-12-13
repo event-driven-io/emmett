@@ -3,6 +3,7 @@ import {
   defaultProcessorPartition,
   getCheckpoint,
   systemClock,
+  withCheckpointResetSpan,
   type AnyMessage,
   type AnyReadEventMetadata,
   type Checkpointer,
@@ -172,18 +173,41 @@ export const storeEventStoreDBProcessorCheckpoint = async (
 export const resetEventStoreDBProcessorCheckpoint = async (
   client: EventStoreDBClient,
   options: EventStoreDBProcessorCheckpointOptions & {
+    toPosition?: ProcessorCheckpoint | 'BEGINNING';
     clock?: Clock;
   },
 ): Promise<EventStoreDBStoredProcessorCheckpoint> => {
+  const nextCheckpoint =
+    options.toPosition === undefined || options.toPosition === 'BEGINNING'
+      ? null
+      : options.toPosition;
   const subscriptionId = getEventStoreDBCheckpointSubscriptionId(options);
+  const streamName = getEventStoreDBCheckpointStreamName(options);
+  const existing = await readEventStoreDBProcessorCheckpoint(client, options);
+
+  if (nextCheckpoint === null && existing.storeRevision === null) {
+    return {
+      lastCheckpoint: null,
+      storeRevision: null,
+    };
+  }
+
+  if (existing.storeRevision === null) {
+    await client.setStreamMetadata(
+      streamName,
+      { maxCount: 1 },
+      { expectedRevision: ANY },
+    );
+  }
+
   const result = await client.appendToStream(
-    getEventStoreDBCheckpointStreamName(options),
-    checkpointStored(subscriptionId, null, options.clock),
+    streamName,
+    checkpointStored(subscriptionId, nextCheckpoint, options.clock),
     { expectedRevision: ANY },
   );
 
   return {
-    lastCheckpoint: null,
+    lastCheckpoint: nextCheckpoint,
     storeRevision: result.nextExpectedRevision,
   };
 };
@@ -193,12 +217,7 @@ export type EventStoreDBCheckpointer<
   MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
   HandlerContext extends EventStoreDBCheckpointerContext =
     EventStoreDBCheckpointerContext,
-> = Checkpointer<MessageType, MessageMetadataType, HandlerContext> & {
-  reset: (
-    options: EventStoreDBProcessorCheckpointOptions,
-    context: HandlerContext,
-  ) => Promise<ReadProcessorCheckpointResult>;
-};
+> = Checkpointer<MessageType, MessageMetadataType, HandlerContext>;
 
 export const eventStoreDBCheckpointer = <
   MessageType extends AnyMessage = AnyMessage,
@@ -262,15 +281,19 @@ export const eventStoreDBCheckpointer = <
 
       return { success: true, newCheckpoint: result.newCheckpoint };
     },
-    reset: async (options, context) => {
-      const checkpoint = await resetEventStoreDBProcessorCheckpoint(
-        context.session.client,
-        { ...options, clock },
-      );
+    reset: (options, context) =>
+      withCheckpointResetSpan(options, context, async () => {
+        const checkpoint = await resetEventStoreDBProcessorCheckpoint(
+          context.session.client,
+          { ...options, clock },
+        );
 
-      checkpoints.set(getEventStoreDBCheckpointStreamName(options), checkpoint);
+        checkpoints.set(
+          getEventStoreDBCheckpointStreamName(options),
+          checkpoint,
+        );
 
-      return { lastCheckpoint: checkpoint.lastCheckpoint };
-    },
+        return { lastCheckpoint: checkpoint.lastCheckpoint };
+      }),
   };
 };

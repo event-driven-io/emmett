@@ -32,6 +32,7 @@ export * from './readLastMessageGlobalPosition';
 export * from './readMessagesBatch';
 export * from './readProcessorCheckpoint';
 export * from './readStream';
+export * from './resetProcessorCheckpoint';
 export * from './storeProcessorCheckpoint';
 export * from './streamExists';
 export * from './tables';

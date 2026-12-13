@@ -1,7 +1,9 @@
 import {
   type Message,
+  type ProcessorCheckpoint,
   type ReadProcessorCheckpointResult,
   getCheckpoint,
+  withCheckpointResetSpan,
 } from '@event-driven-io/emmett';
 import type { MongoClient } from 'mongodb';
 import { storageDatabaseName } from '../storage';
@@ -36,6 +38,13 @@ export const mongoDBCheckpointer = <
       ? { success: true, newCheckpoint: result.newCheckpoint }
       : result;
   },
+  reset: (options, context) =>
+    withCheckpointResetSpan(options, context, () =>
+      resetProcessorCheckpoint(context.session.client, {
+        ...options,
+        databaseName: storageDatabaseName(context.storage),
+      }),
+    ),
 });
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -147,4 +156,58 @@ export const storeProcessorCheckpoint = async <Position>(
   }
 
   return { success: false, reason: 'MISMATCH' };
+};
+
+export const resetProcessorCheckpoint = async (
+  client: MongoClient,
+  {
+    processorId,
+    partition,
+    version,
+    toPosition,
+    collectionName,
+    databaseName,
+  }: {
+    processorId: string;
+    partition?: string;
+    version?: number;
+    toPosition?: ProcessorCheckpoint | 'BEGINNING';
+    collectionName?: string;
+    databaseName?: string;
+  },
+): Promise<ReadProcessorCheckpointResult> => {
+  const checkpoints = client
+    .db(databaseName)
+    .collection<ReadProcessorCheckpointMongoDBResult>(
+      collectionName || DefaultProcessorCheckpointCollectionName,
+    );
+
+  const filter = {
+    processorId,
+    partitionId: partition || defaultTag,
+  };
+
+  const nextCheckpoint =
+    toPosition === undefined || toPosition === 'BEGINNING' ? null : toPosition;
+
+  if (nextCheckpoint === null) {
+    await checkpoints.updateOne(filter, {
+      $set: { lastProcessedCheckpoint: null },
+    });
+
+    return { lastCheckpoint: null };
+  }
+
+  await checkpoints.updateOne(
+    filter,
+    {
+      $set: {
+        lastProcessedCheckpoint: nextCheckpoint,
+        version: version ?? 0,
+      },
+    },
+    { upsert: true },
+  );
+
+  return { lastCheckpoint: nextCheckpoint };
 };

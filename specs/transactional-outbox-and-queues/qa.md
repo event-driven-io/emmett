@@ -2962,3 +2962,52 @@ Before running `run-plan` on `main`, confirm 4 items:
 2. yes, 1.1.0
 3. ok
 4. Maybe you could parallelise it?
+
+
+## Q47 (Step 1 review — `Step-4`). `ProcessorLock.renew` Error Handling, Retry Policy, and Isolation
+
+**Question:**
+What should happen when `ProcessorLock.renew` throws an error (transient DB/network error vs. non-transient error) during an idle poll or long-running batch, versus when `ProcessorLock.renew` returns `false` (another replica took over)?
+
+**Discussion & Research (`lock-renewal-error-handling/findings.md`):**
+- Checked DB-backed queues (River, Oban, `pg-boss`, Graphile Worker) and Emmett's own retry/isolation code (`DefaultMessageHandlerRetryOptions`, `DefaultConsumerReadRetryOptions`, `isTransientError`, and `processors.ts` `handleBatch` L1412–1415 where a failed processor sets `isActive = false` and returns `STOP` without crashing sibling processors on the same consumer).
+- Agreed rule (consistent with Emmett's `handleBatch`, `DefaultConsumerReadRetryOptions` resiliency, and River/Oban):
+  - **Takeover (`renew` returns `false`):** Never retry; stop only that processor (`isActive = false`), no error thrown. Sibling processors keep running. (Future leader-election / standby mode can later turn this into standby polling instead of stopping.)
+  - **Transient error (`shouldRetryError(err) === true`):** Retry inside the renewal call via `asyncRetry` using `renewRetry ?? DefaultProcessorLockRenewRetryOptions` (`{ retries: 3, minTimeout: 100, factor: 1.5, maxTimeout: 2_000, shouldRetryError: isTransientError }`), overridable via `renewRetry?: AsyncRetryOptions` on `ProcessorLockOptions`. If retries still fail, log `emmett.processor.lock.renew.exception`, keep the processor active, and advance `lastLockRenewedAt = clock.now()` so idle polls wait one `renewIntervalInMs` instead of hammering the DB every `250 ms`.
+  - **Non-transient error (`shouldRetryError(err) === false`):** Do not retry; log `emmett.processor.lock.renew.exception` at `error` level and stop only that processor (`isActive = false`) so sibling processors on other DBs/targets keep running.
+
+**Answer (verbatim):**
+- "Shouldn't we have retry policy retrying transient errors? The other case if someone tookover lease, then shouldn't we stop? for sure we should log as in other places. We should definitely try renewing in the time part of the time. Also how other tools are doing it?"
+- "we should have default policy, we already have retries for transient errors, check our code, and explicit that user can override. Also you did a research on real queues, I was refering to those on top of dbs..."
+- "In general eventually we should have some sort of leader election eventually, so if the other processor took over, then stop work, but try slower if we can take over (e.g. when the other died). Thoughts?"
+- "why would we stop consumer, procesor may be totally different db, target and whatever"
+- "ok, but review it with consistency in our design and code, plus how other tools are doing it"
+
+
+## Q48 (Step 1 review — `Step-7`). Processor Owns 100% of Lock Renewal (No `MessageProcessor.renewLock?`, No `consumers.ts` Lock Coupling, No `WeakMap`)
+
+**Question:**
+Should `renewLock?` be added to the public `MessageProcessor` interface for `consumers.ts` to call on idle polls, or should `processors.ts` own 100% of lock renewal internally via a single `unref`'d timer started on `start()` and cleared on `close()` / takeover / non-transient error?
+
+**Decision:**
+- Move lock renewal 100% inside `processors.ts` using one `unref`'d timer firing every `renewIntervalInMs` (covering both idle time and long-running batches, and resetting after successful checkpoint writes so active processors do not issue redundant renewals).
+- Do NOT add `renewLock?` to the public `MessageProcessor` interface.
+- Keep `consumers.ts` blind to locks (remove `renewProcessorLocks` and its swallowed `try/catch`; on empty polls, `consumers.ts` only checks `processors.some((p) => p.isActive) ? 'CONTINUE' : 'STOP'`).
+- Never use `WeakMap` as a workaround to share hidden state across modules (recorded in `AGENTS.md`).
+
+**Answer (verbatim):**
+- "why try { await p.renewLock(context); } catch { return; } swallows error?! and why is consumer doing that, this shouldn't be responsibility of consumer imho."
+- "annd no weak maps ever, note it down in rules and agents.md that if you want to use WeakMap that means that you're trying to hack around and you should stop and reconsider"
+- "Dude, consumer should be dumb, it should just poll and pas to consumers, consumers should be "smart", check our implementations we had on main, and readhttps://event-driven.io/en/consumers_processors_in_emmett/, unless this is breaking something then we should follow that"
+- "yes"
+
+
+## Q49 (Step 1 review — `Standards-2`, `Standards-3`). Migration ID Convention & Lock Renewal Logging Ownership
+
+**Confirmation against existing conventions:**
+- **`Standards-2` (migration IDs):** Per Q46 ("follow the existing conventions") and adjacent migrations in `emmett-postgresql` and `emmett-sqlite`, use `semver:kebab-case`: `emt:postgresql:eventstore:1.1.0:processor-lock-fencing`, `emt:sqlite:eventstore:1.1.0:processor-lock-timestamps`, and (Step 7) `emt:postgresql:eventstore:1.1.0:processors-default-partition`.
+- **`Standards-3` (renewal logging):** Per `design/telemetry-naming.md` L173–180, `spec.md` L723, and existing `postgreSQLProcessorLock` (`tryAcquire`/`release` emit 0 logs), `processors.ts` exclusively logs `emmett.processor.lock.renew.exception` (`error`) and `emmett.processor.lock.renew.retry` (`warn` on transient retries); PG/SQLite lock implementations only set span attributes (no `{ ...renewScope }` spy wrapper); `'taken_over'` stays 0 logs (span attribute only).
+
+**Answer:**
+- "ok, so review questions in that terms, maybe we had them already explained, right?"
+- "yes"

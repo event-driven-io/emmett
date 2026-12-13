@@ -1,6 +1,6 @@
 # Transactional Outbox and Queues
 
-Revision: 10
+Revision: 11
 
 ## Problem Statement
 
@@ -151,7 +151,7 @@ Transactional Outbox and Queues
    9.10. GIVEN 2 rows in `'dlq:orders-outbox'` at positions `'0000000000000000010'` and `'0000000000000000011'` WHEN `queue.move('dlq:orders-outbox', 'orders-outbox', { positions: ['0000000000000000010'] })` is called THEN position `'0000000000000000010'` is atomically deleted from `'dlq:orders-outbox'` and re-inserted into `'orders-outbox'` with `receive_count = 0`, `lease_token = NULL`, and `visible_at = now`, while `'0000000000000000011'` remains in `'dlq:orders-outbox'`.
 
 10. Singleton offset processors on PostgreSQL (default lock) and SQLite (opt-in `sqliteProcessorLock`) renew leases and fence checkpoint writes (`#474`).
-    10.1. GIVEN Replica A acquires `postgreSQLProcessorLock` (default on PostgreSQL processors) or opt-in `sqliteProcessorLock` (enabled via `lock: { timeoutSeconds: 30 }` on SQLite processors) with `lockTimeoutSeconds: 30` (exposing `renewIntervalInMs = 10_000`) and polls while idle every `250 ms` for `45_000 ms` on an injectable `clock` WHEN clock advances across `0..45_000 ms` THEN `renew` executes at most 4 times (once per `10_000 ms`, not on every `250 ms` poll), `last_updated` stays fresh, and Replica B calling `tryAcquire` at `t = 40_000 ms` gets `acquired = false`.
+    10.1. GIVEN Replica A acquires `postgreSQLProcessorLock` (default on PostgreSQL processors) or opt-in `sqliteProcessorLock` (enabled via `lock: { timeoutSeconds: 30 }` on SQLite processors) with `lockTimeoutSeconds: 30` (exposing `renewIntervalInMs = 10_000`) and runs idle while the consumer polls every `250 ms` for `45_000 ms` WHEN `45_000 ms` elapses THEN the processor's own `unref`'d renewal timer executes `renew` at most 4 times (once per `10_000 ms`, never driven by the consumer's `250 ms` poll loop), `last_updated` stays fresh, and Replica B calling `tryAcquire` at `t = 40_000 ms` gets `acquired = false`.
     10.2. GIVEN Replica A acquired ownership, stopped renewing (simulated stall), and Replica B legally took over the row in `emt_processors` after `lockTimeoutSeconds` WHEN Replica A subsequently calls `renew` THEN `renew` returns `false` (recording `'taken_over'` strictly on span attribute `emmett.processor.lock.renew.result` with 0 logs emitted) and Replica A stops cleanly.
     10.3. GIVEN Replica A acquired ownership and Replica B has taken over `emt_processors` with a different `processor_instance_id` WHEN Replica A attempts to store a checkpoint (`store_processor_checkpoint`) after handling a batch THEN `Checkpointer.store` returns `{ success: false, reason: 'TAKEN_OVER' }`, Replica A's processing transaction rolls back on transactional stores (PostgreSQL, `sqlite3`, and Cloudflare `durableObject`, undoing any projection writes), and Replica A stops without overwriting Replica B's checkpoint (including on Cloudflare `d1`).
     10.4. GIVEN two PostgreSQL event store processors with the same `processorId`, `partition`, and `version` running in two different PostgreSQL schemas (`schema_a` and `schema_b`) WHEN both call `tryAcquire` concurrently THEN their computed lock keys differ (including `databaseSchemaName`) and both succeed without false lock contention.
@@ -391,6 +391,22 @@ export type ProcessorLock<HandlerContext extends DefaultRecord = DefaultRecord> 
   renewIntervalInMs?: number; // default: Math.floor((lockTimeoutSeconds * 1000) / 3), fallback 100_000
 };
 
+export type ProcessorLockOptions<
+  HandlerContext extends DefaultRecord = DefaultRecord,
+> = {
+  lock?: ProcessorLock<HandlerContext>;
+  acquisitionPolicy?: LockAcquisitionPolicy;
+  renewRetry?: AsyncRetryOptions; // default: DefaultProcessorLockRenewRetryOptions
+};
+
+export const DefaultProcessorLockRenewRetryOptions: AsyncRetryOptions = {
+  retries: 3,
+  minTimeout: 100,
+  factor: 1.5,
+  maxTimeout: 2_000,
+  shouldRetryError: isTransientError,
+};
+
 export type Checkpointer<...> = {
   read: ReadProcessorCheckpoint<HandlerContext>;
   store: StoreProcessorCheckpoint<...>; // accepts processorInstanceId?; reason adds 'TAKEN_OVER'
@@ -415,6 +431,7 @@ export type Checkpointer<...> = {
 - **`nackBackoff` calculation:** `delay = Math.min(maxDelayInMs, initialDelayInMs * factor ** (receiveCount - 1))`, multiplied by uniform `[0.5, 1.0]` when `randomize: true` (exact value when `randomize: false`).
 - **Event Store hooks:** Keep `DefaultEventStoreOptions['hooks']` backward-compatible so `emmett-mongodb` compiles untouched. When `forwardToQueue` is configured with `publishAfterCommit` on non-caller-managed commits, `onBeforeCommit` enqueues with `delayInMs = gracePeriodInMs`, captures returned `positions`, and `onAfterCommit` invokes `publishAfterCommit`, deletes accepted `positions` in one batch `queue.delete(...)`, and swallows errors or partial failures so committed appends never reject.
 - **Dead-letter naming and metadata:** Default DLQ name is `dlq:<queueName>` for `'queue'` and `'stream'` queues, and `dlq:<processorId>` for Event Store processors. `DeadLetterMetadata.sourceName` is `queue_name` for `'queue'` / `'stream'` and processor `partition` (such as `'emt:default'`) for `'event_store'`. `reason` is `'dead_letter_policy_matched'` for policy dead-letters and `'max_receive_count_exceeded'` (with `processorId: undefined`) for queue crash-loop caps. Default `DeadLetterPolicy` is `{ shouldDeadLetter: (error) => !isTransientError(error), afterAttempts: 1 }`. `queue.move(from, to, ...)` copies `message_data` and `message_metadata` unchanged (resetting `receive_count = 0`, `lease_token = NULL`, `visible_at = now`); dead-letter moves merge `deadLetter: DeadLetterMetadata` into `message_metadata`.
+- **Processor lock renewal ownership and error handling:** The processor owns 100% of lock renewal via a single `unref`'d timer firing every `renewIntervalInMs` (started after lock acquisition in `start()`, reset after successful checkpoint writes so active processors do not issue redundant renewals, and cleared on `close()`, takeover, or non-transient error). `MessageProcessor` adds no `renewLock` method and `MessageConsumer` stays blind to locks (on empty polls it only checks whether any processor remains active so the consumer stops cleanly when all processors become inactive). When `lock.renew` returns `false` (takeover), never retry — stop only that processor (`isActive = false`). When `lock.renew` throws a transient error (`shouldRetryError(err) === true`), retry via `asyncRetry` using `renewRetry ?? DefaultProcessorLockRenewRetryOptions` (logging `warn` `emmett.processor.lock.renew.retry` per retry); if retries still fail, log `error` `emmett.processor.lock.renew.exception`, keep that processor active, and wait one `renewIntervalInMs` before trying again. When `lock.renew` throws a non-transient error (`shouldRetryError(err) === false`), do not retry — log `error` `emmett.processor.lock.renew.exception` and stop only that processor (`isActive = false`), leaving sibling processors running.
 - **Live `'MISMATCH'` and `'TAKEN_OVER'`:** Both reasons are excluded from `attemptBatchWithRetries` (never retried), roll back the batch transaction on transactional stores (PostgreSQL, `sqlite3`, `durableObject`), leave stored checkpoints untouched on all stores including Cloudflare `d1`, and return `STOP`.
 - **Work added to existing operations:**
   - `eventStore.appendToStream`: zero extra queries unless `forwardToQueue` is configured and at least one message passes `filter`; when configured, adds one batched `INSERT` into `emt_queue_messages` inside the append transaction (or D1 batch), plus optional post-commit `publishAfterCommit` and batch `DELETE`.
@@ -720,7 +737,7 @@ Register all new span, metric, and attribute constants in `EmmettSpans`, `Emmett
   - Batch-size histograms (`{message}`): `emmett.queue.{enqueue,claim}.message.count`.
   - Observable gauges: `type: 'queue'` `QueueConsumer` registers `emmett.queue.pending.count` (`{message}`), `emmett.queue.in_flight.count` (`{message}`), and `emmett.queue.lag.duration` (`s`) on `start()` and removes them on `stop()`/`close()`, sharing one `queue.getStats(queueName)` query per collection cycle (zero queries on hot `enqueue`/`claim`/`ack`/`nack`), labelled `emmett.queue.name`. `type: 'stream'` `QueueConsumer` skips those 3 gauges (0 `getStats` calls) and lets `MessageConsumer` emit `emmett.processor.lag.count` (`{message}`) and `emmett.processor.lag.duration` (`s`) per processor via `countMessagesBetween` and `message.metadata.timestamp`.
 - **Attributes (`EmmettAttributes`):** `emmett.queue.{name,type,ordering,claim.mode,enqueue.message.count,claim.message.count,ack.message.count,nack.message.count,move.message.count,lease.renew.message.count,lease.renew.result}` (`'renewed' | 'partial' | 'expired'`), `emmett.processor.lock.renew.result` (`'renewed' | 'taken_over' | 'not_held'`), `emmett.processor.dead_letter.{reason,queue}`.
-- **Logs:** Emit `error` logs only on `*.exception` failures (`emmett.processor.lock.renew.exception`, `emmett.processor.dead_letter.enqueue.exception`, `emmett.queue.claim.exception`, `emmett.queue.lease.renew.exception`). Never log span start, normal completion, or `'taken_over'`.
+- **Logs:** Emit `error` logs on `*.exception` failures (`emmett.processor.lock.renew.exception`, `emmett.processor.dead_letter.enqueue.exception`, `emmett.queue.claim.exception`, `emmett.queue.lease.renew.exception`) and `warn` on `emmett.processor.lock.renew.retry` during transient lock renewal retries. Processor lock renewal logs are emitted exclusively by the core processor (PG/SQLite lock implementations only record span attributes, matching `tryAcquire`/`release`). Never log span start, normal completion, or `'taken_over'`.
 
 ## Testing Decisions
 

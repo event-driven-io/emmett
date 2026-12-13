@@ -88,9 +88,7 @@ $emt_try_acquire_processor_lock$;
 
 export const tryAcquireProcessorLockSQL = tryAcquireProcessorLockSQLFor();
 
-export const releaseProcessorLockFunctionSQLFor = (
-  databaseSchemaName?: string,
-) => SQL`
+const releaseProcessorLockFunctionSQLFor = (databaseSchemaName?: string) => SQL`
 CREATE OR REPLACE FUNCTION ${postgreSQLFunctionName(databaseSchemaName, 'emt_release_processor_lock')}(
     p_lock_key              BIGINT,
     p_processor_id          TEXT,

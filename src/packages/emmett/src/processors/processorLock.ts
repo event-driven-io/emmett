@@ -1,4 +1,6 @@
+import { isTransientError } from '../errors';
 import type { DefaultRecord } from '../typing';
+import type { AsyncRetryOptions } from '../utils/retry';
 
 /**
  * Exclusive lock guarding a single processor instance.
@@ -19,6 +21,14 @@ export type ProcessorLock<
 
 export const DefaultProcessorLockRenewIntervalInMs = 100_000;
 
+export const DefaultProcessorLockRenewRetryOptions: AsyncRetryOptions = {
+  retries: 3,
+  minTimeout: 100,
+  factor: 1.5,
+  maxTimeout: 2_000,
+  shouldRetryError: isTransientError,
+};
+
 export type LockAcquisitionPolicy =
   | { type: 'fail' }
   | { type: 'skip' }
@@ -34,6 +44,7 @@ export type ProcessorLockOptions<
 > = {
   lock?: ProcessorLock<HandlerContext>;
   acquisitionPolicy?: LockAcquisitionPolicy;
+  renewRetry?: AsyncRetryOptions;
 };
 
 export const DefaultProcessorLockPolicy: LockAcquisitionPolicy = {

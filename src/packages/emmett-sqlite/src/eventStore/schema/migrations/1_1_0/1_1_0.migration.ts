@@ -68,7 +68,7 @@ export const migration_1_1_0_processorLockTimestampsFor = (
   options?: EventStoreDatabaseSchemaOptions,
 ): SQLMigration =>
   sqlMigration(
-    'emt:sqlite:eventstore:1_1_0:processor_lock_timestamps',
+    'emt:sqlite:eventstore:1.1.0:processor-lock-timestamps',
     migration_1_1_0_processorLockTimestamps_SQLsFor(options),
   );
 

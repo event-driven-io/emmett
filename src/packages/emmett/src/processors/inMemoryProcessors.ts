@@ -23,7 +23,11 @@ import type {
   SingleRecordedMessageHandlerWithContext,
 } from '../typing';
 import type { ProcessorCheckpoint } from './checkpoints';
-import { getCheckpoint, type Checkpointer } from './checkpoints';
+import {
+  getCheckpoint,
+  withCheckpointResetSpan,
+  type Checkpointer,
+} from './checkpoints';
 import type { MessageProcessor } from './processors';
 import {
   projector,
@@ -117,8 +121,15 @@ export const inMemoryCheckpointer = <
 
       const newCheckpoint: ProcessorCheckpoint | null = getCheckpoint(message);
 
+      if (currentPosition === null && lastCheckpoint !== null) {
+        return {
+          success: false,
+          reason: 'MISMATCH',
+        };
+      }
+
       if (
-        currentPosition &&
+        currentPosition !== null &&
         (currentPosition === newCheckpoint ||
           currentPosition !== lastCheckpoint)
       ) {
@@ -141,6 +152,39 @@ export const inMemoryCheckpointer = <
 
       return { success: true, newCheckpoint };
     },
+    reset: ({ processorId, toPosition }, context) =>
+      withCheckpointResetSpan({ processorId }, context, async () => {
+        const nextCheckpoint =
+          toPosition === undefined || toPosition === 'BEGINNING'
+            ? null
+            : toPosition;
+
+        const checkpoints = resolveDatabase(
+          context,
+        ).collection<CheckpointDocument>('emt_processor_checkpoints');
+
+        if (nextCheckpoint === null) {
+          const existing = await checkpoints.findOne(
+            (d) => d._id === processorId,
+          );
+          if (existing) {
+            await checkpoints.handle(processorId, (doc) => ({
+              ...(doc ?? {}),
+              _id: processorId,
+              lastCheckpoint: null,
+            }));
+          }
+          return { lastCheckpoint: null };
+        }
+
+        await checkpoints.handle(processorId, (existing) => ({
+          ...(existing ?? {}),
+          _id: processorId,
+          lastCheckpoint: nextCheckpoint,
+        }));
+
+        return { lastCheckpoint: nextCheckpoint };
+      }),
   };
 };
 
