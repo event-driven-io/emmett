@@ -195,7 +195,8 @@ export const sqliteProcessorLock = (
   const clock = options.clock ?? systemClock;
   const lockTimeoutSeconds =
     options.lockTimeoutSeconds ?? SQLITE_PROCESSOR_LOCK_DEFAULT_TIMEOUT_SECONDS;
-  const renewIntervalInMs = Math.floor((lockTimeoutSeconds * 1000) / 3);
+  const renewIntervalInMs =
+    lockTimeoutSeconds > 0 ? Math.floor((lockTimeoutSeconds * 1000) / 3) : 0;
   const lockKey = options.lockKey ?? toSQLiteProcessorLockKey(options);
   const table = tableReference(
     options.databaseSchemaName,

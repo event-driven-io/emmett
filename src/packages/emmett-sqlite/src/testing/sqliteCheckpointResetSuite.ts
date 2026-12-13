@@ -176,6 +176,13 @@ export const registerSQLiteCheckpointResetTests = <
       checkpointerContext(),
     );
     assertDeepEqual(mismatched, { success: false, reason: 'MISMATCH' });
+
+    const mismatchedNull = await checkpointer.reset(
+      { processorId, toPosition: 'BEGINNING', expectedCheckpoint: null },
+      checkpointerContext(),
+    );
+    assertDeepEqual(mismatchedNull, { success: false, reason: 'MISMATCH' });
+
     assertDeepEqual(
       await checkpointer.read({ processorId }, checkpointerContext()),
       { lastCheckpoint: cp3 },

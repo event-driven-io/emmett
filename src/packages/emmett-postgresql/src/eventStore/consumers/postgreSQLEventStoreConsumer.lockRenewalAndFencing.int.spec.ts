@@ -130,7 +130,24 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
         const runPromise = consumerInstance.start();
         await consumerInstance.whenStarted();
 
-        await delay(1_250);
+        await pool.execute.command(
+          SQL`UPDATE emt_processors SET last_updated = clock_timestamp() - interval '5 seconds' WHERE processor_id = ${processorId}`,
+        );
+
+        const deadline = Date.now() + 3_000;
+        let refreshed = false;
+        while (Date.now() < deadline) {
+          const res = await pool.execute.query<{ is_fresh: boolean }>(
+            SQL`SELECT last_updated > clock_timestamp() - interval '1 second' AS is_fresh FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
+          );
+          if (res.rows[0]?.is_fresh) {
+            refreshed = true;
+            break;
+          }
+          await delay(25);
+        }
+        assertTrue(refreshed);
+
         const replicaBAcquired = await lockB.tryAcquire({
           execute: pool.execute,
         });

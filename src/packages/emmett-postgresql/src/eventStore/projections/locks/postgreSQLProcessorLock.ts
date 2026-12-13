@@ -51,7 +51,8 @@ export const postgreSQLProcessorLock = (
   let acquired = false;
   const lockTimeoutSeconds =
     options.lockTimeoutSeconds ?? PROCESSOR_LOCK_DEFAULT_TIMEOUT_SECONDS;
-  const renewIntervalInMs = Math.floor((lockTimeoutSeconds * 1000) / 3);
+  const renewIntervalInMs =
+    lockTimeoutSeconds > 0 ? Math.floor((lockTimeoutSeconds * 1000) / 3) : 0;
   const lockKey = options.lockKey ?? toProcessorLockKey(options);
   const lockAttributes = {
     [EmmettAttributes.processor.id]: options.processorId,

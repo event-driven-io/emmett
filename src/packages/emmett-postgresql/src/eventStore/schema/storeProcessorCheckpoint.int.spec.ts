@@ -757,6 +757,17 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
         context(),
       );
       assertDeepEqual(mismatched, { success: false, reason: 'MISMATCH' });
+
+      const mismatchedNull = await checkpointer.reset(
+        {
+          processorId,
+          toPosition: 'BEGINNING',
+          expectedCheckpoint: null,
+        },
+        context(),
+      );
+      assertDeepEqual(mismatchedNull, { success: false, reason: 'MISMATCH' });
+
       assertDeepEqual(await checkpointer.read({ processorId }, context()), {
         lastCheckpoint: checkpoint3,
       });
