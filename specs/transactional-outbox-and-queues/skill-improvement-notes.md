@@ -27,3 +27,7 @@ The four upstream skills do not enforce that bar, so a high-level spec paired wi
 
 4. **`review-plan/SKILL.md`**
    - Add an **`implement-step` readiness check** to the **Steps brief**: if a fresh implementer runs `implement-step` on this step right now using only `spec.md`, `plan.md`, and the codebase, would they have to guess any API shape, table/index definition, SQL/function choice, batching layout, or performance rule? If yes, report a finding tagged `spec` or `plan`.
+
+5. **`implement-step/SKILL.md` and `run-plan/SKILL.md`**
+   - `implement-step` currently writes to `progress.md` only once at the end ("After you implement"). Update it so the implementer continuously updates `progress.md` under the step's heading as it moves through milestones (for example: starting a package/area, red-green test runs, fixes, and starting/finishing review), so the user can follow live progress during long steps and resume cleanly if interrupted.
+   - `run-plan` should record step start, review rounds, check results, and step completion in `progress.md` (or verify the implementer does) so the file always reflects live run state.

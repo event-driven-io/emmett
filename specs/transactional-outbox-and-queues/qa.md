@@ -2947,3 +2947,18 @@ Yes, not it make sense, agreed, we should be precise in plan, not say just count
 1. ok
 2. Ok, thenlet's go with B
 3. ok
+
+## Q46 (spec r10 / plan r7). Factory Lifecycle Conventions, `1.1.0` Migrations, Driver-Typed SQLite Hooks, and Parallelizable Competing-Queue Steps
+
+**Question:**
+Before running `run-plan` on `main`, confirm 4 items:
+1. Constructor options, `schema`, and `close()` on `getPostgreSQLMessageQueue` / `getSQLiteMessageQueue` (follow existing `getPostgreSQLEventStore` / `getSQLiteEventStore` conventions, including `emmett-sqlite`'s driver-agnostic pattern and ESLint restrictions banning `node:*` and direct driver imports in `src/queues/`).
+2. Migration version/IDs for Step 1 & Step 5 (`1_1_0` folder and `'1.1.0'` version, keeping PG's existing `1_1_0.migration.ts` aligned without wiring unrelated staged `1.1.0` migrations).
+3. Preserve `SQLiteEventStoreHooks<EventStoreDriver>` generic from `main` commit `cf10ad68` when adding `onAfterCommit` and hook arrays.
+4. Split the 29-AC competing-queue step so `emmett` core lands first (Step 3), followed by `emmett-postgresql` (Step 4) and `emmett-sqlite` (Step 5) which have zero overlapping files and can run in parallel.
+
+**Answer:**
+1. We should follow the existing conventions.
+2. yes, 1.1.0
+3. ok
+4. Maybe you could parallelise it?
