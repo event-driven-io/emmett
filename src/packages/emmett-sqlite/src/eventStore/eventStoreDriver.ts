@@ -138,9 +138,6 @@ export type PoolOrConnectionOptions<
   Driver extends AnySQLiteEventStoreDriver = AnySQLiteEventStoreDriver,
 > =
   | ({ pool?: undefined } & InferOptionsFromEventStoreDriver<Driver>)
-  | ({
-      pool: InferPoolFromEventStoreDriver<Driver>;
-    } & EventStoreDriverOptions<Driver>)
   | ({ pool: InferPoolFromEventStoreDriver<Driver> } & Partial<
       InferOptionsFromEventStoreDriver<Driver>
     >);
