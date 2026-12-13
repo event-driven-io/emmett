@@ -147,4 +147,82 @@ describe.concurrent('validate-change hook script', () => {
     expect(stop).toEqual({ exitCode: 0, stdout: '', stderr: '' });
     expect(await checkRuns(root)).toBe(1);
   });
+
+  it('returns JSON allow without running the check for an unedited Antigravity conversation', async () => {
+    const root = await createRepository(1);
+
+    const stop = await runHook(
+      stopScript,
+      JSON.stringify({
+        cwd: root,
+        conversationId: 'conv-1',
+        hookEventName: 'Stop',
+        terminationReason: 'NO_TOOL_CALL',
+        fullyIdle: true,
+        continuationActive: false,
+      }),
+    );
+
+    expect(stop.exitCode).toBe(0);
+    expect(stop.stderr).toBe('');
+    expect(JSON.parse(stop.stdout)).toEqual({ decision: 'allow' });
+    expect(await checkRuns(root)).toBe(0);
+  });
+
+  it('returns JSON continue with exit code 0 when Antigravity check fails, and allow once it passes', async () => {
+    const root = await createRepository(1);
+    const agyEditInput = JSON.stringify({
+      cwd: root,
+      conversationId: 'conv-1',
+      hookEventName: 'PostToolUse',
+    });
+    const agyStopInput = JSON.stringify({
+      cwd: root,
+      conversationId: 'conv-1',
+      hookEventName: 'Stop',
+      terminationReason: 'NO_TOOL_CALL',
+      fullyIdle: true,
+      continuationActive: false,
+    });
+
+    await runHook(recordEditScript, agyEditInput);
+    const failedStop = await runHook(stopScript, agyStopInput);
+
+    expect(failedStop.exitCode).toBe(0);
+    expect(failedStop.stderr).toBe('');
+    const payload = JSON.parse(failedStop.stdout) as {
+      decision: string;
+      reason?: string;
+    };
+    expect(payload.decision).toBe('continue');
+    expect(payload.reason).toContain('`npm run agent:check` failed.');
+    expect(payload.reason).toContain('check output');
+    expect(await checkRuns(root)).toBe(1);
+
+    const passingRoot = await createRepository(0);
+    await runHook(
+      recordEditScript,
+      JSON.stringify({
+        cwd: passingRoot,
+        conversationId: 'conv-2',
+        hookEventName: 'PostToolUse',
+      }),
+    );
+    const passedStop = await runHook(
+      stopScript,
+      JSON.stringify({
+        cwd: passingRoot,
+        conversationId: 'conv-2',
+        hookEventName: 'Stop',
+        terminationReason: 'NO_TOOL_CALL',
+        fullyIdle: true,
+        continuationActive: false,
+      }),
+    );
+
+    expect(passedStop.exitCode).toBe(0);
+    expect(passedStop.stderr).toBe('');
+    expect(JSON.parse(passedStop.stdout)).toEqual({ decision: 'allow' });
+    expect(await checkRuns(passingRoot)).toBe(1);
+  });
 });

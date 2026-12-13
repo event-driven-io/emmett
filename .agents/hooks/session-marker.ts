@@ -12,7 +12,19 @@ export type HookInput = {
   cwd?: string;
   session_id?: string;
   stop_hook_active?: boolean;
+  conversationId?: string;
+  continuationActive?: boolean;
+  fullyIdle?: boolean;
+  terminationReason?: string;
+  hookEventName?: string;
 };
+
+export function isAntigravityHookInput(input: HookInput) {
+  return (
+    typeof input.hookEventName === 'string' ||
+    typeof input.conversationId === 'string'
+  );
+}
 
 export function parseHookInput(text: string): HookInput {
   try {
@@ -34,9 +46,10 @@ export function readHookInput() {
 }
 
 export function sessionMarkerName(input: HookInput) {
-  return typeof input.session_id === 'string' &&
-    /^[A-Za-z0-9_-]+$/.test(input.session_id)
-    ? input.session_id
+  const sessionId = input.session_id ?? input.conversationId;
+
+  return typeof sessionId === 'string' && /^[A-Za-z0-9_-]+$/.test(sessionId)
+    ? sessionId
     : undefined;
 }
 

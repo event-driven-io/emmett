@@ -67,6 +67,21 @@ describe.concurrent('record-edit hook', () => {
     expect(await readdir(markerDirectory(root))).toEqual(['session-1']);
   });
 
+  it('records the edit and emits empty JSON stdout for Antigravity hook input', async () => {
+    const root = await createRepository();
+
+    const run = await runHook(
+      JSON.stringify({
+        cwd: root,
+        conversationId: 'conv-1',
+        hookEventName: 'PostToolUse',
+      }),
+    );
+
+    expect(run).toEqual({ exitCode: 0, stdout: '{}\n', stderr: '' });
+    expect(await readdir(markerDirectory(root))).toEqual(['conv-1']);
+  });
+
   it('records the edit for the session', async () => {
     const root = await createRepository();
 
