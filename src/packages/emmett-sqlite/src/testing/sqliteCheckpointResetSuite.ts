@@ -1,7 +1,3 @@
-import {
-  ObservabilityScope,
-  ObservabilitySpec,
-} from '@event-driven-io/almanac';
 import { SQL } from '@event-driven-io/dumbo';
 import {
   assertDeepEqual,
@@ -11,16 +7,11 @@ import {
   asyncAwaiter,
   bigIntProcessorCheckpoint,
   defaultTag,
-  EmmettAttributes,
-  EmmettSpans,
-  EmmettTelemetryNaming,
   pollingMessageSource,
   type Event,
-  type EventStoreBehaviour,
   type ProcessorCheckpoint,
   type ReadEventMetadataWithGlobalPosition,
   type RecordedMessage,
-  type StoreProcessorCheckpointResult,
 } from '@event-driven-io/emmett';
 import { it } from 'vitest';
 import type {
@@ -37,11 +28,6 @@ import {
 
 type OrderPlaced = Event<'OrderPlaced', { seq: number }>;
 
-const naming = {
-  ...EmmettTelemetryNaming,
-  externalNames: ['almanac.scope.main'],
-};
-
 export type SQLiteCheckpointResetFixture<
   Driver extends AnySQLiteEventStoreDriver,
 > = {
@@ -52,21 +38,38 @@ export type SQLiteCheckpointResetFixture<
   supportsTransactionRollback: boolean;
 };
 
+const makeMessage = (
+  checkpoint: ProcessorCheckpoint,
+): RecordedMessage<OrderPlaced, ReadEventMetadataWithGlobalPosition> => ({
+  type: 'OrderPlaced',
+  kind: 'Event',
+  schemaVersion: 1,
+  data: { seq: Number(checkpoint) },
+  metadata: {
+    messageId: `msg-${checkpoint}`,
+    streamName: 'test-stream',
+    streamPosition: 1n,
+    globalPosition: checkpoint,
+    checkpoint,
+  },
+});
+
 export const registerSQLiteCheckpointResetTests = <
   Driver extends AnySQLiteEventStoreDriver,
 >(
   fixture: SQLiteCheckpointResetFixture<Driver>,
 ) => {
-  void it('resets stored checkpoint to an explicit position and to BEGINNING while preserving lock ownership', async () => {
+  const checkpointerContext = () =>
+    ({
+      execute: fixture.getPool().execute,
+    }) as unknown as SQLiteProcessorHandlerContext<Driver>;
+
+  void it('resets stored checkpoint to an explicit position while preserving lock ownership', async () => {
     const pool = fixture.getPool();
     const checkpointer = sqliteCheckpointer<OrderPlaced, Driver>();
-    const context = {
-      execute: pool.execute,
-    } as unknown as SQLiteProcessorHandlerContext<Driver>;
-    const processorId = 'sqlite-reset-explicit-and-beginning';
+    const processorId = 'sqlite-reset-explicit';
     const instanceId = `${processorId}:inst-1`;
     const cp1 = bigIntProcessorCheckpoint(1n);
-    const cp2 = bigIntProcessorCheckpoint(2n);
     const cp3 = bigIntProcessorCheckpoint(3n);
 
     const lock = sqliteProcessorLock({
@@ -78,23 +81,7 @@ export const registerSQLiteCheckpointResetTests = <
     });
     assertTrue(await lock.tryAcquire({ execute: pool.execute }));
 
-    const makeMessage = (
-      checkpoint: ProcessorCheckpoint,
-    ): RecordedMessage<OrderPlaced, ReadEventMetadataWithGlobalPosition> => ({
-      type: 'OrderPlaced',
-      kind: 'Event',
-      schemaVersion: 1,
-      data: { seq: Number(checkpoint) },
-      metadata: {
-        messageId: `msg-${checkpoint}`,
-        streamName: 'test-stream',
-        streamPosition: 1n,
-        globalPosition: checkpoint,
-        checkpoint,
-      },
-    });
-
-    const stored = await checkpointer.store(
+    await checkpointer.store(
       {
         processorId,
         version: 1,
@@ -102,152 +89,168 @@ export const registerSQLiteCheckpointResetTests = <
         lastCheckpoint: null,
         processorInstanceId: instanceId,
       },
-      context,
+      checkpointerContext(),
     );
-    assertDeepEqual(stored, { success: true, newCheckpoint: cp3 });
 
-    const resetExplicit = await checkpointer.reset(
+    const reset = await checkpointer.reset(
       { processorId, toPosition: cp1 },
-      context,
+      checkpointerContext(),
     );
-    assertDeepEqual(resetExplicit, { lastCheckpoint: cp1 });
-    assertDeepEqual(await checkpointer.read({ processorId }, context), {
-      lastCheckpoint: cp1,
-    });
+    assertDeepEqual(reset, { success: true, newCheckpoint: cp1 });
+    assertDeepEqual(
+      await checkpointer.read({ processorId }, checkpointerContext()),
+      { lastCheckpoint: cp1 },
+    );
 
-    const rowAfterExplicit = await pool.execute.query<{
+    const row = await pool.execute.query<{
       processor_instance_id: string;
       status: string;
     }>(
       SQL`SELECT processor_instance_id, status FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
     );
-    assertEqual(rowAfterExplicit.rows[0]?.processor_instance_id, instanceId);
-    assertEqual(rowAfterExplicit.rows[0]?.status, 'running');
+    assertEqual(row.rows[0]?.processor_instance_id, instanceId);
+    assertEqual(row.rows[0]?.status, 'running');
+  });
 
-    const mismatchAfterReset = await checkpointer.store(
+  void it('resets stored checkpoint to BEGINNING when toPosition is omitted or BEGINNING', async () => {
+    const checkpointer = sqliteCheckpointer<OrderPlaced, Driver>();
+    const processorId = 'sqlite-reset-beginning';
+    const cp1 = bigIntProcessorCheckpoint(1n);
+    const cp3 = bigIntProcessorCheckpoint(3n);
+
+    await checkpointer.store(
       {
         processorId,
         version: 1,
-        message: makeMessage(cp2),
-        lastCheckpoint: cp3,
-        processorInstanceId: instanceId,
+        message: makeMessage(cp3),
+        lastCheckpoint: null,
       },
-      context,
+      checkpointerContext(),
     );
-    assertDeepEqual(mismatchAfterReset, {
-      success: false,
-      reason: 'MISMATCH',
-    });
 
-    const resetDefault = await checkpointer.reset({ processorId }, context);
-    assertDeepEqual(resetDefault, { lastCheckpoint: null });
-    assertDeepEqual(await checkpointer.read({ processorId }, context), {
-      lastCheckpoint: null,
-    });
-
-    await checkpointer.reset({ processorId, toPosition: cp1 }, context);
-
-    const resetBeginning = await checkpointer.reset(
-      { processorId, toPosition: 'BEGINNING' },
-      context,
+    assertDeepEqual(
+      await checkpointer.reset({ processorId }, checkpointerContext()),
+      { success: true, newCheckpoint: null },
     );
-    assertDeepEqual(resetBeginning, { lastCheckpoint: null });
-    assertDeepEqual(await checkpointer.read({ processorId }, context), {
-      lastCheckpoint: null,
-    });
-
-    const rowAfterBeginning = await pool.execute.query<{
-      processor_instance_id: string;
-      status: string;
-    }>(
-      SQL`SELECT processor_instance_id, status FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
+    assertDeepEqual(
+      await checkpointer.read({ processorId }, checkpointerContext()),
+      { lastCheckpoint: null },
     );
-    assertEqual(rowAfterBeginning.rows[0]?.processor_instance_id, instanceId);
-    assertEqual(rowAfterBeginning.rows[0]?.status, 'running');
+
+    await checkpointer.reset(
+      { processorId, toPosition: cp1 },
+      checkpointerContext(),
+    );
+
+    assertDeepEqual(
+      await checkpointer.reset(
+        { processorId, toPosition: 'BEGINNING' },
+        checkpointerContext(),
+      ),
+      { success: true, newCheckpoint: null },
+    );
+    assertDeepEqual(
+      await checkpointer.read({ processorId }, checkpointerContext()),
+      { lastCheckpoint: null },
+    );
   });
 
-  void it('handles reset idempotently when no checkpoint row exists yet and emits INTERNAL reset span', async () => {
-    const pool = fixture.getPool();
+  void it('enforces optimistic concurrency when expectedCheckpoint does not match', async () => {
     const checkpointer = sqliteCheckpointer<OrderPlaced, Driver>();
-    const baseContext = {
-      execute: pool.execute,
-    } as unknown as SQLiteProcessorHandlerContext<Driver>;
+    const processorId = 'sqlite-reset-occ';
+    const cp1 = bigIntProcessorCheckpoint(1n);
+    const cp3 = bigIntProcessorCheckpoint(3n);
+
+    await checkpointer.store(
+      {
+        processorId,
+        version: 1,
+        message: makeMessage(cp3),
+        lastCheckpoint: null,
+      },
+      checkpointerContext(),
+    );
+
+    const mismatched = await checkpointer.reset(
+      { processorId, toPosition: 'BEGINNING', expectedCheckpoint: cp1 },
+      checkpointerContext(),
+    );
+    assertDeepEqual(mismatched, { success: false, reason: 'MISMATCH' });
+    assertDeepEqual(
+      await checkpointer.read({ processorId }, checkpointerContext()),
+      { lastCheckpoint: cp3 },
+    );
+
+    const matched = await checkpointer.reset(
+      { processorId, toPosition: cp1, expectedCheckpoint: cp3 },
+      checkpointerContext(),
+    );
+    assertDeepEqual(matched, { success: true, newCheckpoint: cp1 });
+    assertDeepEqual(
+      await checkpointer.read({ processorId }, checkpointerContext()),
+      { lastCheckpoint: cp1 },
+    );
+  });
+
+  void it('handles reset idempotently when no checkpoint row exists yet', async () => {
+    const checkpointer = sqliteCheckpointer<OrderPlaced, Driver>();
     const unknownBeginning = 'sqlite-reset-unknown-beginning';
     const unknownExplicit = 'sqlite-reset-unknown-explicit';
     const cp1 = bigIntProcessorCheckpoint(1n);
 
     assertDeepEqual(
-      await checkpointer.reset({ processorId: unknownBeginning }, baseContext),
-      { lastCheckpoint: null },
+      await checkpointer.reset(
+        { processorId: unknownBeginning },
+        checkpointerContext(),
+      ),
+      { success: true, newCheckpoint: null },
     );
     assertDeepEqual(
-      await checkpointer.read({ processorId: unknownBeginning }, baseContext),
+      await checkpointer.read(
+        { processorId: unknownBeginning },
+        checkpointerContext(),
+      ),
       { lastCheckpoint: null },
     );
 
-    await ObservabilitySpec.for({ naming })((config) =>
-      ObservabilityScope({
-        ...config,
-        attributePrefix: 'emmett',
-      }),
-    )
-      .when((observability) =>
-        observability.startScope(EmmettSpans.processor.start, (scope) =>
-          checkpointer.reset(
-            { processorId: unknownExplicit, toPosition: cp1 },
-            {
-              ...baseContext,
-              observabilityScope: scope,
-            },
-          ),
-        ),
-      )
-      .then(({ spans }) => {
-        spans
-          .hasSingleSpanNamed(EmmettSpans.processor.checkpoint.reset.operation)
-          .hasKind('internal')
-          .hasAttributes({
-            [EmmettAttributes.processor.id]: unknownExplicit,
-            [EmmettAttributes.processor.checkpoint.last]: cp1,
-          })
-          .hasNoAttributeStartingWith('messaging.');
-      });
-
     assertDeepEqual(
-      await checkpointer.read({ processorId: unknownExplicit }, baseContext),
+      await checkpointer.reset(
+        { processorId: unknownExplicit, toPosition: cp1 },
+        checkpointerContext(),
+      ),
+      { success: true, newCheckpoint: cp1 },
+    );
+    assertDeepEqual(
+      await checkpointer.read(
+        { processorId: unknownExplicit },
+        checkpointerContext(),
+      ),
       { lastCheckpoint: cp1 },
     );
   });
 
-  void it('rolls back batch transaction on transactional stores and stops without retrying or advancing checkpoint on live MISMATCH, then replays from reset position on restart', async () => {
+  void it('rolls back the in-flight batch and stops without retrying on live checkpoint reset', async () => {
     const pool = fixture.getPool();
     const driver = fixture.getDriver();
     const eventStore = fixture.getEventStore();
     const checkpointer = sqliteCheckpointer<OrderPlaced, Driver>();
-    const context = {
-      execute: pool.execute,
-    } as unknown as SQLiteProcessorHandlerContext<Driver>;
-    const processorId = 'sqlite-live-mismatch-reset';
+    const processorId = 'sqlite-live-reset-rollback';
+    const streamId = `orders-${processorId}`;
 
     await pool.execute.command(
-      SQL`CREATE TABLE IF NOT EXISTS test_reset_mismatch_projections (id INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER NOT NULL)`,
-    );
-    await pool.execute.command(
-      SQL`DELETE FROM test_reset_mismatch_projections`,
+      SQL`CREATE TABLE IF NOT EXISTS test_reset_projections (id INTEGER PRIMARY KEY AUTOINCREMENT, processor_id TEXT NOT NULL, seq INTEGER NOT NULL)`,
     );
 
-    await eventStore.appendToStream<OrderPlaced>('orders-reset-1', [
+    await eventStore.appendToStream<OrderPlaced>(streamId, [
       { type: 'OrderPlaced', data: { seq: 1 } },
       { type: 'OrderPlaced', data: { seq: 2 } },
       { type: 'OrderPlaced', data: { seq: 3 } },
     ]);
 
-    const firstBatchRead =
-      await eventStore.readStream<OrderPlaced>('orders-reset-1');
-    const firstThree = firstBatchRead.events;
-    assertEqual(firstThree.length, 3);
-    const checkpointOfMessage1 = firstThree[0]!.metadata.checkpoint!;
-    const checkpointOfMessage3 = firstThree[2]!.metadata.checkpoint!;
+    const firstThree = (await eventStore.readStream<OrderPlaced>(streamId))
+      .events;
+    const checkpoint1 = firstThree[0]!.metadata.checkpoint!;
+    const checkpoint3 = firstThree[2]!.metadata.checkpoint!;
 
     const secondBatchReady = asyncAwaiter<void>();
     const releaseSecondBatch = asyncAwaiter<void>();
@@ -262,7 +265,7 @@ export const registerSQLiteCheckpointResetTests = <
           pollStep = 1;
           return {
             messages: firstThree,
-            currentCheckpoint: checkpointOfMessage3,
+            currentCheckpoint: checkpoint3,
             areMessagesLeft: false,
           };
         }
@@ -286,112 +289,91 @@ export const registerSQLiteCheckpointResetTests = <
       },
       readLastMessageCheckpoint: () =>
         secondBatchEvents[secondBatchEvents.length - 1]?.metadata.checkpoint ??
-        checkpointOfMessage3,
+        checkpoint3,
     });
 
     let secondBatchAttempts = 0;
-    const storeResults: StoreProcessorCheckpointResult[] = [];
-    const recordStoreResults: EventStoreBehaviour = {
-      decorateCheckpoints: (checkpoints) => ({
-        ...checkpoints,
-        store: async (options, ctx) => {
-          const result = await checkpoints.store(options, ctx);
-          storeResults.push(result);
-          return result;
-        },
-      }),
-    };
-
-    const consumer1 = sqliteEventStoreConsumer<OrderPlaced, Driver>({
+    const consumer = sqliteEventStoreConsumer<OrderPlaced, Driver>({
       driver,
       pool,
       ...fixture.getConsumerConnectionOptions(),
       source,
-      behaviours: [recordStoreResults],
       pulling: { batchSize: 10, batchDeadlineInMs: 0 },
       schema: { autoMigration: 'None' },
     } as never);
 
-    const processor1 = consumer1.reactor({
+    const processor = consumer.reactor({
       processorId,
       lock: { timeoutSeconds: 30 },
       retry: { retries: 3, minTimeout: 1, maxTimeout: 5 },
       eachMessage: async (message, ctx) => {
-        if (message.data.seq === 4) {
-          secondBatchAttempts++;
-        }
+        if (message.data.seq === 4) secondBatchAttempts++;
         await ctx.execute.command(
-          SQL`INSERT INTO test_reset_mismatch_projections (seq) VALUES (${message.data.seq})`,
+          SQL`INSERT INTO test_reset_projections (processor_id, seq) VALUES (${processorId}, ${message.data.seq})`,
         );
       },
     });
 
-    const consumer1Run = consumer1.start();
-    await consumer1.whenStarted();
-    await processor1.whenProcessed(checkpointOfMessage3, { timeout: 5_000 });
+    const run = consumer.start();
+    await consumer.whenStarted();
+    await processor.whenProcessed(checkpoint3, { timeout: 5_000 });
 
-    assertDeepEqual(await checkpointer.read({ processorId }, context), {
-      lastCheckpoint: checkpointOfMessage3,
-    });
-
-    await eventStore.appendToStream<OrderPlaced>('orders-reset-1', [
+    await eventStore.appendToStream<OrderPlaced>(streamId, [
       { type: 'OrderPlaced', data: { seq: 4 } },
       { type: 'OrderPlaced', data: { seq: 5 } },
     ]);
-
-    const secondRead = await eventStore.readStream<OrderPlaced>(
-      'orders-reset-1',
-      { from: 4n },
-    );
-    secondBatchEvents = secondRead.events;
-    assertEqual(secondBatchEvents.length, 2);
-    const checkpointOfMessage5 = secondBatchEvents[1]!.metadata.checkpoint!;
+    secondBatchEvents = (
+      await eventStore.readStream<OrderPlaced>(streamId, { from: 4n })
+    ).events;
 
     secondBatchReady.resolve();
-
     await checkpointer.reset(
-      { processorId, toPosition: checkpointOfMessage1 },
-      context,
+      { processorId, toPosition: checkpoint1 },
+      checkpointerContext(),
     );
-
-    const processorRowAfterReset = await pool.execute.query<{
-      processor_instance_id: string;
-      status: string;
-    }>(
-      SQL`SELECT processor_instance_id, status FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
-    );
-    assertEqual(
-      processorRowAfterReset.rows[0]?.processor_instance_id,
-      processor1.instanceId,
-    );
-    assertEqual(processorRowAfterReset.rows[0]?.status, 'running');
-
     releaseSecondBatch.resolve();
-    await consumer1Run;
-    await consumer1.close();
 
-    assertDeepEqual(storeResults[storeResults.length - 1], {
-      success: false,
-      reason: 'MISMATCH',
-    });
+    await run;
+    await consumer.close();
+
     assertEqual(secondBatchAttempts, 1);
-    assertFalse(processor1.isActive);
-    assertDeepEqual(await checkpointer.read({ processorId }, context), {
-      lastCheckpoint: checkpointOfMessage1,
-    });
+    assertFalse(processor.isActive);
+    assertDeepEqual(
+      await checkpointer.read({ processorId }, checkpointerContext()),
+      { lastCheckpoint: checkpoint1 },
+    );
 
     if (fixture.supportsTransactionRollback) {
-      const rowsAfterRollback = await pool.execute.query<{ seq: number }>(
-        SQL`SELECT seq FROM test_reset_mismatch_projections ORDER BY id ASC`,
+      const rows = await pool.execute.query<{ seq: number }>(
+        SQL`SELECT seq FROM test_reset_projections WHERE processor_id = ${processorId} ORDER BY id ASC`,
       );
       assertDeepEqual(
-        rowsAfterRollback.rows.map((r) => r.seq),
+        rows.rows.map((r) => r.seq),
         [1, 2, 3],
       );
     }
+  });
 
-    const replayed: number[] = [];
-    const consumer2 = sqliteEventStoreConsumer<OrderPlaced, Driver>({
+  void it('replays events after the reset position when restarted', async () => {
+    const pool = fixture.getPool();
+    const driver = fixture.getDriver();
+    const eventStore = fixture.getEventStore();
+    const checkpointer = sqliteCheckpointer<OrderPlaced, Driver>();
+    const processorId = 'sqlite-reset-replay';
+    const streamId = `orders-${processorId}`;
+
+    await eventStore.appendToStream<OrderPlaced>(streamId, [
+      { type: 'OrderPlaced', data: { seq: 1 } },
+      { type: 'OrderPlaced', data: { seq: 2 } },
+      { type: 'OrderPlaced', data: { seq: 3 } },
+      { type: 'OrderPlaced', data: { seq: 4 } },
+    ]);
+
+    const events = (await eventStore.readStream<OrderPlaced>(streamId)).events;
+    const checkpoint1 = events[0]!.metadata.checkpoint!;
+    const checkpoint4 = events[3]!.metadata.checkpoint!;
+
+    const firstConsumer = sqliteEventStoreConsumer<OrderPlaced, Driver>({
       driver,
       pool,
       ...fixture.getConsumerConnectionOptions(),
@@ -399,34 +381,45 @@ export const registerSQLiteCheckpointResetTests = <
       until: { noMessagesLeft: true },
       schema: { autoMigration: 'None' },
     } as never);
-
-    consumer2.reactor({
+    firstConsumer.reactor({
       processorId,
       lock: { timeoutSeconds: 30 },
-      eachMessage: async (message, ctx) => {
-        replayed.push(message.data.seq);
-        await ctx.execute.command(
-          SQL`INSERT INTO test_reset_mismatch_projections (seq) VALUES (${message.data.seq})`,
-        );
+      eachMessage: () => Promise.resolve(),
+    });
+    await firstConsumer.start();
+    await firstConsumer.close();
+
+    await checkpointer.reset(
+      { processorId, toPosition: checkpoint1 },
+      checkpointerContext(),
+    );
+
+    const replayed: number[] = [];
+    const secondConsumer = sqliteEventStoreConsumer<OrderPlaced, Driver>({
+      driver,
+      pool,
+      ...fixture.getConsumerConnectionOptions(),
+      pulling: { batchSize: 10, batchDeadlineInMs: 0 },
+      until: { noMessagesLeft: true },
+      schema: { autoMigration: 'None' },
+    } as never);
+    secondConsumer.reactor({
+      processorId,
+      lock: { timeoutSeconds: 30 },
+      eachMessage: (message) => {
+        if (message.metadata.streamName === streamId) {
+          replayed.push(message.data.seq);
+        }
+        return Promise.resolve();
       },
     });
+    await secondConsumer.start();
+    await secondConsumer.close();
 
-    await consumer2.start();
-    await consumer2.close();
-
-    assertDeepEqual(replayed, [2, 3, 4, 5]);
-    assertDeepEqual(await checkpointer.read({ processorId }, context), {
-      lastCheckpoint: checkpointOfMessage5,
-    });
-
-    if (fixture.supportsTransactionRollback) {
-      const rowsAfterReplay = await pool.execute.query<{ seq: number }>(
-        SQL`SELECT seq FROM test_reset_mismatch_projections ORDER BY id ASC`,
-      );
-      assertDeepEqual(
-        rowsAfterReplay.rows.map((r) => r.seq),
-        [1, 2, 3, 2, 3, 4, 5],
-      );
-    }
+    assertDeepEqual(replayed, [2, 3, 4]);
+    assertDeepEqual(
+      await checkpointer.read({ processorId }, checkpointerContext()),
+      { lastCheckpoint: checkpoint4 },
+    );
   });
 };

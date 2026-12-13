@@ -3,13 +3,13 @@ import {
   defaultProcessorPartition,
   getCheckpoint,
   systemClock,
-  withCheckpointResetSpan,
   type AnyMessage,
   type AnyReadEventMetadata,
   type Checkpointer,
   type Clock,
   type DefaultRecord,
   type ReadProcessorCheckpointResult,
+  type ResetProcessorCheckpointResult,
   type StoreProcessorCheckpointResult,
 } from '@event-driven-io/emmett';
 import type { EventStoreDBClient } from '@eventstore/db-client';
@@ -173,41 +173,18 @@ export const storeEventStoreDBProcessorCheckpoint = async (
 export const resetEventStoreDBProcessorCheckpoint = async (
   client: EventStoreDBClient,
   options: EventStoreDBProcessorCheckpointOptions & {
-    toPosition?: ProcessorCheckpoint | 'BEGINNING';
     clock?: Clock;
   },
 ): Promise<EventStoreDBStoredProcessorCheckpoint> => {
-  const nextCheckpoint =
-    options.toPosition === undefined || options.toPosition === 'BEGINNING'
-      ? null
-      : options.toPosition;
   const subscriptionId = getEventStoreDBCheckpointSubscriptionId(options);
-  const streamName = getEventStoreDBCheckpointStreamName(options);
-  const existing = await readEventStoreDBProcessorCheckpoint(client, options);
-
-  if (nextCheckpoint === null && existing.storeRevision === null) {
-    return {
-      lastCheckpoint: null,
-      storeRevision: null,
-    };
-  }
-
-  if (existing.storeRevision === null) {
-    await client.setStreamMetadata(
-      streamName,
-      { maxCount: 1 },
-      { expectedRevision: ANY },
-    );
-  }
-
   const result = await client.appendToStream(
-    streamName,
-    checkpointStored(subscriptionId, nextCheckpoint, options.clock),
+    getEventStoreDBCheckpointStreamName(options),
+    checkpointStored(subscriptionId, null, options.clock),
     { expectedRevision: ANY },
   );
 
   return {
-    lastCheckpoint: nextCheckpoint,
+    lastCheckpoint: null,
     storeRevision: result.nextExpectedRevision,
   };
 };
@@ -281,19 +258,53 @@ export const eventStoreDBCheckpointer = <
 
       return { success: true, newCheckpoint: result.newCheckpoint };
     },
-    reset: (options, context) =>
-      withCheckpointResetSpan(options, context, async () => {
-        const checkpoint = await resetEventStoreDBProcessorCheckpoint(
-          context.session.client,
-          { ...options, clock },
-        );
+    reset: async (
+      options,
+      context,
+    ): Promise<ResetProcessorCheckpointResult> => {
+      const nextCheckpoint =
+        options.toPosition === undefined || options.toPosition === 'BEGINNING'
+          ? null
+          : options.toPosition;
+      const streamName = getEventStoreDBCheckpointStreamName(options);
+      const previousCheckpoint = await readEventStoreDBProcessorCheckpoint(
+        context.session.client,
+        options,
+      );
 
-        checkpoints.set(
-          getEventStoreDBCheckpointStreamName(options),
-          checkpoint,
-        );
+      if (
+        options.expectedCheckpoint !== undefined &&
+        previousCheckpoint.lastCheckpoint !== options.expectedCheckpoint
+      ) {
+        return { success: false, reason: 'MISMATCH' };
+      }
 
-        return { lastCheckpoint: checkpoint.lastCheckpoint };
-      }),
+      if (
+        nextCheckpoint === null &&
+        previousCheckpoint.storeRevision === null
+      ) {
+        checkpoints.set(streamName, previousCheckpoint);
+        return { success: true, newCheckpoint: null };
+      }
+
+      const result = await storeEventStoreDBProcessorCheckpoint(
+        context.session.client,
+        {
+          ...options,
+          newCheckpoint: nextCheckpoint,
+          previousCheckpoint,
+          clock,
+        },
+      );
+
+      if (!result.success) return result;
+
+      checkpoints.set(streamName, {
+        lastCheckpoint: result.newCheckpoint,
+        storeRevision: result.storeRevision,
+      });
+
+      return { success: true, newCheckpoint: result.newCheckpoint };
+    },
   };
 };

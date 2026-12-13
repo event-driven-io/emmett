@@ -111,21 +111,20 @@ Context
 Spec reference: `spec.md` r10 §1 (`Checkpointer.reset`), §2 (`resetProcessorCheckpoint` plain SQL), and §3 (SQLite `resetProcessorCheckpoint`).
 
 SQL and storage rules:
-- `emt_processors.last_processed_checkpoint` is `TEXT NOT NULL` on both PostgreSQL and SQLite (and PG `last_processed_transaction_id` is `XID8 NOT NULL`).
-- Resetting to `'BEGINNING'` or omitted `toPosition` runs plain SQL `UPDATE emt_processors SET last_processed_checkpoint = '0000000000000000000', ... WHERE processor_id = ... AND partition = ... AND version = ...` (no-op if no row exists; `read()` normalizes `'0000000000000000000'` to `null`).
-- Resetting to an explicit `toPosition` upserts (`INSERT ... ON CONFLICT (processor_id, partition, version) DO UPDATE SET last_processed_checkpoint = ..., last_updated = ...`, parsing `transactionId` via `PostgreSQLEventStoreCheckpoint.parse(toPosition).transactionId` on PG).
-- Both branches preserve `processor_instance_id` and `status` on existing rows so a live running processor holding the lock gets `'MISMATCH'` (not `'TAKEN_OVER'`) when its in-flight batch finishes.
+- `Checkpointer.reset` is built as thin syntactic sugar over `read` + `storeProcessorCheckpoint` / `store` with optimistic concurrency: when the caller omits `expectedCheckpoint`, `reset` reads the current checkpoint first and passes it as the expected checkpoint; when the caller provides `expectedCheckpoint`, it is enforced as the precondition and mismatches return `{ success: false, reason: 'MISMATCH' }`.
+- `Checkpointer.reset` stays a plain storage primitive like `read` and `store` (zero span creation or `currentDefaultObservability()` calls inside checkpointers); the `emmett.processor.checkpoint.reset` span is owned by the consumer/queue collector when `consumer.resetCheckpoint` / `queue.resetCheckpoint` runs in Step 7.
+- On existing `emt_processors` rows, resetting via `storeProcessorCheckpoint(..., { processorInstanceId: unknownTag })` preserves `processor_instance_id` and `status` so a live running processor holding the lock gets `'MISMATCH'` (not `'TAKEN_OVER'`) when its in-flight batch finishes.
 
 Files to change:
-- `src/packages/emmett/src/processors/checkpoints.ts`: add required `reset: ResetProcessorCheckpoint<HandlerContext>` accepting `{ processorId: string; partition?: string; version?: number; toPosition?: ProcessorCheckpoint | 'BEGINNING' }` and returning `Promise<ReadProcessorCheckpointResult>`.
+- `src/packages/emmett/src/processors/checkpoints.ts`: add required `reset: ResetProcessorCheckpoint<HandlerContext>` accepting `{ processorId: string; partition?: string; version?: number; toPosition?: ProcessorCheckpoint | 'BEGINNING'; expectedCheckpoint?: ProcessorCheckpoint | null }` and returning `Promise<ResetProcessorCheckpointResult>`.
 - `src/packages/emmett/src/processors/processors.ts`: on `{ success: false, reason: 'MISMATCH' }` from `Checkpointer.store`, signal rollback to `processingScope`, exclude `'MISMATCH'` from `attemptBatchWithRetries`, and return `STOP`.
 - `src/packages/emmett/src/observability/attributes.ts` & `attributes.unit.spec.ts`: add `EmmettSpans.processor.checkpoint.reset` (INTERNAL) and update `attributes.unit.spec.ts`.
-- Implement `reset` across all five checkpointers so `npm run build:ts` stays green across all workspaces:
-  1. `src/packages/emmett/src/processors/inMemoryProcessors.ts` (also fix `store` at L120–125 so `currentPosition === null && lastCheckpoint !== null` returns `{ success: false, reason: 'MISMATCH' }`)
-  2. `src/packages/emmett-postgresql/src/eventStore/consumers/postgreSQLProcessor.ts` & `schema/` (plain SQL `resetProcessorCheckpoint`, no PL/pgSQL function)
-  3. `src/packages/emmett-sqlite/src/eventStore/consumers/sqliteCheckpointer.ts` & `schema/` (plain SQL `resetProcessorCheckpoint`)
-  4. `src/packages/emmett-mongodb/src/eventStore/consumers/mongoDBCheckpointer.ts` (update/upsert `lastProcessedCheckpoint` idempotently)
-  5. `src/packages/emmett-esdb/src/eventStore/consumers/eventStoreDBCheckpointer.ts` (extend existing `reset` to accept `toPosition?: ProcessorCheckpoint | 'BEGINNING'`)
+- Implement `reset` on top of existing checkpoint storage with OCC across all five checkpointers so `npm run build:ts` stays green across all workspaces:
+  1. `src/packages/emmett/src/processors/inMemoryProcessors.ts` (shared `storeCheckpoint` helper; also fix `store` so `currentPosition === null && lastCheckpoint !== null` returns `{ success: false, reason: 'MISMATCH' }`)
+  2. `src/packages/emmett-postgresql/src/eventStore/consumers/postgreSQLProcessor.ts` (thin wrapper over `read` + `storeProcessorCheckpoint`)
+  3. `src/packages/emmett-sqlite/src/eventStore/consumers/sqliteCheckpointer.ts` (thin wrapper over `read` + `storeProcessorCheckpoint`)
+  4. `src/packages/emmett-mongodb/src/eventStore/consumers/mongoDBCheckpointer.ts` (`allowRewind` option on `storeProcessorCheckpoint` + thin `reset` wrapper)
+  5. `src/packages/emmett-esdb/src/eventStore/consumers/eventStoreDBCheckpointer.ts` (uses `readEventStoreDBProcessorCheckpoint` + `storeEventStoreDBProcessorCheckpoint` with `expectedRevision` OCC)
 
 Existing tests to update (inline `Checkpointer` doubles with only `read` and `store`):
 - `src/packages/emmett/src/processors/processorLock.unit.spec.ts` (L40)

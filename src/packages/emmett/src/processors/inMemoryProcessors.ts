@@ -23,11 +23,7 @@ import type {
   SingleRecordedMessageHandlerWithContext,
 } from '../typing';
 import type { ProcessorCheckpoint } from './checkpoints';
-import {
-  getCheckpoint,
-  withCheckpointResetSpan,
-  type Checkpointer,
-} from './checkpoints';
+import { getCheckpoint, type Checkpointer } from './checkpoints';
 import type { MessageProcessor } from './processors';
 import {
   projector,
@@ -98,93 +94,114 @@ export const inMemoryCheckpointer = <
     (context as { database?: InMemoryDatabase })?.database ??
     (fallbackDatabase ??= getInMemoryDatabase());
 
-  return {
-    read: async ({ processorId }, context) => {
-      const checkpoint = await resolveDatabase(context)
-        .collection<CheckpointDocument>('emt_processor_checkpoints')
-        .findOne((d) => d._id === processorId);
+  const readCheckpoint = async (
+    processorId: string,
+    context: HandlerContext,
+  ): Promise<ProcessorCheckpoint | null> => {
+    const checkpoint = await resolveDatabase(context)
+      .collection<CheckpointDocument>('emt_processor_checkpoints')
+      .findOne((d) => d._id === processorId);
+
+    return checkpoint?.lastCheckpoint ?? null;
+  };
+
+  const storeCheckpoint = async (
+    processorId: string,
+    newCheckpoint: ProcessorCheckpoint | null,
+    expectedCheckpoint: ProcessorCheckpoint | null,
+    allowRewind: boolean,
+    context: HandlerContext,
+  ) => {
+    const checkpoints = resolveDatabase(context).collection<CheckpointDocument>(
+      'emt_processor_checkpoints',
+    );
+
+    const checkpoint = await checkpoints.findOne((d) => d._id === processorId);
+    const currentPosition = checkpoint?.lastCheckpoint ?? null;
+
+    if (currentPosition === null && expectedCheckpoint !== null) {
+      return {
+        success: false as const,
+        reason: 'MISMATCH' as const,
+      };
+    }
+
+    if (
+      currentPosition !== null &&
+      (currentPosition !== expectedCheckpoint ||
+        (!allowRewind && currentPosition === newCheckpoint))
+    ) {
+      return {
+        success: false as const,
+        reason: allowRewind
+          ? ('MISMATCH' as const)
+          : currentPosition === newCheckpoint
+            ? ('IGNORED' as const)
+            : newCheckpoint !== null && currentPosition > newCheckpoint
+              ? ('CURRENT_AHEAD' as const)
+              : ('MISMATCH' as const),
+      };
+    }
+
+    if (checkpoint === null && newCheckpoint === null) {
+      return { success: true as const, newCheckpoint: null };
+    }
+
+    let matched = true;
+    await checkpoints.handle(processorId, (existing) => {
+      if ((existing?.lastCheckpoint ?? null) !== expectedCheckpoint) {
+        matched = false;
+        return existing;
+      }
 
       return {
-        lastCheckpoint: checkpoint?.lastCheckpoint ?? null,
-      };
-    },
-    store: async ({ message, processorId, lastCheckpoint }, context) => {
-      const checkpoints = resolveDatabase(
-        context,
-      ).collection<CheckpointDocument>('emt_processor_checkpoints');
-
-      const checkpoint = await checkpoints.findOne(
-        (d) => d._id === processorId,
-      );
-
-      const currentPosition = checkpoint?.lastCheckpoint ?? null;
-
-      const newCheckpoint: ProcessorCheckpoint | null = getCheckpoint(message);
-
-      if (currentPosition === null && lastCheckpoint !== null) {
-        return {
-          success: false,
-          reason: 'MISMATCH',
-        };
-      }
-
-      if (
-        currentPosition !== null &&
-        (currentPosition === newCheckpoint ||
-          currentPosition !== lastCheckpoint)
-      ) {
-        return {
-          success: false,
-          reason:
-            currentPosition === newCheckpoint
-              ? 'IGNORED'
-              : newCheckpoint !== null && currentPosition > newCheckpoint
-                ? 'CURRENT_AHEAD'
-                : 'MISMATCH',
-        };
-      }
-
-      await checkpoints.handle(processorId, (existing) => ({
         ...(existing ?? {}),
         _id: processorId,
         lastCheckpoint: newCheckpoint,
-      }));
+      };
+    });
 
-      return { success: true, newCheckpoint };
+    if (!matched) {
+      return { success: false as const, reason: 'MISMATCH' as const };
+    }
+
+    return { success: true as const, newCheckpoint };
+  };
+
+  return {
+    read: async ({ processorId }, context) => ({
+      lastCheckpoint: await readCheckpoint(processorId, context),
+    }),
+    store: ({ message, processorId, lastCheckpoint }, context) =>
+      storeCheckpoint(
+        processorId,
+        getCheckpoint(message),
+        lastCheckpoint,
+        false,
+        context,
+      ),
+    reset: async ({ processorId, toPosition, expectedCheckpoint }, context) => {
+      const nextCheckpoint =
+        toPosition === undefined || toPosition === 'BEGINNING'
+          ? null
+          : toPosition;
+      const expected =
+        expectedCheckpoint !== undefined
+          ? expectedCheckpoint
+          : await readCheckpoint(processorId, context);
+
+      const result = await storeCheckpoint(
+        processorId,
+        nextCheckpoint,
+        expected,
+        true,
+        context,
+      );
+
+      return result.success
+        ? { success: true, newCheckpoint: result.newCheckpoint }
+        : { success: false, reason: 'MISMATCH' };
     },
-    reset: ({ processorId, toPosition }, context) =>
-      withCheckpointResetSpan({ processorId }, context, async () => {
-        const nextCheckpoint =
-          toPosition === undefined || toPosition === 'BEGINNING'
-            ? null
-            : toPosition;
-
-        const checkpoints = resolveDatabase(
-          context,
-        ).collection<CheckpointDocument>('emt_processor_checkpoints');
-
-        if (nextCheckpoint === null) {
-          const existing = await checkpoints.findOne(
-            (d) => d._id === processorId,
-          );
-          if (existing) {
-            await checkpoints.handle(processorId, (doc) => ({
-              ...(doc ?? {}),
-              _id: processorId,
-              lastCheckpoint: null,
-            }));
-          }
-          return { lastCheckpoint: null };
-        }
-
-        await checkpoints.handle(processorId, (existing) => ({
-          ...(existing ?? {}),
-          _id: processorId,
-          lastCheckpoint: nextCheckpoint,
-        }));
-
-        return { lastCheckpoint: nextCheckpoint };
-      }),
   };
 };
 

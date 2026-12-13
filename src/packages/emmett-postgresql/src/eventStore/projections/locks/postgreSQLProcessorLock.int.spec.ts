@@ -1560,6 +1560,20 @@ void describe('tryAcquireProcessorLock', () => {
         schema: { databaseSchemaName: 'schema_b' },
       });
 
+      const procKeyDefault = toProcessorLockKey({
+        processorId: 'orders',
+        partition: defaultTag,
+        version: 1,
+      });
+      const procKeyPublic = toProcessorLockKey({
+        databaseSchemaName: 'public',
+        processorId: 'orders',
+        partition: defaultTag,
+        version: 1,
+      });
+      assertEqual(procKeyDefault, `${defaultTag}:orders:1`);
+      assertEqual(procKeyPublic, procKeyDefault);
+
       const procKeyA = toProcessorLockKey({
         databaseSchemaName: 'schema_a',
         processorId: 'orders',
@@ -1573,6 +1587,20 @@ void describe('tryAcquireProcessorLock', () => {
         version: 1,
       });
       assertTrue(procKeyA !== procKeyB);
+
+      const projKeyDefault = toProjectionLockKey({
+        projectionName: 'orders_summary',
+        partition: defaultTag,
+        version: 1,
+      });
+      const projKeyPublic = toProjectionLockKey({
+        databaseSchemaName: 'public',
+        projectionName: 'orders_summary',
+        partition: defaultTag,
+        version: 1,
+      });
+      assertEqual(projKeyDefault, `${defaultTag}:orders_summary:1`);
+      assertEqual(projKeyPublic, projKeyDefault);
 
       const projKeyA = toProjectionLockKey({
         databaseSchemaName: 'schema_a',

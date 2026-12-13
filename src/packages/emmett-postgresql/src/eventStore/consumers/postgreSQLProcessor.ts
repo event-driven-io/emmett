@@ -25,6 +25,7 @@ import type {
   MessageHandlerContext,
   MessageProcessingScope,
   PartialHandlerContext,
+  ProcessorCheckpoint,
   ProcessorHooks,
   ProcessorLock,
   ProcessorLockOptions,
@@ -37,6 +38,7 @@ import type {
   WorkflowProcessorOptions,
 } from '@event-driven-io/emmett';
 import {
+  bigInt,
   defaultProcessorPartition,
   defaultProcessorVersion,
   deepEquals,
@@ -51,7 +53,6 @@ import {
   projector,
   reactor,
   unknownTag,
-  withCheckpointResetSpan,
   workflowProcessor,
 } from '@event-driven-io/emmett';
 import type pg from 'pg';
@@ -83,7 +84,6 @@ import {
   eventStoreDatabaseSchema,
   PostgreSQLEventStoreCheckpoint,
   readProcessorCheckpoint,
-  resetProcessorCheckpoint,
   storeProcessorCheckpoint,
   type EventStoreSchemaMigrationOptions,
 } from '../schema';
@@ -210,13 +210,20 @@ export type PostgreSQLCheckpointer<
   PostgreSQLProcessorHandlerContext<Driver>
 >;
 
+const placeholderCheckpoint = bigInt.toNormalizedString(
+  0n,
+) as ProcessorCheckpoint;
+
 export const postgreSQLCheckpointer = <
   MessageType extends Message = Message,
   Driver extends AnyPostgreSQLEventStoreDriver = AnyPostgreSQLEventStoreDriver,
 >(config?: {
   useProcessorInstanceId?: boolean;
-}): PostgreSQLCheckpointer<MessageType, Driver> => ({
-  read: async (options, context) => {
+}): PostgreSQLCheckpointer<MessageType, Driver> => {
+  const read: PostgreSQLCheckpointer<MessageType, Driver>['read'] = async (
+    options,
+    context,
+  ) => {
     const result = await readProcessorCheckpoint(context.execute, {
       ...options,
       databaseSchemaName: context.migrationOptions?.databaseSchemaName,
@@ -232,36 +239,67 @@ export const postgreSQLCheckpointer = <
           ? null
           : lastCheckpoint,
     };
-  },
-  store: async (options, context) => {
-    const newCheckpoint = getCheckpoint(options.message);
-    const processorInstanceId =
-      config?.useProcessorInstanceId === false
-        ? unknownTag
-        : (options.processorInstanceId ?? unknownTag);
+  };
 
-    const result = await storeProcessorCheckpoint(context.execute, {
-      lastProcessedCheckpoint: options.lastCheckpoint,
-      newCheckpoint,
-      processorId: options.processorId,
-      partition: options.partition,
-      version: options.version,
-      processorInstanceId,
-      databaseSchemaName: context.migrationOptions?.databaseSchemaName,
-    });
+  return {
+    read,
+    store: async (options, context) => {
+      const newCheckpoint = getCheckpoint(options.message);
+      const processorInstanceId =
+        config?.useProcessorInstanceId === false
+          ? unknownTag
+          : (options.processorInstanceId ?? unknownTag);
 
-    return result.success
-      ? { success: true, newCheckpoint: result.newCheckpoint }
-      : result;
-  },
-  reset: (options, context) =>
-    withCheckpointResetSpan(options, context, () =>
-      resetProcessorCheckpoint(context.execute, {
-        ...options,
+      const result = await storeProcessorCheckpoint(context.execute, {
+        lastProcessedCheckpoint: options.lastCheckpoint,
+        newCheckpoint,
+        processorId: options.processorId,
+        partition: options.partition,
+        version: options.version,
+        processorInstanceId,
         databaseSchemaName: context.migrationOptions?.databaseSchemaName,
-      }),
-    ),
-});
+      });
+
+      return result.success
+        ? { success: true, newCheckpoint: result.newCheckpoint }
+        : result;
+    },
+    reset: async (options, context) => {
+      const nextCheckpoint =
+        options.toPosition === undefined || options.toPosition === 'BEGINNING'
+          ? null
+          : options.toPosition;
+      const expectedCheckpoint =
+        options.expectedCheckpoint !== undefined
+          ? options.expectedCheckpoint
+          : (await read(options, context)).lastCheckpoint;
+
+      if (expectedCheckpoint === null && nextCheckpoint === null) {
+        if (options.expectedCheckpoint === null) {
+          const current = await read(options, context);
+          if (current.lastCheckpoint !== null) {
+            return { success: false, reason: 'MISMATCH' };
+          }
+        }
+        return { success: true, newCheckpoint: null };
+      }
+
+      const result = await storeProcessorCheckpoint(context.execute, {
+        lastProcessedCheckpoint: expectedCheckpoint,
+        newCheckpoint: nextCheckpoint ?? placeholderCheckpoint,
+        processorId: options.processorId,
+        partition: options.partition,
+        version: options.version,
+        processorInstanceId: unknownTag,
+        databaseSchemaName: context.migrationOptions?.databaseSchemaName,
+      });
+
+      return result.success
+        ? { success: true, newCheckpoint: nextCheckpoint }
+        : { success: false, reason: 'MISMATCH' };
+    },
+  };
+};
 
 type PostgreSQLConnectionOptions<
   Driver extends AnyPostgreSQLEventStoreDriver = AnyPostgreSQLEventStoreDriver,
