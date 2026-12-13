@@ -1,19 +1,19 @@
 # Skill Improvement Notes (Spec & Plan Workflow)
 
-Captured during the Transactional Outbox and Queues spec (r8) and plan (r5) work. Do not edit `.agents/skills/` until reviewed and approved separately.
+Captured during the Transactional Outbox and Queues spec (r8), plan (r5), and Step 1–2 review work. Applied to `AGENTS.md` and `.agents/skills/` (kept task-agnostic in skills, repo conventions in `AGENTS.md`).
 
 ## Root Cause
 
-`implement-step/SKILL.md` states: *"The spec decides behaviour, public API, stored data and the work each operation does. When the step and the spec leave one of those open, ask."*
+`implement-step/SKILL.md` states: _"The spec decides behaviour, public API, stored data and the work each operation does. When the step and the spec leave one of those open, ask."_
 
 The four upstream skills do not enforce that bar, so a high-level spec paired with a matching high-level plan can pass both reviews with zero findings while still leaving an implementer guessing.
 
 ## Specific Gaps to Fix
 
 1. **`specification/SKILL.md`**
-   - `## Solution` currently says *"Avoid unnessesary technical details"*. Change it so `## Solution` explains the architecture, storage model, and key performance and reliability rules (from research and discussions) clearly *before* `## Acceptance criteria` builds on them. Acceptance criteria should verify the design, not replace the explanation.
+   - `## Solution` currently says _"Avoid unnessesary technical details"_. Change it so `## Solution` explains the architecture, storage model, and key performance and reliability rules (from research and discussions) clearly _before_ `## Acceptance criteria` builds on them. Acceptance criteria should verify the design, not replace the explanation.
    - `## Implementation Decisions` currently bans code snippets except from prototypes. Allow and require compact contract blocks where prose is ambiguous: public TypeScript API signatures (inputs, options, return types), full schema/index DDL per backend, a SQL vs. stored-function boundary table, and non-trivial SQL or batching templates. Keep the ban on `src/` file paths and full working demos.
-   - Require explaining *why* key choices exist (for example, why a single table is used instead of multiple tables, or why a query uses a specific lock/index pattern).
+   - Require explaining _why_ key choices exist (for example, why a single table is used instead of multiple tables, or why a query uses a specific lock/index pattern).
 
 2. **`review-specification/SKILL.md`**
    - Extend the **Quality brief** to check:

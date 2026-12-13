@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 The spec is in the file called: $ARGUMENTS
 
-1. Draft a step-by-step blueprint for building the provided specification. Then cut it into steps. Each step is one focused increment that one review can check and that can be merged and deployed on its own. Lower bound: after the step, all tests pass and product code uses everything it adds. Never split a behaviour into its function, its wiring and its tests, never split a criteria group of the spec (a numbered heading with its criteria) across steps, and do not add phases. Upper bound: a step changes one area, such as one event store, one migration or one public API. If it would change more, split it, as long as each part still meets the lower bound.
+1. Draft a step-by-step blueprint for building the provided specification. Then cut it into steps. Each step is one focused increment that one review can check and that can be merged and deployed on its own. Lower bound: after the step, all tests pass and product code uses everything it adds. Never split a behaviour into its function, its wiring and its tests, and do not add phases. Upper bound: a step changes one area (such as one store, one migration or one public API) or one cohesive capability slice across backends when that slice is independently testable and mergeable. If a step would grow larger, split it as long as each part still meets the lower bound.
 
 2. Order the steps by value and risk: features and quick wins first, so each merged step is a safe improvement. Follow make the change easy, make the easy change: a step that only prepares the code is allowed when it can be merged and deployed on its own and the next step needs it.
 
@@ -18,13 +18,13 @@ The spec is in the file called: $ARGUMENTS
 
 6. Each prompt copies the acceptance criteria it implements from the spec, with their numbers and without rewording.
 
-7. Each criterion maps to at least one test, named after the observable behaviour, with what the test asserts.
+7. Each criterion maps to observable behaviours and assertions the step must verify. List what scenarios and edge cases must be covered without forcing multi-part criteria into a single monolithic test (the implementer splits them into focused tests following `AGENTS.md`).
 
-8. Each prompt also lists tests for the edge cases, error paths and branches that the criteria do not cover.
+8. Each prompt also lists edge cases, error paths and branches that the criteria do not cover.
 
-9. A prompt points to the existing code the step changes and to similar code and tests to follow. It does not decide anything the spec did not decide. If the step needs such a decision, ask the user.
+9. A prompt uses the public API contracts, schema definitions, and performance or compatibility invariants from `spec.md`, points to the existing code the step changes and to similar code and tests to follow, and prefers extending existing operations over creating parallel paths that risk dropping invariants. It does not decide anything the spec did not decide. If the step needs such a decision, ask the user.
 
-10. Each step adds only behaviour that its own tests run. If code can only be tested once a later step exists, it goes into that later step. Each step lists the existing tests it breaks and how it updates them.
+10. Each step adds only behaviour that its own tests run. Place cross-cutting concerns (such as observability or hooks) in the step that adds the layer owning them rather than pushing them into a lower layer just to test them earlier. If code can only be tested once a later step exists, it goes into that later step. Each step lists the existing tests it breaks and how it updates them.
 
 11. If you see that it'd be worth to do PoC before planning, double check with user and do it through subagent with a fresh context and store all findings in the subfolder of the spec named by the research topic. This subagent should continuously update progress.md in their research subfolder.
 
@@ -32,7 +32,7 @@ The spec is in the file called: $ARGUMENTS
 
 13. After finishing please review for consistency with spec. Ensure you didn't make anything up, and all features/scenarios/acceptance criteria are covered and other rules defined in spec. Check if you didn't provide hacks and that you follow the state of the art in repo and you didn't try to monkey patch without acceptance.
 
-Store the plan in plan.md in the folder where spec lives. Also create a todo.md to keep state accordingly. Use the templates below for both.
+Store `plan.md` and `todo.md` inside `specs/<feature>/` alongside `spec.md` (create `specs/<feature>/` if it does not exist — always under `specs/`, never under `plans/` or `brainstorms/`). Use the templates below for both.
 
 After each write or update of the plan, bump its revision. Check your edits against the briefs in `review-plan`, then run that skill before showing the plan to the user. When you add an answer to `qa.md`, name the plan revision that holds it, for example `## Q12 (plan r2)`.
 
@@ -59,7 +59,7 @@ What to build
 The behaviour this step makes work, from the user's perspective.
 
 Context
-The existing code this step changes or builds on: where it lives and how it works today.
+The existing code this step changes or builds on, plus the spec contracts (public API, schemas/indexes, and performance or compatibility invariants) this step uses.
 
 Similar code
 Existing code and tests that do something similar, to follow as the pattern.

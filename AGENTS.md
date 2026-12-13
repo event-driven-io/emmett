@@ -83,6 +83,12 @@ To find out why a test fails, hangs or runs slowly, look at its traces before gu
 
 Type-level tests use Vitest's `expectTypeOf` inside the regular `*.unit.spec.ts` files (see `packages/emmett/src/errors/errors.unit.spec.ts`). `npm run build:ts` checks them. Use `// @ts-expect-error` only for calls that must not compile. Do not add separate type test files, configs or scripts.
 
+Testing conventions:
+
+- Keep each test focused on one behavior or cohesive scenario. Split unrelated scenarios into separate tests, without duplicating identical setups just to separate tightly related assertions.
+- Avoid real wall-clock timeouts and sleeps (`delay`, `setTimeout`) in tests. Prefer an injected `clock` and deterministic signals (`asyncAwaiter`). Use a real timeout only when wall-clock scheduling itself cannot be avoided, and keep it as short as possible. Never use `vi.useFakeTimers()` against real databases or external I/O.
+- Do not use mocks, spies, or wrapper pools to inspect internal calls or raw SQL strings. Test observable behavior and follow the structure and harness of existing tests in the same package.
+
 ## Verification
 
 The completion hook runs `npm run agent:check` automatically.
@@ -117,3 +123,4 @@ Report which verification commands were run, whether they passed, and why any re
 - Never use `Reflect.setPrototypeOf` or `Object.setPrototypeOf`.
 - Never use `WeakMap`. Wanting a `WeakMap` means you are trying to hack around a design flaw — stop and reconsider the design instead.
 - Name spans, metrics, attributes and logs as described in [Telemetry naming](design/telemetry-naming.md). Add spans, metrics and attributes to the constants in `src/packages/emmett/src/observability/attributes.ts`. Name a log after the span definition of the operation it is about.
+- Keep telemetry in collectors (`*Collector`), which resolve local and default observability via `mergeWithDefaultObservability`. Low-level primitives (storage queries, checkpointers, locks) must not open spans or read global default observability; they only annotate `observabilityScope` passed in by their caller.

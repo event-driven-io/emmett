@@ -13,11 +13,13 @@ You decide how the code is written. The spec decides behaviour, public API, stor
 
 1. Read `AGENTS.md`, the parts of the plan before the steps, and the step's prompt. If the step number does not exist in the plan, stop with `blocker`.
 2. Read `progress.md`. If an earlier attempt at this step left notes, continue from them.
-3. Check the step against the spec and the current code. Stop and ask instead of following the step when:
+3. Read the existing operations and sibling test files in the area you are changing so you reuse existing concepts and match local conventions and test harnesses.
+4. Check the step against the spec and the current code. Stop and ask instead of following the step when:
    - the step needs a decision that is not yours and that the step and the spec do not make;
    - the step adds work each time an existing operation runs, such as an extra database query, and the spec does not allow it;
    - the step prescribes a branch that no test in this step can reach;
-   - the step prescribes a hack or monkey-patching;
+   - the step prescribes a hack, monkey-patching, a bolted-on layer violation, or duplicating an existing operation in a way that drops its invariants;
+   - the step breaks backward or rolling-upgrade compatibility without explicit approval in the spec;
    - the step contradicts the spec or the code.
 
    Use `planNeedsChange` when the plan or the spec must change, and `blocker` when something outside the step stops it. Put the question in the details.
@@ -25,7 +27,9 @@ You decide how the code is written. The spec decides behaviour, public API, stor
 ## While you implement
 
 - Work test-first: write the failing test, run it, see it fail for the expected reason, make it pass, then refactor.
+- Keep tests focused on one behavior or cohesive scenario. Split unrelated scenarios into separate tests without duplicating identical setups just to separate tightly related assertions, and follow `AGENTS.md` testing rules and sibling test style.
 - A step is a full red-green cycle. Tests are green when it ends.
+- Continuously append brief milestone notes to `progress.md` under a heading for the step as you work (starting an area, test runs, fixes, starting/finishing review), not only at the end.
 - Run the smallest relevant tests while you work, then the checks that `AGENTS.md` requires before a step is complete. Build and lint must never be broken.
 - Do not commit, do not tick `todo.md`, and do not edit `plan.md` or `spec.md`.
 
