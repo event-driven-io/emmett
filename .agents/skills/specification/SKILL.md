@@ -31,7 +31,7 @@ Check with the user that these seams match their expectations.
 
 10. When you add an answer to `qa.md`, name the spec revision that holds it, for example `## Q12 (spec r3)`.
 
-Store spec in spec.md, if you're doing it based on qa.md, keep it in the same subfolder.
+Store `spec.md` inside `specs/<feature>/` (reuse the subfolder holding `qa.md` if it already exists, or create `specs/<feature>/` if it does not — always under `specs/`, never under `brainstorms/` or `plans/`).
 
 <spec-template>
 
@@ -45,7 +45,7 @@ The problem that the user is facing, from the user's perspective and the goal.
 
 ## Solution
 
-The solution to the problem, from the user's perspective. It should use simple explanation, but not simplistic following the gradual explanation. You should avoid strawman arguments, explain, not advocate. Where it makes sense add diagrams and explanation, but not make it verbose. Ensure that both human and agent will know what's to be done and how. Avoid unnessesary technical details.
+The solution to the problem, from the user's perspective. Use simple, direct explanation without oversimplifying, following gradual explanation. Avoid strawman arguments — explain, do not advocate. Explain the architecture, storage model, and key performance and reliability rules clearly, including why key choices exist, before `## Acceptance criteria` builds on them. Acceptance criteria verify the design; they do not replace the explanation. Add diagrams where helpful without making the section verbose. Ensure that both human and agent know what is to be done and how.
 
 ## Acceptance criteria
 
@@ -70,19 +70,14 @@ This list of user stories should be extremely extensive and cover all aspects of
 
 ## Implementation Decisions
 
-A list of implementation decisions that were made. This can include:
+A list of implementation decisions and public API contracts that were made so a developer and planner can use them without guessing. Include:
 
-- The modules that will be built/modified
-- The interfaces of those modules that will be modified
-- Technical clarifications from the developer
-- Architectural decisions
-- Schema changes
-- API contracts
-- Specific interactions
+- Public API contracts: types, functions, options, return types, message types, events, commands, and errors
+- Data and storage contracts: tables, columns, indexes, keys, and migration boundaries (such as SQL vs. stored functions or batching rules)
+- Modules and existing operations being extended or changed, and how existing invariants and backward/rolling-upgrade compatibility are preserved
+- Technical clarifications, architectural decisions, and specific interactions from research and discussions
 
-Do NOT include specific file paths or code snippets. They may end up being outdated very quickly.
-
-Exception: if a prototype produced a snippet that encodes a decision more precisely than prose can (state machine, reducer, schema, type shape), inline it within the relevant decision and note briefly that it came from a prototype. Trim to the decision-rich parts, not a working demo, just the important bits.
+Do NOT include `src/` file paths or full working demos, as they go stale quickly. Inline compact contract snippets (type shapes, table/index DDL, state machines, non-trivial query or batching templates) whenever prose alone would leave an implementer guessing. Trim snippets to the decision-rich parts only.
 
 ## Testing Decisions
 

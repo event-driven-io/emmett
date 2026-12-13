@@ -7,7 +7,7 @@ description: Develop an idea iteratively into a detailed specification by asking
 
 Turn the user's idea into a detailed specification that can be handed to a developer.
 
-Create the subfolder for this q&a.
+Create a `specs/<feature>/` subfolder for this Q&A if it does not exist (always under `specs/`, never under `brainstorms/` or `plans/`).
 
 Ask exactly one question at a time. Each question should build on the previous answers and resolve the most important remaining uncertainty.
 
