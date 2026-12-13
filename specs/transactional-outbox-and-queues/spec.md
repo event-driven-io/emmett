@@ -319,7 +319,7 @@ export type MessageQueue<Transaction = unknown> = {
     queueName: string,
     processorId: string,
     toPosition?: ProcessorCheckpoint | 'BEGINNING',
-  ) => Promise<ReadProcessorCheckpointResult>;
+  ) => Promise<ResetProcessorCheckpointResult>;
   getStats: (queueName: string) => Promise<QueueStats>;
   createStreamMessageSource: (
     queueName: string,
@@ -370,7 +370,7 @@ export type QueueConsumer = {
   resetCheckpoint: (
     processorId: string,
     toPosition?: ProcessorCheckpoint | 'BEGINNING',
-  ) => Promise<ReadProcessorCheckpointResult>;
+  ) => Promise<ResetProcessorCheckpointResult>;
 };
 
 export type ForwardToQueueOptions<MessageType extends AnyMessage = AnyMessage> = {
@@ -407,6 +407,16 @@ export const DefaultProcessorLockRenewRetryOptions: AsyncRetryOptions = {
   shouldRetryError: isTransientError,
 };
 
+export type ResetProcessorCheckpointResult =
+  | {
+      success: true;
+      newCheckpoint: ProcessorCheckpoint | null;
+    }
+  | {
+      success: false;
+      reason: 'MISMATCH';
+    };
+
 export type Checkpointer<...> = {
   read: ReadProcessorCheckpoint<HandlerContext>;
   store: StoreProcessorCheckpoint<...>; // accepts processorInstanceId?; reason adds 'TAKEN_OVER'
@@ -416,9 +426,10 @@ export type Checkpointer<...> = {
       partition?: string;
       version?: number;
       toPosition?: ProcessorCheckpoint | 'BEGINNING';
+      expectedCheckpoint?: ProcessorCheckpoint | null;
     },
     context: HandlerContext,
-  ) => Promise<ReadProcessorCheckpointResult>;
+  ) => Promise<ResetProcessorCheckpointResult>;
 };
 ```
 

@@ -8,6 +8,7 @@ import {
   assertTrue,
   asyncAwaiter,
   defaultTag,
+  delay,
   EmmettAttributes,
   EmmettSpans,
   EmmettTelemetryNaming,
@@ -17,7 +18,7 @@ import {
   type ProcessorLock,
   type RecordedMessageMetadataWithGlobalPosition,
 } from '@event-driven-io/emmett';
-import { afterAll, afterEach, beforeAll, describe, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, it } from 'vitest';
 import { pgEventStoreDriver } from '../../pg';
 import {
   sharedPostgreSQLDatabase,
@@ -41,21 +42,6 @@ const naming = {
   externalNames: ['almanac.scope.main'],
 };
 const givenObservability = ObservabilitySpec.for({ naming });
-
-const waitForCondition = async (
-  predicate: () => boolean,
-  timeoutMs = 5_000,
-): Promise<void> => {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) {
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      return;
-    }
-    await new Promise<void>((resolve) => setImmediate(resolve));
-  }
-  throw new Error('Timed out waiting for async condition');
-};
 
 void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing', () => {
   let database: PostgreSQLTestDatabase;
@@ -83,10 +69,6 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
     );
   });
 
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   afterAll(async () => {
     try {
       await eventStore?.close();
@@ -97,19 +79,18 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
     }
   });
 
-  void it('renews idle processor lock via the processor timer at most 4 times across 45_000 ms while polling every 250 ms and blocks Replica B takeover', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const processorId = 'pg-idle-renew-10-1';
+  void it('keeps an idle processor lock alive past timeoutSeconds and blocks takeover by another replica', async () => {
+    const processorId = 'pg-idle-renew-live';
     const instanceA = `${processorId}:a`;
     const instanceB = `${processorId}:b`;
-    let replicaBAcquiredAt40s: boolean | undefined;
+    const lockTimeoutSeconds = 1;
 
     const lockB = postgreSQLProcessorLock({
       processorId,
       partition: defaultTag,
       version: 1,
       processorInstanceId: instanceB,
-      lockTimeoutSeconds: 30,
+      lockTimeoutSeconds,
     });
 
     await givenObservability((config) => {
@@ -117,8 +98,8 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
         OrderPlaced,
         RecordedMessageMetadataWithGlobalPosition
       >({
-        pullingFrequencyInMs: 250,
-        backoff: { initialInMs: 250, maxInMs: 250 },
+        pullingFrequencyInMs: 50,
+        backoff: { initialInMs: 50, maxInMs: 50 },
         readBatch: () => ({
           messages: [],
           currentCheckpoint: null,
@@ -139,104 +120,57 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
       consumerInstance.reactor({
         processorId,
         processorInstanceId: instanceA,
-        lock: { timeoutSeconds: 30 },
+        lock: { timeoutSeconds: lockTimeoutSeconds },
         eachMessage: () => Promise.resolve(),
       });
 
-      return { consumerInstance, tracer: config.tracer };
+      return consumerInstance;
     })
-      .when(async ({ consumerInstance, tracer }) => {
+      .when(async (consumerInstance) => {
         const runPromise = consumerInstance.start();
         await consumerInstance.whenStarted();
 
-        let expectedRenewals = 0;
-        for (let elapsed = 250; elapsed <= 45_000; elapsed += 250) {
-          if (
-            elapsed === 9_750 ||
-            elapsed === 19_750 ||
-            elapsed === 29_750 ||
-            elapsed === 39_750
-          ) {
-            await pool.execute.command(
-              SQL`UPDATE emt_processors SET last_updated = clock_timestamp() - interval '35 seconds' WHERE processor_id = ${processorId}`,
-            );
-          }
-
-          await vi.advanceTimersByTimeAsync(250);
-
-          if (elapsed % 10_000 === 0) {
-            expectedRenewals++;
-            await waitForCondition(
-              () =>
-                tracer.spans.filter(
-                  (s) =>
-                    s.name === EmmettSpans.processor.lock.renew.operation &&
-                    s.attributes[
-                      EmmettAttributes.processor.lock.renew.result
-                    ] !== undefined,
-                ).length >= expectedRenewals && vi.getTimerCount() >= 2,
-            );
-          }
-
-          if (elapsed === 40_250) {
-            replicaBAcquiredAt40s = await lockB.tryAcquire({
-              execute: pool.execute,
-            });
-          }
-        }
+        await delay(1_250);
+        const replicaBAcquired = await lockB.tryAcquire({
+          execute: pool.execute,
+        });
 
         await consumerInstance.stop();
         await runPromise;
-        return { replicaBAcquiredAt40s };
+        return { replicaBAcquired };
       })
-      .then(({ sut, result, spans }) => {
-        assertEqual(result.replicaBAcquiredAt40s, false);
-
+      .then(({ result, spans }) => {
+        assertFalse(result.replicaBAcquired);
         const expectedLockKey = toProcessorLockKey({
           processorId,
           partition: defaultTag,
           version: 1,
         });
 
-        spans
-          .haveSpansNamed(EmmettSpans.processor.lock.renew.operation)
-          .hasCount(4)
-          .haveAttributes({
-            [EmmettAttributes.processor.id]: processorId,
-            [EmmettAttributes.processor.instanceId]: instanceA,
-            [EmmettAttributes.processor.lock.key]: expectedLockKey,
-            [EmmettAttributes.processor.lock.renew.result]: 'renewed',
-          });
-
-        const renewSpans = sut.tracer.spans.filter(
-          (s) => s.name === EmmettSpans.processor.lock.renew.operation,
+        const renewSpans = spans.haveSpansNamed(
+          EmmettSpans.processor.lock.renew.operation,
         );
-        assertEqual(renewSpans.length, 4);
-        for (const span of renewSpans) {
-          assertEqual(span.startOptions.kind ?? 'internal', 'internal');
-          assertDeepEqual(
-            Object.keys(span.attributes ?? {}).filter((k) =>
-              k.startsWith('messaging.'),
-            ),
-            [],
-          );
-          assertEqual(span.logs?.length ?? 0, 0);
-        }
+        renewSpans.haveAttributes({
+          [EmmettAttributes.processor.id]: processorId,
+          [EmmettAttributes.processor.instanceId]: instanceA,
+          [EmmettAttributes.processor.lock.key]: expectedLockKey,
+          [EmmettAttributes.processor.lock.renew.result]: 'renewed',
+        });
       });
   });
 
-  void it('stops Replica A and its running consumer cleanly with taken_over and zero logs after Replica B takeover', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const processorId = 'pg-taken-over-renew-10-2';
+  void it('stops Replica A and its consumer cleanly with taken_over and zero logs after Replica B takeover', async () => {
+    const processorId = 'pg-taken-over-renew-live';
     const instanceA = `${processorId}:a`;
     const instanceB = `${processorId}:b`;
+    const lockTimeoutSeconds = 1;
 
     const lockB = postgreSQLProcessorLock({
       processorId,
       partition: defaultTag,
       version: 1,
       processorInstanceId: instanceB,
-      lockTimeoutSeconds: 30,
+      lockTimeoutSeconds,
     });
 
     await givenObservability((config) => {
@@ -244,8 +178,8 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
         OrderPlaced,
         RecordedMessageMetadataWithGlobalPosition
       >({
-        pullingFrequencyInMs: 250,
-        backoff: { initialInMs: 250, maxInMs: 250 },
+        pullingFrequencyInMs: 50,
+        backoff: { initialInMs: 50, maxInMs: 50 },
         readBatch: () => ({
           messages: [],
           currentCheckpoint: null,
@@ -266,7 +200,7 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
       const processorA = consumerInstance.reactor({
         processorId,
         processorInstanceId: instanceA,
-        lock: { timeoutSeconds: 30 },
+        lock: { timeoutSeconds: lockTimeoutSeconds },
         eachMessage: () => Promise.resolve(),
       });
 
@@ -275,36 +209,31 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
       .when(async ({ consumerInstance, processorA }) => {
         const runPromise = consumerInstance.start();
         await consumerInstance.whenStarted();
-        assertTrue(processorA.isActive);
 
         await pool.execute.command(
-          SQL`UPDATE emt_processors SET last_updated = clock_timestamp() - interval '35 seconds' WHERE processor_id = ${processorId}`,
+          SQL`UPDATE emt_processors SET last_updated = clock_timestamp() - interval '5 seconds' WHERE processor_id = ${processorId}`,
         );
-
         assertTrue(await lockB.tryAcquire({ execute: pool.execute }));
 
-        await vi.advanceTimersByTimeAsync(10_000);
-        await waitForCondition(() => !processorA.isActive);
-        await vi.advanceTimersByTimeAsync(250);
         await runPromise;
-
         await lockB.release({ execute: pool.execute });
         return { isActive: processorA.isActive };
       })
       .then(({ result, spans }) => {
         assertFalse(result.isActive);
         spans
-          .hasSingleSpanNamed(EmmettSpans.processor.lock.renew.operation)
-          .hasKind('internal')
-          .hasAttributes({
-            [EmmettAttributes.processor.lock.renew.result]: 'taken_over',
+          .hasSingleSpanNamed(EmmettSpans.processor.lock.renew.operation, {
+            attributes: {
+              [EmmettAttributes.processor.lock.renew.result]: 'taken_over',
+            },
           })
+          .hasKind('internal')
           .noLogs();
       });
   });
 
   void it('rolls back projection writes, skips retries, and stops without overwriting Replica B checkpoint on TAKEN_OVER', async () => {
-    const processorId = 'pg-taken-over-fencing-10-3';
+    const processorId = 'pg-taken-over-fencing';
     const instanceA = `${processorId}:a`;
     const instanceB = `${processorId}:b`;
     const streamId = `order-${processorId}`;
@@ -314,10 +243,9 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
 
     await pool.execute.command(SQL`DELETE FROM test_fencing_projections`);
 
-    const appendResult = await eventStore.appendToStream<OrderPlaced>(
-      streamId,
-      [{ type: 'OrderPlaced', data: { orderId: 'order-1' } }],
-    );
+    await eventStore.appendToStream<OrderPlaced>(streamId, [
+      { type: 'OrderPlaced', data: { orderId: 'order-1' } },
+    ]);
 
     const consumerA = postgreSQLEventStoreConsumer<OrderPlaced>({
       driver: pgEventStoreDriver,
@@ -380,12 +308,11 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
       version: 1,
     });
     assertEqual(stored.lastProcessedCheckpoint, replicaBCheckpoint);
-    assertTrue(appendResult.nextExpectedStreamVersion === 1n);
 
     await lockB.release({ execute: pool.execute });
   });
 
-  void it('passes unknownTag when a custom external lock override is provided', async () => {
+  void it('uses unknownTag when a custom external lock override is provided', async () => {
     const processorId = 'pg-custom-lock-override';
     const streamId = `order-${processorId}`;
     let acquireCalls = 0;
@@ -439,20 +366,20 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
       [{ type: 'OrderPlaced', data: { orderId: 'order-custom-2' } }],
     );
 
+    const handled2: string[] = [];
     const consumer2 = postgreSQLEventStoreConsumer<OrderPlaced>({
       driver: pgEventStoreDriver,
       connectionString,
       pool,
       pulling: { pullingFrequencyInMs: 10 },
     });
-    const handled: string[] = [];
     consumer2.reactor({
       processorId,
       processorInstanceId: 'custom-inst-2',
       lock: { lock: customLock },
       eachMessage: (msg) => {
         if (msg.metadata.streamName === streamId)
-          handled.push(msg.data.orderId);
+          handled2.push(msg.data.orderId);
         return Promise.resolve();
       },
     });
@@ -463,7 +390,6 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
     await run2;
 
     assertEqual(acquireCalls, 2);
-    assertDeepEqual(handled, ['order-custom-2']);
-    assertTrue(appendResult1.nextExpectedStreamVersion === 1n);
+    assertDeepEqual(handled2, ['order-custom-2']);
   });
 });

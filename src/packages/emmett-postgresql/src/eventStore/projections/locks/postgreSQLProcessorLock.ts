@@ -157,4 +157,6 @@ export const toProcessorLockKey = ({
         partition: partition,
         version: projection.version,
       })
-    : `${databaseSchemaName ?? 'public'}:${partition}:${processorId}:${version}`;
+    : databaseSchemaName && databaseSchemaName !== 'public'
+      ? `${databaseSchemaName}:${partition}:${processorId}:${version}`
+      : `${partition}:${processorId}:${version}`;

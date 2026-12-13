@@ -78,7 +78,7 @@ const database = ({ rollsBackErrors }: { rollsBackErrors: boolean }) => {
           ? null
           : options.toPosition;
       written = committed;
-      return Promise.resolve({ lastCheckpoint: committed });
+      return Promise.resolve({ success: true, newCheckpoint: committed });
     },
   };
 
@@ -645,7 +645,7 @@ void describe('Processors', () => {
         checkpoints: {
           read: () => Promise.resolve({ lastCheckpoint: checkpoint }),
           store: () => Promise.resolve({ success: true, newCheckpoint: null }),
-          reset: () => Promise.resolve({ lastCheckpoint: null }),
+          reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
         },
       });
 
@@ -674,7 +674,7 @@ void describe('Processors', () => {
           storedCheckpoint = newCheckpoint;
           return Promise.resolve({ success: true, newCheckpoint });
         },
-        reset: () => Promise.resolve({ lastCheckpoint: null }),
+        reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
       };
 
       const processor = reactor({
@@ -727,7 +727,7 @@ void describe('Processors', () => {
           storedCheckpoint = newCheckpoint;
           return Promise.resolve({ success: true, newCheckpoint });
         },
-        reset: () => Promise.resolve({ lastCheckpoint: null }),
+        reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
       };
 
       const processor = reactor({
@@ -1042,7 +1042,7 @@ void describe('Processors', () => {
               options.message.metadata.globalPosition,
             ),
           }),
-        reset: () => Promise.resolve({ lastCheckpoint: null }),
+        reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
       };
       const processor = reactor({
         processorId: uuid(),
@@ -1182,7 +1182,7 @@ void describe('Processors', () => {
             options.message.metadata.globalPosition,
           ),
         }),
-      reset: () => Promise.resolve({ lastCheckpoint: null }),
+      reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
     });
 
     const recordedEvent = (
@@ -1590,7 +1590,7 @@ void describe('Processors', () => {
             return Promise.resolve({ lastCheckpoint: stored });
           },
           store: () => Promise.resolve({ success: true, newCheckpoint: null }),
-          reset: () => Promise.resolve({ lastCheckpoint: null }),
+          reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
         },
         wasRead: () => read,
       };

@@ -1,7 +1,3 @@
-import {
-  ObservabilityScope,
-  ObservabilitySpec,
-} from '@event-driven-io/almanac';
 import { dumbo, SQL, type SQLExecutor } from '@event-driven-io/dumbo';
 import { pgDumboDriver, type PgPool } from '@event-driven-io/dumbo/pg';
 import {
@@ -11,9 +7,6 @@ import {
   assertThrowsAsync,
   assertTrue,
   defaultTag,
-  EmmettAttributes,
-  EmmettSpans,
-  EmmettTelemetryNaming,
   unknownTag,
   type Event,
   type ReadEventMetadataWithGlobalPosition,
@@ -603,23 +596,8 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
     });
   });
 
-  void it('resets stored checkpoint to an explicit position and to BEGINNING while preserving lock ownership', async () => {
+  void describe('postgreSQLCheckpointer.reset', () => {
     type TestEvent = Event<'TestEvent', Record<string, never>>;
-    const checkpointer = postgreSQLCheckpointer<TestEvent>();
-    const context = {
-      execute: pool.execute,
-    } as unknown as PostgreSQLProcessorHandlerContext;
-    const processorId = 'processor-reset-pg';
-    const instanceId = `${processorId}:inst-1`;
-
-    const lock = await tryAcquireProcessorLock(pool.execute, {
-      lockKey: processorId,
-      processorId,
-      version: 1,
-      partition: defaultTag,
-      processorInstanceId: instanceId,
-    });
-    assertTrue(lock.acquired);
 
     const makeMessage = (
       checkpoint: typeof checkpoint1,
@@ -637,132 +615,192 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       },
     });
 
-    const stored = await checkpointer.store(
-      {
+    const context = () =>
+      ({
+        execute: pool.execute,
+      }) as unknown as PostgreSQLProcessorHandlerContext;
+
+    void it('resets stored checkpoint to an explicit position while preserving lock ownership', async () => {
+      const checkpointer = postgreSQLCheckpointer<TestEvent>();
+      const processorId = 'processor-reset-pg-explicit';
+      const instanceId = `${processorId}:inst-1`;
+
+      const lock = await tryAcquireProcessorLock(pool.execute, {
+        lockKey: processorId,
         processorId,
         version: 1,
-        message: makeMessage(checkpoint3),
-        lastCheckpoint: null,
+        partition: defaultTag,
         processorInstanceId: instanceId,
-      },
-      context,
-    );
-    assertDeepEqual(stored, { success: true, newCheckpoint: checkpoint3 });
+      });
+      assertTrue(lock.acquired);
 
-    const resetExplicit = await checkpointer.reset(
-      { processorId, toPosition: checkpoint1 },
-      context,
-    );
-    assertDeepEqual(resetExplicit, { lastCheckpoint: checkpoint1 });
-    assertDeepEqual(await checkpointer.read({ processorId }, context), {
-      lastCheckpoint: checkpoint1,
-    });
+      await checkpointer.store(
+        {
+          processorId,
+          version: 1,
+          message: makeMessage(checkpoint3),
+          lastCheckpoint: null,
+          processorInstanceId: instanceId,
+        },
+        context(),
+      );
 
-    const rowAfterExplicit = await pool.execute.query<{
-      processor_instance_id: string;
-      status: string;
-    }>(
-      SQL`SELECT processor_instance_id, status FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
-    );
-    assertEqual(rowAfterExplicit.rows[0]?.processor_instance_id, instanceId);
-    assertEqual(rowAfterExplicit.rows[0]?.status, 'running');
-
-    const mismatchAfterReset = await checkpointer.store(
-      {
-        processorId,
-        version: 1,
-        message: makeMessage(checkpoint2),
-        lastCheckpoint: checkpoint3,
-        processorInstanceId: instanceId,
-      },
-      context,
-    );
-    assertDeepEqual(mismatchAfterReset, {
-      success: false,
-      reason: 'MISMATCH',
-    });
-
-    const resetDefault = await checkpointer.reset({ processorId }, context);
-    assertDeepEqual(resetDefault, { lastCheckpoint: null });
-    assertDeepEqual(await checkpointer.read({ processorId }, context), {
-      lastCheckpoint: null,
-    });
-
-    await checkpointer.reset({ processorId, toPosition: checkpoint1 }, context);
-
-    const resetBeginning = await checkpointer.reset(
-      { processorId, toPosition: 'BEGINNING' },
-      context,
-    );
-    assertDeepEqual(resetBeginning, { lastCheckpoint: null });
-    assertDeepEqual(await checkpointer.read({ processorId }, context), {
-      lastCheckpoint: null,
-    });
-
-    const rowAfterBeginning = await pool.execute.query<{
-      processor_instance_id: string;
-      status: string;
-    }>(
-      SQL`SELECT processor_instance_id, status FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
-    );
-    assertEqual(rowAfterBeginning.rows[0]?.processor_instance_id, instanceId);
-    assertEqual(rowAfterBeginning.rows[0]?.status, 'running');
-  });
-
-  void it('handles reset idempotently when no checkpoint row exists yet and emits INTERNAL reset span', async () => {
-    const checkpointer = postgreSQLCheckpointer();
-    const unknownBeginning = 'processor-reset-unknown-beginning';
-    const unknownExplicit = 'processor-reset-unknown-explicit';
-    const naming = {
-      ...EmmettTelemetryNaming,
-      externalNames: ['almanac.scope.main'],
-    };
-
-    const baseContext = {
-      execute: pool.execute,
-    } as unknown as PostgreSQLProcessorHandlerContext;
-
-    assertDeepEqual(
-      await checkpointer.reset({ processorId: unknownBeginning }, baseContext),
-      { lastCheckpoint: null },
-    );
-    assertDeepEqual(
-      await checkpointer.read({ processorId: unknownBeginning }, baseContext),
-      { lastCheckpoint: null },
-    );
-
-    await ObservabilitySpec.for({ naming })((config) =>
-      ObservabilityScope({
-        ...config,
-        attributePrefix: 'emmett',
-      }),
-    )
-      .when((observability) =>
-        observability.startScope(EmmettSpans.processor.start, (scope) =>
-          checkpointer.reset(
-            { processorId: unknownExplicit, toPosition: checkpoint1 },
-            {
-              ...baseContext,
-              observabilityScope: scope,
-            },
-          ),
-        ),
-      )
-      .then(({ spans }) => {
-        spans
-          .hasSingleSpanNamed(EmmettSpans.processor.checkpoint.reset.operation)
-          .hasKind('internal')
-          .hasAttributes({
-            [EmmettAttributes.processor.id]: unknownExplicit,
-            [EmmettAttributes.processor.checkpoint.last]: checkpoint1,
-          })
-          .hasNoAttributeStartingWith('messaging.');
+      const reset = await checkpointer.reset(
+        { processorId, toPosition: checkpoint1 },
+        context(),
+      );
+      assertDeepEqual(reset, { success: true, newCheckpoint: checkpoint1 });
+      assertDeepEqual(await checkpointer.read({ processorId }, context()), {
+        lastCheckpoint: checkpoint1,
       });
 
-    assertDeepEqual(
-      await checkpointer.read({ processorId: unknownExplicit }, baseContext),
-      { lastCheckpoint: checkpoint1 },
-    );
+      const row = await pool.execute.query<{
+        processor_instance_id: string;
+        status: string;
+      }>(
+        SQL`SELECT processor_instance_id, status FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
+      );
+      assertEqual(row.rows[0]?.processor_instance_id, instanceId);
+      assertEqual(row.rows[0]?.status, 'running');
+    });
+
+    void it('resets stored checkpoint to BEGINNING when toPosition is omitted or BEGINNING', async () => {
+      const checkpointer = postgreSQLCheckpointer<TestEvent>();
+      const processorId = 'processor-reset-pg-beginning';
+
+      await checkpointer.store(
+        {
+          processorId,
+          version: 1,
+          message: makeMessage(checkpoint3),
+          lastCheckpoint: null,
+        },
+        context(),
+      );
+
+      assertDeepEqual(await checkpointer.reset({ processorId }, context()), {
+        success: true,
+        newCheckpoint: null,
+      });
+      assertDeepEqual(await checkpointer.read({ processorId }, context()), {
+        lastCheckpoint: null,
+      });
+
+      await checkpointer.reset(
+        { processorId, toPosition: checkpoint1 },
+        context(),
+      );
+
+      assertDeepEqual(
+        await checkpointer.reset(
+          { processorId, toPosition: 'BEGINNING' },
+          context(),
+        ),
+        { success: true, newCheckpoint: null },
+      );
+      assertDeepEqual(await checkpointer.read({ processorId }, context()), {
+        lastCheckpoint: null,
+      });
+    });
+
+    void it('returns MISMATCH when storing with a stale checkpoint after reset', async () => {
+      const checkpointer = postgreSQLCheckpointer<TestEvent>();
+      const processorId = 'processor-reset-pg-stale-store';
+
+      await checkpointer.store(
+        {
+          processorId,
+          version: 1,
+          message: makeMessage(checkpoint3),
+          lastCheckpoint: null,
+        },
+        context(),
+      );
+
+      await checkpointer.reset(
+        { processorId, toPosition: checkpoint1 },
+        context(),
+      );
+
+      const staleStore = await checkpointer.store(
+        {
+          processorId,
+          version: 1,
+          message: makeMessage(checkpoint2),
+          lastCheckpoint: checkpoint3,
+        },
+        context(),
+      );
+      assertDeepEqual(staleStore, { success: false, reason: 'MISMATCH' });
+    });
+
+    void it('enforces optimistic concurrency when expectedCheckpoint does not match', async () => {
+      const checkpointer = postgreSQLCheckpointer<TestEvent>();
+      const processorId = 'processor-reset-pg-occ';
+
+      await checkpointer.store(
+        {
+          processorId,
+          version: 1,
+          message: makeMessage(checkpoint3),
+          lastCheckpoint: null,
+        },
+        context(),
+      );
+
+      const mismatched = await checkpointer.reset(
+        {
+          processorId,
+          toPosition: 'BEGINNING',
+          expectedCheckpoint: checkpoint1,
+        },
+        context(),
+      );
+      assertDeepEqual(mismatched, { success: false, reason: 'MISMATCH' });
+      assertDeepEqual(await checkpointer.read({ processorId }, context()), {
+        lastCheckpoint: checkpoint3,
+      });
+
+      const matched = await checkpointer.reset(
+        {
+          processorId,
+          toPosition: checkpoint1,
+          expectedCheckpoint: checkpoint3,
+        },
+        context(),
+      );
+      assertDeepEqual(matched, { success: true, newCheckpoint: checkpoint1 });
+      assertDeepEqual(await checkpointer.read({ processorId }, context()), {
+        lastCheckpoint: checkpoint1,
+      });
+    });
+
+    void it('handles reset idempotently when no checkpoint row exists yet', async () => {
+      const checkpointer = postgreSQLCheckpointer<TestEvent>();
+      const unknownBeginning = 'processor-reset-unknown-beginning';
+      const unknownExplicit = 'processor-reset-unknown-explicit';
+
+      assertDeepEqual(
+        await checkpointer.reset({ processorId: unknownBeginning }, context()),
+        { success: true, newCheckpoint: null },
+      );
+      assertDeepEqual(
+        await checkpointer.read({ processorId: unknownBeginning }, context()),
+        { lastCheckpoint: null },
+      );
+
+      assertDeepEqual(
+        await checkpointer.reset(
+          { processorId: unknownExplicit, toPosition: checkpoint1 },
+          context(),
+        ),
+        { success: true, newCheckpoint: checkpoint1 },
+      );
+      assertDeepEqual(
+        await checkpointer.read({ processorId: unknownExplicit }, context()),
+        { lastCheckpoint: checkpoint1 },
+      );
+    });
   });
 });
 

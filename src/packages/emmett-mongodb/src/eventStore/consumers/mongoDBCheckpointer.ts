@@ -1,9 +1,7 @@
 import {
   type Message,
-  type ProcessorCheckpoint,
   type ReadProcessorCheckpointResult,
   getCheckpoint,
-  withCheckpointResetSpan,
 } from '@event-driven-io/emmett';
 import type { MongoClient } from 'mongodb';
 import { storageDatabaseName } from '../storage';
@@ -13,39 +11,73 @@ import { DefaultProcessorCheckpointCollectionName, defaultTag } from './types';
 
 export const mongoDBCheckpointer = <
   MessageType extends Message = Message,
->(): MongoDBCheckpointer<MessageType> => ({
-  read: async (options, context) => {
+>(): MongoDBCheckpointer<MessageType> => {
+  const read: MongoDBCheckpointer<MessageType>['read'] = async (
+    options,
+    context,
+  ) => {
     const result = await readProcessorCheckpoint(context.session.client, {
       ...options,
       databaseName: storageDatabaseName(context.storage),
     });
 
     return { lastCheckpoint: result?.lastCheckpoint };
-  },
-  store: async (options, context) => {
-    const newCheckpoint = getCheckpoint(options.message);
+  };
 
-    const result = await storeProcessorCheckpoint(context.session.client, {
-      lastStoredCheckpoint: options.lastCheckpoint,
-      newCheckpoint,
-      processorId: options.processorId,
-      partition: options.partition,
-      version: options.version || 0,
-      dbName: storageDatabaseName(context.storage),
-    });
+  return {
+    read,
+    store: async (options, context) => {
+      const newCheckpoint = getCheckpoint(options.message);
 
-    return result.success
-      ? { success: true, newCheckpoint: result.newCheckpoint }
-      : result;
-  },
-  reset: (options, context) =>
-    withCheckpointResetSpan(options, context, () =>
-      resetProcessorCheckpoint(context.session.client, {
-        ...options,
-        databaseName: storageDatabaseName(context.storage),
-      }),
-    ),
-});
+      const result = await storeProcessorCheckpoint(context.session.client, {
+        lastStoredCheckpoint: options.lastCheckpoint,
+        newCheckpoint,
+        processorId: options.processorId,
+        partition: options.partition,
+        version: options.version || 0,
+        dbName: storageDatabaseName(context.storage),
+      });
+
+      return result.success
+        ? { success: true, newCheckpoint: result.newCheckpoint }
+        : result;
+    },
+    reset: async (options, context) => {
+      const nextCheckpoint =
+        options.toPosition === undefined || options.toPosition === 'BEGINNING'
+          ? null
+          : options.toPosition;
+      const expectedCheckpoint =
+        options.expectedCheckpoint !== undefined
+          ? options.expectedCheckpoint
+          : (await read(options, context)).lastCheckpoint;
+
+      if (expectedCheckpoint === null && nextCheckpoint === null) {
+        if (options.expectedCheckpoint === null) {
+          const current = await read(options, context);
+          if (current.lastCheckpoint !== null) {
+            return { success: false, reason: 'MISMATCH' };
+          }
+        }
+        return { success: true, newCheckpoint: null };
+      }
+
+      const result = await storeProcessorCheckpoint(context.session.client, {
+        lastStoredCheckpoint: expectedCheckpoint,
+        newCheckpoint: nextCheckpoint,
+        processorId: options.processorId,
+        partition: options.partition,
+        version: options.version ?? 0,
+        dbName: storageDatabaseName(context.storage),
+        allowRewind: true,
+      });
+
+      return result.success
+        ? { success: true, newCheckpoint: result.newCheckpoint }
+        : { success: false, reason: 'MISMATCH' };
+    },
+  };
+};
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ReadProcessorCheckpointMongoDBResult<Position = any> = {
@@ -97,6 +129,7 @@ export const storeProcessorCheckpoint = async <Position>(
     partition,
     collectionName,
     dbName,
+    allowRewind = false,
   }: {
     processorId: string;
     version: number;
@@ -105,6 +138,7 @@ export const storeProcessorCheckpoint = async <Position>(
     partition?: string;
     collectionName?: string;
     dbName?: string;
+    allowRewind?: boolean;
   },
 ): Promise<
   StoreLastProcessedProcessorPositionResult<
@@ -124,7 +158,10 @@ export const storeProcessorCheckpoint = async <Position>(
 
   const current = await checkpoints.findOne(filter);
 
-  // MISMATCH: we have a checkpoint but lastProcessedCheckpoint doesn’t match
+  if (current === null && lastStoredCheckpoint !== null) {
+    return { success: false, reason: 'MISMATCH' };
+  }
+
   if (
     current &&
     compareTwoCheckpoints(
@@ -135,8 +172,7 @@ export const storeProcessorCheckpoint = async <Position>(
     return { success: false, reason: 'MISMATCH' };
   }
 
-  // IGNORED: same or earlier position
-  if (current?.lastProcessedCheckpoint && newCheckpoint) {
+  if (!allowRewind && current?.lastProcessedCheckpoint && newCheckpoint) {
     if (
       compareTwoCheckpoints(current.lastProcessedCheckpoint, newCheckpoint) !==
       -1
@@ -148,7 +184,7 @@ export const storeProcessorCheckpoint = async <Position>(
   const updateResult = await checkpoints.updateOne(
     { ...filter, lastProcessedCheckpoint: lastStoredCheckpoint },
     { $set: { lastProcessedCheckpoint: newCheckpoint, version } },
-    { upsert: true },
+    { upsert: current === null },
   );
 
   if (updateResult.matchedCount > 0 || updateResult.upsertedCount > 0) {
@@ -156,58 +192,4 @@ export const storeProcessorCheckpoint = async <Position>(
   }
 
   return { success: false, reason: 'MISMATCH' };
-};
-
-export const resetProcessorCheckpoint = async (
-  client: MongoClient,
-  {
-    processorId,
-    partition,
-    version,
-    toPosition,
-    collectionName,
-    databaseName,
-  }: {
-    processorId: string;
-    partition?: string;
-    version?: number;
-    toPosition?: ProcessorCheckpoint | 'BEGINNING';
-    collectionName?: string;
-    databaseName?: string;
-  },
-): Promise<ReadProcessorCheckpointResult> => {
-  const checkpoints = client
-    .db(databaseName)
-    .collection<ReadProcessorCheckpointMongoDBResult>(
-      collectionName || DefaultProcessorCheckpointCollectionName,
-    );
-
-  const filter = {
-    processorId,
-    partitionId: partition || defaultTag,
-  };
-
-  const nextCheckpoint =
-    toPosition === undefined || toPosition === 'BEGINNING' ? null : toPosition;
-
-  if (nextCheckpoint === null) {
-    await checkpoints.updateOne(filter, {
-      $set: { lastProcessedCheckpoint: null },
-    });
-
-    return { lastCheckpoint: null };
-  }
-
-  await checkpoints.updateOne(
-    filter,
-    {
-      $set: {
-        lastProcessedCheckpoint: nextCheckpoint,
-        version: version ?? 0,
-      },
-    },
-    { upsert: true },
-  );
-
-  return { lastCheckpoint: nextCheckpoint };
 };

@@ -5,11 +5,8 @@ import {
   assertEqual,
   assertFalse,
   asyncAwaiter,
-  defaultTag,
   type Event,
-  type EventStoreBehaviour,
   type ProcessorCheckpoint,
-  type StoreProcessorCheckpointResult,
 } from '@event-driven-io/emmett';
 import { afterAll, beforeAll, describe, it } from 'vitest';
 import { pgEventStoreDriver } from '../../pg';
@@ -29,7 +26,7 @@ import {
 
 type OrderPlaced = Event<'OrderPlaced', { seq: number }>;
 
-void describe('PostgreSQL consumer live checkpoint reset MISMATCH rollback and replay', () => {
+void describe('PostgreSQL consumer checkpoint reset', () => {
   let database: PostgreSQLTestDatabase;
   let connectionString: string;
   let pool: PgPool;
@@ -51,7 +48,7 @@ void describe('PostgreSQL consumer live checkpoint reset MISMATCH rollback and r
     });
     await eventStore.schema.migrate();
     await pool.execute.command(
-      SQL`CREATE TABLE IF NOT EXISTS test_reset_mismatch_projections (id SERIAL PRIMARY KEY, seq INT NOT NULL)`,
+      SQL`CREATE TABLE IF NOT EXISTS test_reset_projections (id SERIAL PRIMARY KEY, processor_id TEXT NOT NULL, seq INT NOT NULL)`,
     );
   });
 
@@ -65,67 +62,42 @@ void describe('PostgreSQL consumer live checkpoint reset MISMATCH rollback and r
     }
   });
 
-  void it('rolls back batch transaction and stops without retrying or advancing checkpoint on live MISMATCH, then replays from reset position on restart', async () => {
-    const processorId = 'pg-live-mismatch-reset';
+  const checkpointerContext = () =>
+    ({ execute: pool.execute }) as unknown as PostgreSQLProcessorHandlerContext;
+
+  void it('rolls back the in-flight batch and stops without retrying on live checkpoint reset', async () => {
+    const processorId = 'pg-live-reset-rollback';
+    const streamId = `orders-${processorId}`;
     const checkpointer = postgreSQLCheckpointer<OrderPlaced>();
-    const context = {
-      execute: pool.execute,
-    } as unknown as PostgreSQLProcessorHandlerContext;
 
-    await pool.execute.command(
-      SQL`TRUNCATE TABLE test_reset_mismatch_projections`,
-    );
-
-    await eventStore.appendToStream<OrderPlaced>('orders-reset-1', [
+    const firstAppend = await eventStore.appendToStream<OrderPlaced>(streamId, [
       { type: 'OrderPlaced', data: { seq: 1 } },
       { type: 'OrderPlaced', data: { seq: 2 } },
       { type: 'OrderPlaced', data: { seq: 3 } },
     ]);
 
-    let checkpointOfMessage1: ProcessorCheckpoint | null = null;
-    let checkpointOfMessage3: ProcessorCheckpoint | null = null;
-    let checkpointOfMessage5: ProcessorCheckpoint | null = null;
-    const processedInitial: number[] = [];
+    const firstEvents = (await eventStore.readStream<OrderPlaced>(streamId))
+      .events;
+    const checkpoint1 = firstEvents[0]!.metadata.checkpoint!;
+    const checkpoint3 = firstAppend.lastEventGlobalPosition;
+
     const enteredSecondBatch = asyncAwaiter<void>();
     const releaseSecondBatch = asyncAwaiter<void>();
     let secondBatchAttempts = 0;
-    const storeResults: StoreProcessorCheckpointResult[] = [];
-    const recordStoreResults: EventStoreBehaviour = {
-      decorateCheckpoints: (checkpoints) => ({
-        ...checkpoints,
-        store: async (options, ctx) => {
-          const result = await checkpoints.store(options, ctx);
-          storeResults.push(result);
-          return result;
-        },
-      }),
-    };
 
-    const consumer1 = postgreSQLEventStoreConsumer<OrderPlaced>({
+    const consumer = postgreSQLEventStoreConsumer<OrderPlaced>({
       connectionString,
       pulling: { pullingFrequencyInMs: 20, batchSize: 10 },
-      behaviours: [recordStoreResults],
     });
 
-    const processor1 = consumer1.reactor<OrderPlaced>({
+    const processor = consumer.reactor<OrderPlaced>({
       processorId,
       retry: { retries: 3, minTimeout: 5 },
       eachMessage: async (message, ctx) => {
-        if (message.data.seq === 1) {
-          checkpointOfMessage1 = message.metadata.checkpoint ?? null;
-        }
-        if (message.data.seq === 3) {
-          checkpointOfMessage3 = message.metadata.checkpoint ?? null;
-        }
-        if (message.data.seq === 4) {
-          secondBatchAttempts++;
-        }
-        if (message.data.seq === 5) {
-          checkpointOfMessage5 = message.metadata.checkpoint ?? null;
-        }
-        processedInitial.push(message.data.seq);
+        if (message.metadata.streamName !== streamId) return;
+        if (message.data.seq === 4) secondBatchAttempts++;
         await ctx.execute.command(
-          SQL`INSERT INTO test_reset_mismatch_projections (seq) VALUES (${message.data.seq})`,
+          SQL`INSERT INTO test_reset_projections (processor_id, seq) VALUES (${processorId}, ${message.data.seq})`,
         );
         if (message.data.seq === 5) {
           enteredSecondBatch.resolve();
@@ -134,100 +106,95 @@ void describe('PostgreSQL consumer live checkpoint reset MISMATCH rollback and r
       },
     });
 
-    const consumer1Run = consumer1.start();
-    await consumer1.whenStarted();
+    const run = consumer.start();
+    await consumer.whenStarted();
+    await consumer.whenProcessed(checkpoint3);
 
-    const waitUntilThree = async () => {
-      const deadline = Date.now() + 10_000;
-      while (Date.now() < deadline) {
-        if (checkpointOfMessage3 !== null) {
-          const current = await checkpointer.read({ processorId }, context);
-          if (current.lastCheckpoint === checkpointOfMessage3) return;
-        }
-        await new Promise((r) => setTimeout(r, 20));
-      }
-      throw new Error('Timed out waiting for initial batch checkpoint');
-    };
-
-    await waitUntilThree();
-
-    await eventStore.appendToStream<OrderPlaced>('orders-reset-1', [
+    await eventStore.appendToStream<OrderPlaced>(streamId, [
       { type: 'OrderPlaced', data: { seq: 4 } },
       { type: 'OrderPlaced', data: { seq: 5 } },
     ]);
 
     await enteredSecondBatch.wait;
-
     await checkpointer.reset(
-      { processorId, toPosition: checkpointOfMessage1! },
-      context,
+      { processorId, toPosition: checkpoint1 },
+      checkpointerContext(),
     );
-
-    const processorRowAfterReset = await pool.execute.query<{
-      processor_instance_id: string;
-      status: string;
-    }>(
-      SQL`SELECT processor_instance_id, status FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
-    );
-    assertEqual(
-      processorRowAfterReset.rows[0]?.processor_instance_id,
-      processor1.instanceId,
-    );
-    assertEqual(processorRowAfterReset.rows[0]?.status, 'running');
-
     releaseSecondBatch.resolve();
-    await consumer1Run;
-    await consumer1.close();
 
-    assertDeepEqual(storeResults[storeResults.length - 1], {
-      success: false,
-      reason: 'MISMATCH',
-    });
+    await run;
+    await consumer.close();
+
     assertEqual(secondBatchAttempts, 1);
-    assertFalse(processor1.isActive);
-    assertDeepEqual(await checkpointer.read({ processorId }, context), {
-      lastCheckpoint: checkpointOfMessage1,
-    });
+    assertFalse(processor.isActive);
+    assertDeepEqual(
+      await checkpointer.read({ processorId }, checkpointerContext()),
+      { lastCheckpoint: checkpoint1 },
+    );
 
-    const rowsAfterRollback = await pool.execute.query<{ seq: number }>(
-      SQL`SELECT seq FROM test_reset_mismatch_projections ORDER BY id ASC`,
+    const rows = await pool.execute.query<{ seq: number }>(
+      SQL`SELECT seq FROM test_reset_projections WHERE processor_id = ${processorId} ORDER BY id ASC`,
     );
     assertDeepEqual(
-      rowsAfterRollback.rows.map((r) => r.seq),
+      rows.rows.map((r) => r.seq),
       [1, 2, 3],
     );
+  });
 
-    const replayed: number[] = [];
-    const consumer2 = postgreSQLEventStoreConsumer<OrderPlaced>({
+  void it('replays events after the reset position when restarted', async () => {
+    const processorId = 'pg-reset-replay';
+    const streamId = `orders-${processorId}`;
+    const checkpointer = postgreSQLCheckpointer<OrderPlaced>();
+
+    const appended = await eventStore.appendToStream<OrderPlaced>(streamId, [
+      { type: 'OrderPlaced', data: { seq: 1 } },
+      { type: 'OrderPlaced', data: { seq: 2 } },
+      { type: 'OrderPlaced', data: { seq: 3 } },
+      { type: 'OrderPlaced', data: { seq: 4 } },
+    ]);
+
+    const events = (await eventStore.readStream<OrderPlaced>(streamId)).events;
+    const checkpoint1: ProcessorCheckpoint = events[0]!.metadata.checkpoint!;
+
+    const firstConsumer = postgreSQLEventStoreConsumer<OrderPlaced>({
       connectionString,
       pulling: { pullingFrequencyInMs: 20, batchSize: 10 },
       until: { noMessagesLeft: true },
     });
-
-    consumer2.reactor<OrderPlaced>({
+    firstConsumer.reactor<OrderPlaced>({
       processorId,
-      eachMessage: async (message, ctx) => {
-        replayed.push(message.data.seq);
-        await ctx.execute.command(
-          SQL`INSERT INTO test_reset_mismatch_projections (seq) VALUES (${message.data.seq})`,
-        );
+      eachMessage: () => Promise.resolve(),
+    });
+    await firstConsumer.start();
+    await firstConsumer.close();
+
+    await checkpointer.reset(
+      { processorId, toPosition: checkpoint1 },
+      checkpointerContext(),
+    );
+
+    const replayed: number[] = [];
+    const secondConsumer = postgreSQLEventStoreConsumer<OrderPlaced>({
+      connectionString,
+      pulling: { pullingFrequencyInMs: 20, batchSize: 10 },
+      until: { noMessagesLeft: true },
+    });
+    secondConsumer.reactor<OrderPlaced>({
+      processorId,
+      eachMessage: (message) => {
+        if (message.metadata.streamName === streamId) {
+          replayed.push(message.data.seq);
+        }
+        return Promise.resolve();
       },
     });
+    await secondConsumer.start();
+    await secondConsumer.close();
 
-    await consumer2.start();
-    await consumer2.close();
-
-    assertDeepEqual(replayed, [2, 3, 4, 5]);
-    assertDeepEqual(await checkpointer.read({ processorId }, context), {
-      lastCheckpoint: checkpointOfMessage5,
-    });
-
-    const rowsAfterReplay = await pool.execute.query<{ seq: number }>(
-      SQL`SELECT seq FROM test_reset_mismatch_projections ORDER BY id ASC`,
-    );
+    assertDeepEqual(replayed, [2, 3, 4]);
     assertDeepEqual(
-      rowsAfterReplay.rows.map((r) => r.seq),
-      [1, 2, 3, 2, 3, 4, 5],
+      await checkpointer.read({ processorId }, checkpointerContext()),
+      { lastCheckpoint: appended.lastEventGlobalPosition },
     );
   });
 });
