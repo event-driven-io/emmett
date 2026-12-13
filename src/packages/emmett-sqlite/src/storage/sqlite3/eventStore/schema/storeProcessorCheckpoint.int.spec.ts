@@ -3,7 +3,7 @@ import {
   InMemorySQLiteDatabase,
   sqlite3Connection,
   sqlite3Pool,
-  type AnySQLiteConnection,
+  type SQLite3Connection,
   type Sqlite3Pool,
 } from '@event-driven-io/dumbo/sqlite3';
 import {
@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, it, vi } from 'vitest';
 import { storeProcessorCheckpoint } from '../../../../eventStore/schema/storeProcessorCheckpoint';
 
 void describe('storeProcessorCheckpoint', () => {
-  let connection: AnySQLiteConnection;
+  let connection: SQLite3Connection;
   let pool: Sqlite3Pool;
 
   beforeAll(() => {

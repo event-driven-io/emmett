@@ -13,8 +13,10 @@ import {
   assertTrue,
   assertThrows,
 } from '@event-driven-io/emmett';
-import { describe, it } from 'vitest';
+import { describe, expectTypeOf, it } from 'vitest';
 import { sqlite3EventStoreDriver } from '../../../../sqlite3';
+import type { SQLiteProjectionEnsureMigratedOptions } from '../../../../eventStore/projections/sqliteProjection';
+import type { CreateEventStoreSchemaOptions } from '../../../../eventStore/schema';
 import { getSQLiteEventStore } from '../../../../eventStore/SQLiteEventStore';
 import {
   eventStoreDatabaseSchema,
@@ -390,5 +392,25 @@ void describe('EventStoreDatabaseSchemaOptions type', () => {
         tableName: 'emmett_migrations',
       },
     });
+  });
+});
+
+void describe('SQLite migration options type', () => {
+  void it('accepts the migration and lock timeouts', () => {
+    type Options = { migrationTimeoutMS: number; lockTimeoutMS: number };
+
+    expectTypeOf<Options>().toExtend<CreateEventStoreSchemaOptions>();
+    expectTypeOf<Options>().toExtend<
+      NonNullable<SQLiteProjectionEnsureMigratedOptions>
+    >();
+  });
+
+  void it('rejects per-migration timeouts, as SQLite sets them only when opening the pool', () => {
+    type Options = { timeouts: { busyMS: number } };
+
+    expectTypeOf<Options>().not.toExtend<CreateEventStoreSchemaOptions>();
+    expectTypeOf<Options>().not.toExtend<
+      NonNullable<SQLiteProjectionEnsureMigratedOptions>
+    >();
   });
 });

@@ -3,7 +3,7 @@ import {
   InMemorySQLiteDatabase,
   sqlite3Connection,
   sqlite3Pool,
-  type AnySQLiteConnection,
+  type SQLite3Connection,
   type Sqlite3Pool,
 } from '@event-driven-io/dumbo/sqlite3';
 import {
@@ -48,7 +48,7 @@ export type DiscountApplied = Event<
 export type ShoppingCartEvent = ProductItemAdded | DiscountApplied;
 
 void describe('appendEvent', () => {
-  let connection: AnySQLiteConnection;
+  let connection: SQLite3Connection;
   let pool: Sqlite3Pool;
   let execute: SQLExecutor;
 

@@ -48,10 +48,10 @@
   ],
   "devDependencies": {
     "@event-driven-io/emmett-testcontainers": "0.43.0-rc.3",
-    "@testcontainers/mongodb": "^12.2.1"
+    "@testcontainers/mongodb": "^12.2.2"
   },
   "peerDependencies": {
     "@event-driven-io/emmett": "0.43.0-rc.3",
-    "mongodb": "^7.7.0"
+    "mongodb": "^7.10.0"
   }
 }

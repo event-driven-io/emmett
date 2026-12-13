@@ -1,4 +1,4 @@
-import type { Dumbo } from '@event-driven-io/dumbo';
+import type { SQLitePool } from '@event-driven-io/dumbo/sqlite';
 import {
   bigIntProcessorCheckpoint,
   JSONSerializer,
@@ -25,7 +25,7 @@ export const DefaultSQLiteEventStoreProcessorBatchSize = 100;
 export const DefaultSQLiteEventStoreProcessorPullingFrequencyInMs = 50;
 
 export type SQLiteMessageSourceOptions = {
-  pool: Dumbo;
+  pool: SQLitePool;
   batchSize?: number;
   pullingFrequencyInMs?: number;
   backoff?: PollingBackoffOptions;

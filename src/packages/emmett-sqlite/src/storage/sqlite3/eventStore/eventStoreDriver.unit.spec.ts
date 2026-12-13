@@ -1,5 +1,11 @@
-import type { Dumbo } from '@event-driven-io/dumbo';
-import type { AnySQLiteConnection } from '@event-driven-io/dumbo/sqlite';
+import {
+  SQL,
+  type InferTransactionFromConnection,
+} from '@event-driven-io/dumbo';
+import type {
+  AnySQLiteConnection,
+  SQLiteQueryPlan,
+} from '@event-driven-io/dumbo/sqlite';
 import { pongoDriver as sqlite3PongoDriver } from '@event-driven-io/pongo/sqlite3';
 import type {
   SQLite3Connection,
@@ -7,23 +13,37 @@ import type {
   SQLiteAmbientConnectionPool,
   SQLiteTransaction,
   SQLiteTransactionOptions,
+  Sqlite3Pool,
 } from '@event-driven-io/dumbo/sqlite3';
+import type {
+  D1Connection,
+  D1ConnectionPool,
+} from '@event-driven-io/dumbo/cloudflare';
 import { assertThrows, assertTrue, EmmettError } from '@event-driven-io/emmett';
-import { describe, it } from 'vitest';
+import type { pgDriver as pgPongoDriver } from '@event-driven-io/pongo/pg';
+import type { AnySQLitePongoClient } from '@event-driven-io/pongo/sqlite3';
+import { describe, expectTypeOf, it } from 'vitest';
 import type { D1EventStoreDriver } from '../../../cloudflare';
 import {
   sqlite3EventStoreDriver,
   type SQLite3EventStoreDriver,
 } from '../../../sqlite3';
-import type { SQLiteProcessorHandlerContext } from '../../../eventStore/consumers/sqliteProcessor';
+import type {
+  SQLiteProcessorConnectionOptions,
+  SQLiteProcessorHandlerContext,
+} from '../../../eventStore/consumers/sqliteProcessor';
 import {
   eventStoreDriverOf,
   pongoDriverOf,
   type AnySQLiteEventStoreDriver,
   type PoolOrConnectionOptions,
 } from '../../../eventStore/eventStoreDriver';
+import type { PongoProjectionHandlerContext } from '../../../eventStore/projections/pongo/pongoProjections';
 import type { SQLiteProjectionHandlerContext } from '../../../eventStore/projections/sqliteProjection';
-import type { SQLiteEventStore } from '../../../eventStore/SQLiteEventStore';
+import type {
+  SQLiteEventStore,
+  SQLiteEventStoreOptions,
+} from '../../../eventStore/SQLiteEventStore';
 
 type Equals<Left, Right> =
   (<T>() => T extends Left ? 1 : 2) extends <T>() => T extends Right ? 1 : 2
@@ -205,12 +225,42 @@ void describe('PoolOrConnectionOptions', () => {
 
   void it('makes the driver options optional when a pool is given', () => {
     assertTypesEqual<
-      { pool: Dumbo } extends PoolOrConnectionOptions<SQLite3EventStoreDriver>
+      {
+        pool: Sqlite3Pool;
+      } extends PoolOrConnectionOptions<SQLite3EventStoreDriver>
         ? true
         : false
     >();
 
     assertTrue(true);
+  });
+
+  void it('rejects a pool of another SQLite driver', () => {
+    assertTypesEqual<
+      {
+        pool: D1ConnectionPool;
+      } extends PoolOrConnectionOptions<SQLite3EventStoreDriver>
+        ? false
+        : true
+    >();
+
+    assertTrue(true);
+  });
+});
+
+void describe('SQLiteProcessorConnectionOptions', () => {
+  void it('accepts a connection of the same driver', () => {
+    expectTypeOf<{
+      connection: SQLite3Connection;
+    }>().toExtend<SQLiteProcessorConnectionOptions<SQLite3EventStoreDriver>>();
+  });
+
+  void it('rejects a connection of another SQLite driver', () => {
+    expectTypeOf<{
+      connection: D1Connection;
+    }>().not.toExtend<
+      SQLiteProcessorConnectionOptions<SQLite3EventStoreDriver>
+    >();
   });
 });
 
@@ -241,5 +291,43 @@ void describe('Session options typing', () => {
     >();
 
     assertTrue(true);
+  });
+});
+
+void describe('Pongo projection typing', () => {
+  void it('gives handlers a SQLite Pongo client', () => {
+    expectTypeOf<
+      PongoProjectionHandlerContext['pongo']
+    >().toEqualTypeOf<AnySQLitePongoClient>();
+  });
+
+  void it('returns SQLite query plans from the Pongo client', () => {
+    const explain = (context: PongoProjectionHandlerContext) =>
+      context.pongo.db().sql.explain(SQL`SELECT 1`);
+
+    expectTypeOf(explain).returns.resolves.toEqualTypeOf<SQLiteQueryPlan>();
+  });
+
+  void it('rejects a PostgreSQL Pongo driver on a SQLite event store driver', () => {
+    expectTypeOf<
+      Omit<SQLite3EventStoreDriver, 'pongoDriver'> & {
+        pongoDriver: typeof pgPongoDriver;
+      }
+    >().not.toExtend<AnySQLiteEventStoreDriver>();
+  });
+});
+
+void describe('onBeforeCommit hook', () => {
+  void it('gets the connection and transaction of the store driver', () => {
+    type Hook = NonNullable<
+      NonNullable<
+        SQLiteEventStoreOptions<SQLite3EventStoreDriver>['hooks']
+      >['onBeforeCommit']
+    >;
+
+    expectTypeOf<Parameters<Hook>[1]>().toEqualTypeOf<{
+      connection: SQLite3Connection;
+      transaction: InferTransactionFromConnection<SQLite3Connection>;
+    }>();
   });
 });

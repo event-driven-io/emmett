@@ -1,7 +1,8 @@
 import type {
   Connection,
   ConnectionPool,
-  Dumbo,
+  ConnectionTypes,
+  DatabaseConnectionOptions,
   DatabaseTransaction,
   DumboDatabaseDriver,
 } from '@event-driven-io/dumbo';
@@ -11,6 +12,7 @@ import type {
   PgPoolClientConnection,
   PgPoolOptions,
   PgTransactionOptions,
+  PostgreSQLExplain,
 } from '@event-driven-io/dumbo/pg';
 import { assertThrows, assertTrue, EmmettError } from '@event-driven-io/emmett';
 import { pgDriver as pgPongoDriver } from '@event-driven-io/pongo/pg';
@@ -37,9 +39,13 @@ type FakeClient = { readonly fakeClient: unique symbol };
 
 type FakeConnection = Connection<
   FakeConnection,
-  'PostgreSQL:fake',
-  FakeClient,
-  DatabaseTransaction<FakeConnection>
+  ConnectionTypes<
+    'PostgreSQL:fake',
+    FakeClient,
+    DatabaseTransaction<FakeConnection>,
+    DatabaseConnectionOptions<'PostgreSQL:fake'>,
+    PostgreSQLExplain
+  >
 >;
 
 type FakeDumboDriver = DumboDatabaseDriver<
@@ -214,9 +220,21 @@ void describe('PoolOrConnectionOptions', () => {
 
   void it('makes the driver options optional when a pool is given', () => {
     assertTypesEqual<
-      { pool: Dumbo } extends PoolOrConnectionOptions<PgEventStoreDriver>
+      { pool: PgPool } extends PoolOrConnectionOptions<PgEventStoreDriver>
         ? true
         : false
+    >();
+
+    assertTrue(true);
+  });
+
+  void it('rejects a pool of another driver', () => {
+    assertTypesEqual<
+      {
+        pool: ConnectionPool<FakeConnection>;
+      } extends PoolOrConnectionOptions<PgEventStoreDriver>
+        ? false
+        : true
     >();
 
     assertTrue(true);

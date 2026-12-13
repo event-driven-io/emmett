@@ -4,7 +4,7 @@ import {
   singleOrNull,
   SQL,
   UniqueConstraintError,
-  type AnyDatabaseTransaction,
+  type InferTransactionFromConnection,
   type SQLExecutor,
 } from '@event-driven-io/dumbo';
 import type { AnySQLiteConnection } from '@event-driven-io/dumbo/sqlite';
@@ -47,8 +47,11 @@ export type AppendEventResult =
     }
   | { success: false };
 
-export const appendToStream = async <MessageType extends Message>(
-  connection: AnySQLiteConnection,
+export const appendToStream = async <
+  MessageType extends Message,
+  Connection extends AnySQLiteConnection = AnySQLiteConnection,
+>(
+  connection: Connection,
   streamName: string,
   streamType: string,
   messages: MessageType[],
@@ -60,8 +63,8 @@ export const appendToStream = async <MessageType extends Message>(
     onBeforeCommit?: BeforeEventStoreCommitHandler<
       SQLiteEventStore,
       {
-        connection: AnySQLiteConnection;
-        transaction: AnyDatabaseTransaction;
+        connection: Connection;
+        transaction: InferTransactionFromConnection<Connection>;
       }
     >;
   },
@@ -110,7 +113,7 @@ export const appendToStream = async <MessageType extends Message>(
 
   try {
     return await connection.withTransaction(
-      async (transaction: AnyDatabaseTransaction) => {
+      async (transaction: InferTransactionFromConnection<Connection>) => {
         const result = await appendToStreamRaw(
           transaction.execute,
           streamName,

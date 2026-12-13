@@ -1,4 +1,4 @@
-import { sqlite3Pool, type SQLitePool } from '@event-driven-io/dumbo/sqlite3';
+import { sqlite3Pool, type Sqlite3Pool } from '@event-driven-io/dumbo/sqlite3';
 import {
   assertDeepEqual,
   projections,
@@ -39,7 +39,7 @@ void describe('Rebuilding SQLite projections', () => {
     { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
   ];
 
-  let pool: SQLitePool;
+  let pool: Sqlite3Pool;
   let eventStore: SQLiteEventStore;
   let pongo: PongoClient;
   let summaries: PongoCollection<ShoppingCartSummary>;

@@ -4,19 +4,14 @@ import {
   fromDatabaseDriverType,
   getFormatter,
   schemaComponentMigrator,
-  type AnyDatabaseTransaction,
   type AnySchemaComponent,
   type DatabaseTransactionOptions,
-  type Dumbo,
   type MigrationStyle,
   type RunSQLMigrationsResult,
   type SchemaComponentMigrateOptions,
   type SQLMigration,
 } from '@event-driven-io/dumbo';
-import type {
-  AnySQLiteConnection,
-  SQLiteTransaction,
-} from '@event-driven-io/dumbo/sqlite';
+import type { SQLiteTransaction } from '@event-driven-io/dumbo/sqlite';
 import {
   assertExpectedVersionMatchesCurrent,
   bigIntProcessorCheckpoint,
@@ -64,6 +59,8 @@ import type {
   InferDumboConnectionFromEventStoreDriver,
   InferDumboOptionsFromEventStoreDriver,
   PoolOrConnectionOptions,
+  InferPoolFromEventStoreDriver,
+  InferTransactionFromEventStoreDriver,
 } from './eventStoreDriver';
 import {
   isSQLiteProjectionWithSchema,
@@ -206,8 +203,8 @@ export type SQLiteEventStoreOptions<
     onBeforeCommit?: BeforeEventStoreCommitHandler<
       SQLiteEventStore,
       {
-        connection: AnySQLiteConnection;
-        transaction: AnyDatabaseTransaction;
+        connection: InferDumboConnectionFromEventStoreDriver<EventStoreDriver>;
+        transaction: InferTransactionFromEventStoreDriver<EventStoreDriver>;
       }
     >;
     /**
@@ -236,7 +233,8 @@ export const getSQLiteEventStore = <
     ...options.driver.mapToDumboOptions(options),
   } as InferDumboOptionsFromEventStoreDriver<Driver>;
 
-  const pool: Dumbo = options.pool ?? dumbo(dumboOptions);
+  const pool: InferPoolFromEventStoreDriver<Driver> =
+    options.pool ?? dumbo<Driver['dumboDriver']>(dumboOptions);
 
   const session = {
     pool,
@@ -305,10 +303,7 @@ export const getSQLiteEventStore = <
       const migration = createEventStoreSchema({
         ...session,
         hooks: {
-          onBeforeSchemaCreated: async (untypedContext) => {
-            // TODO: Fix this cast when the pool plumbing is driver-generic
-            const context =
-              untypedContext as SQLiteProjectionHandlerContext<Driver>;
+          onBeforeSchemaCreated: async (context) => {
             for (const projection of inlineProjections) {
               if (projection.init) {
                 await projection.init({
@@ -323,11 +318,7 @@ export const getSQLiteEventStore = <
               await options.hooks.onBeforeSchemaCreated(context);
             }
           },
-          onAfterSchemaCreated: async (untypedContext) => {
-            // TODO: Fix this cast when the pool plumbing is driver-generic
-            const context =
-              untypedContext as SQLiteProjectionHandlerContext<Driver>;
-
+          onAfterSchemaCreated: async (context) => {
             if (options.hooks?.onAfterSchemaCreated) {
               await options.hooks.onAfterSchemaCreated(context);
             }
@@ -643,15 +634,17 @@ export const getSQLiteEventStore = <
         transactionOptions?: DatabaseTransactionOptions;
       };
 
-      const sessionStore = (connection: AnySQLiteConnection) =>
+      const sessionStore = (
+        connection: InferDumboConnectionFromEventStoreDriver<Driver>,
+      ) =>
         getSQLiteEventStore({
           ...options,
-          pool: dumbo({
+          pool: dumbo<Driver['dumboDriver']>({
             driver: options.driver.dumboDriver,
             serialization: options.serialization,
             transactionOptions,
             connection,
-          }),
+          } as InferDumboOptionsFromEventStoreDriver<Driver>),
           schema: {
             ...options.schema,
             autoMigration: 'None',

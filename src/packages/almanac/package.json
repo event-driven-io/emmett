@@ -106,11 +106,11 @@
   ],
   "peerDependencies": {
     "@opentelemetry/api": ">=1.10.0 <1.11.0",
-    "@opentelemetry/context-async-hooks": ">=3.0.0 <3.1.0",
-    "@opentelemetry/instrumentation": "^0.300.0",
-    "@opentelemetry/sdk-logs": ">=3.0.0 <3.1.0",
-    "@opentelemetry/sdk-node": "^0.300.0",
-    "@opentelemetry/sdk-trace": ">=3.0.0 <3.1.0",
+    "@opentelemetry/context-async-hooks": ">=3.1.0 <3.2.0",
+    "@opentelemetry/instrumentation": "^0.302.0",
+    "@opentelemetry/sdk-logs": ">=3.1.0 <3.2.0",
+    "@opentelemetry/sdk-node": "^0.302.0",
+    "@opentelemetry/sdk-trace": ">=3.1.0 <3.2.0",
     "pino": "^10.4.0"
   },
   "peerDependenciesMeta": {
@@ -137,10 +137,10 @@
     }
   },
   "devDependencies": {
-    "@opentelemetry/context-async-hooks": "^3.0.0",
-    "@opentelemetry/sdk-logs": ">=3.0.0 <3.1.0",
-    "@opentelemetry/sdk-node": "^0.300.0",
-    "@opentelemetry/sdk-trace": ">=3.0.0 <3.1.0",
+    "@opentelemetry/context-async-hooks": "^3.1.2",
+    "@opentelemetry/sdk-logs": ">=3.1.0 <3.2.0",
+    "@opentelemetry/sdk-node": "^0.302.0",
+    "@opentelemetry/sdk-trace": ">=3.1.0 <3.2.0",
     "pino-test": "^2.0.0"
   }
 }

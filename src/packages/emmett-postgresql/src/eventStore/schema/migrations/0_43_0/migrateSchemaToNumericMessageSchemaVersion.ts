@@ -1,10 +1,11 @@
 import {
   dumbo,
   runSQLMigrations,
-  type MigrationDryRun,
+  type MigratorOptions,
   type RunSQLMigrationsResult,
   type SQL,
 } from '@event-driven-io/dumbo';
+import type { PgTimeouts } from '@event-driven-io/dumbo/pg';
 import {
   pgEventStoreDriver,
   type PgEventStoreDriverOptions,
@@ -25,9 +26,7 @@ export type MigrateSchemaToNumericMessageSchemaVersionOptions<
 > = PostgreSQLEventStoreConsumerConnectionOptions<never, Driver> &
   EventStoreDatabaseSchemaOptions & {
     messageSchemaVersionMapping?: SQL | undefined;
-    dryRun?: MigrationDryRun | undefined;
-    migrationTimeoutMS?: number | undefined;
-  };
+  } & Omit<MigratorOptions<PgTimeouts>, 'migrationTable' | 'execute'>;
 
 export const migrateSchemaToNumericMessageSchemaVersion = async <
   Driver extends AnyPostgreSQLEventStoreDriver = AnyPostgreSQLEventStoreDriver,
@@ -51,9 +50,8 @@ export const migrateSchemaToNumericMessageSchemaVersion = async <
 
   try {
     return await runSQLMigrations(pool, [migration], {
+      ...options,
       migrationTable: databaseSchema.migrationTable,
-      dryRun: options.dryRun,
-      migrationTimeoutMS: options.migrationTimeoutMS,
     });
   } finally {
     if (isOwnPool) await pool.close();

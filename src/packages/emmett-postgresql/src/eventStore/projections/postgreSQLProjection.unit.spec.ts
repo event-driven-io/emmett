@@ -2,11 +2,13 @@ import { SQL } from '@event-driven-io/dumbo';
 import type { Event } from '@event-driven-io/emmett';
 import { describe, expectTypeOf, it } from 'vitest';
 import type { AnyPostgreSQLEventStoreDriver } from '..';
+import type { CreateEventStoreSchemaOptions } from '../schema';
 import {
   postgreSQLProjection,
   postgreSQLRawBatchSQLProjection,
   postgreSQLRawSQLProjection,
   type PostgreSQLProjectionDefinition,
+  type PostgreSQLProjectionEnsureMigratedOptions,
 } from './postgreSQLProjection';
 
 type Counted = Event<'Counted', { by: number }>;
@@ -52,5 +54,29 @@ void describe('PostgreSQL projection', () => {
 
       expectTypeOf(projection).toEqualTypeOf<ExportableProjection>();
     });
+  });
+});
+
+void describe('PostgreSQL migration options', () => {
+  void it('accept the lock timeout and PostgreSQL timeouts', () => {
+    type Options = {
+      migrationTimeoutMS: number;
+      lockTimeoutMS: number;
+      timeouts: { statementMS: number; lockMS: number };
+    };
+
+    expectTypeOf<Options>().toExtend<CreateEventStoreSchemaOptions>();
+    expectTypeOf<Options>().toExtend<
+      NonNullable<PostgreSQLProjectionEnsureMigratedOptions>
+    >();
+  });
+
+  void it('reject SQLite timeouts', () => {
+    type Options = { timeouts: { busyMS: number } };
+
+    expectTypeOf<Options>().not.toExtend<CreateEventStoreSchemaOptions>();
+    expectTypeOf<Options>().not.toExtend<
+      NonNullable<PostgreSQLProjectionEnsureMigratedOptions>
+    >();
   });
 });

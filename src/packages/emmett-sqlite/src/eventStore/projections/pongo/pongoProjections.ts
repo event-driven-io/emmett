@@ -10,10 +10,10 @@ import {
 import {
   pongoClient,
   pongoSchema,
-  type PongoClient,
   type PongoDBCollectionOptions,
   type PongoDocument,
 } from '@event-driven-io/pongo';
+import type { AnySQLitePongoClient } from '@event-driven-io/pongo/sqlite3';
 import {
   sqliteProjection,
   sqliteProjectionSchema,
@@ -25,7 +25,7 @@ import type { SQLiteReadEventMetadata } from '../../SQLiteEventStore';
 import { pongoDriverOf } from '../../eventStoreDriver';
 
 export type PongoProjectionHandlerContext = SQLiteProjectionHandlerContext & {
-  pongo: PongoClient;
+  pongo: AnySQLitePongoClient;
 };
 
 const pongoSchemaOptions = (context: SQLiteProjectionHandlerContext) => ({

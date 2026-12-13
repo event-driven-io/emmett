@@ -1,5 +1,9 @@
-import type { MigrationStyle, SQL } from '@event-driven-io/dumbo';
-import { dumbo, type Dumbo, type QueryResultRow } from '@event-driven-io/dumbo';
+import type {
+  AnyDatabaseTransaction,
+  MigrationStyle,
+  SQL,
+} from '@event-driven-io/dumbo';
+import { dumbo, type QueryResultRow } from '@event-driven-io/dumbo';
 import type { AnySQLiteConnection } from '@event-driven-io/dumbo/sqlite';
 import {
   handleInlineProjections,
@@ -23,6 +27,7 @@ import type {
   InferDumboOptionsFromEventStoreDriver,
   InferDumboConnectionFromEventStoreDriver,
   InferOptionsFromEventStoreDriver,
+  InferPoolFromEventStoreDriver,
 } from '../eventStoreDriver';
 import {
   eventStoreDatabaseSchema,
@@ -75,7 +80,7 @@ export type SQLiteProjectionSpecOptions<
   projection: SQLiteProjectionDefinition<EventType>;
 
   driver: Driver;
-  pool?: Dumbo;
+  pool?: InferPoolFromEventStoreDriver<Driver>;
   schema?:
     | ({ autoMigration?: MigrationStyle } & EventStoreDatabaseSchemaOptions)
     | undefined;
@@ -100,7 +105,8 @@ export const SQLiteProjectionSpec = {
         ...options.driver.mapToDumboOptions(options),
       } as InferDumboOptionsFromEventStoreDriver<Driver>;
 
-      const pool = options.pool ?? dumbo(dumboOptions);
+      const pool: InferPoolFromEventStoreDriver<Driver> =
+        options.pool ?? dumbo<Driver['dumboDriver']>(dumboOptions);
 
       const session = {
         pool: pool,
@@ -136,10 +142,9 @@ export const SQLiteProjectionSpec = {
             const allEvents: ReadEvent<EventType, SQLiteReadEventMetadata>[] =
               [];
 
-            const run = async (untypedConnection: AnySQLiteConnection) => {
-              // TODO: Fix this cast when the pool plumbing is driver-generic
-              const connection =
-                untypedConnection as InferDumboConnectionFromEventStoreDriver<Driver>;
+            const run = async (
+              connection: InferDumboConnectionFromEventStoreDriver<Driver>,
+            ) => {
               let globalPosition = 0n;
               const numberOfTimes = options?.numberOfTimes ?? 1;
 
@@ -172,24 +177,26 @@ export const SQLiteProjectionSpec = {
 
               await initialize();
 
-              await connection.withTransaction((transaction) => {
-                const projectionContext =
-                  transactionToSQLiteProjectionHandlerContext(
-                    session,
-                    transaction,
-                  );
-                return handleInlineProjections({
-                  events: allEvents,
-                  projections: [projection],
-                  observabilityScope: projectionContext.observabilityScope,
-                  handle: (projection, matchingEvents, observabilityScope) =>
-                    projection.handle(matchingEvents, {
-                      ...projectionContext,
-                      migrationOptions,
-                      observabilityScope,
-                    }),
-                });
-              });
+              await connection.withTransaction(
+                (transaction: AnyDatabaseTransaction) => {
+                  const projectionContext =
+                    transactionToSQLiteProjectionHandlerContext(
+                      session,
+                      transaction,
+                    );
+                  return handleInlineProjections({
+                    events: allEvents,
+                    projections: [projection],
+                    observabilityScope: projectionContext.observabilityScope,
+                    handle: (projection, matchingEvents, observabilityScope) =>
+                      projection.handle(matchingEvents, {
+                        ...projectionContext,
+                        migrationOptions,
+                        observabilityScope,
+                      }),
+                  });
+                },
+              );
             };
 
             return {

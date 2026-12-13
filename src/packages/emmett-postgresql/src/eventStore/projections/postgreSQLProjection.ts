@@ -11,13 +11,14 @@ import {
   type AnySchemaComponent,
   type DatabaseDriverType,
   type Dumbo,
-  type MigratorOptions,
   type RunSQLMigrationsResult,
   type SchemaComponentMigrateOptions,
+  type SchemaComponentMigrator,
   type SQL,
   type SQLExecutor,
   type SQLMigration,
 } from '@event-driven-io/dumbo';
+import type { PgTimeouts } from '@event-driven-io/dumbo/pg';
 import {
   handleInlineProjections,
   EmmettAttributes,
@@ -256,10 +257,9 @@ export const postgreSQLProjection = <
     },
   });
 
-export type PostgreSQLProjectionEnsureMigratedOptions = Pick<
-  MigratorOptions,
-  'dryRun' | 'ignoreMigrationHashMismatch' | 'migrationTimeoutMS'
->;
+export type PostgreSQLProjectionEnsureMigratedOptions = Parameters<
+  SchemaComponentMigrator<AnySchemaComponent, PgTimeouts>['ensureMigrated']
+>[0];
 
 export type PostgreSQLProjectionSchemaContext = {
   execute: SQLExecutor;
@@ -276,7 +276,7 @@ export type PostgreSQLProjectionSchema = {
   ): PostgreSQLProjectionSchema;
   migrate(
     context: PostgreSQLProjectionSchemaContext,
-    options?: SchemaComponentMigrateOptions,
+    options?: SchemaComponentMigrateOptions<PgTimeouts>,
   ): Promise<RunSQLMigrationsResult>;
   ensureMigrated(
     context: PostgreSQLProjectionSchemaContext,
@@ -335,16 +335,17 @@ export const postgreSQLProjectionSchema = (
       JSONSerializer,
     );
 
-  const migrator = (context: PostgreSQLProjectionSchemaContext) =>
-    schemaComponentMigrator({
+  const migrator = (context: PostgreSQLProjectionSchemaContext) => {
+    const { dryRun: _dryRun, ...migrationOptions } =
+      context.migrationOptions ?? {};
+
+    return schemaComponentMigrator({
+      ...migrationOptions,
       pool: context.session.pool,
       component,
-      migrationTable: context.migrationOptions?.migrationTable,
-      ignoreMigrationHashMismatch:
-        context.migrationOptions?.ignoreMigrationHashMismatch,
-      migrationTimeoutMS: context.migrationOptions?.migrationTimeoutMS,
       execute: context.execute,
     });
+  };
 
   const schema: PostgreSQLProjectionSchema = {
     component,

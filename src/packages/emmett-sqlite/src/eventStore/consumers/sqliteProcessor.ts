@@ -4,7 +4,6 @@ import {
   type DatabaseDriverType,
   type SQLExecutor,
 } from '@event-driven-io/dumbo';
-import type { AnySQLiteConnection } from '@event-driven-io/dumbo/sqlite';
 import { sqliteAmbientConnectionPool } from '@event-driven-io/dumbo/sqlite';
 import type {
   AnyCommand,
@@ -128,7 +127,7 @@ export type SQLiteProcessorStartFrom =
 export type SQLiteProcessorConnectionOptions<
   Driver extends AnySQLiteEventStoreDriver = AnySQLiteEventStoreDriver,
 > = {
-  connection?: AnySQLiteConnection;
+  connection?: InferDumboConnectionFromEventStoreDriver<Driver>;
   pool?: InferPoolFromEventStoreDriver<Driver>;
 } & Partial<InferOptionsFromEventStoreDriver<Driver>>;
 
@@ -275,7 +274,9 @@ const sqliteProcessingScope = <
         : await handle(
             getSQLiteEventStore({
               driver,
-              pool: sqliteAmbientConnectionPool({
+              pool: sqliteAmbientConnectionPool<
+                InferDumboConnectionFromEventStoreDriver<Driver>
+              >({
                 driverType: connection.driverType,
                 connection,
               }),
@@ -307,10 +308,12 @@ const getProcessorPool = <
 
   if (poolOptions.connection)
     return {
-      pool: sqliteAmbientConnectionPool({
+      pool: sqliteAmbientConnectionPool<
+        InferDumboConnectionFromEventStoreDriver<Driver>
+      >({
         driverType: poolOptions.connection.driverType,
         connection: poolOptions.connection,
-      }) as InferPoolFromEventStoreDriver<Driver>,
+      }),
       connectionOptions: null,
     };
 
@@ -322,7 +325,7 @@ const getProcessorPool = <
   } as InferDumboOptionsFromEventStoreDriver<Driver>;
 
   return {
-    pool: dumbo(connectionOptions) as InferPoolFromEventStoreDriver<Driver>,
+    pool: dumbo<Driver['dumboDriver']>(connectionOptions),
     connectionOptions,
   };
 };

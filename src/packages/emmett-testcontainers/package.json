@@ -90,18 +90,18 @@
     "dist"
   ],
   "dependencies": {
-    "testcontainers": "^12.2.1"
+    "testcontainers": "^12.2.2"
   },
   "devDependencies": {
     "@eventstore/db-client": "^6.2.1",
-    "@testcontainers/mongodb": "^12.2.1",
-    "@testcontainers/postgresql": "^12.2.1"
+    "@testcontainers/mongodb": "^12.2.2",
+    "@testcontainers/postgresql": "^12.2.2"
   },
   "peerDependencies": {
     "@event-driven-io/emmett": "0.43.0-rc.3",
     "@eventstore/db-client": "^6.2.1",
-    "@testcontainers/mongodb": "^12.2.1",
-    "@testcontainers/postgresql": "^12.2.1"
+    "@testcontainers/mongodb": "^12.2.2",
+    "@testcontainers/postgresql": "^12.2.2"
   },
   "peerDependenciesMeta": {
     "@eventstore/db-client": {

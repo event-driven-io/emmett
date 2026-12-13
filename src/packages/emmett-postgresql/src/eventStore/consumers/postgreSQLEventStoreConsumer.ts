@@ -196,9 +196,8 @@ export const postgreSQLEventStoreConsumer = <
     ),
   } as InferDumboOptionsFromEventStoreDriver<Driver>;
 
-  // TODO: Fix this cast when introducing more drivers
-  const pool = (options.pool ??
-    dumbo(connectionOptions)) as InferPoolFromEventStoreDriver<Driver>;
+  const pool: InferPoolFromEventStoreDriver<Driver> =
+    options.pool ?? dumbo<Driver['dumboDriver']>(connectionOptions);
 
   const messageStore =
     options.messageStore ??
