@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  isAntigravityHookInput,
   markerPath,
   readHookInput,
   resolveRoot,
@@ -17,7 +18,7 @@ export function recordEdit(input: HookInput) {
       writeFileSync(marker, '');
     }
   } catch {
-    // Recording edits must never block the agent.
+    return;
   }
 }
 
@@ -26,5 +27,10 @@ const isMain =
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 
 if (isMain) {
-  recordEdit(readHookInput());
+  const input = readHookInput();
+  recordEdit(input);
+
+  if (isAntigravityHookInput(input)) {
+    process.stdout.write('{}\n');
+  }
 }

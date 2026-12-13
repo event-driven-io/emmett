@@ -1,0 +1,23 @@
+{
+  "emmett-agent-check": {
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/record-edit.ts",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/validate-change.ts",
+        "timeout": 150
+      }
+    ]
+  }
+}

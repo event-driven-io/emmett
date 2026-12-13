@@ -42,7 +42,7 @@ Besides that:
 
 Shared skills live in `.agents/skills/<name>/SKILL.md`. That file is the canonical body, so edit the skill there.
 
-Codex and OpenCode read `.agents/skills/` directly. Claude Code does not, so `.claude/commands/<name>.md` holds a thin pointer that reads the skill file. OpenCode also gets a pointer in `.opencode/commands/<name>.md`, which exposes the skill as a `/name` slash command.
+Antigravity, Codex and OpenCode read `.agents/skills/` directly. Claude Code does not, so `.claude/commands/<name>.md` holds a thin pointer that reads the skill file. OpenCode also gets a pointer in `.opencode/commands/<name>.md`, which exposes the skill as a `/name` slash command.
 
 When adding a skill, write the body in `.agents/skills/` with `name` and `description` in the front matter, then add both pointer files.
 

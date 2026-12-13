@@ -3,6 +3,7 @@ import { existsSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  isAntigravityHookInput,
   markerPath,
   readHookInput,
   repositoryRoot,
@@ -14,7 +15,18 @@ import {
 type CheckResult = { ok: boolean; output: string };
 
 export function shouldRunCheck(input: HookInput, sessionEdited: boolean) {
-  if (input.stop_hook_active) {
+  if (input.stop_hook_active || input.continuationActive) {
+    return false;
+  }
+
+  if (input.fullyIdle === false) {
+    return false;
+  }
+
+  if (
+    typeof input.terminationReason === 'string' &&
+    input.terminationReason !== 'NO_TOOL_CALL'
+  ) {
     return false;
   }
 
@@ -67,14 +79,20 @@ const isMain =
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 
 if (isMain) {
-  const result = await validateChangedSession(readHookInput());
+  const input = readHookInput();
+  const result = await validateChangedSession(input);
+  const failureMessage = ['`npm run agent:check` failed.', result.output]
+    .filter(Boolean)
+    .join('\n\n');
 
-  if (!result.ok) {
-    console.error(
-      ['`npm run agent:check` failed.', result.output]
-        .filter(Boolean)
-        .join('\n\n'),
-    );
+  if (isAntigravityHookInput(input)) {
+    const output = result.ok
+      ? { decision: 'allow' }
+      : { decision: 'continue', reason: failureMessage };
+
+    process.stdout.write(`${JSON.stringify(output)}\n`);
+  } else if (!result.ok) {
+    console.error(failureMessage);
     process.exitCode = 2;
   }
 }

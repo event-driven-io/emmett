@@ -36,6 +36,14 @@ describe('session marker', () => {
     );
   });
 
+  it('uses an Antigravity conversationId as the marker name', () => {
+    expect(
+      sessionMarkerName({
+        conversationId: 'ec33ebf9-0cba-4100-8142-c61503f6c587',
+      }),
+    ).toBe('ec33ebf9-0cba-4100-8142-c61503f6c587');
+  });
+
   it.each(['', '../escape', 'nested/session', '..', 'C:\\session', 42])(
     'does not use session id %j as the marker name',
     (sessionId) => {
