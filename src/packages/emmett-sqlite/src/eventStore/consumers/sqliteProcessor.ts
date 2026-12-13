@@ -1,5 +1,7 @@
 import {
   dumbo,
+  singleOrNull,
+  SQL,
   type AnyDatabaseTransaction,
   type DatabaseDriverType,
   type SQLExecutor,
@@ -12,13 +14,18 @@ import type {
   AnyRecordedMessageMetadata,
   BatchRecordedMessageHandlerWithContext,
   Checkpointer,
+  Clock,
   CurrentMessageProcessorPosition,
   JSONSerializationOptions,
+  LockAcquisitionPolicy,
   Message,
   MessageHandlerContext,
   MessageProcessingScope,
+  ObservabilityScope,
   PartialHandlerContext,
   ProcessorHooks,
+  ProcessorLock,
+  ProcessorLockOptions,
   ProjectorOptions,
   ReactorOptions,
   ReadEventMetadataWithGlobalPosition,
@@ -28,18 +35,25 @@ import type {
   WorkflowProcessorOptions,
 } from '@event-driven-io/emmett';
 import {
+  bigInt,
   defaultProcessorPartition,
   defaultProcessorVersion,
+  DefaultProcessorLockPolicy,
   deepEquals,
+  EmmettAttributes,
   EmmettError,
+  EmmettSpans,
   getProcessorInstanceId,
   getProjectorId,
   getWorkflowId,
   inMemoryCheckpointer,
+  LogEvent,
   MessageProcessor,
   noopScope,
   projector,
   reactor,
+  systemClock,
+  unknownTag,
   workflowProcessor,
   type Event,
   type ReadEvent,
@@ -62,6 +76,8 @@ import {
 } from '../projections';
 import {
   eventStoreDatabaseSchema,
+  processorsTable,
+  tableReference,
   type EventStoreSchemaMigrationOptions,
 } from '../schema';
 import {
@@ -138,19 +154,231 @@ type SQLiteConnectionOptions<
   driver?: Driver;
 } & JSONSerializationOptions;
 
+export const SQLITE_PROCESSOR_LOCK_DEFAULT_TIMEOUT_SECONDS = 300;
+
+export type SQLiteProcessorLockOptions = {
+  databaseSchemaName?: string;
+  processorId: string;
+  version: number;
+  partition: string;
+  processorInstanceId: string;
+  lockKey?: string;
+  lockTimeoutSeconds?: number;
+  clock?: Clock;
+};
+
+export type SQLiteProcessorLockContext = {
+  execute: SQLExecutor;
+  observabilityScope?: ObservabilityScope;
+};
+
+export type SQLiteProcessorLock = ProcessorLock<SQLiteProcessorLockContext>;
+
+export const toSQLiteProcessorLockKey = ({
+  databaseSchemaName,
+  processorId,
+  partition,
+  version,
+}: Pick<
+  SQLiteProcessorLockOptions,
+  'databaseSchemaName' | 'processorId' | 'partition' | 'version'
+>): string =>
+  databaseSchemaName
+    ? `${databaseSchemaName}:${partition}:${processorId}:${version}`
+    : `${partition}:${processorId}:${version}`;
+
+const placeholderCheckpoint = bigInt.toNormalizedString(0n);
+
+export const sqliteProcessorLock = (
+  options: SQLiteProcessorLockOptions,
+): SQLiteProcessorLock => {
+  let acquired = false;
+  const clock = options.clock ?? systemClock;
+  const lockTimeoutSeconds =
+    options.lockTimeoutSeconds ?? SQLITE_PROCESSOR_LOCK_DEFAULT_TIMEOUT_SECONDS;
+  const renewIntervalInMs = Math.floor((lockTimeoutSeconds * 1000) / 3);
+  const lockKey = options.lockKey ?? toSQLiteProcessorLockKey(options);
+  const table = tableReference(
+    options.databaseSchemaName,
+    processorsTable.name,
+  );
+  const lockAttributes = {
+    [EmmettAttributes.processor.id]: options.processorId,
+    [EmmettAttributes.processor.instanceId]: options.processorInstanceId,
+    [EmmettAttributes.processor.lock.key]: lockKey,
+  };
+  const { acquire, release, renew } = EmmettAttributes.processor.lock;
+  const recordOutcome = (
+    context: SQLiteProcessorLockContext,
+    outcome:
+      | { [acquire.result]: 'acquired' | 'not_acquired' | 'reused' }
+      | { [release.result]: 'released' | 'not_held' | 'taken_over' }
+      | { [renew.result]: 'renewed' | 'taken_over' | 'not_held' },
+  ) =>
+    context.observabilityScope?.setAttributes(
+      { ...lockAttributes, ...outcome },
+      { target: 'currentSpan' },
+    );
+
+  return {
+    renewIntervalInMs,
+
+    tryAcquire: async (
+      context: SQLiteProcessorLockContext,
+    ): Promise<boolean> => {
+      if (acquired) {
+        recordOutcome(context, { [acquire.result]: 'reused' });
+        return true;
+      }
+
+      const nowMs = clock.now();
+      const expiryThresholdMs = nowMs - lockTimeoutSeconds * 1000;
+
+      const row = await singleOrNull(
+        context.execute.command<{ last_processed_checkpoint: string }>(
+          SQL`
+            INSERT INTO ${table} (
+              processor_id,
+              partition,
+              version,
+              processor_instance_id,
+              status,
+              last_processed_checkpoint,
+              created_at,
+              last_updated
+            )
+            VALUES (
+              ${options.processorId},
+              ${options.partition},
+              ${options.version},
+              ${options.processorInstanceId},
+              'running',
+              ${placeholderCheckpoint},
+              ${nowMs},
+              ${nowMs}
+            )
+            ON CONFLICT (processor_id, partition, version) DO UPDATE
+            SET processor_instance_id = excluded.processor_instance_id,
+                status = 'running',
+                last_updated = excluded.last_updated
+            WHERE ${table}.processor_instance_id = excluded.processor_instance_id
+               OR ${table}.processor_instance_id = ${unknownTag}
+               OR ${table}.status = 'stopped'
+               OR ${table}.last_updated IS NULL
+               OR ${table}.last_updated < ${expiryThresholdMs}
+            RETURNING last_processed_checkpoint
+          `,
+        ),
+      );
+
+      acquired = row !== null;
+      recordOutcome(context, {
+        [acquire.result]: acquired ? 'acquired' : 'not_acquired',
+      });
+      return acquired;
+    },
+
+    renew: async (context: SQLiteProcessorLockContext): Promise<boolean> => {
+      if (!acquired) {
+        recordOutcome(context, { [renew.result]: 'not_held' });
+        return false;
+      }
+
+      try {
+        const result = await context.execute.command(
+          SQL`
+            UPDATE ${table}
+            SET last_updated = ${clock.now()}
+            WHERE processor_id = ${options.processorId}
+              AND partition = ${options.partition}
+              AND version = ${options.version}
+              AND processor_instance_id = ${options.processorInstanceId}
+              AND status = 'running'
+          `,
+        );
+
+        const renewed = (result.rowCount ?? 0) > 0;
+        if (!renewed) acquired = false;
+
+        recordOutcome(context, {
+          [renew.result]: renewed ? 'renewed' : 'taken_over',
+        });
+        return renewed;
+      } catch (err) {
+        context.observabilityScope?.log(
+          LogEvent.error(
+            `${EmmettSpans.processor.lock.renew.operation}.exception`,
+            {
+              body: 'Processor lock renewal failed',
+              error: err,
+              attributes: { ...lockAttributes },
+            },
+          ),
+        );
+        throw err;
+      }
+    },
+
+    release: async (context: SQLiteProcessorLockContext): Promise<void> => {
+      if (!acquired) {
+        recordOutcome(context, { [release.result]: 'not_held' });
+        return;
+      }
+
+      const result = await context.execute.command(
+        SQL`
+          UPDATE ${table}
+          SET status = 'stopped',
+              processor_instance_id = ${unknownTag},
+              last_updated = ${clock.now()}
+          WHERE processor_id = ${options.processorId}
+            AND partition = ${options.partition}
+            AND version = ${options.version}
+            AND processor_instance_id = ${options.processorInstanceId}
+        `,
+      );
+
+      const released = (result.rowCount ?? 0) > 0;
+      acquired = false;
+      recordOutcome(context, {
+        [release.result]: released ? 'released' : 'taken_over',
+      });
+    },
+  };
+};
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
+  ? Omit<T, K>
+  : never;
+
+export type SQLiteProcessorLockOption<
+  Driver extends AnySQLiteEventStoreDriver = AnySQLiteEventStoreDriver,
+> =
+  | boolean
+  | {
+      lock?: ProcessorLock<SQLiteProcessorHandlerContext<Driver>>;
+      acquisitionPolicy?: LockAcquisitionPolicy;
+      timeoutSeconds?: number;
+    };
+
 type SQLiteProcessorOptionsBase<
   Driver extends AnySQLiteEventStoreDriver = AnySQLiteEventStoreDriver,
-> = SQLiteConnectionOptions<Driver> & EventStoreSchemaMigrationOptions;
+> = SQLiteConnectionOptions<Driver> & {
+  lock?: SQLiteProcessorLockOption<Driver>;
+} & EventStoreSchemaMigrationOptions;
 
 export type SQLiteReactorOptions<
   MessageType extends Message = Message,
   MessagePayloadType extends AnyMessage = MessageType,
   Driver extends AnySQLiteEventStoreDriver = AnySQLiteEventStoreDriver,
-> = ReactorOptions<
-  MessageType,
-  ReadEventMetadataWithGlobalPosition,
-  SQLiteProcessorHandlerContext<Driver>,
-  MessagePayloadType
+> = DistributiveOmit<
+  ReactorOptions<
+    MessageType,
+    ReadEventMetadataWithGlobalPosition,
+    SQLiteProcessorHandlerContext<Driver>,
+    MessagePayloadType
+  >,
+  'lock'
 > &
   SQLiteProcessorOptionsBase<Driver> &
   SQLiteSchemaOptions;
@@ -159,11 +387,14 @@ export type SQLiteProjectorOptions<
   EventType extends AnyEvent = AnyEvent,
   EventPayloadType extends Event = EventType,
   Driver extends AnySQLiteEventStoreDriver = AnySQLiteEventStoreDriver,
-> = ProjectorOptions<
-  EventType,
-  ReadEventMetadataWithGlobalPosition,
-  SQLiteProcessorHandlerContext<Driver>,
-  EventPayloadType
+> = DistributiveOmit<
+  ProjectorOptions<
+    EventType,
+    ReadEventMetadataWithGlobalPosition,
+    SQLiteProcessorHandlerContext<Driver>,
+    EventPayloadType
+  >,
+  'lock'
 > &
   SQLiteProcessorOptionsBase<Driver>;
 
@@ -175,13 +406,16 @@ export type SQLiteWorkflowProcessorOptions<
   HandlerContext extends WorkflowProcessorContext = WorkflowProcessorContext,
   StoredMessage extends AnyEvent | AnyCommand = Output,
   Driver extends AnySQLiteEventStoreDriver = AnySQLiteEventStoreDriver,
-> = WorkflowProcessorOptions<
-  Input,
-  State,
-  Output,
-  MetaDataType,
-  HandlerContext,
-  StoredMessage
+> = DistributiveOmit<
+  WorkflowProcessorOptions<
+    Input,
+    State,
+    Output,
+    MetaDataType,
+    HandlerContext,
+    StoredMessage
+  >,
+  'lock'
 > &
   SQLiteProcessorOptionsBase<Driver> &
   SQLiteSchemaOptions;
@@ -330,12 +564,79 @@ const getProcessorPool = <
   };
 };
 
+const resolveSQLiteLock = <
+  Driver extends AnySQLiteEventStoreDriver = AnySQLiteEventStoreDriver,
+>(options: {
+  lock?: SQLiteProcessorLockOption<Driver>;
+  databaseSchemaName?: string;
+  processorId: string;
+  processorInstanceId: string;
+  version: number;
+  partition: string;
+  clock?: Clock;
+}): {
+  lock?: ProcessorLockOptions<SQLiteProcessorHandlerContext<Driver>>;
+  usesInternalLock: boolean;
+} => {
+  const { lock } = options;
+
+  if (lock === undefined || lock === false) {
+    return { lock: undefined, usesInternalLock: false };
+  }
+
+  if (lock === true) {
+    return {
+      lock: {
+        lock: sqliteProcessorLock({
+          databaseSchemaName: options.databaseSchemaName,
+          processorId: options.processorId,
+          version: options.version,
+          partition: options.partition,
+          processorInstanceId: options.processorInstanceId,
+          clock: options.clock,
+        }),
+        acquisitionPolicy: DefaultProcessorLockPolicy,
+      },
+      usesInternalLock: true,
+    };
+  }
+
+  if (lock.lock !== undefined) {
+    return {
+      lock: {
+        lock: lock.lock,
+        acquisitionPolicy: lock.acquisitionPolicy ?? DefaultProcessorLockPolicy,
+      },
+      usesInternalLock: false,
+    };
+  }
+
+  return {
+    lock: {
+      lock: sqliteProcessorLock({
+        databaseSchemaName: options.databaseSchemaName,
+        processorId: options.processorId,
+        version: options.version,
+        partition: options.partition,
+        processorInstanceId: options.processorInstanceId,
+        lockTimeoutSeconds: lock.timeoutSeconds,
+        clock: options.clock,
+      }),
+      acquisitionPolicy: lock.acquisitionPolicy ?? DefaultProcessorLockPolicy,
+    },
+    usesInternalLock: true,
+  };
+};
+
 const setupSqliteReactor = <
   Driver extends AnySQLiteEventStoreDriver = AnySQLiteEventStoreDriver,
 >(
   options: SQLiteProcessorOptionsBase<Driver> & {
     processorId: string;
+    processorInstanceId: string;
+    version: number;
     partition: string;
+    clock?: Clock;
     hooks?: ProcessorHooks<SQLiteProcessorHandlerContext<Driver>>;
     schemaOf: (
       migrationOptions: NonNullable<
@@ -370,8 +671,20 @@ const setupSqliteReactor = <
         : undefined,
   };
 
+  const { lock, usesInternalLock } = resolveSQLiteLock<Driver>({
+    lock: options.lock,
+    databaseSchemaName: migrationOptions.databaseSchemaName,
+    processorId: options.processorId,
+    processorInstanceId: options.processorInstanceId,
+    version: options.version,
+    partition: options.partition,
+    clock: options.clock,
+  });
+
   return {
     hooks,
+    lock,
+    usesInternalLock,
     processingScope: sqliteProcessingScope<Driver>({
       ...getProcessorPool<Driver>(options),
       processorId: options.processorId,
@@ -387,8 +700,9 @@ export const sqliteWorkflowProcessor = <
   State,
   Output extends AnyEvent | AnyCommand,
   MetaDataType extends AnyRecordedMessageMetadata = AnyRecordedMessageMetadata,
-  HandlerContext extends SQLiteProcessorHandlerContext &
-    WorkflowProcessorContext = SQLiteProcessorHandlerContext &
+  Driver extends AnySQLiteEventStoreDriver = AnySQLiteEventStoreDriver,
+  HandlerContext extends SQLiteProcessorHandlerContext<Driver> &
+    WorkflowProcessorContext = SQLiteProcessorHandlerContext<Driver> &
     WorkflowProcessorContext,
   StoredMessage extends AnyEvent | AnyCommand = Output,
 >(
@@ -398,10 +712,12 @@ export const sqliteWorkflowProcessor = <
     Output,
     MetaDataType,
     HandlerContext,
-    StoredMessage
+    StoredMessage,
+    Driver
   >,
-): SQLiteProcessor<Input | Output> => {
+): SQLiteProcessor<Input | Output, Driver> => {
   const {
+    lock: _lock,
     processorId = options.processorId ??
       getWorkflowId({
         workflowName: options.workflow.name ?? 'unknown',
@@ -409,36 +725,44 @@ export const sqliteWorkflowProcessor = <
     processorInstanceId = getProcessorInstanceId(processorId),
     version = defaultProcessorVersion,
     partition = defaultProcessorPartition,
+    ...restOptions
   } = options;
 
-  const reactor = setupSqliteReactor({
-    ...options,
-    processorId,
-    partition,
-    hooks:
-      options.hooks as unknown as ProcessorHooks<SQLiteProcessorHandlerContext>,
-    schemaOf: (migrationOptions) =>
-      sqliteSchemaOf(options, migrationOptions.databaseSchemaName),
-  });
-
-  return workflowProcessor({
+  const setup = setupSqliteReactor<Driver>({
     ...options,
     processorId,
     processorInstanceId,
     version,
     partition,
-    hooks: reactor.hooks,
+    hooks: options.hooks as unknown as ProcessorHooks<
+      SQLiteProcessorHandlerContext<Driver>
+    >,
+    schemaOf: (migrationOptions) =>
+      sqliteSchemaOf(options, migrationOptions.databaseSchemaName),
+  });
+
+  return workflowProcessor({
+    ...restOptions,
+    processorId,
+    processorInstanceId,
+    version,
+    partition,
+    hooks: setup.hooks,
+    lock: setup.lock,
     processingScope:
-      reactor.processingScope as unknown as MessageProcessingScope<HandlerContext>,
+      setup.processingScope as unknown as MessageProcessingScope<HandlerContext>,
     checkpoints:
       options.checkpoints === 'DISABLED'
         ? inMemoryCheckpointer<Input | Output, MetaDataType, HandlerContext>()
-        : (sqliteCheckpointer<Input | Output>() as Checkpointer<
+        : (sqliteCheckpointer<Input | Output, Driver>({
+            useProcessorInstanceId: setup.usesInternalLock,
+            clock: options.clock,
+          }) as unknown as Checkpointer<
             Input | Output,
             MetaDataType,
             HandlerContext
           >),
-  }) as SQLiteProcessor<Input | Output>;
+  }) as SQLiteProcessor<Input | Output, Driver>;
 };
 
 export const sqliteReactor = <
@@ -449,29 +773,45 @@ export const sqliteReactor = <
   options: SQLiteReactorOptions<MessageType, MessagePayloadType, Driver>,
 ): SQLiteProcessor<MessageType, Driver> => {
   const {
+    lock: _lock,
     processorId = options.processorId,
     processorInstanceId = getProcessorInstanceId(processorId),
     version = defaultProcessorVersion,
     partition = defaultProcessorPartition,
+    ...restOptions
   } = options;
 
-  return reactor({
+  const setup = setupSqliteReactor<Driver>({
     ...options,
     processorId,
     processorInstanceId,
     version,
     partition,
-    ...setupSqliteReactor<Driver>({
-      ...options,
-      processorId,
-      partition,
-      schemaOf: (migrationOptions) =>
-        sqliteSchemaOf(options, migrationOptions.databaseSchemaName),
-    }),
+    schemaOf: (migrationOptions) =>
+      sqliteSchemaOf(options, migrationOptions.databaseSchemaName),
+  });
+
+  return reactor<
+    MessageType,
+    ReadEventMetadataWithGlobalPosition,
+    SQLiteProcessorHandlerContext<Driver>,
+    MessagePayloadType
+  >({
+    ...restOptions,
+    processorId,
+    processorInstanceId,
+    version,
+    partition,
+    hooks: setup.hooks,
+    lock: setup.lock,
+    processingScope: setup.processingScope,
     checkpoints:
       options.checkpoints === 'DISABLED'
         ? inMemoryCheckpointer<MessageType>()
-        : sqliteCheckpointer<MessageType, Driver>(),
+        : sqliteCheckpointer<MessageType, Driver>({
+            useProcessorInstanceId: setup.usesInternalLock,
+            clock: options.clock,
+          }),
   });
 };
 
@@ -483,17 +823,21 @@ export const sqliteProjector = <
   options: SQLiteProjectorOptions<EventType, EventPayloadType, Driver>,
 ): SQLiteProcessor<EventType, Driver> => {
   const {
+    lock: _lock,
     processorId = getProjectorId({
       projectionName: options.projection.name ?? 'unknown',
     }),
     processorInstanceId = getProcessorInstanceId(processorId),
     version = defaultProcessorVersion,
     partition = defaultProcessorPartition,
+    ...restOptions
   } = options;
 
-  const reactor = setupSqliteReactor<Driver>({
+  const setup = setupSqliteReactor<Driver>({
     ...options,
     processorId,
+    processorInstanceId,
+    version,
     partition,
     hooks: {
       ...(options.hooks ?? {}),
@@ -528,15 +872,20 @@ export const sqliteProjector = <
     SQLiteProcessorHandlerContext<Driver>,
     EventPayloadType
   >({
-    ...options,
+    ...restOptions,
     processorId,
     processorInstanceId,
     version,
     partition,
-    ...reactor,
+    hooks: setup.hooks,
+    lock: setup.lock,
+    processingScope: setup.processingScope,
     checkpoints:
       options.checkpoints === 'DISABLED'
         ? inMemoryCheckpointer<EventType>()
-        : sqliteCheckpointer<EventType, Driver>(),
+        : sqliteCheckpointer<EventType, Driver>({
+            useProcessorInstanceId: setup.usesInternalLock,
+            clock: options.clock,
+          }),
   });
 };

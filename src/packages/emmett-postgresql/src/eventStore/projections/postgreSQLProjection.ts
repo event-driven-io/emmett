@@ -151,10 +151,14 @@ export const handleProjections = async <EventType extends Event = Event>(
           partition,
           version: projection.version ?? 1,
         };
+        const databaseSchemaName = options.migrationOptions?.databaseSchemaName;
         const lock = await tryAcquireProjectionLock(transaction.execute, {
           ...identity,
-          databaseSchemaName: options.migrationOptions?.databaseSchemaName,
-          lockKey: toProjectionLockKey(identity),
+          databaseSchemaName,
+          lockKey: toProjectionLockKey({
+            ...identity,
+            databaseSchemaName,
+          }),
         });
 
         if (!lock.acquired) {

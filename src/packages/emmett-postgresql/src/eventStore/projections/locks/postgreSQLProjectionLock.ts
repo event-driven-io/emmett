@@ -54,10 +54,12 @@ export const postgreSQLProjectionLock = (
 };
 
 export const toProjectionLockKey = ({
+  databaseSchemaName,
   projectionName,
   partition,
   version,
 }: Pick<
   TryAcquireProjectionLockOptions,
-  'projectionName' | 'partition' | 'version'
->): string => `${partition}:${projectionName}:${version}`;
+  'databaseSchemaName' | 'projectionName' | 'partition' | 'version'
+>): string =>
+  `${databaseSchemaName ?? 'public'}:${partition}:${projectionName}:${version}`;

@@ -46,6 +46,7 @@ export const registerProjection = async <
   const definition = JSONSerializer.serialize(registration.projection);
 
   const lockKey = toProjectionLockKey({
+    databaseSchemaName: options.databaseSchemaName,
     projectionName: name!,
     partition,
     version,
@@ -84,6 +85,7 @@ export const activateProjection = async (
   const { name, partition, version } = options;
 
   const lockKey = toProjectionLockKey({
+    databaseSchemaName: options.databaseSchemaName,
     projectionName: name,
     partition,
     version,
@@ -118,6 +120,7 @@ export const deactivateProjection = async (
   const { name, partition, version } = options;
 
   const lockKey = toProjectionLockKey({
+    databaseSchemaName: options.databaseSchemaName,
     projectionName: name,
     partition,
     version,

@@ -210,7 +210,9 @@ export type PostgreSQLCheckpointer<
 export const postgreSQLCheckpointer = <
   MessageType extends Message = Message,
   Driver extends AnyPostgreSQLEventStoreDriver = AnyPostgreSQLEventStoreDriver,
->(): PostgreSQLCheckpointer<MessageType, Driver> => ({
+>(config?: {
+  useProcessorInstanceId?: boolean;
+}): PostgreSQLCheckpointer<MessageType, Driver> => ({
   read: async (options, context) => {
     const result = await readProcessorCheckpoint(context.execute, {
       ...options,
@@ -230,6 +232,10 @@ export const postgreSQLCheckpointer = <
   },
   store: async (options, context) => {
     const newCheckpoint = getCheckpoint(options.message);
+    const processorInstanceId =
+      config?.useProcessorInstanceId === false
+        ? unknownTag
+        : (options.processorInstanceId ?? unknownTag);
 
     const result = await storeProcessorCheckpoint(context.execute, {
       lastProcessedCheckpoint: options.lastCheckpoint,
@@ -237,6 +243,7 @@ export const postgreSQLCheckpointer = <
       processorId: options.processorId,
       partition: options.partition,
       version: options.version,
+      processorInstanceId,
       databaseSchemaName: context.migrationOptions?.databaseSchemaName,
     });
 
@@ -613,7 +620,9 @@ export const postgreSQLProjector = <
     checkpoints:
       options.checkpoints === 'DISABLED'
         ? inMemoryCheckpointer<EventType>()
-        : postgreSQLCheckpointer<EventType, Driver>(),
+        : postgreSQLCheckpointer<EventType, Driver>({
+            useProcessorInstanceId: options.lock?.lock === undefined,
+          }),
   });
 };
 
@@ -674,7 +683,9 @@ export const postgreSQLWorkflowProcessor = <
     checkpoints:
       options.checkpoints === 'DISABLED'
         ? inMemoryCheckpointer<Input | Output, MetaDataType, HandlerContext>()
-        : (postgreSQLCheckpointer<Input | Output>() as unknown as Checkpointer<
+        : (postgreSQLCheckpointer<Input | Output>({
+            useProcessorInstanceId: options.lock?.lock === undefined,
+          }) as unknown as Checkpointer<
             Input | Output,
             MetaDataType,
             HandlerContext
@@ -714,6 +725,8 @@ export const postgreSQLReactor = <
     checkpoints:
       options.checkpoints === 'DISABLED'
         ? inMemoryCheckpointer<MessageType>()
-        : postgreSQLCheckpointer<MessageType, Driver>(),
+        : postgreSQLCheckpointer<MessageType, Driver>({
+            useProcessorInstanceId: options.lock?.lock === undefined,
+          }),
   });
 };

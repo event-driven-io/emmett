@@ -19,6 +19,8 @@ import {
   assertFalse,
   assertThatArray,
   assertTrue,
+  bigIntProcessorCheckpoint,
+  defaultTag,
   type Event,
   type ReadEvent,
 } from '@event-driven-io/emmett';
@@ -36,10 +38,15 @@ import { migrations_0_42_0 } from '../../../../../../eventStore/schema/migration
 import { appendToStream } from '../../../../../../eventStore/schema/migrations/0_42_0/legacyApi';
 import { migrations_0_43_0 } from '../../../../../../eventStore/schema/migrations/0_43_0';
 import {
+  migration_1_1_0_processorLockTimestampsFor,
+  migrations_1_1_0,
+} from '../../../../../../eventStore/schema/migrations/1_1_0';
+import {
   schemaMigration,
   migration_0_43_0_numericMessageSchemaVersionFor,
   schemaMigrationFor,
 } from '../../../../../../eventStore/schema/migrations/index';
+import { sqliteProcessorLock } from '../../../../../../eventStore/consumers';
 
 export type ProductItemAdded = Event<
   'ProductItemAdded',
@@ -101,6 +108,7 @@ void describe('Schema migrations tests', () => {
     assertDeepEqual(applied, [
       ...migrations_0_42_0,
       ...migrations_0_43_0,
+      ...migrations_1_1_0,
       schemaMigration,
     ]);
     assertThatArray(skipped).isEmpty();
@@ -138,6 +146,7 @@ void describe('Schema migrations tests', () => {
     // Then
     assertDeepEqual(applied, [
       migration_0_43_0_numericMessageSchemaVersionFor(schemaOptions),
+      migration_1_1_0_processorLockTimestampsFor(schemaOptions),
       schemaMigrationFor(schemaOptions),
     ]);
     assertThatArray(skipped).isEmpty();
@@ -172,6 +181,7 @@ void describe('Schema migrations tests', () => {
     assertDeepEqual(applied, [
       ...migrations_0_42_0,
       ...migrations_0_43_0,
+      ...migrations_1_1_0,
       schemaMigration,
     ]);
     assertThatArray(skipped).isEmpty();
@@ -189,12 +199,59 @@ void describe('Schema migrations tests', () => {
     const { applied, skipped } = await eventStore.schema.migrate();
 
     // Then
-    assertDeepEqual(applied, [...migrations_0_43_0, schemaMigration]);
+    assertDeepEqual(applied, [
+      ...migrations_0_43_0,
+      ...migrations_1_1_0,
+      schemaMigration,
+    ]);
     assertDeepEqual(skipped, [...migrations_0_42_0]);
 
     const result = await assertCanAppendAndRead(eventStore);
     await assertCanStoreAndReadCheckpoints(connection.execute, result);
     await assertProjectionsTableExists(connection.execute);
+  });
+
+  void it('upgrades 0.43.0 schema preserving existing emt_processors rows and adding lock timestamp columns', async () => {
+    await runSQLMigrations(pool, [
+      ...migrations_0_41_0,
+      ...migrations_0_42_0,
+      ...migrations_0_43_0,
+    ]);
+
+    const legacyCheckpoint = bigIntProcessorCheckpoint(5n);
+    await connection.execute.command(
+      SQL`INSERT INTO emt_processors (processor_id, version, partition, status, last_processed_checkpoint, processor_instance_id)
+          VALUES ('legacy', 1, ${defaultTag}, 'stopped', ${legacyCheckpoint}, 'emt:unknown')`,
+    );
+
+    const { applied, skipped } = await eventStore.schema.migrate();
+
+    assertDeepEqual(applied, [...migrations_1_1_0, schemaMigration]);
+    assertDeepEqual(skipped, [...migrations_0_42_0, ...migrations_0_43_0]);
+
+    const readAfterUpgrade = await readProcessorCheckpoint(connection.execute, {
+      processorId: 'legacy',
+      version: 1,
+    });
+    assertDeepEqual(readAfterUpgrade, {
+      lastProcessedCheckpoint: legacyCheckpoint,
+    });
+
+    const columns = await connection.execute.query<{ name: string }>(
+      SQL`PRAGMA table_info(emt_processors)`,
+    );
+    const columnNames = columns.rows.map((c) => c.name);
+    assertTrue(columnNames.includes('created_at'));
+    assertTrue(columnNames.includes('last_updated'));
+
+    const lock = sqliteProcessorLock({
+      processorId: 'legacy',
+      version: 1,
+      partition: defaultTag,
+      processorInstanceId: 'inst-after-upgrade',
+    });
+    assertTrue(await lock.tryAcquire({ execute: connection.execute }));
+    await lock.release({ execute: connection.execute });
   });
 
   void it('migrates from latest schema', async () => {
@@ -209,6 +266,7 @@ void describe('Schema migrations tests', () => {
     assertDeepEqual(skipped, [
       ...migrations_0_42_0,
       ...migrations_0_43_0,
+      ...migrations_1_1_0,
       schemaMigration,
     ]);
   });
@@ -234,6 +292,7 @@ void describe('Schema migrations tests', () => {
     assertDeepEqual(applied, [
       ...migrations_0_42_0,
       ...migrations_0_43_0,
+      ...migrations_1_1_0,
       schemaMigration,
     ]);
     assertThatArray(skipped).isEmpty();
@@ -316,6 +375,7 @@ void describe('Schema migrations tests', () => {
       assertDeepEqual(dryRunResult.applied, [
         ...migrations_0_42_0,
         ...migrations_0_43_0,
+        ...migrations_1_1_0,
         schemaMigration,
       ]);
       assertFalse(await tableExists(connection.execute, 'dmb_migrations'));
@@ -328,6 +388,7 @@ void describe('Schema migrations tests', () => {
       assertDeepEqual(applied, [
         ...migrations_0_42_0,
         ...migrations_0_43_0,
+        ...migrations_1_1_0,
         schemaMigration,
       ]);
       assertThatArray(skipped).isEmpty();

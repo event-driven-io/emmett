@@ -609,6 +609,25 @@ export const consumer = <
               return allSucceeded ? 'CONTINUE' : 'STOP';
             });
 
+          const renewProcessorLocks = () =>
+            scope(async (context) => {
+              const active = processors.filter((p) => p.isActive);
+              if (active.length === 0) return 'STOP' as const;
+
+              await Promise.all(
+                active.map(async (p) => {
+                  if (!p.renewLock) return;
+                  try {
+                    await p.renewLock(context);
+                  } catch {
+                    return;
+                  }
+                }),
+              );
+
+              return processors.some((p) => p.isActive) ? 'CONTINUE' : 'STOP';
+            });
+
           lagGauges = observeLag();
           startedAwaiter.resolve();
 
@@ -667,7 +686,7 @@ export const consumer = <
             const result =
               messages.length > 0
                 ? await handleBatch(messages, waitingForBatch.elapsedSeconds())
-                : 'CONTINUE';
+                : await renewProcessorLocks();
 
             if (result === 'STOP') {
               controller.abort();

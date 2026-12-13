@@ -53,6 +53,8 @@ export const processorsTableSQLFor = (databaseSchemaName?: string) => SQL`
       status                       TEXT                  NOT NULL DEFAULT 'stopped',
       last_processed_checkpoint    TEXT                  NOT NULL,
       processor_instance_id        TEXT                  DEFAULT '${plain(unknownTag)}',
+      created_at                   INTEGER               NULL,
+      last_updated                 INTEGER               NULL,
       PRIMARY KEY (processor_id, partition, version)
   );
 `;

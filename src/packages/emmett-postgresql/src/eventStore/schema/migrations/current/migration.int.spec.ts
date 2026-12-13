@@ -17,7 +17,12 @@ import {
   type ReadEvent,
 } from '@event-driven-io/emmett';
 import { afterEach, beforeEach, describe, it } from 'vitest';
-import { schemaMigration, schemaMigrationFor } from '..';
+import {
+  migration_1_1_0_processorLockFencing,
+  migration_1_1_0_processorLockFencingFor,
+  schemaMigration,
+  schemaMigrationFor,
+} from '..';
 import {
   sharedPostgreSQLDatabase,
   type PostgreSQLTestDatabase,
@@ -115,6 +120,7 @@ void describe('Schema migrations tests', () => {
       ...migrations_0_38_7,
       ...migrations_0_42_0,
       ...migrations_0_43_0,
+      migration_1_1_0_processorLockFencing,
       schemaMigration,
     ]);
     assertThatArray(skipped).isEmpty();
@@ -151,6 +157,7 @@ void describe('Schema migrations tests', () => {
       migration_0_43_0_enforceStreamExistenceFor(schemaOptions),
       migration_0_43_0_addNumericSchemaVersionAppendFor(schemaOptions),
       migration_0_43_0_addMessageTimestampsAppendFor(schemaOptions),
+      migration_1_1_0_processorLockFencingFor(schemaOptions),
       schemaMigrationFor(schemaOptions),
     ]);
     assertThatArray(skipped).isEmpty();
@@ -211,6 +218,7 @@ void describe('Schema migrations tests', () => {
       ...migrations_0_38_7,
       ...migrations_0_42_0,
       ...migrations_0_43_0,
+      migration_1_1_0_processorLockFencing,
       schemaMigration,
     ]);
     assertThatArray(skipped).isEmpty();
@@ -230,6 +238,7 @@ void describe('Schema migrations tests', () => {
     assertDeepEqual(applied, [
       ...migrations_0_42_0,
       ...migrations_0_43_0,
+      migration_1_1_0_processorLockFencing,
       schemaMigration,
     ]);
     assertDeepEqual(skipped, [...migrations_0_38_7]);
@@ -250,7 +259,11 @@ void describe('Schema migrations tests', () => {
     const { applied, skipped } = await eventStore.schema.migrate();
 
     // Then
-    assertDeepEqual(applied, [...migrations_0_43_0, schemaMigration]);
+    assertDeepEqual(applied, [
+      ...migrations_0_43_0,
+      migration_1_1_0_processorLockFencing,
+      schemaMigration,
+    ]);
     assertDeepEqual(skipped, [...migrations_0_38_7, ...migrations_0_42_0]);
 
     const result = await assertCanAppendAndRead(eventStore);
@@ -270,7 +283,10 @@ void describe('Schema migrations tests', () => {
     const { applied, skipped } = await eventStore.schema.migrate();
 
     // Then
-    assertDeepEqual(applied, [schemaMigration]);
+    assertDeepEqual(applied, [
+      migration_1_1_0_processorLockFencing,
+      schemaMigration,
+    ]);
     assertDeepEqual(skipped, [
       ...migrations_0_38_7,
       ...migrations_0_42_0,
@@ -279,6 +295,61 @@ void describe('Schema migrations tests', () => {
 
     const result = await assertCanAppendAndRead(eventStore);
     await assertCanStoreAndReadCheckpoints(pool, result);
+  });
+
+  void it('upgrades 0.43.0 schema preserving existing emt_processors rows and applying lock fencing and release update', async () => {
+    await runSQLMigrations(pool, [
+      ...migrations_0_36_0,
+      ...migrations_0_38_7,
+      ...migrations_0_42_0,
+      ...migrations_0_43_0,
+    ]);
+
+    const legacyCheckpoint =
+      '00000000000000000001:0000000000000000005' as ReturnType<
+        typeof bigIntProcessorCheckpoint
+      >;
+    const seedResult = await storeProcessorCheckpoint(pool.execute, {
+      processorId: 'legacy',
+      version: 1,
+      newCheckpoint: legacyCheckpoint,
+      lastProcessedCheckpoint: null,
+    });
+    assertTrue(seedResult.success);
+
+    await eventStore.schema.migrate();
+
+    const readAfterUpgrade = await readProcessorCheckpoint(pool.execute, {
+      processorId: 'legacy',
+      version: 1,
+    });
+    assertDeepEqual(readAfterUpgrade, {
+      lastProcessedCheckpoint: legacyCheckpoint,
+    });
+
+    const prosrcResult = await pool.execute.query<{ prosrc: string }>(
+      SQL`SELECT prosrc FROM pg_proc WHERE proname = 'emt_release_processor_lock' AND pronamespace = current_schema()::regnamespace`,
+    );
+    assertFalse(
+      prosrcResult.rows[0]?.prosrc.includes('pg_advisory_unlock') ?? true,
+    );
+
+    await pool.execute.command(
+      SQL`UPDATE emt_processors SET processor_instance_id = 'inst-b' WHERE processor_id = 'legacy'`,
+    );
+    const fencedResult = await storeProcessorCheckpoint(pool.execute, {
+      processorId: 'legacy',
+      version: 1,
+      newCheckpoint: '00000000000000000001:0000000000000000006' as ReturnType<
+        typeof bigIntProcessorCheckpoint
+      >,
+      lastProcessedCheckpoint: legacyCheckpoint,
+      processorInstanceId: 'inst-a',
+    });
+    assertDeepEqual(fencedResult, {
+      success: false,
+      reason: 'TAKEN_OVER',
+    });
   });
 
   void it('migrates from latest schema', async () => {
@@ -294,6 +365,7 @@ void describe('Schema migrations tests', () => {
       ...migrations_0_38_7,
       ...migrations_0_42_0,
       ...migrations_0_43_0,
+      migration_1_1_0_processorLockFencing,
       schemaMigration,
     ]);
   });

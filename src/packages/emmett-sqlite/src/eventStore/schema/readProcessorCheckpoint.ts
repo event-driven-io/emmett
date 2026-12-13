@@ -15,6 +15,7 @@ export const readProcessorCheckpoint = async (
   options: {
     processorId: string;
     partition?: string;
+    version?: number;
     databaseSchemaName?: string;
   },
 ): Promise<ReadProcessorCheckpointResult> => {
@@ -22,7 +23,9 @@ export const readProcessorCheckpoint = async (
     execute.query<ReadProcessorCheckpointSqlResult>(
       SQL`SELECT last_processed_checkpoint
            FROM ${tableReference(options.databaseSchemaName, processorsTable.name)}
-           WHERE partition = ${options?.partition ?? defaultTag} AND processor_id = ${options.processorId}
+           WHERE partition = ${options?.partition ?? defaultTag}
+             AND processor_id = ${options.processorId}
+             AND version = ${options.version ?? 1}
            LIMIT 1`,
     ),
   );
