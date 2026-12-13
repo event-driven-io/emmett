@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+  <head>
+    <script src="https://postgres.fm/theme-assets/theme-classic-1797014235.js" data-turbo-track="reload"></script>
+        <meta name="transistor-theme" content="classic" /><!-- Fathom - simple website analytics - https://usefathom.com -->
+<script src="https://cdn.usefathom.com/script.js" data-site="DTDLGSFI" defer></script>
+<!-- / Fathom -->
+
+  
+    <link rel="shortcut icon" type="image/png" href="https://img.transistorcdn.com/-y6kTMtPvf9JDK0JNHeW6ABN-R1eGEAbv8jJHN_mhe0/rs:fill:0:0:1/w:16/h:16/q:90/mb:500000/aHR0cHM6Ly9pbWct/dXBsb2FkLXByb2R1/Y3Rpb24udHJhbnNp/c3Rvci5mbS9mYXZp/Y29ucy9zaXRlLzEw/MTQ0LzE2NzUyNjgw/OTktZmF2aWNvbi5w/bmc.png" sizes="16x16" />
+    
+  
+    <link rel="shortcut icon" type="image/png" href="https://img.transistorcdn.com/By05R_Sa7wq6bvYyFb8JIDqi9BY9RMPMhB-BxYQQP8A/rs:fill:0:0:1/w:32/h:32/q:90/mb:500000/aHR0cHM6Ly9pbWct/dXBsb2FkLXByb2R1/Y3Rpb24udHJhbnNp/c3Rvci5mbS9mYXZp/Y29ucy9zaXRlLzEw/MTQ0LzE2NzUyNjgw/OTktZmF2aWNvbi5w/bmc.png" sizes="32x32" />
+    
+  
+    <link rel="shortcut icon" type="image/png" href="https://img.transistorcdn.com/jVVctRVBgnXsX5LQT1-D-3Tfhu-R4bkNnZ-sDXteFEE/rs:fill:0:0:1/w:64/h:64/q:90/mb:500000/aHR0cHM6Ly9pbWct/dXBsb2FkLXByb2R1/Y3Rpb24udHJhbnNp/c3Rvci5mbS9mYXZp/Y29ucy9zaXRlLzEw/MTQ0LzE2NzUyNjgw/OTktZmF2aWNvbi5w/bmc.png" sizes="64x54" />
+    
+  
+    <link rel="shortcut icon" type="image/png" href="https://img.transistorcdn.com/tRD34zB82HIfR2BJLqpnpK95NjspvQbXFyPocaUQdiU/rs:fill:0:0:1/w:256/h:256/q:90/mb:500000/aHR0cHM6Ly9pbWct/dXBsb2FkLXByb2R1/Y3Rpb24udHJhbnNp/c3Rvci5mbS9mYXZp/Y29ucy9zaXRlLzEw/MTQ0LzE2NzUyNjgw/OTktZmF2aWNvbi5w/bmc.png" sizes="256x256" />
+    
+      <link rel="apple-touch-icon" type="image/png" href="https://img.transistorcdn.com/tRD34zB82HIfR2BJLqpnpK95NjspvQbXFyPocaUQdiU/rs:fill:0:0:1/w:256/h:256/q:90/mb:500000/aHR0cHM6Ly9pbWct/dXBsb2FkLXByb2R1/Y3Rpb24udHJhbnNp/c3Rvci5mbS9mYXZp/Y29ucy9zaXRlLzEw/MTQ0LzE2NzUyNjgw/OTktZmF2aWNvbi5w/bmc.png" />
+    
+  
+
+
+    <!-- Twitter -->
+<meta name="twitter:site" content="@TransistorFM">
+<meta name="twitter:title" content="Postgres FM | Column Tetris">
+<meta name="twitter:description" content="Nikolay and Michael discuss &quot;Column Tetris&quot; — what it is, why it matters, how to order columns for new tables, and how to re-organise existing ones.
+ 
+Here are some links to things they mentioned:
+...">
+<meta name="twitter:card" content="player">
+<meta name="twitter:image" content="https://img.transistorcdn.com/KcRR5GciukQ1L3H-M_SAeIp2GPzP2srrdfewL_NvAfY/aHR0cHM6Ly9pbWct/dXBsb2FkLXByb2R1/Y3Rpb24udHJhbnNp/c3Rvci5mbS9zb2Np/YWxfaW1hZ2VzL3Np/dGUvMTAxNDQvcG9z/dGdyZXMuZm1fc29j/aWFsX18xXy5wbmc.png">
+<meta name="twitter:player" content="https://share.transistor.fm/e/c73d50b8">
+<meta name="twitter:player:width" content="500">
+<meta name="twitter:player:height" content="180">
+<meta name="twitter:image:alt" content="Postgres FM | Column Tetris">
+<meta name="twitter:player:stream" content="https://media.transistor.fm/c73d50b8/9c4740f0.mp3?src=site">
+<meta name="twitter:player:stream:content_type" content="audio/mpeg">
+<!-- /Twitter -->
+
+    <!-- Open Graph  -->
+<meta property="og:url" content="https://postgres.fm/episodes/column-tetris">
+  
+  <meta property="og:image" content="https://img.transistorcdn.com/KcRR5GciukQ1L3H-M_SAeIp2GPzP2srrdfewL_NvAfY/aHR0cHM6Ly9pbWct/dXBsb2FkLXByb2R1/Y3Rpb24udHJhbnNp/c3Rvci5mbS9zb2Np/YWxfaW1hZ2VzL3Np/dGUvMTAxNDQvcG9z/dGdyZXMuZm1fc29j/aWFsX18xXy5wbmc.png">
+  
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Postgres FM">
+<meta property="og:description" content="Nikolay and Michael discuss &quot;Column Tetris&quot; — what it is, why it matters, how to order columns for new tables, and how to re-organise existing ones.
+ 
+Here are some links to things they mentioned:
+...">
+<meta property="og:title" content="Postgres FM | Column Tetris">
+<!-- /Open Graph  -->
+
+    <meta content="Nikolay and Michael discuss &quot;Column Tetris&quot; — what it is, why it matters, how to order columns for new tables, and how to re-organise existing ones.
+ 
+Here are some links to things they mentioned:
+..." name="description" />
+    <meta content="Postgres, PostgreSQL, Databases, SQL, technology" name="keywords" />
+    
+    <link rel="alternate" type="application/rss+xml" title="Postgres FM" href="https://feeds.transistor.fm/postgres-fm" />
+    <script src="https://assets.transistor.fm/assets/sites-afd0a8cf0068b050ee6f6bc2902fe33b114341550fa46237e6b2251172452a67.js" defer data-turbo-track="reload"></script>
+    <script>
+      document.addEventListener('alpine:init', () => {
+        transistor.translations.add({ comments: {"headline":"Comments and Discussion","loading":"Loading comments\u0026hellip;","view_and_reply":"View post and reply on Bluesky","likes":"likes","reposts":"reposts","replies":"replies","join_discussion":"Reply on Bluesky \u003ca :href=\"postUrl\" :title=\"t('comments.view_and_reply')\" target=\"_bsky\"\u003ehere\u003c/a\u003e to join the discussion.","no_comments":"No comments yet. Be the first by \u003ca :href=\"postUrl\" :title=\"t('comments.view_and_reply')\" target=\"_bsky\" class=\"episode-comments-reply-link\"\u003ereplying on Bluesky\u003c/a\u003e!","error_loading":"There was a problem loading the comments. Please try again soon."} })
+      })
+    </script>
+
+    <title>Postgres FM | Column Tetris</title>
+    <meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" name="viewport" />
+    <style>
+      :root {
+        --color-background: #FFFFFF;
+        --color-text: #222222;
+        --color-link: #222222;
+        --color-highlight: #FFFFFF;
+        --color-player: #FFFFFF;
+        --color-player-background: #222222;
+        --color-text-secondary: #FFFFFF;
+      }
+    </style>
+    <link rel="stylesheet" media="all" href="https://postgres.fm/theme-assets/theme-classic-1797014235.css" type="text/css" data-turbo-track="reload" />
+    
+    
+      <a rel="me" href="https://fosstodon.org/@postgresfm"></a>
+    
+  </head>
+  <body x-data="{ mobileNavOpen: false }" class="episode" :class="{ 'noscroll': mobileNavOpen }">
+    
+    <nav class="mobile-nav" :class="{ 'open': mobileNavOpen }">
+      <span class="mobile-nav-close" @click.prevent="mobileNavOpen = false">
+        
+  <svg role="img" class="icon-close" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><title>close</title><path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" /></svg>
+
+
+      </span>
+      <div class="mobile-nav-content ">
+        
+    <a title="Home" class="" href="/">Home</a>
+    <a title="Episodes" class="current" href="/episodes">Episodes</a>
+    <a title="People" class="" href="/people">People</a>
+    <a title="Postgres TV" target="_blank" class="" href="http://postgres.tv/">Postgres TV</a>
+    <a title="Subscribe" class="" href="/subscribe">Subscribe</a>
+
+      </div>
+    </nav>
+    <nav class="mobile-nav-menu" @click.prevent="mobileNavOpen = true">
+      
+  <svg role="img" class="icon-menu" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"><title>menu</title><path fill-rule="evenodd" d="M3 5a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zM3 10a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zM3 15a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1z" clip-rule="evenodd" /></svg>
+
+
+    </nav>
+    <main class="site-main">
+      <div class="site-container">
+        <header class="site-header floating-nav">
+          <nav>
+            <h1>
+              <a href="/" title="Home">
+                
+                  <img src="https://img.transistorcdn.com/iHUdJqh_8FIsuDaC6KMImzFbe-UBqJWoHqESd_U0yDs/rs:fit:0:0/w:600/h:288/q:60/mb:500000/aHR0cHM6Ly9pbWct/dXBsb2FkLXByb2R1/Y3Rpb24udHJhbnNp/c3Rvci5mbS9sb2dv/cy9zaXRlLzEwMTQ0/L3Bvc3RncmVzLmZt/X2xvZ29fYmxhY2su/cG5n.webp" alt="Postgres FM">
+                
+              </a>
+            </h1>
+            <div class="group">
+                
+    <a title="Home" class="" href="/">Home</a>
+    <a title="Episodes" class="current" href="/episodes">Episodes</a>
+    <a title="People" class="" href="/people">People</a>
+    <a title="Postgres TV" target="_blank" class="" href="http://postgres.tv/">Postgres TV</a>
+    <a title="Subscribe" class="" href="/subscribe">Subscribe</a>
+
+            </div>
+          </nav>
+        </header>
+      </div>
+
+      <section class="site-content">
+        <div class="site-container site-episode-detail">
+  <div class="site-episode">
+    <time>
+      <span>December 6, 2024 &bull; 41 Minutes</span>
+    </time>
+
+    <div class="site-episode-intro-container">
+      
+        <img src="https://img.transistorcdn.com/2Iq3V_7id-NKCs8MaBKOv35aKwNieRxSiuiARIT0XWU/rs:fill:0:0:1/w:800/h:800/q:60/mb:500000/aHR0cHM6Ly9pbWct/dXBsb2FkLXByb2R1/Y3Rpb24udHJhbnNp/c3Rvci5mbS9zaG93/LzMyMTQ3LzE3MTA3/OTEzODMtYXJ0d29y/ay5qcGc.webp" class="site-episode-artwork" alt="Column Tetris">
+      
+
+      <div class="site-episode-intro">
+        <h2>Column Tetris</h2>
+        <div class="site-episode-summary"></div>
+        <nav>
+          
+<a href="#" x-show="!($store.player.playing && $store.player.audio_url === 'https://media.transistor.fm/c73d50b8/9c4740f0.mp3?src=site')" class="play-episode site-button" data-url="https://media.transistor.fm/c73d50b8/9c4740f0.mp3?src=site" data-title="Column Tetris" data-show-title="Postgres FM" data-duration="2466" data-artwork="https://img.transistorcdn.com/2Iq3V_7id-NKCs8MaBKOv35aKwNieRxSiuiARIT0XWU/rs:fill:0:0:1/w:800/h:800/q:60/mb:500000/aHR0cHM6Ly9pbWct/dXBsb2FkLXByb2R1/Y3Rpb24udHJhbnNp/c3Rvci5mbS9zaG93/LzMyMTQ3LzE3MTA3/OTEzODMtYXJ0d29y/ay5qcGc.webp" title="Play Episode" role="button" @click.prevent="$dispatch('play-episode', $event.currentTarget.dataset); $store.player.audio_url = $el.dataset.url; $store.player.playing = true">
+  Play Episode
+</a>
+<a href="#" x-show="$store.player.playing && $store.player.audio_url == 'https://media.transistor.fm/c73d50b8/9c4740f0.mp3?src=site'" class="pause-episode site-button" data-url="https://media.transistor.fm/c73d50b8/9c4740f0.mp3?src=site" data-title="Column Tetris" title="Pause Episode" role="button" @click.prevent="$dispatch('pause-episode')">
+  Pause Episode
+</a>
+
+          
+            <a href="https://media.transistor.fm/c73d50b8/9c4740f0.mp3?download=true&src=site" class="site-button" title="Download Episode" aria-label="Download Episode" role="button">
+  Download (37.7 MB)
+</a>
+
+          
+        </nav>
+      </div>
+    </div>
+
+    
+      <nav class="site-episode-nav">
+        <a href="/episodes/column-tetris" class="site-episode-notes-link" title="View episode details">Show Notes</a> /
+        <a href="/episodes/column-tetris/transcript" class="site-episode-transcript-link" title="View episode transcript">Transcript</a>
+      </nav>
+    
+
+    
+      <div class="site-episode-show-notes">
+        <div>Nikolay and Michael discuss "Column Tetris" — what it is, why it matters, how to order columns for new tables, and how to re-organise existing ones.<br>&nbsp;<br>Here are some links to things they mentioned:</div><ul><li>“Column Tetris” by Erwin Brandstetter on Stack Overflow&nbsp; <a href="https://stackoverflow.com/questions/2966524/calculating-and-saving-space-in-postgresql/7431468#7431468">https://stackoverflow.com/questions/2966524/calculating-and-saving-space-in-postgresql/7431468#7431468</a></li><li>Data Types <a href="https://www.postgresql.org/docs/current/datatype.html">https://www.postgresql.org/docs/current/datatype.html</a></li><li>OrioleDB beta7 benchmarks <a href="https://www.orioledb.com/blog/orioledb-beta7-benchmarks">https://www.orioledb.com/blog/orioledb-beta7-benchmarks</a></li><li>pg_hexedit <a href="https://github.com/petergeoghegan/pg_hexedit">https://github.com/petergeoghegan/pg_hexedit</a></li><li>Saving Space Basically for Free (blog post by James Coleman from Braintree) <a href="https://medium.com/paypal-tech/postgresql-at-scale-saving-space-basically-for-free-d94483d9ed9a">https://medium.com/paypal-tech/postgresql-at-scale-saving-space-basically-for-free-d94483d9ed9a</a></li><li>Ordering Table Columns (GitLab <a href="https://docs.gitlab.com/ee/development/database/ordering_table_columns.html">https://docs.gitlab.com/ee/development/database/ordering_table_columns.html</a></li><li>postgres_dba alignment padding query <a href="https://github.com/NikolayS/postgres_dba/blob/master/sql/p1_alignment_padding.sql">https://github.com/NikolayS/postgres_dba/blob/master/sql/p1_alignment_padding.sql</a></li><li>Good explanation from Marco Slot of how alignment was used to fix a recent issue <a href="https://x.com/marcoslot/status/1858132850383421570">https://x.com/marcoslot/status/1858132850383421570</a></li><li>pg_repack feature request discussion <a href="https://github.com/reorg/pg_repack/issues/101">https://github.com/reorg/pg_repack/issues/101</a></li><li>Our episode on bloat (with Chelsea Dole) <a href="https://postgres.fm/episodes/bloat">https://postgres.fm/episodes/bloat</a></li><li>Optimizing table layout for maximum efficiency (blog post by Renato Massaro) <a href="https://r.ena.to/blog/optimizing-postgres-table-layout-for-maximum-efficiency/">https://r.ena.to/blog/optimizing-postgres-table-layout-for-maximum-efficiency</a></li></ul><div><br></div><div>~~~<br><br>What did you like or not like? What should we discuss next time? Let us know via a YouTube comment, on <a href="https://postgres.fm/people">social media,</a> or by commenting on <a href="https://docs.google.com/document/d/1PNGSn_d0A7gTR4C0p6geQyHOTgdpitKCRvafCNnT-44/edit#heading=h.v4ncheatetql">our Google doc</a>!</div><div><br>~~~<br><br>Postgres FM is produced by:</div><ul><li>Michael Christofides, founder of <a href="https://pgmustard.com/">pgMustard</a></li><li>Nikolay Samokhvalov, founder of <a href="https://postgres.ai/">Postgres.ai</a></li></ul><div><br></div><div>With special thanks to:</div><ul><li>Jessie Draws for the elephant artwork&nbsp;</li></ul>
+
+        
+          
+  <iframe class="site-video-embed" src="https://www.youtube-nocookie.com/embed/VvoZnkOPzVQ" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen=""></iframe>
+
+
+        
+      </div>
+    
+
+    
+
+    
+      <div class="site-episode-people">
+        <h3>Creators and Guests</h3>
+
+        <div class="site-people">
+        
+          
+
+<div class="site-person">
+  <a href="/people/michael-christofides" title="Michael Christofides" class="site-person-avatar">
+    
+      <img src="https://img.transistorcdn.com/I3FjzqLOdQjV4doSDnmU4bWMYmNIml9KdWMmuJ1EiEY/rs:fill:0:0:1/w:400/h:400/q:60/mb:500000/aHR0cHM6Ly9pbWct/dXBsb2FkLXByb2R1/Y3Rpb24udHJhbnNp/c3Rvci5mbS9wZXJz/b24vOTg4OTczYWMt/OTEzYS00ODY1LWI2/NzItODk0YWFjM2Q0/MTIwLzE2NjU2OTU3/OTQtaW1hZ2UuanBn.webp" alt="Michael Christofides" class="site-person-image">
+    
+    <div class="site-person-role">Host</div>
+  </a>
+
+  <div class="site-person-details">
+    <a class="site-person-name" href="/people/michael-christofides" title="Michael Christofides">Michael Christofides</a>
+    
+      <div class="site-person-bio">Founder of pgMustard</div>
+    
+    
+    <div class="site-person-links">
+      
+        <a href="https://x.com/michristofides" title="Twitter" target="_twitter">
+          
+  <svg role="img" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><title>X</title><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg>
+
+
+        </a>
+      
+        <a href="https://www.linkedin.com/in/michristofides/" title="LinkedIn" target="_linkedIn">
+          
+  <svg role="img" class="icon-linkedin" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><title>LinkedIn</title><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433c-1.144 0-2.063-.926-2.063-2.065 0-1.138.92-2.063 2.063-2.063 1.14 0 2.064.925 2.064 2.063 0 1.139-.925 2.065-2.064 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>
+
+
+        </a>
+      
+        <a href="https://mstdn.social/@michristofides" title="Mastodon" target="_mastodon">
+          
+  <svg role="img" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><title>Mastodon</title><path d="M23.268 5.313c-.35-2.578-2.617-4.61-5.304-5.004C17.51.242 15.792 0 11.813 0h-.03c-3.98 0-4.835.242-5.288.309C3.882.692 1.496 2.518.917 5.127.64 6.412.61 7.837.661 9.143c.074 1.874.088 3.745.26 5.611.118 1.24.325 2.47.62 3.68.55 2.237 2.777 4.098 4.96 4.857 2.336.792 4.849.923 7.256.38.265-.061.527-.132.786-.213.585-.184 1.27-.39 1.774-.753a.057.057 0 0 0 .023-.043v-1.809a.052.052 0 0 0-.02-.041.053.053 0 0 0-.046-.01 20.282 20.282 0 0 1-4.709.545c-2.73 0-3.463-1.284-3.674-1.818a5.593 5.593 0 0 1-.319-1.433.053.053 0 0 1 .066-.054c1.517.363 3.072.546 4.632.546.376 0 .75 0 1.125-.01 1.57-.044 3.224-.124 4.768-.422.038-.008.077-.015.11-.024 2.435-.464 4.753-1.92 4.989-5.604.008-.145.03-1.52.03-1.67.002-.512.167-3.63-.024-5.545zm-3.748 9.195h-2.561V8.29c0-1.309-.55-1.976-1.67-1.976-1.23 0-1.846.79-1.846 2.35v3.403h-2.546V8.663c0-1.56-.617-2.35-1.848-2.35-1.112 0-1.668.668-1.67 1.977v6.218H4.822V8.102c0-1.31.337-2.35 1.011-3.12.696-.77 1.608-1.164 2.74-1.164 1.311 0 2.302.5 2.962 1.498l.638 1.06.638-1.06c.66-.999 1.65-1.498 2.96-1.498 1.13 0 2.043.395 2.74 1.164.675.77 1.012 1.81 1.012 3.12z"/></svg>
+
+
+        </a>
+      
+        <a href="https://www.pgmustard.com/" title="Website" target="_website">
+          
+  <svg role="img" viewBox="0 0 20 20"><title>Website Link</title><path fill-rule="evenodd" d="M12.586 4.586a2 2 0 112.828 2.828l-3 3a2 2 0 01-2.828 0 1 1 0 00-1.414 1.414 4 4 0 005.656 0l3-3a4 4 0 00-5.656-5.656l-1.5 1.5a1 1 0 101.414 1.414l1.5-1.5zm-5 5a2 2 0 012.828 0 1 1 0 101.414-1.414 4 4 0 00-5.656 0l-3 3a4 4 0 105.656 5.656l1.5-1.5a1 1 0 10-1.414-1.414l-1.5 1.5a2 2 0 11-2.828-2.828l3-3z" clip-rule="evenodd"></path></svg>
+
+
+        </a>
+      
+    </div>
+  </div>
+</div>
+
+        
+          
+
+<div class="site-person">
+  <a href="/people/nikolay-samokhvalov" title="Nikolay Samokhvalov" class="site-person-avatar">
+    
+      <img src="https://img.transistorcdn.com/2b-dqeRtpm2UlkgkL5St_vGx0ix5306KHI4nn4FI6nQ/rs:fill:0:0:1/w:400/h:400/q:60/mb:500000/aHR0cHM6Ly9pbWct/dXBsb2FkLXByb2R1/Y3Rpb24udHJhbnNp/c3Rvci5mbS9wZXJz/b24vNDUyMWUzZTAt/YzQwNi00NDk3LWJk/MzEtOWM4ZTk5ZjYx/YTI4LzE2NjU2OTU5/MzYtaW1hZ2UuanBn.webp" alt="Nikolay Samokhvalov" class="site-person-image">
+    
+    <div class="site-person-role">Host</div>
+  </a>
+
+  <div class="site-person-details">
+    <a class="site-person-name" href="/people/nikolay-samokhvalov" title="Nikolay Samokhvalov">Nikolay Samokhvalov</a>
+    
+      <div class="site-person-bio">Founder of Postgres AI</div>
+    
+    
+    <div class="site-person-links">
+      
+        <a href="https://x.com/samokhvalov" title="Twitter" target="_twitter">
+          
+  <svg role="img" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><title>X</title><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg>
+
+
+        </a>
+      
+        <a href="https://www.linkedin.com/in/samokhvalov/" title="LinkedIn" target="_linkedIn">
+          
+  <svg role="img" class="icon-linkedin" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><title>LinkedIn</title><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433c-1.144 0-2.063-.926-2.063-2.065 0-1.138.92-2.063 2.063-2.063 1.14 0 2.064.925 2.064 2.063 0 1.139-.925 2.065-2.064 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>
+
+
+        </a>
+      
+        <a href="https://bsky.app/profile/samokhvalov.bsky.social" title="Bluesky" target="_bluesky">
+          
+  <svg role="img" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><title>Bluesky</title><path d="M12 10.8c-1.087-2.114-4.046-6.053-6.798-7.995C2.566.944 1.561 1.266.902 1.565.139 1.908 0 3.08 0 3.768c0 .69.378 5.65.624 6.479.815 2.736 3.713 3.66 6.383 3.364.136-.02.275-.039.415-.056-.138.022-.276.04-.415.056-3.912.58-7.387 2.005-2.83 7.078 5.013 5.19 6.87-1.113 7.823-4.308.953 3.195 2.05 9.271 7.733 4.308 4.267-4.308 1.172-6.498-2.74-7.078a8.741 8.741 0 0 1-.415-.056c.14.017.279.036.415.056 2.67.297 5.568-.628 6.383-3.364.246-.828.624-5.79.624-6.478 0-.69-.139-1.861-.902-2.206-.659-.298-1.664-.62-4.3 1.24C16.046 4.748 13.087 8.687 12 10.8Z"/></svg>
+
+
+        </a>
+      
+        <a href="https://postgres.ai/" title="Website" target="_website">
+          
+  <svg role="img" viewBox="0 0 20 20"><title>Website Link</title><path fill-rule="evenodd" d="M12.586 4.586a2 2 0 112.828 2.828l-3 3a2 2 0 01-2.828 0 1 1 0 00-1.414 1.414 4 4 0 005.656 0l3-3a4 4 0 00-5.656-5.656l-1.5 1.5a1 1 0 101.414 1.414l1.5-1.5zm-5 5a2 2 0 012.828 0 1 1 0 101.414-1.414 4 4 0 00-5.656 0l-3 3a4 4 0 105.656 5.656l1.5-1.5a1 1 0 10-1.414-1.414l-1.5 1.5a2 2 0 11-2.828-2.828l3-3z" clip-rule="evenodd"></path></svg>
+
+
+        </a>
+      
+    </div>
+  </div>
+</div>
+
+        
+        </div>
+      </div>
+    
+  </div>
+</div>
+
+      </section>
+
+      
+
+      
+
+      <nav class="site-social">
+        
+
+
+  
+    
+      
+      <a href="https://www.youtube.com/playlist?list=PLH8y1BNPAKjJM3iuEg9L_WxNVkpP30rsO" class="site-social-link site-social-youtube" target="_youtube" title="View Postgres FM on Youtube">
+        
+  <svg role="img" fill="#FF0000" class="icon-youtube" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><title>YouTube</title><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/></svg>
+
+
+      </a>
+    
+  
+
+  
+    
+      
+      <a href="https://fosstodon.org/@postgresfm" class="site-social-link site-social-mastodon" target="_mastodon" title="View Postgres FM on Mastodon">
+        
+  <svg role="img" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><title>Mastodon</title><path d="M23.268 5.313c-.35-2.578-2.617-4.61-5.304-5.004C17.51.242 15.792 0 11.813 0h-.03c-3.98 0-4.835.242-5.288.309C3.882.692 1.496 2.518.917 5.127.64 6.412.61 7.837.661 9.143c.074 1.874.088 3.745.26 5.611.118 1.24.325 2.47.62 3.68.55 2.237 2.777 4.098 4.96 4.857 2.336.792 4.849.923 7.256.38.265-.061.527-.132.786-.213.585-.184 1.27-.39 1.774-.753a.057.057 0 0 0 .023-.043v-1.809a.052.052 0 0 0-.02-.041.053.053 0 0 0-.046-.01 20.282 20.282 0 0 1-4.709.545c-2.73 0-3.463-1.284-3.674-1.818a5.593 5.593 0 0 1-.319-1.433.053.053 0 0 1 .066-.054c1.517.363 3.072.546 4.632.546.376 0 .75 0 1.125-.01 1.57-.044 3.224-.124 4.768-.422.038-.008.077-.015.11-.024 2.435-.464 4.753-1.92 4.989-5.604.008-.145.03-1.52.03-1.67.002-.512.167-3.63-.024-5.545zm-3.748 9.195h-2.561V8.29c0-1.309-.55-1.976-1.67-1.976-1.23 0-1.846.79-1.846 2.35v3.403h-2.546V8.663c0-1.56-.617-2.35-1.848-2.35-1.112 0-1.668.668-1.67 1.977v6.218H4.822V8.102c0-1.31.337-2.35 1.011-3.12.696-.77 1.608-1.164 2.74-1.164 1.311 0 2.302.5 2.962 1.498l.638 1.06.638-1.06c.66-.999 1.65-1.498 2.96-1.498 1.13 0 2.043.395 2.74 1.164.675.77 1.012 1.81 1.012 3.12z"/></svg>
+
+
+      </a>
+    
+  
+
+  
+    
+      
+      <a href="https://twitter.com/PostgresFM" class="site-social-link site-social-twitter" target="_twitter" title="View Postgres FM on X">
+        
+  <svg role="img" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><title>X</title><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg>
+
+
+      </a>
+    
+  
+
+
+      </nav>
+
+      <section class="site-credits">
+        <h2>Some kind things our listeners have said</h2>
+<script type="text/javascript" src="https://testimonial.to/js/iframeResizer.min.js"></script>
+<iframe id="testimonialto-postgres-fm-light" src="https://embed.testimonial.to/w/postgres-fm?theme=light&card=base" frameborder="0" scrolling="no" width="100%"></iframe>
+<script type="text/javascript">iFrameResize({log: false, checkOrigin: false}, "#testimonialto-postgres-fm-light");</script>
+        <span class="site-copyright"></span>
+      </section>
+
+      <nav class="site-footer-nav">
+        
+    <a title="Home" class="" href="/">Home</a>
+    <a title="Episodes" class="current" href="/episodes">Episodes</a>
+    <a title="People" class="" href="/people">People</a>
+    <a title="Subscribe" class="" href="/subscribe">Subscribe</a>
+
+      </nav>
+    </main>
+    <span id="default-audio" data-default-audio-url="https://media.transistor.fm/c73d50b8/9c4740f0.mp3?src=site" data-default-audio-title="Column Tetris" data-default-audio-duration="2466"></span>
+<footer
+  data-turbo-permanent
+  id="site-footer"
+  aria-label="Audio Player"
+  tabindex="0"
+  x-data="transistor.audioPlayer()"
+  @play-episode.window="playEpisode($event.detail)"
+  @pause-episode.window="pause; $store.player.playing = false"
+  @timejump.window="seekToSeconds($event.detail.timestamp)"
+>
+  <audio
+    x-ref="audio"
+    preload="none"
+    @volumechange="updateVolume"
+    @waiting="waiting"
+    @canplaythrough="canPlayThrough = true"
+    @play="play(false, true); $store.player.playing = true"
+    @pause="pause; $store.player.playing = false"
+    @ended="reset; $store.player.playing = false"
+    @loadedmetadata="init; $store.player.audio_url = $refs.audio.src"
+    @keyup.document.right="seekBySeconds(30)"
+    @keyup.document.left="seekBySeconds(-10)"
+    @keyup.document.m="toggleMute"
+    @keyup.document.s="toggleSpeed"
+  ></audio>
+  <div
+    class="player site-container"
+    :style="{
+      '--player-progress': `${progressPercentage() || 0}%`
+    }"
+  >
+    <div class="playback-controls">
+      <button @click="seekBySeconds(-10)" id="rewindBtn" title="Rewind 10 seconds" class="player-rewind" tabindex="0">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24">
+<path d="M19.419962,2.57 L20.789962,1.21 L20.789962,1.20999999 C21.066111,0.931608989 21.064293,0.482064989 20.7859019,0.205919989 C20.6539209,0.0750019893 20.4758579,0.00106998926 20.2899619,2.98926377e-06 L14.9999619,2.98926377e-06 L14.9999619,5.29000299 L14.9999619,5.2900038 C15.0022111,5.6821198 15.3219069,5.9981688 15.7140229,5.9959198 C15.8999189,5.99485348 16.0779819,5.9209207 16.2099629,5.7900028 L17.9999629,4.00000299 L17.9999633,4.00000299 C22.4115033,7.32267305 23.2942133,13.5924931 19.9715433,18.0040031 C16.6488733,22.4155431 10.3790533,23.2982531 5.96754326,19.9755831 C1.55600326,16.6529131 0.67329326,10.3830931 3.99596326,5.97158305 C5.50733326,3.96493305 7.71859326,2.60063305 10.1899933,2.15000305 L10.1899934,2.15000303 C10.7422784,2.05059173 11.1094044,1.52228803 11.0099934,0.970003035 C10.9105821,0.417718035 10.3822784,0.0505920346 9.82999335,0.150003035 L9.82999275,0.150003146 C3.31278275,1.35360315 -0.994707248,7.61255315 0.208852752,14.1298031 C1.41245275,20.6470131 7.67140275,24.9545031 14.1886528,23.7509431 C20.7058628,22.5473431 25.0133528,16.2883931 23.8097928,9.77114315 C23.2799238,6.90203315 21.7229128,4.32424315 19.4300328,2.52000315 L19.419962,2.57 Z M8.99996191,16 L8.99996191,16 C9.55224696,16 9.99996191,15.552285 9.99996191,15 L9.99996191,8 L6.99996191,8 L6.99996191,8 C6.44767691,8 5.99996191,8.447715 5.99996191,9 C5.99996191,9.552285 6.44767691,10 6.99996191,10 L7.99996191,10 L7.99996191,15 L7.99996191,15 C7.99996191,15.5522848 8.44767691,16 8.99996191,16 C8.99996191,16 8.99996191,16 8.99996191,16 L8.99996191,16 Z M13.9999619,16 L13.9999619,16 C15.6568119,16 16.9999619,14.65685 16.9999619,13 L16.9999619,11 L16.9999619,11 C16.9999619,9.34315 15.6568119,8 13.9999619,8 C12.3431119,8 10.9999619,9.34315 10.9999619,11 L10.9999619,13 L10.9999619,13 C10.9999619,14.6568505 12.3431119,16 13.9999619,16 C13.9999619,16 13.9999619,16 13.9999619,16 L13.9999619,16 Z M12.999962,11.0000002 L12.999962,11.0000002 C12.999962,10.4477152 13.447677,10.0000002 13.999962,10.0000002 C14.552247,10.0000002 14.999962,10.4477152 14.999962,11.0000002 C14.999962,11.0000002 14.999962,11.0000002 14.999962,11.0000002 L14.999962,13.0000002 L14.999962,13.0000002 C14.999962,13.5522852 14.552247,14.0000002 13.999962,14.0000002 C13.447677,14.0000002 12.999962,13.5522852 12.999962,13.0000002 L12.999962,11.0000002 Z"></path>
+</svg>
+      </button>
+      <button class="playPause" id="playPause" tabindex="0">
+        <span x-show="loading" class="loader-ring" id="loaderRing" aria-hidden="true"></span>
+        <span x-show="!loading && !playing" @click.prevent="play; $store.player.playing = true; " title="Play" id="playBtn" class="player-play" aria-hidden="true" focusable="false">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M18.87,10.4,8.2,2.4A2,2,0,0,0,5,4V20a2,2,0,0,0,3.2,1.6l10.67-8A2,2,0,0,0,18.87,10.4Z"></path></svg>
+        </span>
+        <span x-show="!loading && playing" @click.prevent="pause; $store.player.playing = false" id="pauseBtn" title="Pause" class="player-pause" aria-hidden="true" focusable="false">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M8,2H6A2,2,0,0,0,4,4V20a2,2,0,0,0,2,2H8a2,2,0,0,0,2-2V4A2,2,0,0,0,8,2ZM18,2H16a2,2,0,0,0-2,2V20a2,2,0,0,0,2,2h2a2,2,0,0,0,2-2V4A2,2,0,0,0,18,2Z"></path></svg>
+        </span>
+      </button>
+      <button @click="seekBySeconds(30)" id="fastForwardBtn" title="Fast Forward 30 seconds" class="player-forward" tabindex="0">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24">
+<path d="M15.0000099,16 L15.0000099,16 C16.6568599,16 18.0000099,14.65685 18.0000099,13 L18.0000099,11 L18.0000099,11 C18.0000099,9.34315 16.6568599,8 15.0000099,8 C13.3431599,8 12.0000099,9.34315 12.0000099,11 L12.0000099,13 L12.0000099,13 C12.0000099,14.6568505 13.3431599,16 15.0000099,16 C15.0000099,16 15.0000099,16 15.0000099,16 L15.0000099,16 Z M14.00001,11.0000002 L14.00001,11.0000002 C14.00001,10.4477152 14.447725,10.0000002 15.00001,10.0000002 C15.552295,10.0000002 16.00001,10.4477152 16.00001,11.0000002 C16.00001,11.0000002 16.00001,11.0000002 16.00001,11.0000002 L16.00001,13.0000002 L16.00001,13.0000002 C16.00001,13.5522852 15.552295,14.0000002 15.00001,14.0000002 C14.447725,14.0000002 14.00001,13.5522852 14.00001,13.0000002 L14.00001,11.0000002 Z M7.00000983,7.99999762 L7.00000983,7.99999762 C6.44772496,7.99999762 6.00000983,8.447715 6.00000983,8.99999762 C6.00000983,9.552285 6.44772496,9.99999762 7.00000983,9.99999762 L8.50000983,9.99999762 L8.50000983,9.99999762 C8.77615193,9.99999762 9.00000983,10.223858 9.00000983,10.4999976 C9.00000983,10.776142 8.77615193,10.9999976 8.50000983,10.9999976 L7.00000983,10.9999976 L7.00000983,10.9999976 C6.44772489,10.9999976 6.00000983,11.447715 6.00000983,11.9999976 C6.00000983,12.552285 6.44772489,12.9999976 7.00000983,12.9999976 L8.50000983,12.9999976 L8.50000983,12.9999976 C8.77615187,12.9999976 9.00000983,13.223858 9.00000983,13.4999976 C9.00000983,13.776142 8.77615187,13.9999976 8.50000983,13.9999976 L7.00000983,13.9999976 L7.00000983,13.9999976 C6.44772483,13.9999976 6.00000983,14.447715 6.00000983,14.9999976 C6.00000983,15.552285 6.44772483,15.9999976 7.00000983,15.9999976 L8.50000983,15.9999976 L8.50000983,15.9999976 C9.88071972,15.9999976 11.0000098,14.88071 11.0000098,13.4999976 L11.0000098,13.5000078 C10.9949875,12.9583018 10.8162208,12.4325078 10.4900148,12.0000078 L10.4900147,12.0000079 C10.8162217,11.5675019 10.9949887,11.0417099 11.0000098,10.4999976 L11.0000098,10.4999976 C11.0000098,9.11928762 9.88071974,7.99999762 8.50000983,7.99999762 C8.50000983,7.99999762 8.50000983,7.99999762 8.50000983,7.99999762 L7.00000983,7.99999762 Z M14.18001,0.2 L14.1800101,0.200000017 C13.6277251,0.100588717 13.0994201,0.467715017 13.0000101,1.02000002 C12.9005988,1.57228502 13.2677251,2.10059002 13.8200101,2.20000002 L13.8200112,2.20000022 C19.2469712,3.22467022 22.8157312,8.45476022 21.7910512,13.8817002 C20.7663812,19.3086602 15.5362912,22.8774202 10.1093512,21.8527402 C4.68239119,20.8280702 1.11363119,15.5979802 2.13831119,10.1710402 C2.60451319,7.70190022 3.98319119,5.49877022 6.00003119,4.00000013 L7.79003119,5.79000022 L7.79003121,5.79000024 C8.06842221,6.06614924 8.51796621,6.06433124 8.79411121,5.78594013 C8.92502921,5.65395913 8.99896121,5.47589613 9.00002821,5.29000013 L9.00002821,1.31893483e-07 L3.71002821,1.31893483e-07 L3.71002824,1.31893483e-07 C3.31791224,0.00224888189 3.00186324,0.321944132 3.00411124,0.714060132 C3.00517734,0.899956132 3.07910994,1.07801913 3.21002824,1.21000013 L4.58002824,2.57000013 L4.58002779,2.57000049 C-0.628262215,6.66833049 -1.52806221,14.2128005 2.57026779,19.4211005 C6.66859779,24.6293905 14.2130678,25.5291905 19.4213678,21.4308605 C24.6296578,17.3325305 25.5294578,9.78806049 21.4311278,4.57976049 C19.6268878,2.28688049 17.0490978,0.729870486 14.1799878,0.200000486 L14.18001,0.2 Z"></path>
+</svg>
+      </button>
+    </div>
+
+    <div class="playback-progress">
+      <div class="currently-playing"><div id="title" x-text="title"></div></div>
+
+      <div class="site-sticky-player-progress" :class="{ 'seeking-by-touch': seekingByTouch, 'audio-loaded': canPlayThrough }" role="progressbar" >
+        <div title="Seek within Episode" role="button" class="site-sticky-player-progress-bar" @click="seekTo" @mousemove="hoverSeekTo" @touchmove.prevent="touchDragSeekTo" @touchend="touchDragEnd">
+          <span></span>
+        </div>
+        <t class="seek-tooltip" x-text="formatTime(duration * seekHoverPercent)" :style="`left: ${seekHoverPercent * 100}%`"></t>
+      </div>
+
+      <div class="playback-duration">
+        <time id="timer" x-text="formatTime(currentTime)">00:00</time>
+        <time id="duration" :datetime="formatTime(duration)" x-text="formatTime(duration)">00:00</time>
+      </div>
+    </div>
+
+    <div class="volume-speed-controls">
+      <button @click="toggleSpeed" title="Change Playback Speed" :aria-label="`Change Playback Speed (currently ${displaySpeed} times speed)`" id="playbackSpeed" title="Playback Speed" tabindex="0" x-text="`${displaySpeed}x`"></button>
+      <button @click="toggleMute" id="volumeBtn" title="Mute/Unmute" :class="{ 'player-muted': muted, 'player-unmuted': !muted }" tabindex="0">
+        <span class="unmuted"><svg xmlns="http://www.w3.org/2000/svg" role="img" viewBox="0 0 24 24"><path d="M3,5.13137l-1.31134e-07,3.55271e-15c-1.65685,7.24234e-08 -3,1.34315 -3,3c0,0 0,1.77636e-15 0,1.77636e-15v6l3.19744e-14,4.52987e-07c2.50178e-07,1.65685 1.34315,3 3,3h2.65l6.35,5v-22l-6.35,5Zm17,6l3.22943e-07,0.000513405c-0.00126608,-2.11713 -0.81346,-4.15334 -2.26965,-5.69014l4.49398e-08,4.72193e-08c-0.381076,-0.400406 -1.01459,-0.416077 -1.415,-0.0350001c-0.400406,0.381076 -0.416077,1.01459 -0.0350001,1.415l3.56262e-08,3.74132e-08c2.29841,2.4137 2.29841,6.2063 -7.12523e-08,8.62l2.29995e-08,-2.28117e-08c-0.392122,0.38892 -0.394718,1.02208 -0.00579837,1.4142c0.00192484,0.00194069 0.00385763,0.00387348 0.00579832,0.00579832l1.49479e-08,1.40058e-08c0.194393,0.182142 0.453427,0.279193 0.719647,0.269627l5.01314e-08,3.09438e-10c0.27566,0.00170152 0.539796,-0.110466 0.73,-0.31l2.80721e-07,-2.96224e-07c1.45628,-1.53671 2.2686,-3.57287 2.27,-5.69Zm-1.4,-10.8l3.78218e-08,2.83663e-08c-0.441828,-0.331371 -1.06863,-0.241828 -1.4,0.2c-0.331371,0.441828 -0.241828,1.06863 0.2,1.4c1.00526e-08,7.53946e-09 2.76447e-08,2.07335e-08 3.76973e-08,2.8273e-08l6.40586e-07,4.8044e-07c5.08102,3.81077 6.11076,11.019 2.3,16.1c-0.653824,0.871765 -1.42823,1.64618 -2.3,2.3l-7.79577e-08,5.84683e-08c-0.441828,0.331371 -0.531371,0.958172 -0.2,1.4l5.13133e-08,6.84178e-08c0.188854,0.251806 0.485243,0.4 0.8,0.4l-4.37114e-08,3.55271e-15c0.21637,9.45784e-09 0.426904,-0.0701779 0.6,-0.2l7.51993e-07,-5.63995e-07c5.96467,-4.47351 7.17351,-12.9353 2.7,-18.9c-0.767532,-1.02338 -1.67662,-1.93247 -2.7,-2.7Z" transform="translate(-7.24234e-08, 0.868629)"></path></svg></span>
+        <span class="muted"><svg xmlns="http://www.w3.org/2000/svg" role="img" viewBox="0 0 24 24"><path d="M0.102122,9.10212v6l3.55271e-14,4.52987e-07c2.50178e-07,1.65685 1.34315,3 3,3h2.65l6.35,5v-5.38l-10.91,-10.91l-2.60839e-07,2.15336e-07c-0.683992,0.56467 -1.08305,1.40307 -1.09,2.29Zm21.38,11l2.57883e-07,-3.48565e-07c4.41117,-5.96232 3.16798,-14.3695 -2.78,-18.8l4.23752e-08,3.17814e-08c-0.441828,-0.331371 -1.06863,-0.241828 -1.4,0.2c-0.331371,0.441828 -0.241828,1.06863 0.2,1.4c1.29779e-08,9.7334e-09 1.62223e-08,1.21668e-08 2.92002e-08,2.19001e-08l6.32019e-07,4.69153e-07c4.96483,3.68544 6.11484,10.643 2.6,15.73l-1.6,-1.59l5.16025e-07,-6.88458e-07c2.41371,-3.22027 2.15172,-7.71217 -0.620001,-10.63l4.49398e-08,4.72193e-08c-0.381076,-0.400406 -1.01459,-0.416077 -1.415,-0.0350001c-0.400406,0.381076 -0.416077,1.01459 -0.0350001,1.415l9.88607e-08,1.03887e-07c2.02516,2.12812 2.29169,5.38058 0.64,7.81l-4.97,-4.91v-9.59l-5.37,4.22l-4.92,-4.93l6.9121e-08,6.91211e-08c-0.392122,-0.392122 -1.02788,-0.392122 -1.42,-1.38242e-07c-0.392122,0.392122 -0.392122,1.02788 -1.38242e-07,1.42c0,0 0,0 0,0l22,22l-3.12092e-08,-3.14662e-08c0.38892,0.392122 1.02208,0.394718 1.4142,0.00579839c0.00194069,-0.00192484 0.00387348,-0.00385763 0.00579832,-0.00579832l4.18882e-08,-4.15461e-08c0.392122,-0.38892 0.394718,-1.02208 0.00579824,-1.4142c-0.00192484,-0.00194069 -0.00385763,-0.00387348 -0.00579832,-0.00579832Z" transform="translate(-0.102122, -0.102122)"></path></svg></span>
+      </button>
+    </div>
+  </div>
+  
+    <div class="site-powered-by">
+  <a href="https://transistor.fm" target="_transistor" title="Transistor.fm - Podcast Hosting and Analytics">
+    
+      <span>Broadcast by</span>
+    
+    
+  <svg class="transistor-logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 547 144"><title>transistor logo</title><g stroke="none" stroke-width="1" fill="none" fill-rule="evenodd"><g id="transistor-horizontal-logo" fill-rule="nonzero" fill="#FFFFFF"><g transform="translate(191.000000, 42.000000)"><polygon points="0.7 10.4 0.7 1.8 38.6 1.8 38.6 10.4 24.5 10.4 24.5 58.3 14.7 58.3 14.7 10.4"></polygon><path d="M63.3,26.2 C62.1,26 60.7,25.8 58.7,25.8 C52.4,25.8 48.7,29.9 48.7,38.2 L48.7,58.2 L39.4,58.2 L39.4,18.6 L48.5,18.6 L48.5,24.2 L48.7,24.2 C50.5,20.8 54.5,17.3 59.8,17.3 C61.3,17.3 62.3,17.4 63.3,17.5 L63.3,26.2 L63.3,26.2 Z"></path><path d="M107.8,58.2 L98.8,58.2 L98.8,53.2 L98.6,53.2 C95.9,56.6 91.6,59.7 85,59.7 C76.1,59.7 66,52.6 66,38.4 C66,25.8 74.9,17.4 85.7,17.4 C92.3,17.4 96.3,20.9 98.7,24 L98.9,24 L98.9,18.6 L107.9,18.6 L107.9,58.2 L107.8,58.2 Z M87.4,51.5 C93.5,51.5 99.2,46.2 99.2,38.6 C99.2,30.6 94,25.3 87.5,25.3 C79.3,25.3 75.4,31.9 75.4,38.4 C75.4,45 79.2,51.5 87.4,51.5 Z"></path><path d="M118.6,18.6 L127.8,18.6 L127.8,23.6 L128,23.6 C131.1,19.1 135.7,17.3 140.1,17.3 C148.3,17.3 155.5,22.7 155.5,35.4 L155.5,58.2 L146.2,58.2 L146.2,35.9 C146.2,29.1 143,25.5 137.7,25.5 C131.9,25.5 127.9,29.6 127.9,37.3 L127.9,58.3 L118.6,58.3 L118.6,18.6 L118.6,18.6 Z"></path><path d="M183.6,28.8 C183.2,25.9 181,24 178.3,24 C175.1,24 173.3,26 173.3,28.2 C173.3,30.6 174.5,32.3 181.4,34.6 C189.9,37.3 192.9,41.7 192.9,47.3 C192.9,54.6 187.4,59.7 178.3,59.7 C168.8,59.7 164.1,54.5 163.4,47.1 L172,47.1 C172.4,50.4 174.4,52.9 178.5,52.9 C182,52.9 184,50.7 184,48 C184,45 182.3,43.1 175.7,40.9 C168.3,38.5 164.5,34.8 164.5,28.6 C164.5,22.1 169.6,17.3 178,17.3 C186.5,17.3 191,22.3 192,28.8 L183.6,28.8 L183.6,28.8 Z"></path><path d="M201,0.4 L211.3,0.4 L211.3,9.8 L201,9.8 L201,0.4 Z M201.5,18.6 L210.8,18.6 L210.8,58.3 L201.5,58.3 L201.5,18.6 Z"></path><path d="M239.5,28.8 C239.1,25.9 236.9,24 234.2,24 C231,24 229.2,26 229.2,28.2 C229.2,30.6 230.4,32.3 237.3,34.6 C245.8,37.3 248.8,41.7 248.8,47.3 C248.8,54.6 243.3,59.7 234.2,59.7 C224.7,59.7 220,54.5 219.3,47.1 L227.9,47.1 C228.3,50.4 230.3,52.9 234.4,52.9 C237.9,52.9 239.9,50.7 239.9,48 C239.9,45 238.2,43.1 231.6,40.9 C224.2,38.5 220.4,34.8 220.4,28.6 C220.4,22.1 225.5,17.3 233.9,17.3 C242.4,17.3 246.9,22.3 247.9,28.8 L239.5,28.8 L239.5,28.8 Z"></path><path d="M252.8,18.6 L257.8,18.6 L257.8,5.9 L267.1,5.9 L267.1,18.6 L277,18.6 L277,26.4 L267,26.4 L267,44.1 C267,49.5 268.7,51 272.5,51 C274.1,51 275.9,50.7 277.3,50.3 L277.3,57.8 C275.2,58.4 272.6,58.7 270.3,58.7 C260.4,58.7 257.8,52.7 257.8,44.6 L257.8,26.4 L252.8,26.4 L252.8,18.6 Z"></path><path d="M302.3,17.3 C314.7,17.3 323.5,26.4 323.5,38.4 C323.5,50.1 314.6,59.7 302.3,59.7 C290.2,59.7 281.1,50.4 281.1,38.4 C281.1,26.1 290.3,17.3 302.3,17.3 Z M302.3,51.4 C309.3,51.4 314.1,45.8 314.1,38.4 C314.1,31.4 309.6,25.5 302.3,25.5 C295.2,25.5 290.5,31 290.5,38.4 C290.5,46 295.9,51.4 302.3,51.4 Z"></path><path d="M350.9,25.8 C344.6,25.8 340.9,29.9 340.9,38.2 L340.9,58.2 L331.6,58.2 L331.6,18.6 L340.7,18.6 L340.7,24.2 L340.9,24.2 C342.7,20.8 346.7,17.3 352,17.3 C353.5,17.3 354.5,17.4 355.5,17.5 L355.5,26.2 C354.3,26 352.9,25.8 350.9,25.8 Z"></path></g><g><g transform="translate(24.000000, 24.000000)"><path d="M48,95.9 C45.4,95.9 43.2,93.8 43.2,91.1 L43.2,4.9 C43.2,2.3 45.3,0.1 48,0.1 C50.6,0.1 52.8,2.2 52.8,4.9 L52.8,91.1 C52.8,93.7 50.6,95.9 48,95.9 Z"></path><path d="M28,52.8 L5,52.8 C2.4,52.8 0.2,50.7 0.2,48 C0.2,45.3 2.3,43.2 5,43.2 L28,43.2 C30.6,43.2 32.8,45.3 32.8,48 C32.8,50.7 30.6,52.8 28,52.8 Z"></path><path d="M91.1,52.8 L68,52.8 C65.4,52.8 63.2,50.7 63.2,48 C63.2,45.3 65.3,43.2 68,43.2 L91,43.2 C93.6,43.2 95.8,45.3 95.8,48 C95.8,50.7 93.7,52.8 91.1,52.8 Z"></path></g><path d="M72,144 C32.3,144 0,111.7 0,72 C0,32.3 32.3,0 72,0 C111.7,0 144,32.3 144,72 C144,111.7 111.7,144 72,144 Z M72,9.6 C37.6,9.6 9.6,37.6 9.6,72 C9.6,106.4 37.6,134.4 72,134.4 C106.4,134.4 134.4,106.4 134.4,72 C134.4,37.6 106.4,9.6 72,9.6 Z"></path></g></g></g></svg>
+
+
+  </a>
+</div>
+
+  
+</footer>
+
+  </body>
+</html>
