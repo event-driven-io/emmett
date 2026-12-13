@@ -1,4 +1,9 @@
-import { dumbo, SQL, type SQLQueryPlanNode } from '@event-driven-io/dumbo';
+import {
+  dumbo,
+  flattenQueryPlanNodes,
+  SQL,
+  type SQLQueryPlanNode,
+} from '@event-driven-io/dumbo';
 import { pgDumboDriver, type PgPool } from '@event-driven-io/dumbo/pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createEventStoreSchema } from '.';
@@ -109,18 +114,18 @@ void describe('emt_messages consumer poll index', () => {
     return match!.indexName;
   };
 
-  const planNodes = (nodes: SQLQueryPlanNode[]): SQLQueryPlanNode[] =>
-    nodes.flatMap((node) => [node, ...planNodes(node.plans ?? [])]);
-
-  const explain = async (sql: SQL): Promise<SQLQueryPlanNode[]> =>
-    planNodes((await pool.execute.explain(sql)).nodes);
-
   /** EXPLAINs the real poll query, not a copy of it. */
-  const explainPoll = (
+  const explainPoll = async (
     after: PostgreSQLEventStoreCheckpoint,
     partition?: string,
   ): Promise<SQLQueryPlanNode[]> =>
-    explain(readMessagesBatchSQL({ after, batchSize: 100, partition }));
+    flattenQueryPlanNodes(
+      (
+        await pool.execute.explain(
+          readMessagesBatchSQL({ after, batchSize: 100, partition }),
+        )
+      ).nodes,
+    );
 
   const indexScanUsing = (indexName: string): unknown =>
     expect.objectContaining({ operation: 'Index Scan', indexName });
@@ -219,17 +224,18 @@ void describe('emt_messages consumer poll index', () => {
   void it('serves the last-committed-checkpoint read backwards', async () => {
     const leafIndex = await indexNameFor(defaultActiveLeaf);
 
-    const plan = await explain(
-      SQL`SELECT transaction_id, global_position
+    const result = await pool.execute.query<{ 'QUERY PLAN': string }>(
+      SQL`EXPLAIN SELECT transaction_id, global_position
           FROM emt_messages
           WHERE partition = ${defaultTag} AND is_archived = FALSE
           ORDER BY transaction_id DESC, global_position DESC
           LIMIT 1`,
     );
+    const plan = result.rows.map((row) => row['QUERY PLAN']).join('\n');
 
-    // The index is ascending, so serving this descending order without a Sort
-    // means reading it backwards.
-    expect(plan).toContainEqual(indexScanUsing(leafIndex));
-    expect(sorts(plan)).toEqual([]);
+    expect(plan).toMatch(
+      new RegExp(`Index Scan Backward using ${leafIndex}\\b`),
+    );
+    expect(plan).not.toMatch(/Sort/);
   });
 });

@@ -1,8 +1,4 @@
-import type {
-  AnyDatabaseTransaction,
-  MigrationStyle,
-  SQL,
-} from '@event-driven-io/dumbo';
+import type { MigrationStyle, SQL } from '@event-driven-io/dumbo';
 import { dumbo, type QueryResultRow } from '@event-driven-io/dumbo';
 import type { AnySQLiteConnection } from '@event-driven-io/dumbo/sqlite';
 import {
@@ -28,6 +24,7 @@ import type {
   InferDumboConnectionFromEventStoreDriver,
   InferOptionsFromEventStoreDriver,
   InferPoolFromEventStoreDriver,
+  InferTransactionFromEventStoreDriver,
 } from '../eventStoreDriver';
 import {
   eventStoreDatabaseSchema,
@@ -178,7 +175,7 @@ export const SQLiteProjectionSpec = {
               await initialize();
 
               await connection.withTransaction(
-                (transaction: AnyDatabaseTransaction) => {
+                (transaction: InferTransactionFromEventStoreDriver<Driver>) => {
                   const projectionContext =
                     transactionToSQLiteProjectionHandlerContext(
                       session,

@@ -172,6 +172,35 @@ export type SQLiteReadEvent<EventType extends Event = Event> = ReadEvent<
   SQLiteReadEventMetadata
 >;
 
+export type SQLiteEventStoreHooks<
+  EventStoreDriver extends AnySQLiteEventStoreDriver =
+    AnySQLiteEventStoreDriver,
+> = {
+  /**
+   * This hook will be called **BEFORE** event store schema is created
+   */
+  onBeforeSchemaCreated?: (
+    context: SQLiteProjectionHandlerContext<EventStoreDriver>,
+  ) => Promise<void> | void;
+  /**
+   * This hook will be called **BEFORE** events were stored in the event store.
+   * @type {BeforeEventStoreCommitHandler<SQLiteEventStore, HandlerContext>}
+   */
+  onBeforeCommit?: BeforeEventStoreCommitHandler<
+    SQLiteEventStore,
+    {
+      connection: InferDumboConnectionFromEventStoreDriver<EventStoreDriver>;
+      transaction: InferTransactionFromEventStoreDriver<EventStoreDriver>;
+    }
+  >;
+  /**
+   * This hook will be called **AFTER** event store schema was created
+   */
+  onAfterSchemaCreated?: (
+    context: SQLiteProjectionHandlerContext<EventStoreDriver>,
+  ) => Promise<void> | void;
+};
+
 export type SQLiteEventStoreOptions<
   EventStoreDriver extends AnySQLiteEventStoreDriver =
     AnySQLiteEventStoreDriver,
@@ -189,31 +218,7 @@ export type SQLiteEventStoreOptions<
     components?: ReadonlyArray<AnySchemaComponent>;
     migrations?: SQLMigration[];
   } & EventStoreDatabaseSchemaOptions;
-  hooks?: {
-    /**
-     * This hook will be called **BEFORE** event store schema is created
-     */
-    onBeforeSchemaCreated?: (
-      context: SQLiteProjectionHandlerContext<EventStoreDriver>,
-    ) => Promise<void> | void;
-    /**
-     * This hook will be called **BEFORE** events were stored in the event store.
-     * @type {BeforeEventStoreCommitHandler<SQLiteEventStore, HandlerContext>}
-     */
-    onBeforeCommit?: BeforeEventStoreCommitHandler<
-      SQLiteEventStore,
-      {
-        connection: InferDumboConnectionFromEventStoreDriver<EventStoreDriver>;
-        transaction: InferTransactionFromEventStoreDriver<EventStoreDriver>;
-      }
-    >;
-    /**
-     * This hook will be called **AFTER** event store schema was created
-     */
-    onAfterSchemaCreated?: (
-      context: SQLiteProjectionHandlerContext<EventStoreDriver>,
-    ) => Promise<void> | void;
-  };
+  hooks?: SQLiteEventStoreHooks<EventStoreDriver>;
 } & PoolOrConnectionOptions<EventStoreDriver> &
   JSONSerializationOptions;
 

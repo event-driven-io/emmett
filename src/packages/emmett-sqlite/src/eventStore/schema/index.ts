@@ -16,6 +16,7 @@ import {
   transactionToSQLiteProjectionHandlerContext,
   type SQLiteProjectionHandlerContext,
 } from '../projections';
+import type { SQLiteEventStoreHooks } from '../SQLiteEventStore';
 import {
   eventStoreDatabaseSchema,
   type EventStoreDatabaseSchemaOptions,
@@ -74,14 +75,7 @@ export const createEventStoreSchema = <
   pool: InferPoolFromEventStoreDriver<Driver>;
   driver?: Driver;
   connectionOptions?: InferDumboOptionsFromEventStoreDriver<Driver>;
-  hooks?: {
-    onBeforeSchemaCreated?: (
-      context: SQLiteProjectionHandlerContext<Driver>,
-    ) => Promise<void> | void;
-    onAfterSchemaCreated?: (
-      context: SQLiteProjectionHandlerContext<Driver>,
-    ) => Promise<void> | void;
-  };
+  hooks?: SQLiteEventStoreHooks<Driver>;
   schema?: CreateEventStoreSchemaOptions;
   components?: ReadonlyArray<AnySchemaComponent>;
 }): Promise<RunSQLMigrationsResult> => {
