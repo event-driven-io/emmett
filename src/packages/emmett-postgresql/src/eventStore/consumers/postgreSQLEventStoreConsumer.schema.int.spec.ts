@@ -24,8 +24,9 @@ import {
   type WorkflowOptions,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import {
+  pgBouncerConnectionModes,
   sharedPostgreSQLDatabase,
   type PostgreSQLTestDatabase,
 } from '../../testing/postgreSQLTestDatabase';
@@ -1942,6 +1943,95 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         `,
       ),
     );
+
+  void describe.each(pgBouncerConnectionModes)('behind %s', (mode) => {
+    void it(
+      'isolates event stores and processor locks across custom database schemas on pooled connections',
+      withDeadline,
+      async () => {
+        // Given
+        const pooledDatabase = await sharedPostgreSQLDatabase(mode);
+        const sharedProcessorId = `shared-proc-${uuid()}`;
+        const storeA = getPostgreSQLEventStore({
+          driver: pgEventStoreDriver,
+          connectionString: pooledDatabase.connectionStringFor({
+            applicationName: 'schema-a-client',
+          }),
+          schema: {
+            databaseSchemaName: schemaName('pooled_a'),
+            autoMigration: 'CreateOrUpdate',
+          },
+        });
+        const storeB = getPostgreSQLEventStore({
+          driver: pgEventStoreDriver,
+          connectionString: pooledDatabase.connectionStringFor({
+            applicationName: 'schema-b-client',
+          }),
+          schema: {
+            databaseSchemaName: schemaName('pooled_b'),
+            autoMigration: 'CreateOrUpdate',
+          },
+        });
+        const consumerA = storeA.consumer<GuestStayEvent>({
+          pulling: { pullingFrequencyInMs: 20 },
+        });
+        const consumerB = storeB.consumer<GuestStayEvent>({
+          pulling: { pullingFrequencyInMs: 20 },
+        });
+        onTestFinished(async () => {
+          await Promise.all([
+            consumerA.close(),
+            consumerB.close(),
+            storeA.close(),
+            storeB.close(),
+          ]);
+          await pooledDatabase.close();
+        });
+
+        await Promise.all([storeA.schema.migrate(), storeB.schema.migrate()]);
+        await Promise.all([
+          storeA.appendToStream<GuestStayEvent>('guest-a', [
+            { type: 'GuestCheckedIn', data: { guestId: 'from-schema-a' } },
+          ]),
+          storeB.appendToStream<GuestStayEvent>('guest-b', [
+            { type: 'GuestCheckedIn', data: { guestId: 'from-schema-b' } },
+          ]),
+        ]);
+
+        const seenA: string[] = [];
+        const seenB: string[] = [];
+        const procA = consumerA.reactor({
+          processorId: sharedProcessorId,
+          lock: { acquisitionPolicy: { type: 'fail' } },
+          eachMessage: (event) => {
+            seenA.push(event.data.guestId);
+          },
+        });
+        const procB = consumerB.reactor({
+          processorId: sharedProcessorId,
+          lock: { acquisitionPolicy: { type: 'fail' } },
+          eachMessage: (event) => {
+            seenB.push(event.data.guestId);
+          },
+        });
+
+        // When
+        const runA = consumerA.start();
+        const runB = consumerB.start();
+        await Promise.all([consumerA.whenStarted(), consumerB.whenStarted()]);
+        const bothActive = procA.isActive && procB.isActive;
+
+        await Promise.all([consumerA.whenCaughtUp(), consumerB.whenCaughtUp()]);
+        await Promise.all([consumerA.stop(), consumerB.stop()]);
+        await Promise.all([runA, runB]);
+
+        // Then
+        assertTrue(bothActive);
+        assertDeepEqual(seenA, ['from-schema-a']);
+        assertDeepEqual(seenB, ['from-schema-b']);
+      },
+    );
+  });
 });
 
 type GuestCheckedIn = Event<'GuestCheckedIn', { guestId: string }>;

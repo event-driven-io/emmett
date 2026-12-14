@@ -6,6 +6,7 @@ import {
   type StartedNetwork,
   type StartedTestContainer,
 } from 'testcontainers';
+import { sharedContainer, type SharedContainer } from '../sharedContainer';
 import { getPostgreSQLContainer } from './postgreSQLContainer';
 
 export const PGBOUNCER_DEFAULT_IMAGE = 'edoburu/pgbouncer:v1.26.1-p0';
@@ -15,7 +16,7 @@ export type PgBouncerPoolMode = 'session' | 'transaction';
 
 export type PgBouncerDatabaseConfig = {
   alias: string;
-  database: string;
+  database?: string;
   poolMode: PgBouncerPoolMode;
   poolSize?: number;
 };
@@ -27,6 +28,19 @@ export type PgBouncerContainerOptions = {
   password?: string;
   defaultDatabase?: string;
   databases?: PgBouncerDatabaseConfig[];
+  maxClientConn?: number;
+  maxPreparedStatements?: number;
+  serverRoundRobin?: boolean;
+};
+
+export type PgBouncerClusterOptions = {
+  postgresVersion?: string;
+  image?: string;
+  username?: string;
+  password?: string;
+  defaultDatabase?: string;
+  sessionPoolSize?: number;
+  transactionPoolSize?: number;
   maxClientConn?: number;
   maxPreparedStatements?: number;
   serverRoundRobin?: boolean;
@@ -47,6 +61,29 @@ export type StartedPgBouncerContainer = {
   getAdminConnectionString: () => string;
   stop: () => Promise<void>;
 };
+
+export type StartedPgBouncerCluster = {
+  postgresContainer: StartedPostgreSqlContainer;
+  sessionPgBouncerContainer: StartedTestContainer;
+  transactionPgBouncerContainer: StartedTestContainer;
+  network: StartedNetwork;
+  getDirectConnectionString: (
+    database?: string,
+    options?: { applicationName?: string },
+  ) => string;
+  getPooledConnectionString: (
+    mode: PgBouncerPoolMode,
+    database?: string,
+    options?: { applicationName?: string },
+  ) => string;
+  getAdminConnectionString: (mode: PgBouncerPoolMode) => string;
+  stop: () => Promise<void>;
+};
+
+declare global {
+  var emmettSharedPgBouncerTestContainer:
+    SharedContainer<StartedPgBouncerCluster> | undefined;
+}
 
 const formatConnectionString = (params: {
   username: string;
@@ -91,10 +128,12 @@ const buildPgBouncerIni = (params: {
   serverRoundRobin: boolean;
 }): string => {
   const dbEntries = params.databases
-    .map(
-      ({ alias, database, poolMode, poolSize }) =>
-        `${alias} = host=pg port=5432 dbname=${database} pool_mode=${poolMode}${poolSize !== undefined ? ` pool_size=${poolSize}` : ''}`,
-    )
+    .map(({ alias, database, poolMode, poolSize }) => {
+      const dbPart = database && database !== '*' ? ` dbname=${database}` : '';
+      const poolSizePart =
+        poolSize !== undefined ? ` pool_size=${poolSize}` : '';
+      return `${alias} = host=pg port=5432${dbPart} pool_mode=${poolMode}${poolSizePart}`;
+    })
     .join('\n');
 
   return [
@@ -117,16 +156,57 @@ const buildPgBouncerIni = (params: {
   ].join('\n');
 };
 
+const startPgBouncerSidecar = (params: {
+  image: string;
+  network: StartedNetwork;
+  networkAlias: string;
+  username: string;
+  password: string;
+  databases: PgBouncerDatabaseConfig[];
+  maxClientConn: number;
+  maxPreparedStatements: number;
+  serverRoundRobin: boolean;
+}): Promise<StartedTestContainer> => {
+  const pgbouncerIni = buildPgBouncerIni({
+    databases: params.databases,
+    username: params.username,
+    maxClientConn: params.maxClientConn,
+    maxPreparedStatements: params.maxPreparedStatements,
+    serverRoundRobin: params.serverRoundRobin,
+  });
+  const userlistTxt = `"${params.username}" "${params.password}"\n`;
+
+  return new GenericContainer(params.image)
+    .withNetwork(params.network)
+    .withNetworkAliases(params.networkAlias)
+    .withCopyContentToContainer([
+      { content: pgbouncerIni, target: '/etc/pgbouncer/pgbouncer.ini' },
+      { content: userlistTxt, target: '/etc/pgbouncer/userlist.txt' },
+    ])
+    .withExposedPorts(PGBOUNCER_PORT)
+    .withWaitStrategy(Wait.forListeningPorts())
+    .start();
+};
+
 const stopResources = async (resources: {
-  pgBouncerContainer?: StartedTestContainer;
-  postgresContainer?: StartedPostgreSqlContainer;
+  containers: Array<
+    StartedTestContainer | StartedPostgreSqlContainer | undefined
+  >;
   network?: StartedNetwork;
 }): Promise<void> => {
-  const containerStops = await Promise.allSettled([
-    resources.pgBouncerContainer?.stop(),
-    resources.postgresContainer?.stop(),
-  ]);
-  const networkStop = await Promise.allSettled([resources.network?.stop()]);
+  const containerStops = await Promise.allSettled(
+    resources.containers
+      .filter(
+        (
+          container,
+        ): container is StartedTestContainer | StartedPostgreSqlContainer =>
+          container !== undefined,
+      )
+      .map((container) => container.stop()),
+  );
+  const networkStop = resources.network
+    ? await Promise.allSettled([resources.network.stop()])
+    : [];
 
   const failures = [...containerStops, ...networkStop].filter(
     (result): result is PromiseRejectedResult => result.status === 'rejected',
@@ -179,8 +259,17 @@ export const getPgBouncerStartedContainer = async (
       .start();
 
     const uniqueDatabases = [
-      ...new Set(databases.map(({ database }) => database)),
-    ].filter((database) => database !== defaultDatabase);
+      ...new Set(
+        databases
+          .map(({ database }) => database)
+          .filter(
+            (database): database is string =>
+              database !== undefined &&
+              database !== '*' &&
+              database !== defaultDatabase,
+          ),
+      ),
+    ];
 
     for (const database of uniqueDatabases) {
       const execResult = await postgresContainer.exec([
@@ -202,31 +291,24 @@ export const getPgBouncerStartedContainer = async (
       }
     }
 
-    const pgbouncerIni = buildPgBouncerIni({
-      databases,
+    pgBouncerContainer = await startPgBouncerSidecar({
+      image,
+      network,
+      networkAlias: 'pgbouncer',
       username,
+      password,
+      databases,
       maxClientConn,
       maxPreparedStatements,
       serverRoundRobin,
     });
-    const userlistTxt = `"${username}" "${password}"\n`;
-
-    pgBouncerContainer = await new GenericContainer(image)
-      .withNetwork(network)
-      .withNetworkAliases('pgbouncer')
-      .withCopyContentToContainer([
-        { content: pgbouncerIni, target: '/etc/pgbouncer/pgbouncer.ini' },
-        { content: userlistTxt, target: '/etc/pgbouncer/userlist.txt' },
-      ])
-      .withExposedPorts(PGBOUNCER_PORT)
-      .withWaitStrategy(Wait.forListeningPorts())
-      .start();
 
     const pgHost = postgresContainer.getHost();
     const pgPort = postgresContainer.getMappedPort(5432);
     const bouncerHost = pgBouncerContainer.getHost();
     const bouncerPort = pgBouncerContainer.getMappedPort(PGBOUNCER_PORT);
-    const defaultAlias = databases[0]!.alias;
+    const defaultAlias =
+      databases[0]!.alias === '*' ? defaultDatabase : databases[0]!.alias;
 
     return {
       postgresContainer,
@@ -262,14 +344,173 @@ export const getPgBouncerStartedContainer = async (
           database: 'pgbouncer',
         }),
       stop: () =>
-        stopResources({ pgBouncerContainer, postgresContainer, network }),
+        stopResources({
+          containers: [pgBouncerContainer, postgresContainer],
+          network,
+        }),
     };
   } catch (error) {
     await stopResources({
-      pgBouncerContainer,
-      postgresContainer,
+      containers: [pgBouncerContainer, postgresContainer],
       network,
     }).catch(() => undefined);
     throw error;
   }
 };
+
+export const getPgBouncerClusterStartedContainer = async (
+  options: PgBouncerClusterOptions = {},
+): Promise<StartedPgBouncerCluster> => {
+  const image = options.image ?? PGBOUNCER_DEFAULT_IMAGE;
+  const username = options.username ?? 'postgres';
+  const password = options.password ?? 'postgres';
+  const defaultDatabase = options.defaultDatabase ?? 'postgres';
+  const sessionPoolSize = options.sessionPoolSize ?? 20;
+  const transactionPoolSize = options.transactionPoolSize ?? 2;
+  const maxClientConn = options.maxClientConn ?? 100;
+  const maxPreparedStatements = options.maxPreparedStatements ?? 0;
+  const serverRoundRobin = options.serverRoundRobin ?? true;
+
+  const network = await new Network().start();
+  let postgresContainer: StartedPostgreSqlContainer | undefined;
+  let sessionPgBouncerContainer: StartedTestContainer | undefined;
+  let transactionPgBouncerContainer: StartedTestContainer | undefined;
+
+  try {
+    const basePostgresContainer = options.postgresVersion
+      ? getPostgreSQLContainer({ version: options.postgresVersion })
+      : getPostgreSQLContainer();
+
+    postgresContainer = await basePostgresContainer
+      .withNetwork(network)
+      .withNetworkAliases('pg')
+      .withDatabase(defaultDatabase)
+      .withUsername(username)
+      .withPassword(password)
+      .start();
+
+    [sessionPgBouncerContainer, transactionPgBouncerContainer] =
+      await Promise.all([
+        startPgBouncerSidecar({
+          image,
+          network,
+          networkAlias: 'pgbouncer-session',
+          username,
+          password,
+          databases: [
+            {
+              alias: '*',
+              poolMode: 'session',
+              poolSize: sessionPoolSize,
+            },
+          ],
+          maxClientConn,
+          maxPreparedStatements,
+          serverRoundRobin,
+        }),
+        startPgBouncerSidecar({
+          image,
+          network,
+          networkAlias: 'pgbouncer-transaction',
+          username,
+          password,
+          databases: [
+            {
+              alias: '*',
+              poolMode: 'transaction',
+              poolSize: transactionPoolSize,
+            },
+          ],
+          maxClientConn,
+          maxPreparedStatements,
+          serverRoundRobin,
+        }),
+      ]);
+
+    const pgHost = postgresContainer.getHost();
+    const pgPort = postgresContainer.getMappedPort(5432);
+    const bouncerByMode = {
+      session: {
+        host: sessionPgBouncerContainer.getHost(),
+        port: sessionPgBouncerContainer.getMappedPort(PGBOUNCER_PORT),
+      },
+      transaction: {
+        host: transactionPgBouncerContainer.getHost(),
+        port: transactionPgBouncerContainer.getMappedPort(PGBOUNCER_PORT),
+      },
+    };
+
+    return {
+      postgresContainer,
+      sessionPgBouncerContainer,
+      transactionPgBouncerContainer,
+      network,
+      getDirectConnectionString: (
+        database = defaultDatabase,
+        connectionOptions,
+      ) =>
+        formatConnectionString({
+          username,
+          password,
+          host: pgHost,
+          port: pgPort,
+          database,
+          applicationName: connectionOptions?.applicationName,
+        }),
+      getPooledConnectionString: (
+        mode,
+        database = defaultDatabase,
+        connectionOptions,
+      ) =>
+        formatConnectionString({
+          username,
+          password,
+          host: bouncerByMode[mode].host,
+          port: bouncerByMode[mode].port,
+          database,
+          applicationName: connectionOptions?.applicationName,
+        }),
+      getAdminConnectionString: (mode) =>
+        formatConnectionString({
+          username,
+          password,
+          host: bouncerByMode[mode].host,
+          port: bouncerByMode[mode].port,
+          database: 'pgbouncer',
+        }),
+      stop: () =>
+        stopResources({
+          containers: [
+            sessionPgBouncerContainer,
+            transactionPgBouncerContainer,
+            postgresContainer,
+          ],
+          network,
+        }),
+    };
+  } catch (error) {
+    await stopResources({
+      containers: [
+        sessionPgBouncerContainer,
+        transactionPgBouncerContainer,
+        postgresContainer,
+      ],
+      network,
+    }).catch(() => undefined);
+    throw error;
+  }
+};
+
+const sharedPgBouncer = sharedContainer(
+  {
+    get: () => globalThis.emmettSharedPgBouncerTestContainer,
+    set: (shared) => {
+      globalThis.emmettSharedPgBouncerTestContainer = shared;
+    },
+  },
+  () => getPgBouncerClusterStartedContainer(),
+);
+
+export const getSharedPgBouncerTestContainer = sharedPgBouncer.acquire;
+
+export const releaseSharedPgBouncerTestContainer = sharedPgBouncer.release;

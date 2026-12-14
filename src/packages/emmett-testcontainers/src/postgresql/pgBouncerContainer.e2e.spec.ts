@@ -4,7 +4,10 @@ import {
   assertTrue,
 } from '@event-driven-io/emmett';
 import { describe, it } from 'vitest';
-import { getPgBouncerStartedContainer } from './pgBouncerContainer';
+import {
+  getPgBouncerClusterStartedContainer,
+  getPgBouncerStartedContainer,
+} from './pgBouncerContainer';
 
 void describe('PgBouncer container', () => {
   void it('starts PostgreSQL behind PgBouncer and routes queries in configured pool modes', async () => {
@@ -87,6 +90,87 @@ void describe('PgBouncer container', () => {
       assertTrue(pooledUrl.port !== directUrl.port);
     } finally {
       await container.stop();
+    }
+  });
+
+  void it('starts a dual-mode PgBouncer cluster that routes dynamically created databases through session and transaction pools', async () => {
+    // Given
+    const cluster = await getPgBouncerClusterStartedContainer({
+      sessionPoolSize: 4,
+      transactionPoolSize: 2,
+    });
+
+    try {
+      const createDb = await cluster.postgresContainer.exec([
+        'psql',
+        '-U',
+        'postgres',
+        '-d',
+        'postgres',
+        '-v',
+        'ON_ERROR_STOP=1',
+        '-c',
+        'CREATE DATABASE dynamic_test_db',
+      ]);
+      assertEqual(createDb.exitCode, 0);
+
+      // When
+      const sessionQuery = await cluster.postgresContainer.exec([
+        'env',
+        'PGPASSWORD=postgres',
+        'psql',
+        '-h',
+        'pgbouncer-session',
+        '-p',
+        '5432',
+        '-U',
+        'postgres',
+        '-d',
+        'dynamic_test_db',
+        '-tAc',
+        'SELECT current_database()',
+      ]);
+      const txQuery = await cluster.postgresContainer.exec([
+        'env',
+        'PGPASSWORD=postgres',
+        'psql',
+        '-h',
+        'pgbouncer-transaction',
+        '-p',
+        '5432',
+        '-U',
+        'postgres',
+        '-d',
+        'dynamic_test_db',
+        '-tAc',
+        'SELECT current_database()',
+      ]);
+      const txPools = await cluster.postgresContainer.exec([
+        'env',
+        'PGPASSWORD=postgres',
+        'psql',
+        '-h',
+        'pgbouncer-transaction',
+        '-p',
+        '5432',
+        '-U',
+        'postgres',
+        '-d',
+        'pgbouncer',
+        '-tAc',
+        'SHOW POOLS',
+      ]);
+
+      // Then
+      assertEqual(sessionQuery.exitCode, 0);
+      assertEqual(sessionQuery.output.trim(), 'dynamic_test_db');
+      assertEqual(txQuery.exitCode, 0);
+      assertEqual(txQuery.output.trim(), 'dynamic_test_db');
+      assertEqual(txPools.exitCode, 0);
+      assertTrue(txPools.output.includes('dynamic_test_db'));
+      assertTrue(txPools.output.includes('transaction'));
+    } finally {
+      await cluster.stop();
     }
   });
 
