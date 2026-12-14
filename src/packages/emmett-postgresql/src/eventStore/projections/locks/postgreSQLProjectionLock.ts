@@ -62,6 +62,6 @@ export const toProjectionLockKey = ({
   TryAcquireProjectionLockOptions,
   'databaseSchemaName' | 'projectionName' | 'partition' | 'version'
 >): string =>
-  databaseSchemaName && databaseSchemaName !== 'public'
-    ? `${databaseSchemaName}:${partition}:${projectionName}:${version}`
+  databaseSchemaName
+    ? `${partition}:${projectionName}:${version}:${databaseSchemaName}`
     : `${partition}:${projectionName}:${version}`;

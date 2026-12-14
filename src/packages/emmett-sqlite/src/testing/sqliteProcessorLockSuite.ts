@@ -1,6 +1,7 @@
 import {
   ObservabilityScope,
   ObservabilitySpec,
+  type ObservabilityTestConfig,
 } from '@event-driven-io/almanac';
 import { SQL } from '@event-driven-io/dumbo';
 import {
@@ -30,6 +31,7 @@ import { sqliteEventStoreConsumer } from '../eventStore/consumers/sqliteEventSto
 import {
   sqliteProcessorLock,
   toSQLiteProcessorLockKey,
+  type SQLiteProcessorLock,
 } from '../eventStore/consumers/sqliteProcessor';
 import {
   readProcessorCheckpoint,
@@ -346,6 +348,46 @@ export const registerSQLiteProcessorLockTests = <
       lockTimeoutSeconds: 0,
     });
     assertEqual(lock.renewIntervalInMs, 0);
+  });
+
+  void it('appends explicit databaseSchemaName at the end of SQLite lock keys', () => {
+    assertEqual(
+      toSQLiteProcessorLockKey({
+        processorId: 'orders',
+        partition: defaultTag,
+        version: 1,
+      }),
+      `${defaultTag}:orders:1`,
+    );
+    assertEqual(
+      toSQLiteProcessorLockKey({
+        databaseSchemaName: 'tenant_a',
+        processorId: 'orders',
+        partition: defaultTag,
+        version: 1,
+      }),
+      `${defaultTag}:orders:1:tenant_a`,
+    );
+  });
+
+  void it('returns false without creating a row when renewing an unacquired SQLite lock', async () => {
+    const pool = fixture.getPool();
+    const processorId = 'sqlite-renew-not-held';
+
+    const lock = sqliteProcessorLock({
+      processorId,
+      partition: defaultTag,
+      version: 1,
+      processorInstanceId: `${processorId}:a`,
+      lockTimeoutSeconds: 30,
+    });
+
+    assertFalse(await lock.renew!({ execute: pool.execute }));
+
+    const rows = await pool.execute.query<{ processor_id: string }>(
+      SQL`SELECT processor_id FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
+    );
+    assertEqual(rows.rows.length, 0);
   });
 
   void it('returns TAKEN_OVER on owner mismatch for both initial and steady-state checkpoint writes', async () => {
@@ -840,32 +882,52 @@ export const registerSQLiteProcessorLockTests = <
     assertEqual(acquireCalls, 1);
   });
 
-  void it('records not_held on unacquired renew and release without creating a processor row', async () => {
-    const pool = fixture.getPool();
-    const processorId = 'sqlite-lock-obs-not-held';
-    const S = EmmettSpans.processor.lock;
-    const A = EmmettAttributes.processor.lock;
+  const S = EmmettSpans.processor.lock;
+  const A = EmmettAttributes.processor.lock;
 
-    const lock = sqliteProcessorLock({
-      processorId,
-      partition: defaultTag,
-      version: 1,
-      processorInstanceId: `${processorId}:a`,
-      lockTimeoutSeconds: 30,
+  const observedLock = (
+    lock: SQLiteProcessorLock,
+    config: ObservabilityTestConfig,
+  ) => {
+    const pool = fixture.getPool();
+    const observability = ObservabilityScope({
+      ...config,
+      attributePrefix: 'emmett',
     });
+    return {
+      tryAcquire: () =>
+        observability.startScope(S.acquire, (observabilityScope) =>
+          lock.tryAcquire({ execute: pool.execute, observabilityScope }),
+        ),
+      renew: () =>
+        observability.startScope(S.renew, (observabilityScope) =>
+          lock.renew!({ execute: pool.execute, observabilityScope }),
+        ),
+      release: () =>
+        observability.startScope(S.release, (observabilityScope) =>
+          lock.release({ execute: pool.execute, observabilityScope }),
+        ),
+    };
+  };
+
+  void it('records not_held on unacquired renew and release spans', async () => {
+    const processorId = 'sqlite-lock-obs-not-held';
 
     await givenObservability((config) =>
-      ObservabilityScope({ ...config, attributePrefix: 'emmett' }),
+      observedLock(
+        sqliteProcessorLock({
+          processorId,
+          partition: defaultTag,
+          version: 1,
+          processorInstanceId: `${processorId}:a`,
+          lockTimeoutSeconds: 30,
+        }),
+        config,
+      ),
     )
-      .when(async (observability) => {
-        assertFalse(
-          await observability.startScope(S.renew, (scope) =>
-            lock.renew!({ execute: pool.execute, observabilityScope: scope }),
-          ),
-        );
-        await observability.startScope(S.release, (scope) =>
-          lock.release({ execute: pool.execute, observabilityScope: scope }),
-        );
+      .when(async (lock) => {
+        await lock.renew();
+        await lock.release();
       })
       .then(({ spans }) => {
         spans
@@ -879,59 +941,32 @@ export const registerSQLiteProcessorLockTests = <
           })
           .noLogs();
       });
-
-    const rows = await pool.execute.query<{ processor_id: string }>(
-      SQL`SELECT processor_id FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
-    );
-    assertEqual(rows.rows.length, 0);
   });
 
   void it('records acquired, reused, renewed, and released outcomes on lock spans', async () => {
-    const pool = fixture.getPool();
     const processorId = 'sqlite-lock-obs-lifecycle';
     let now = 1_000;
     const clock = { now: () => now };
-    const S = EmmettSpans.processor.lock;
-    const A = EmmettAttributes.processor.lock;
-
-    const lock = sqliteProcessorLock({
-      processorId,
-      partition: defaultTag,
-      version: 1,
-      processorInstanceId: `${processorId}:a`,
-      lockTimeoutSeconds: 30,
-      clock,
-    });
 
     await givenObservability((config) =>
-      ObservabilityScope({ ...config, attributePrefix: 'emmett' }),
+      observedLock(
+        sqliteProcessorLock({
+          processorId,
+          partition: defaultTag,
+          version: 1,
+          processorInstanceId: `${processorId}:a`,
+          lockTimeoutSeconds: 30,
+          clock,
+        }),
+        config,
+      ),
     )
-      .when(async (observability) => {
-        assertTrue(
-          await observability.startScope(S.acquire, (scope) =>
-            lock.tryAcquire({
-              execute: pool.execute,
-              observabilityScope: scope,
-            }),
-          ),
-        );
-        assertTrue(
-          await observability.startScope(S.acquire, (scope) =>
-            lock.tryAcquire({
-              execute: pool.execute,
-              observabilityScope: scope,
-            }),
-          ),
-        );
+      .when(async (lock) => {
+        await lock.tryAcquire();
+        await lock.tryAcquire();
         now = 10_000;
-        assertTrue(
-          await observability.startScope(S.renew, (scope) =>
-            lock.renew!({ execute: pool.execute, observabilityScope: scope }),
-          ),
-        );
-        await observability.startScope(S.release, (scope) =>
-          lock.release({ execute: pool.execute, observabilityScope: scope }),
-        );
+        await lock.renew();
+        await lock.release();
       })
       .then(({ spans }) => {
         spans
@@ -962,40 +997,33 @@ export const registerSQLiteProcessorLockTests = <
     const processorId = 'sqlite-lock-obs-renew-taken-over';
     let now = 1_000;
     const clock = { now: () => now };
-    const S = EmmettSpans.processor.lock;
-    const A = EmmettAttributes.processor.lock;
 
-    const lockA = sqliteProcessorLock({
-      processorId,
-      partition: defaultTag,
-      version: 1,
-      processorInstanceId: `${processorId}:a`,
-      lockTimeoutSeconds: 30,
-      clock,
-    });
-    const lockB = sqliteProcessorLock({
-      processorId,
-      partition: defaultTag,
-      version: 1,
-      processorInstanceId: `${processorId}:b`,
-      lockTimeoutSeconds: 30,
-      clock,
-    });
-
-    await givenObservability((config) =>
-      ObservabilityScope({ ...config, attributePrefix: 'emmett' }),
-    )
-      .when(async (observability) => {
-        assertTrue(await lockA.tryAcquire({ execute: pool.execute }));
-        now = 50_000;
-        assertTrue(await lockB.tryAcquire({ execute: pool.execute }));
-        assertFalse(
-          await observability.startScope(S.renew, (scope) =>
-            lockA.renew!({ execute: pool.execute, observabilityScope: scope }),
-          ),
-        );
-        await lockB.release({ execute: pool.execute });
-      })
+    await givenObservability(async (config) => {
+      const lockA = sqliteProcessorLock({
+        processorId,
+        partition: defaultTag,
+        version: 1,
+        processorInstanceId: `${processorId}:a`,
+        lockTimeoutSeconds: 30,
+        clock,
+      });
+      const lockB = sqliteProcessorLock({
+        processorId,
+        partition: defaultTag,
+        version: 1,
+        processorInstanceId: `${processorId}:b`,
+        lockTimeoutSeconds: 30,
+        clock,
+      });
+      await lockA.tryAcquire({ execute: pool.execute });
+      now = 50_000;
+      await lockB.tryAcquire({ execute: pool.execute });
+      return {
+        lock: observedLock(lockA, config),
+        close: () => lockB.release({ execute: pool.execute }),
+      };
+    })
+      .when(({ lock }) => lock.renew())
       .then(({ spans }) => {
         spans
           .hasSingleSpanNamed(S.renew.operation, {
@@ -1010,38 +1038,33 @@ export const registerSQLiteProcessorLockTests = <
     const processorId = 'sqlite-lock-obs-release-taken-over';
     let now = 1_000;
     const clock = { now: () => now };
-    const S = EmmettSpans.processor.lock;
-    const A = EmmettAttributes.processor.lock;
 
-    const lockA = sqliteProcessorLock({
-      processorId,
-      partition: defaultTag,
-      version: 1,
-      processorInstanceId: `${processorId}:a`,
-      lockTimeoutSeconds: 30,
-      clock,
-    });
-    const lockB = sqliteProcessorLock({
-      processorId,
-      partition: defaultTag,
-      version: 1,
-      processorInstanceId: `${processorId}:b`,
-      lockTimeoutSeconds: 30,
-      clock,
-    });
-
-    await givenObservability((config) =>
-      ObservabilityScope({ ...config, attributePrefix: 'emmett' }),
-    )
-      .when(async (observability) => {
-        assertTrue(await lockA.tryAcquire({ execute: pool.execute }));
-        now = 50_000;
-        assertTrue(await lockB.tryAcquire({ execute: pool.execute }));
-        await observability.startScope(S.release, (scope) =>
-          lockA.release({ execute: pool.execute, observabilityScope: scope }),
-        );
-        await lockB.release({ execute: pool.execute });
-      })
+    await givenObservability(async (config) => {
+      const lockA = sqliteProcessorLock({
+        processorId,
+        partition: defaultTag,
+        version: 1,
+        processorInstanceId: `${processorId}:a`,
+        lockTimeoutSeconds: 30,
+        clock,
+      });
+      const lockB = sqliteProcessorLock({
+        processorId,
+        partition: defaultTag,
+        version: 1,
+        processorInstanceId: `${processorId}:b`,
+        lockTimeoutSeconds: 30,
+        clock,
+      });
+      await lockA.tryAcquire({ execute: pool.execute });
+      now = 50_000;
+      await lockB.tryAcquire({ execute: pool.execute });
+      return {
+        lock: observedLock(lockA, config),
+        close: () => lockB.release({ execute: pool.execute }),
+      };
+    })
+      .when(({ lock }) => lock.release())
       .then(({ spans }) => {
         spans
           .hasSingleSpanNamed(S.release.operation, {
