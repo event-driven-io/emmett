@@ -1653,6 +1653,42 @@ void describe('tryAcquireProcessorLock', () => {
       assertEqual(projKeyPublic, `${defaultTag}:orders_summary:1:public`);
       assertEqual(projKeyA, `${defaultTag}:orders_summary:1:schema_a`);
       assertEqual(projKeyB, `${defaultTag}:orders_summary:1:schema_b`);
+
+      const projection = {
+        name: 'orders_summary',
+        handlingType: 'async' as const,
+        kind: 'async',
+        version: 1,
+      };
+      assertEqual(
+        toProcessorLockKey({
+          processorId: 'orders',
+          partition: defaultTag,
+          version: 1,
+          projection,
+        }),
+        projKeyDefault,
+      );
+      assertEqual(
+        toProcessorLockKey({
+          databaseSchemaName: 'schema_a',
+          processorId: 'orders',
+          partition: defaultTag,
+          version: 1,
+          projection,
+        }),
+        projKeyA,
+      );
+      assertEqual(
+        toProcessorLockKey({
+          databaseSchemaName: 'schema_b',
+          processorId: 'orders',
+          partition: defaultTag,
+          version: 1,
+          projection,
+        }),
+        projKeyB,
+      );
     });
 
     void it('permits concurrent processor lock acquisition across custom schemas', async () => {
