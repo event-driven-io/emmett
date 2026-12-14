@@ -182,9 +182,7 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
       try {
         await store.schema.migrate();
 
-        const consumer = store.consumer<ProductItemAdded>({
-          stopWhen: { noMessagesLeft: true },
-        });
+        const consumer = store.consumer<ProductItemAdded>();
         consumer.projector({
           processorId,
           projection: postgreSQLProjection<ProductItemAdded>({
@@ -194,10 +192,16 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
           }),
         });
 
-        await store.appendToStream(`shopping_cart-${uuid()}`, [
-          { type: 'ProductItemAdded', data: { productItem } },
-        ]);
-        await consumer.start();
+        const { lastEventGlobalPosition } = await store.appendToStream(
+          `shopping_cart-${uuid()}`,
+          [{ type: 'ProductItemAdded', data: { productItem } }],
+        );
+        try {
+          void consumer.start();
+          await consumer.whenProcessed(lastEventGlobalPosition);
+        } finally {
+          await consumer.close();
+        }
 
         const checkpoint = await readProcessorCheckpoint(pool.execute, {
           processorId,

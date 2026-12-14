@@ -308,12 +308,14 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
 
   void it('verifies last_updated is updated on checkpoint update', async () => {
     const processorId = 'processor-timestamps-update';
+    const clock = Clock.fixed();
 
     await storeProcessorCheckpoint(pool.execute, {
       processorId,
       lastProcessedCheckpoint: null,
       newCheckpoint: checkpoint1,
       version: 1,
+      clock,
     });
 
     const timestampsBefore = await getProcessorTimestamps(pool.execute, {
@@ -321,13 +323,14 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       partition: defaultTag,
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    clock.advanceBy(1_000);
 
     await storeProcessorCheckpoint(pool.execute, {
       processorId,
       lastProcessedCheckpoint: checkpoint1,
       newCheckpoint: checkpoint2,
       version: 1,
+      clock,
     });
 
     const timestampsAfter = await getProcessorTimestamps(pool.execute, {
