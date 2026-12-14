@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`1.1.0 schema migration > 1.1.0 schema is the latest one 1`] = `
+exports[`1.0.0 schema migration > 1.0.0 schema is the latest one 1`] = `
 {
   "ignoreHashMismatch": true,
   "name": "emt:sqlite:eventstore:initial",
@@ -130,10 +130,10 @@ exports[`1.1.0 schema migration > 1.1.0 schema is the latest one 1`] = `
 }
 `;
 
-exports[`1.1.0 schema migration > 1.1.0 schema is unchanged 1`] = `
+exports[`1.0.0 schema migration > 1.0.0 schema is unchanged 1`] = `
 [
   {
-    "name": "emt:sqlite:eventstore:1.1.0:processor-lock-timestamps",
+    "name": "emt:sqlite:eventstore:1.0.0:processor-lock-timestamps",
     "sqls": [
       {
         "__brand": "tokenized-sql",

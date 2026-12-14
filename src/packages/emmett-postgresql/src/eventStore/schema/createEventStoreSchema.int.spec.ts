@@ -29,7 +29,7 @@ import { getPostgreSQLEventStore } from '../postgreSQLEventStore';
 import { createEventStoreSchema } from '../schema';
 import type { EventStoreDatabaseSchemaOptions } from './eventStoreDatabaseSchema';
 import {
-  migration_1_1_0_processorLockFencingFor,
+  migration_1_0_0_processorLockFencingFor,
   schemaMigrationFor,
 } from './migrations';
 import {
@@ -380,7 +380,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
           migration_0_43_0_enforceStreamExistenceFor(schemaOptions),
           migration_0_43_0_addNumericSchemaVersionAppendFor(schemaOptions),
           migration_0_43_0_addMessageTimestampsAppendFor(schemaOptions),
-          migration_1_1_0_processorLockFencingFor(schemaOptions),
+          migration_1_0_0_processorLockFencingFor(schemaOptions),
           schemaMigrationFor(schemaOptions),
         ]);
         assertFalse(
@@ -399,7 +399,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
           migration_0_43_0_enforceStreamExistenceFor(schemaOptions),
           migration_0_43_0_addNumericSchemaVersionAppendFor(schemaOptions),
           migration_0_43_0_addMessageTimestampsAppendFor(schemaOptions),
-          migration_1_1_0_processorLockFencingFor(schemaOptions),
+          migration_1_0_0_processorLockFencingFor(schemaOptions),
           schemaMigrationFor(schemaOptions),
         ]);
         assertTrue(

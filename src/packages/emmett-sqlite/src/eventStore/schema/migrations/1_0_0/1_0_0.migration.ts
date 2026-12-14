@@ -9,7 +9,7 @@ import {
 
 const { plain } = SQL;
 
-export const migration_1_1_0_processorLockTimestamps_SQLsFor = (
+export const migration_1_0_0_processorLockTimestamps_SQLsFor = (
   options?: EventStoreDatabaseSchemaOptions,
 ): SQL[] => {
   const processors = tableReference(
@@ -64,13 +64,13 @@ export const migration_1_1_0_processorLockTimestamps_SQLsFor = (
   ];
 };
 
-export const migration_1_1_0_processorLockTimestampsFor = (
+export const migration_1_0_0_processorLockTimestampsFor = (
   options?: EventStoreDatabaseSchemaOptions,
 ): SQLMigration =>
   sqlMigration(
-    'emt:sqlite:eventstore:1.1.0:processor-lock-timestamps',
-    migration_1_1_0_processorLockTimestamps_SQLsFor(options),
+    'emt:sqlite:eventstore:1.0.0:processor-lock-timestamps',
+    migration_1_0_0_processorLockTimestamps_SQLsFor(options),
   );
 
-export const migration_1_1_0_processorLockTimestamps: SQLMigration =
-  migration_1_1_0_processorLockTimestampsFor();
+export const migration_1_0_0_processorLockTimestamps: SQLMigration =
+  migration_1_0_0_processorLockTimestampsFor();

@@ -18,8 +18,8 @@ import {
 } from '@event-driven-io/emmett';
 import { afterEach, beforeEach, describe, it } from 'vitest';
 import {
-  migration_1_1_0_processorLockFencing,
-  migration_1_1_0_processorLockFencingFor,
+  migration_1_0_0_processorLockFencing,
+  migration_1_0_0_processorLockFencingFor,
   schemaMigration,
   schemaMigrationFor,
 } from '..';
@@ -120,7 +120,7 @@ void describe('Schema migrations tests', () => {
       ...migrations_0_38_7,
       ...migrations_0_42_0,
       ...migrations_0_43_0,
-      migration_1_1_0_processorLockFencing,
+      migration_1_0_0_processorLockFencing,
       schemaMigration,
     ]);
     assertThatArray(skipped).isEmpty();
@@ -157,7 +157,7 @@ void describe('Schema migrations tests', () => {
       migration_0_43_0_enforceStreamExistenceFor(schemaOptions),
       migration_0_43_0_addNumericSchemaVersionAppendFor(schemaOptions),
       migration_0_43_0_addMessageTimestampsAppendFor(schemaOptions),
-      migration_1_1_0_processorLockFencingFor(schemaOptions),
+      migration_1_0_0_processorLockFencingFor(schemaOptions),
       schemaMigrationFor(schemaOptions),
     ]);
     assertThatArray(skipped).isEmpty();
@@ -218,7 +218,7 @@ void describe('Schema migrations tests', () => {
       ...migrations_0_38_7,
       ...migrations_0_42_0,
       ...migrations_0_43_0,
-      migration_1_1_0_processorLockFencing,
+      migration_1_0_0_processorLockFencing,
       schemaMigration,
     ]);
     assertThatArray(skipped).isEmpty();
@@ -238,7 +238,7 @@ void describe('Schema migrations tests', () => {
     assertDeepEqual(applied, [
       ...migrations_0_42_0,
       ...migrations_0_43_0,
-      migration_1_1_0_processorLockFencing,
+      migration_1_0_0_processorLockFencing,
       schemaMigration,
     ]);
     assertDeepEqual(skipped, [...migrations_0_38_7]);
@@ -261,7 +261,7 @@ void describe('Schema migrations tests', () => {
     // Then
     assertDeepEqual(applied, [
       ...migrations_0_43_0,
-      migration_1_1_0_processorLockFencing,
+      migration_1_0_0_processorLockFencing,
       schemaMigration,
     ]);
     assertDeepEqual(skipped, [...migrations_0_38_7, ...migrations_0_42_0]);
@@ -284,7 +284,7 @@ void describe('Schema migrations tests', () => {
 
     // Then
     assertDeepEqual(applied, [
-      migration_1_1_0_processorLockFencing,
+      migration_1_0_0_processorLockFencing,
       schemaMigration,
     ]);
     assertDeepEqual(skipped, [
@@ -366,7 +366,7 @@ void describe('Schema migrations tests', () => {
       ...migrations_0_38_7,
       ...migrations_0_42_0,
       ...migrations_0_43_0,
-      migration_1_1_0_processorLockFencing,
+      migration_1_0_0_processorLockFencing,
       schemaMigration,
     ]);
   });
