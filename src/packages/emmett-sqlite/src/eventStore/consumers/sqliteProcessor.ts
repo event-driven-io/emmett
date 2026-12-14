@@ -183,7 +183,7 @@ export const toSQLiteProcessorLockKey = ({
   'databaseSchemaName' | 'processorId' | 'partition' | 'version'
 >): string =>
   databaseSchemaName
-    ? `${databaseSchemaName}:${partition}:${processorId}:${version}`
+    ? `${partition}:${processorId}:${version}:${databaseSchemaName}`
     : `${partition}:${processorId}:${version}`;
 
 const placeholderCheckpoint = bigInt.toNormalizedString(0n);
