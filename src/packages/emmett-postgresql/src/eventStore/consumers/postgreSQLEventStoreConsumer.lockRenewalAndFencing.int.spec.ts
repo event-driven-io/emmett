@@ -7,6 +7,7 @@ import {
   assertFalse,
   assertTrue,
   asyncAwaiter,
+  Clock,
   defaultTag,
   delay,
   EmmettAttributes,
@@ -15,6 +16,7 @@ import {
   pollingMessageSource,
   unknownTag,
   type Event,
+  type ProcessorCheckpoint,
   type ProcessorLock,
   type RecordedMessageMetadataWithGlobalPosition,
 } from '@event-driven-io/emmett';
@@ -33,6 +35,7 @@ import {
   toProcessorLockKey,
 } from '../projections/locks';
 import { readProcessorCheckpoint } from '../schema/readProcessorCheckpoint';
+import { storeProcessorCheckpoint } from '../schema/storeProcessorCheckpoint';
 import { postgreSQLEventStoreConsumer } from './postgreSQLEventStoreConsumer';
 
 type OrderPlaced = Event<'OrderPlaced', { orderId: string }>;
@@ -84,6 +87,7 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
     const instanceA = `${processorId}:a`;
     const instanceB = `${processorId}:b`;
     const lockTimeoutSeconds = 1;
+    const clock = Clock.fixed('2026-12-14T10:00:00.000Z');
 
     const lockB = postgreSQLProcessorLock({
       processorId,
@@ -91,6 +95,7 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
       version: 1,
       processorInstanceId: instanceB,
       lockTimeoutSeconds,
+      clock,
     });
 
     await givenObservability((config) => {
@@ -113,6 +118,7 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
         connectionString,
         pool,
         source,
+        clock,
         pulling: { batchSize: 1, batchDeadlineInMs: 0 },
         observability: config,
       });
@@ -130,17 +136,16 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
         const runPromise = consumerInstance.start();
         await consumerInstance.whenStarted();
 
-        await pool.execute.command(
-          SQL`UPDATE emt_processors SET last_updated = clock_timestamp() - interval '5 seconds' WHERE processor_id = ${processorId}`,
-        );
+        const expectedMinTimestamp = clock.advanceBy(5_000);
 
         const deadline = Date.now() + 3_000;
         let refreshed = false;
         while (Date.now() < deadline) {
-          const res = await pool.execute.query<{ is_fresh: boolean }>(
-            SQL`SELECT last_updated > clock_timestamp() - interval '1 second' AS is_fresh FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
+          const res = await pool.execute.query<{ last_updated: Date | null }>(
+            SQL`SELECT last_updated FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
           );
-          if (res.rows[0]?.is_fresh) {
+          const lastUpdated = res.rows[0]?.last_updated;
+          if (lastUpdated && lastUpdated.getTime() >= expectedMinTimestamp) {
             refreshed = true;
             break;
           }
@@ -181,6 +186,7 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
     const instanceA = `${processorId}:a`;
     const instanceB = `${processorId}:b`;
     const lockTimeoutSeconds = 1;
+    const clock = Clock.fixed('2026-12-14T10:00:00.000Z');
 
     const lockB = postgreSQLProcessorLock({
       processorId,
@@ -188,6 +194,7 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
       version: 1,
       processorInstanceId: instanceB,
       lockTimeoutSeconds,
+      clock,
     });
 
     await givenObservability((config) => {
@@ -210,6 +217,7 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
         connectionString,
         pool,
         source,
+        clock,
         pulling: { batchSize: 1, batchDeadlineInMs: 0 },
         observability: config,
       });
@@ -227,9 +235,7 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
         const runPromise = consumerInstance.start();
         await consumerInstance.whenStarted();
 
-        await pool.execute.command(
-          SQL`UPDATE emt_processors SET last_updated = clock_timestamp() - interval '5 seconds' WHERE processor_id = ${processorId}`,
-        );
+        clock.advanceBy(5_000);
         const lockBAcquired = await lockB.tryAcquire({ execute: pool.execute });
         assertTrue(lockBAcquired);
 
@@ -258,6 +264,7 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
     const handlerStarted = asyncAwaiter<void>();
     const allowHandlerFinish = asyncAwaiter<void>();
     let handlerCalls = 0;
+    const clock = Clock.fixed('2026-12-14T10:00:00.000Z');
 
     await pool.execute.command(SQL`DELETE FROM test_fencing_projections`);
 
@@ -269,6 +276,7 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
       driver: pgEventStoreDriver,
       connectionString,
       pool,
+      clock,
       pulling: { pullingFrequencyInMs: 10 },
     });
 
@@ -292,9 +300,7 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
     await consumerA.whenStarted();
     await handlerStarted.wait;
 
-    await pool.execute.command(
-      SQL`UPDATE emt_processors SET last_updated = clock_timestamp() - interval '35 seconds' WHERE processor_id = ${processorId}`,
-    );
+    clock.advanceBy(35_000);
 
     const lockB = postgreSQLProcessorLock({
       processorId,
@@ -302,14 +308,22 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
       version: 1,
       processorInstanceId: instanceB,
       lockTimeoutSeconds: 30,
+      clock,
     });
     const lockBAcquired = await lockB.tryAcquire({ execute: pool.execute });
     assertTrue(lockBAcquired);
 
-    const replicaBCheckpoint = '99999999999999999999:9999999999999999999';
-    await pool.execute.command(
-      SQL`UPDATE emt_processors SET last_processed_checkpoint = ${replicaBCheckpoint} WHERE processor_id = ${processorId}`,
-    );
+    const replicaBCheckpoint =
+      '99999999999999999999:9999999999999999999' as ProcessorCheckpoint;
+    const storeB = await storeProcessorCheckpoint(pool.execute, {
+      processorId,
+      version: 1,
+      lastProcessedCheckpoint: null,
+      newCheckpoint: replicaBCheckpoint,
+      processorInstanceId: instanceB,
+      clock,
+    });
+    assertTrue(storeB.success);
 
     allowHandlerFinish.resolve();
     await runPromise;

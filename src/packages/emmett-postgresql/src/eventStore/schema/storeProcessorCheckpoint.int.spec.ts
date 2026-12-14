@@ -6,6 +6,7 @@ import {
   assertIsNotNull,
   assertThrowsAsync,
   assertTrue,
+  Clock,
   defaultTag,
   unknownTag,
   type Event,
@@ -544,6 +545,7 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
 
   void it('rejects stalled Replica A with TAKEN_OVER even after Replica B cleanly released its lock back to unknownTag', async () => {
     const processorId = 'processor-taken-over-after-release';
+    const clock = Clock.fixed('2026-12-14T10:00:00.000Z');
 
     const acquiredA = await tryAcquireProcessorLock(pool.execute, {
       lockKey: processorId,
@@ -552,12 +554,11 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       partition: defaultTag,
       processorInstanceId: 'inst-a',
       lockTimeoutSeconds: 30,
+      clock,
     });
     assertTrue(acquiredA.acquired);
 
-    await pool.execute.command(
-      SQL`UPDATE emt_processors SET last_updated = clock_timestamp() - interval '35 seconds' WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
-    );
+    clock.advanceBy(35_000);
 
     const acquiredB = await tryAcquireProcessorLock(pool.execute, {
       lockKey: processorId,
@@ -566,6 +567,7 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       partition: defaultTag,
       processorInstanceId: 'inst-b',
       lockTimeoutSeconds: 30,
+      clock,
     });
     assertTrue(acquiredB.acquired);
 
@@ -575,6 +577,7 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 1,
       partition: defaultTag,
       processorInstanceId: 'inst-b',
+      clock,
     });
     assertTrue(releasedB);
 
@@ -589,6 +592,7 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       newCheckpoint: checkpoint1,
       version: 1,
       processorInstanceId: 'inst-a',
+      clock,
     });
     assertDeepEqual(stalledAResult, {
       success: false,

@@ -1,5 +1,6 @@
 import {
   assertExpectedVersionMatchesCurrent,
+  Clock,
   handleInlineProjections,
   eventStoreCollector,
   eventStoreObservability,
@@ -19,7 +20,6 @@ import {
   type AnyMessage,
   type AppendToStreamOptions,
   type AppendToStreamResult,
-  type Clock,
   type Closeable,
   type DefaultEventStoreOptions,
   type Event,
@@ -509,7 +509,7 @@ export function getMongoDBEventStore(
           MongoDBEventStoreDefaultStreamVersion,
         );
 
-        const now = new Date(clock.now());
+        const now = Clock.nowDate(clock);
         const prepared = prepareMessagesToAppend(streamName, events, {
           timestamp: now,
           generateMessageId,

@@ -1,8 +1,8 @@
 import { single, type SQLExecutor } from '@event-driven-io/dumbo';
 import {
+  Clock,
   hashText,
   isBigint,
-  type Clock,
   type ProjectionHandlingType,
 } from '@event-driven-io/emmett';
 import {
@@ -10,9 +10,6 @@ import {
   callTryAcquireProcessorLock,
   renewProcessorLockSQL,
 } from '../../schema/processors/processorsLocks';
-
-const toNowIso = (clock?: Clock): string | null =>
-  clock !== undefined ? new Date(clock.now()).toISOString() : null;
 
 export type TryAcquireProcessorLockOptions = {
   databaseSchemaName?: string;
@@ -66,7 +63,7 @@ export const tryAcquireProcessorLock = async (
         projectionKind: options.projection?.kind ?? null,
         lockTimeoutSeconds:
           options.lockTimeoutSeconds ?? PROCESSOR_LOCK_DEFAULT_TIMEOUT_SECONDS,
-        now: toNowIso(options.clock),
+        now: options.clock ? Clock.nowIso(options.clock) : null,
       }),
     ),
   );
@@ -105,7 +102,7 @@ export const releaseProcessorLock = async (
         version: options.version,
         processorInstanceId: options.processorInstanceId,
         projectionName: options.projectionName ?? null,
-        now: toNowIso(options.clock),
+        now: options.clock ? Clock.nowIso(options.clock) : null,
       }),
     ),
   );
@@ -133,7 +130,7 @@ export const renewProcessorLock = async (
       partition: options.partition,
       version: options.version,
       processorInstanceId: options.processorInstanceId,
-      now: toNowIso(options.clock),
+      now: options.clock ? Clock.nowIso(options.clock) : null,
     }),
   );
 
