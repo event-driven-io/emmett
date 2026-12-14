@@ -25,16 +25,19 @@ import {
   getPostgreSQLEventStore,
   type PostgresEventStore,
 } from '../../../postgreSQLEventStore';
-import { tryAcquireProcessorLock } from '../../../projections/locks/tryAcquireProcessorLock';
 import { PostgreSQLEventStoreCheckpoint } from '../../readMessagesBatch';
 import { readProcessorCheckpoint } from '../../readProcessorCheckpoint';
-import { storeProcessorCheckpoint } from '../../storeProcessorCheckpoint';
 import { defaultTag } from '../../typing';
 import { migrations_0_36_0 } from '../0_36_0';
 import { migrations_0_38_7 } from '../0_38_7';
 import { migrations_0_42_0 } from '../0_42_0';
 import { migrations_0_43_0 } from '../0_43_0';
-import { appendToStream, readEvents } from '../0_43_0/legacyApi';
+import {
+  appendToStream,
+  readEvents,
+  storeProcessorCheckpoint,
+  tryAcquireProcessorLock,
+} from '../0_43_0/legacyApi';
 import { migrations_1_1_0 } from './';
 import { pgEventStoreDriver } from '../../../../pg';
 

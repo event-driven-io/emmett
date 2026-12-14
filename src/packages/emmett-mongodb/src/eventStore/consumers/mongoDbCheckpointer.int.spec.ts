@@ -159,60 +159,117 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
         version: 1,
       });
 
-      assertDeepEqual(
-        await checkpointer.reset(
-          { processorId: resetProcessorId, toPosition: resumeToken1 },
-          context(),
-        ),
-        { success: true, newCheckpoint: resumeToken1 },
-      );
-      assertDeepEqual(
-        await checkpointer.read({ processorId: resetProcessorId }, context()),
-        { lastCheckpoint: resumeToken1 },
-      );
-    });
-
-    void it('resets a stored checkpoint to BEGINNING when toPosition is omitted or BEGINNING', async () => {
-      const checkpointer = mongoDBCheckpointer();
-      const resetProcessorId = 'processor-reset-mongodb-beginning';
-
-      await storeProcessorCheckpoint(client, {
-        processorId: resetProcessorId,
-        lastStoredCheckpoint: null,
-        newCheckpoint: resumeToken3,
-        version: 1,
-      });
-
-      assertDeepEqual(
-        await checkpointer.reset({ processorId: resetProcessorId }, context()),
-        { success: true, newCheckpoint: null },
-      );
-      assertDeepEqual(
-        await checkpointer.read({ processorId: resetProcessorId }, context()),
-        { lastCheckpoint: null },
-      );
-
-      await checkpointer.reset(
+      const resetResult = await checkpointer.reset(
         { processorId: resetProcessorId, toPosition: resumeToken1 },
         context(),
       );
+      const afterReset = await checkpointer.read(
+        { processorId: resetProcessorId },
+        context(),
+      );
 
-      assertDeepEqual(
-        await checkpointer.reset(
-          { processorId: resetProcessorId, toPosition: 'BEGINNING' },
-          context(),
-        ),
-        { success: true, newCheckpoint: null },
-      );
-      assertDeepEqual(
-        await checkpointer.read({ processorId: resetProcessorId }, context()),
-        { lastCheckpoint: null },
-      );
+      assertDeepEqual(resetResult, {
+        success: true,
+        newCheckpoint: resumeToken1,
+      });
+      assertDeepEqual(afterReset, { lastCheckpoint: resumeToken1 });
     });
 
-    void it('enforces optimistic concurrency when expectedCheckpoint does not match', async () => {
+    void it.each([
+      { label: 'omitted', toPosition: undefined },
+      { label: 'BEGINNING', toPosition: 'BEGINNING' as const },
+    ])(
+      'resets a stored checkpoint to BEGINNING when toPosition is $label',
+      async ({ label, toPosition }) => {
+        const checkpointer = mongoDBCheckpointer();
+        const resetProcessorId = `processor-reset-mongodb-beginning-${label}`;
+
+        await storeProcessorCheckpoint(client, {
+          processorId: resetProcessorId,
+          lastStoredCheckpoint: null,
+          newCheckpoint: resumeToken3,
+          version: 1,
+        });
+
+        const resetResult = await checkpointer.reset(
+          { processorId: resetProcessorId, toPosition },
+          context(),
+        );
+        const afterReset = await checkpointer.read(
+          { processorId: resetProcessorId },
+          context(),
+        );
+
+        assertDeepEqual(resetResult, { success: true, newCheckpoint: null });
+        assertDeepEqual(afterReset, { lastCheckpoint: null });
+      },
+    );
+
+    void it('handles reset to BEGINNING idempotently when no checkpoint exists yet', async () => {
       const checkpointer = mongoDBCheckpointer();
-      const resetProcessorId = 'processor-reset-mongodb-occ';
+      const processorId = 'processor-reset-unknown-beginning';
+
+      const resetResult = await checkpointer.reset({ processorId }, context());
+      const afterReset = await checkpointer.read({ processorId }, context());
+
+      assertDeepEqual(resetResult, { success: true, newCheckpoint: null });
+      assertDeepEqual(afterReset, { lastCheckpoint: null });
+    });
+
+    void it('sets an explicit position when no checkpoint exists yet', async () => {
+      const checkpointer = mongoDBCheckpointer();
+      const processorId = 'processor-reset-unknown-explicit';
+
+      const resetResult = await checkpointer.reset(
+        { processorId, toPosition: resumeToken1 },
+        context(),
+      );
+      const afterReset = await checkpointer.read({ processorId }, context());
+
+      assertDeepEqual(resetResult, {
+        success: true,
+        newCheckpoint: resumeToken1,
+      });
+      assertDeepEqual(afterReset, { lastCheckpoint: resumeToken1 });
+    });
+
+    void it.each([
+      { label: 'another position', expectedCheckpoint: resumeToken1 },
+      { label: 'null', expectedCheckpoint: null },
+    ])(
+      'returns MISMATCH and leaves stored checkpoint unchanged when expectedCheckpoint is $label',
+      async ({ label, expectedCheckpoint }) => {
+        const checkpointer = mongoDBCheckpointer();
+        const resetProcessorId = `processor-reset-mongodb-occ-mismatch-${label}`;
+
+        await storeProcessorCheckpoint(client, {
+          processorId: resetProcessorId,
+          lastStoredCheckpoint: null,
+          newCheckpoint: resumeToken3,
+          version: 1,
+        });
+
+        const resetResult = await checkpointer.reset(
+          {
+            processorId: resetProcessorId,
+            toPosition: 'BEGINNING',
+            expectedCheckpoint,
+          },
+          context(),
+        );
+        const afterReset = await checkpointer.read(
+          { processorId: resetProcessorId },
+          context(),
+        );
+
+        assertDeepEqual(resetResult, { success: false, reason: 'MISMATCH' });
+        assertDeepEqual(afterReset, { lastCheckpoint: resumeToken3 });
+      },
+    );
+
+    void it('succeeds when expectedCheckpoint matches the stored checkpoint', async () => {
+      const checkpointer = mongoDBCheckpointer();
+      const resetProcessorId = 'processor-reset-mongodb-occ-match';
 
       await storeProcessorCheckpoint(client, {
         processorId: resetProcessorId,
@@ -221,43 +278,7 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
         version: 1,
       });
 
-      const mismatched = await checkpointer.reset(
-        {
-          processorId: resetProcessorId,
-          toPosition: 'BEGINNING',
-          expectedCheckpoint: resumeToken1,
-        },
-        context(),
-      );
-      assertDeepEqual(mismatched, { success: false, reason: 'MISMATCH' });
-
-      const mismatchedNull = await checkpointer.reset(
-        {
-          processorId: resetProcessorId,
-          toPosition: 'BEGINNING',
-          expectedCheckpoint: null,
-        },
-        context(),
-      );
-      assertDeepEqual(mismatchedNull, { success: false, reason: 'MISMATCH' });
-
-      const missingDocMismatch = await storeProcessorCheckpoint(client, {
-        processorId: 'processor-reset-mongodb-missing-doc',
-        lastStoredCheckpoint: resumeToken1,
-        newCheckpoint: resumeToken3,
-        version: 1,
-      });
-      assertDeepEqual(missingDocMismatch, {
-        success: false,
-        reason: 'MISMATCH',
-      });
-
-      assertDeepEqual(
-        await checkpointer.read({ processorId: resetProcessorId }, context()),
-        { lastCheckpoint: resumeToken3 },
-      );
-
-      const matched = await checkpointer.reset(
+      const resetResult = await checkpointer.reset(
         {
           processorId: resetProcessorId,
           toPosition: resumeToken1,
@@ -265,41 +286,57 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
         },
         context(),
       );
-      assertDeepEqual(matched, {
+      const afterReset = await checkpointer.read(
+        { processorId: resetProcessorId },
+        context(),
+      );
+
+      assertDeepEqual(resetResult, {
         success: true,
         newCheckpoint: resumeToken1,
       });
-      assertDeepEqual(
-        await checkpointer.read({ processorId: resetProcessorId }, context()),
-        { lastCheckpoint: resumeToken1 },
-      );
+      assertDeepEqual(afterReset, { lastCheckpoint: resumeToken1 });
     });
 
-    void it('handles reset idempotently when no checkpoint exists yet', async () => {
+    void it('causes a subsequent store using the pre-reset checkpoint to return MISMATCH', async () => {
       const checkpointer = mongoDBCheckpointer();
-      const unknownBeginning = 'processor-reset-unknown-beginning';
-      const unknownExplicit = 'processor-reset-unknown-explicit';
+      const resetProcessorId = 'processor-reset-mongodb-stale-store';
 
-      assertDeepEqual(
-        await checkpointer.reset({ processorId: unknownBeginning }, context()),
-        { success: true, newCheckpoint: null },
-      );
-      assertDeepEqual(
-        await checkpointer.read({ processorId: unknownBeginning }, context()),
-        { lastCheckpoint: null },
+      await storeProcessorCheckpoint(client, {
+        processorId: resetProcessorId,
+        lastStoredCheckpoint: null,
+        newCheckpoint: resumeToken2,
+        version: 1,
+      });
+      await checkpointer.reset(
+        { processorId: resetProcessorId, toPosition: resumeToken1 },
+        context(),
       );
 
-      assertDeepEqual(
-        await checkpointer.reset(
-          { processorId: unknownExplicit, toPosition: resumeToken1 },
-          context(),
-        ),
-        { success: true, newCheckpoint: resumeToken1 },
+      const staleStore = await storeProcessorCheckpoint(client, {
+        processorId: resetProcessorId,
+        lastStoredCheckpoint: resumeToken2,
+        newCheckpoint: resumeToken3,
+        version: 1,
+      });
+      const storedAfter = await checkpointer.read(
+        { processorId: resetProcessorId },
+        context(),
       );
-      assertDeepEqual(
-        await checkpointer.read({ processorId: unknownExplicit }, context()),
-        { lastCheckpoint: resumeToken1 },
-      );
+
+      assertDeepEqual(staleStore, { success: false, reason: 'MISMATCH' });
+      assertDeepEqual(storedAfter, { lastCheckpoint: resumeToken1 });
+    });
+
+    void it('returns MISMATCH when storing with non-null lastStoredCheckpoint for a missing document', async () => {
+      const result = await storeProcessorCheckpoint(client, {
+        processorId: 'processor-reset-mongodb-missing-doc',
+        lastStoredCheckpoint: resumeToken1,
+        newCheckpoint: resumeToken3,
+        version: 1,
+      });
+
+      assertDeepEqual(result, { success: false, reason: 'MISMATCH' });
     });
   });
 });

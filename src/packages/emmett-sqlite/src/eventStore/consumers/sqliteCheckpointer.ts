@@ -28,7 +28,6 @@ export const sqliteCheckpointer = <
   MessageType extends Message = Message,
   Driver extends AnySQLiteEventStoreDriver = AnySQLiteEventStoreDriver,
 >(config?: {
-  useProcessorInstanceId?: boolean;
   clock?: Clock;
 }): SQLiteCheckpointer<MessageType, Driver> => {
   const read: SQLiteCheckpointer<MessageType, Driver>['read'] = async (
@@ -51,10 +50,6 @@ export const sqliteCheckpointer = <
     read,
     store: async (options, context) => {
       const newCheckpoint = getCheckpoint(options.message);
-      const processorInstanceId =
-        config?.useProcessorInstanceId === false
-          ? unknownTag
-          : (options.processorInstanceId ?? unknownTag);
 
       const result = await storeProcessorCheckpoint(context.execute, {
         lastProcessedCheckpoint: options.lastCheckpoint,
@@ -62,7 +57,7 @@ export const sqliteCheckpointer = <
         processorId: options.processorId,
         partition: options.partition,
         version: options.version,
-        processorInstanceId,
+        processorInstanceId: options.processorInstanceId ?? unknownTag,
         databaseSchemaName: context.migrationOptions?.databaseSchemaName,
         clock: config?.clock,
       });
@@ -80,16 +75,6 @@ export const sqliteCheckpointer = <
         options.expectedCheckpoint !== undefined
           ? options.expectedCheckpoint
           : (await read(options, context)).lastCheckpoint;
-
-      if (expectedCheckpoint === null && nextCheckpoint === null) {
-        if (options.expectedCheckpoint === null) {
-          const current = await read(options, context);
-          if (current.lastCheckpoint !== null) {
-            return { success: false, reason: 'MISMATCH' };
-          }
-        }
-        return { success: true, newCheckpoint: null };
-      }
 
       const result = await storeProcessorCheckpoint(context.execute, {
         lastProcessedCheckpoint: expectedCheckpoint,

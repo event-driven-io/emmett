@@ -52,16 +52,6 @@ export const mongoDBCheckpointer = <
           ? options.expectedCheckpoint
           : (await read(options, context)).lastCheckpoint;
 
-      if (expectedCheckpoint === null && nextCheckpoint === null) {
-        if (options.expectedCheckpoint === null) {
-          const current = await read(options, context);
-          if (current.lastCheckpoint !== null) {
-            return { success: false, reason: 'MISMATCH' };
-          }
-        }
-        return { success: true, newCheckpoint: null };
-      }
-
       const result = await storeProcessorCheckpoint(context.session.client, {
         lastStoredCheckpoint: expectedCheckpoint,
         newCheckpoint: nextCheckpoint,

@@ -125,16 +125,17 @@ void describe('PostgreSQL consumer checkpoint reset', () => {
     await run;
     await consumer.close();
 
-    assertEqual(secondBatchAttempts, 1);
-    assertFalse(processor.isActive);
-    assertDeepEqual(
-      await checkpointer.read({ processorId }, checkpointerContext()),
-      { lastCheckpoint: checkpoint1 },
+    const stored = await checkpointer.read(
+      { processorId },
+      checkpointerContext(),
     );
-
     const rows = await pool.execute.query<{ seq: number }>(
       SQL`SELECT seq FROM test_reset_projections WHERE processor_id = ${processorId} ORDER BY id ASC`,
     );
+
+    assertEqual(secondBatchAttempts, 1);
+    assertFalse(processor.isActive);
+    assertDeepEqual(stored, { lastCheckpoint: checkpoint1 });
     assertDeepEqual(
       rows.rows.map((r) => r.seq),
       [1, 2, 3],
@@ -191,10 +192,14 @@ void describe('PostgreSQL consumer checkpoint reset', () => {
     await secondConsumer.start();
     await secondConsumer.close();
 
-    assertDeepEqual(replayed, [2, 3, 4]);
-    assertDeepEqual(
-      await checkpointer.read({ processorId }, checkpointerContext()),
-      { lastCheckpoint: appended.lastEventGlobalPosition },
+    const stored = await checkpointer.read(
+      { processorId },
+      checkpointerContext(),
     );
+
+    assertDeepEqual(replayed, [2, 3, 4]);
+    assertDeepEqual(stored, {
+      lastCheckpoint: appended.lastEventGlobalPosition,
+    });
   });
 });

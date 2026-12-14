@@ -121,6 +121,24 @@ void describe('createEventStoreSchema', () => {
       assertTrue(await functionExists(pool.execute, 'emt_add_partition'));
     });
 
+    void it('creates the v2 processor lock and checkpoint functions', async () => {
+      const storeV2 = await functionExists(
+        pool.execute,
+        'store_processor_checkpoint_v2',
+      );
+      const acquireV2 = await functionExists(
+        pool.execute,
+        'emt_try_acquire_processor_lock_v2',
+      );
+      const releaseV2 = await functionExists(
+        pool.execute,
+        'emt_release_processor_lock_v2',
+      );
+      assertTrue(storeV2);
+      assertTrue(acquireV2);
+      assertTrue(releaseV2);
+    });
+
     void it('does not create the add_module function', async () => {
       assertFalse(await functionExists(pool.execute, 'add_module'));
     });
@@ -284,6 +302,27 @@ void describe('createEventStoreSchema with configured database schemas', () => {
     );
     assertTrue(
       await functionExists(pool.execute, 'emt_add_partition', 'events'),
+    );
+    assertTrue(
+      await functionExists(
+        pool.execute,
+        'store_processor_checkpoint_v2',
+        'events',
+      ),
+    );
+    assertTrue(
+      await functionExists(
+        pool.execute,
+        'emt_try_acquire_processor_lock_v2',
+        'events',
+      ),
+    );
+    assertTrue(
+      await functionExists(
+        pool.execute,
+        'emt_release_processor_lock_v2',
+        'events',
+      ),
     );
 
     assertFalse(await tableExists(pool.execute, 'emt_streams', 'public'));

@@ -691,6 +691,13 @@ void describe('Processor lock', () => {
         processorId,
         processorInstanceId: instanceA,
         checkpoints: checkpointer,
+        lock: {
+          lock: {
+            processorInstanceId: instanceA,
+            tryAcquire: () => Promise.resolve(true),
+            release: () => Promise.resolve(),
+          },
+        },
         processingScope,
         retry: { retries: 3, minTimeout: 1, maxTimeout: 5 },
         eachMessage: async (message) => {
@@ -1246,6 +1253,40 @@ void describe('Processor lock', () => {
       assertEqual(acquireCalls, 2);
       assertTrue(processor.isActive);
       await processor.close();
+    });
+
+    void it('omits processorInstanceId on checkpoint store when lock has no processorInstanceId', async () => {
+      const receivedInstanceIds: Array<string | undefined> = [];
+
+      const checkpointer: Checkpointer<TestEvent, TestMetadata> = {
+        read: () => Promise.resolve({ lastCheckpoint: null }),
+        store: (options) => {
+          receivedInstanceIds.push(options.processorInstanceId);
+          return Promise.resolve({
+            success: true,
+            newCheckpoint: options.message.metadata.checkpoint,
+          });
+        },
+        reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
+      };
+
+      const processor = reactor<TestEvent, TestMetadata>({
+        processorId: uuid(),
+        checkpoints: checkpointer,
+        lock: {
+          lock: {
+            tryAcquire: () => Promise.resolve(true),
+            release: () => Promise.resolve(),
+          },
+        },
+        eachMessage: () => Promise.resolve(),
+      });
+
+      await processor.start();
+      await processor.handle([testMessage(1)], {});
+      await processor.close();
+
+      assertDeepEqual(receivedInstanceIds, [undefined]);
     });
   });
 });

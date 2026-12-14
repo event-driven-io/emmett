@@ -1229,12 +1229,13 @@ void describe('tryAcquireProcessorLock', () => {
       });
       assertEqual(lock.renewIntervalInMs, 10_000);
 
-      assertFalse(await lock.renew!({ execute: pool.execute }));
-
+      const renewed = await lock.renew!({ execute: pool.execute });
       const status = await getProcessorStatus(pool.execute, {
         processorId,
         ...defaultPartitionAndVersion1,
       });
+
+      assertFalse(renewed);
       assertEqual(status, null);
     });
 
@@ -1255,15 +1256,19 @@ void describe('tryAcquireProcessorLock', () => {
         lockTimeoutSeconds: 30,
       });
 
-      assertTrue(await lockA.tryAcquire({ execute: pool.execute }));
+      const acquiredA = await lockA.tryAcquire({ execute: pool.execute });
+      assertTrue(acquiredA);
       await setProcessorLastUpdated(pool.execute, {
         processorId,
         ...defaultPartitionAndVersion1,
         secondsAgo: 35,
       });
 
-      assertTrue(await lockA.renew!({ execute: pool.execute }));
-      assertFalse(await lockB.tryAcquire({ execute: pool.execute }));
+      const renewed = await lockA.renew!({ execute: pool.execute });
+      const acquiredB = await lockB.tryAcquire({ execute: pool.execute });
+
+      assertTrue(renewed);
+      assertFalse(acquiredB);
 
       await lockA.release({ execute: pool.execute });
     });
@@ -1285,15 +1290,19 @@ void describe('tryAcquireProcessorLock', () => {
         lockTimeoutSeconds: 30,
       });
 
-      assertTrue(await lockA.tryAcquire({ execute: pool.execute }));
+      const acquiredA = await lockA.tryAcquire({ execute: pool.execute });
+      assertTrue(acquiredA);
       await setProcessorLastUpdated(pool.execute, {
         processorId,
         ...defaultPartitionAndVersion1,
         secondsAgo: 35,
       });
-      assertTrue(await lockB.tryAcquire({ execute: pool.execute }));
+      const acquiredB = await lockB.tryAcquire({ execute: pool.execute });
+      assertTrue(acquiredB);
 
-      assertFalse(await lockA.renew!({ execute: pool.execute }));
+      const renewed = await lockA.renew!({ execute: pool.execute });
+
+      assertFalse(renewed);
 
       await lockB.release({ execute: pool.execute });
     });
@@ -1558,15 +1567,19 @@ void describe('tryAcquireProcessorLock', () => {
     });
   });
 
-  void it('releases PostgreSQL processor lock without calling pg_advisory_unlock', async () => {
+  void it('releases PostgreSQL processor lock via v2 without calling pg_advisory_unlock while keeping v1 intact', async () => {
     const processorId = 'processor_no_advisory_unlock';
-    const prosrcResult = await pool.execute.query<{ prosrc: string }>(
+    const v2Prosrc = await pool.execute.query<{ prosrc: string }>(
+      SQL`SELECT prosrc FROM pg_proc WHERE proname = 'emt_release_processor_lock_v2' AND pronamespace = current_schema()::regnamespace`,
+    );
+    const v1Prosrc = await pool.execute.query<{ prosrc: string }>(
       SQL`SELECT prosrc FROM pg_proc WHERE proname = 'emt_release_processor_lock' AND pronamespace = current_schema()::regnamespace`,
     );
-    assertTrue(prosrcResult.rows.length > 0);
+    assertTrue(v2Prosrc.rows.length > 0);
+    assertTrue(v1Prosrc.rows.length > 0);
     assertFalse(
-      prosrcResult.rows[0]!.prosrc.includes('pg_advisory_unlock'),
-      'Expected emt_release_processor_lock not to call pg_advisory_unlock',
+      v2Prosrc.rows[0]!.prosrc.includes('pg_advisory_unlock'),
+      'Expected emt_release_processor_lock_v2 not to call pg_advisory_unlock',
     );
 
     const lock = postgreSQLProcessorLock({
@@ -1574,7 +1587,8 @@ void describe('tryAcquireProcessorLock', () => {
       ...defaultPartitionAndVersion1,
       processorInstanceId: 'instance_no_unlock',
     });
-    assertTrue(await lock.tryAcquire({ execute: pool.execute }));
+    const acquired = await lock.tryAcquire({ execute: pool.execute });
+    assertTrue(acquired);
     await lock.release({ execute: pool.execute });
 
     const status = await getProcessorStatus(pool.execute, {
@@ -1583,6 +1597,49 @@ void describe('tryAcquireProcessorLock', () => {
     });
     assertEqual(status?.status, 'stopped');
     assertEqual(status?.processor_instance_id, unknownTag);
+  });
+
+  void it('renews lock timestamps and blocks takeover using an injected clock', async () => {
+    const processorId = 'processor_clock_renew';
+    let now = new Date('2026-12-14T10:00:00.000Z').getTime();
+    const clock = { now: () => now };
+
+    const lockA = postgreSQLProcessorLock({
+      processorId,
+      ...defaultPartitionAndVersion1,
+      processorInstanceId: `${processorId}:a`,
+      lockTimeoutSeconds: 30,
+      clock,
+    });
+    const lockB = postgreSQLProcessorLock({
+      processorId,
+      ...defaultPartitionAndVersion1,
+      processorInstanceId: `${processorId}:b`,
+      lockTimeoutSeconds: 30,
+      clock,
+    });
+
+    const acquiredA = await lockA.tryAcquire({ execute: pool.execute });
+
+    now += 20_000;
+    const renewedA = await lockA.renew!({ execute: pool.execute });
+
+    now += 25_000;
+    const blockedB = await lockB.tryAcquire({ execute: pool.execute });
+
+    now += 6_000;
+    const acquiredB = await lockB.tryAcquire({ execute: pool.execute });
+    const renewedAAfterTakeover = await lockA.renew!({
+      execute: pool.execute,
+    });
+
+    await lockB.release({ execute: pool.execute });
+
+    assertTrue(acquiredA);
+    assertTrue(renewedA);
+    assertFalse(blockedB);
+    assertTrue(acquiredB);
+    assertFalse(renewedAAfterTakeover);
   });
 
   void describe('schema-qualified lock keys', () => {

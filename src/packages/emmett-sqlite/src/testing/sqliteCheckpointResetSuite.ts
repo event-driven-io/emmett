@@ -64,7 +64,7 @@ export const registerSQLiteCheckpointResetTests = <
       execute: fixture.getPool().execute,
     }) as unknown as SQLiteProcessorHandlerContext<Driver>;
 
-  void it('resets stored checkpoint to an explicit position while preserving lock ownership', async () => {
+  void it('resets stored checkpoint to an explicit earlier position while preserving lock ownership', async () => {
     const pool = fixture.getPool();
     const checkpointer = sqliteCheckpointer<OrderPlaced, Driver>();
     const processorId = 'sqlite-reset-explicit';
@@ -79,7 +79,8 @@ export const registerSQLiteCheckpointResetTests = <
       processorInstanceId: instanceId,
       lockTimeoutSeconds: 30,
     });
-    assertTrue(await lock.tryAcquire({ execute: pool.execute }));
+    const acquired = await lock.tryAcquire({ execute: pool.execute });
+    assertTrue(acquired);
 
     await checkpointer.store(
       {
@@ -92,29 +93,136 @@ export const registerSQLiteCheckpointResetTests = <
       checkpointerContext(),
     );
 
-    const reset = await checkpointer.reset(
+    const resetResult = await checkpointer.reset(
       { processorId, toPosition: cp1 },
       checkpointerContext(),
     );
-    assertDeepEqual(reset, { success: true, newCheckpoint: cp1 });
-    assertDeepEqual(
-      await checkpointer.read({ processorId }, checkpointerContext()),
-      { lastCheckpoint: cp1 },
+    const afterReset = await checkpointer.read(
+      { processorId },
+      checkpointerContext(),
     );
-
     const row = await pool.execute.query<{
       processor_instance_id: string;
       status: string;
     }>(
       SQL`SELECT processor_instance_id, status FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
     );
+
+    assertDeepEqual(resetResult, { success: true, newCheckpoint: cp1 });
+    assertDeepEqual(afterReset, { lastCheckpoint: cp1 });
     assertEqual(row.rows[0]?.processor_instance_id, instanceId);
     assertEqual(row.rows[0]?.status, 'running');
   });
 
-  void it('resets stored checkpoint to BEGINNING when toPosition is omitted or BEGINNING', async () => {
+  void it.each([
+    { label: 'omitted', toPosition: undefined },
+    { label: 'BEGINNING', toPosition: 'BEGINNING' as const },
+  ])(
+    'resets stored checkpoint to BEGINNING when toPosition is $label',
+    async ({ label, toPosition }) => {
+      const checkpointer = sqliteCheckpointer<OrderPlaced, Driver>();
+      const processorId = `sqlite-reset-beginning-${label}`;
+      const cp3 = bigIntProcessorCheckpoint(3n);
+
+      await checkpointer.store(
+        {
+          processorId,
+          version: 1,
+          message: makeMessage(cp3),
+          lastCheckpoint: null,
+        },
+        checkpointerContext(),
+      );
+
+      const resetResult = await checkpointer.reset(
+        { processorId, toPosition },
+        checkpointerContext(),
+      );
+      const afterReset = await checkpointer.read(
+        { processorId },
+        checkpointerContext(),
+      );
+
+      assertDeepEqual(resetResult, { success: true, newCheckpoint: null });
+      assertDeepEqual(afterReset, { lastCheckpoint: null });
+    },
+  );
+
+  void it('handles reset to BEGINNING idempotently when no checkpoint row exists yet', async () => {
     const checkpointer = sqliteCheckpointer<OrderPlaced, Driver>();
-    const processorId = 'sqlite-reset-beginning';
+    const processorId = 'sqlite-reset-unknown-beginning';
+
+    const resetResult = await checkpointer.reset(
+      { processorId },
+      checkpointerContext(),
+    );
+    const afterReset = await checkpointer.read(
+      { processorId },
+      checkpointerContext(),
+    );
+
+    assertDeepEqual(resetResult, { success: true, newCheckpoint: null });
+    assertDeepEqual(afterReset, { lastCheckpoint: null });
+  });
+
+  void it('sets an explicit position when no checkpoint row exists yet', async () => {
+    const checkpointer = sqliteCheckpointer<OrderPlaced, Driver>();
+    const processorId = 'sqlite-reset-unknown-explicit';
+    const cp1 = bigIntProcessorCheckpoint(1n);
+
+    const resetResult = await checkpointer.reset(
+      { processorId, toPosition: cp1 },
+      checkpointerContext(),
+    );
+    const afterReset = await checkpointer.read(
+      { processorId },
+      checkpointerContext(),
+    );
+
+    assertDeepEqual(resetResult, { success: true, newCheckpoint: cp1 });
+    assertDeepEqual(afterReset, { lastCheckpoint: cp1 });
+  });
+
+  void it.each([
+    {
+      label: 'another position',
+      expectedCheckpoint: bigIntProcessorCheckpoint(1n),
+    },
+    { label: 'null', expectedCheckpoint: null },
+  ])(
+    'returns MISMATCH and leaves stored checkpoint unchanged when expectedCheckpoint is $label',
+    async ({ label, expectedCheckpoint }) => {
+      const checkpointer = sqliteCheckpointer<OrderPlaced, Driver>();
+      const processorId = `sqlite-reset-occ-mismatch-${label}`;
+      const cp3 = bigIntProcessorCheckpoint(3n);
+
+      await checkpointer.store(
+        {
+          processorId,
+          version: 1,
+          message: makeMessage(cp3),
+          lastCheckpoint: null,
+        },
+        checkpointerContext(),
+      );
+
+      const resetResult = await checkpointer.reset(
+        { processorId, toPosition: 'BEGINNING', expectedCheckpoint },
+        checkpointerContext(),
+      );
+      const afterReset = await checkpointer.read(
+        { processorId },
+        checkpointerContext(),
+      );
+
+      assertDeepEqual(resetResult, { success: false, reason: 'MISMATCH' });
+      assertDeepEqual(afterReset, { lastCheckpoint: cp3 });
+    },
+  );
+
+  void it('succeeds when expectedCheckpoint matches the stored checkpoint', async () => {
+    const checkpointer = sqliteCheckpointer<OrderPlaced, Driver>();
+    const processorId = 'sqlite-reset-occ-match';
     const cp1 = bigIntProcessorCheckpoint(1n);
     const cp3 = bigIntProcessorCheckpoint(3n);
 
@@ -128,112 +236,56 @@ export const registerSQLiteCheckpointResetTests = <
       checkpointerContext(),
     );
 
-    assertDeepEqual(
-      await checkpointer.reset({ processorId }, checkpointerContext()),
-      { success: true, newCheckpoint: null },
+    const resetResult = await checkpointer.reset(
+      { processorId, toPosition: cp1, expectedCheckpoint: cp3 },
+      checkpointerContext(),
     );
-    assertDeepEqual(
-      await checkpointer.read({ processorId }, checkpointerContext()),
-      { lastCheckpoint: null },
+    const afterReset = await checkpointer.read(
+      { processorId },
+      checkpointerContext(),
     );
 
+    assertDeepEqual(resetResult, { success: true, newCheckpoint: cp1 });
+    assertDeepEqual(afterReset, { lastCheckpoint: cp1 });
+  });
+
+  void it('causes a subsequent store using the pre-reset checkpoint to return MISMATCH', async () => {
+    const checkpointer = sqliteCheckpointer<OrderPlaced, Driver>();
+    const processorId = 'sqlite-reset-stale-store';
+    const cp1 = bigIntProcessorCheckpoint(1n);
+    const cp3 = bigIntProcessorCheckpoint(3n);
+    const cp4 = bigIntProcessorCheckpoint(4n);
+
+    await checkpointer.store(
+      {
+        processorId,
+        version: 1,
+        message: makeMessage(cp3),
+        lastCheckpoint: null,
+      },
+      checkpointerContext(),
+    );
     await checkpointer.reset(
       { processorId, toPosition: cp1 },
       checkpointerContext(),
     );
 
-    assertDeepEqual(
-      await checkpointer.reset(
-        { processorId, toPosition: 'BEGINNING' },
-        checkpointerContext(),
-      ),
-      { success: true, newCheckpoint: null },
-    );
-    assertDeepEqual(
-      await checkpointer.read({ processorId }, checkpointerContext()),
-      { lastCheckpoint: null },
-    );
-  });
-
-  void it('enforces optimistic concurrency when expectedCheckpoint does not match', async () => {
-    const checkpointer = sqliteCheckpointer<OrderPlaced, Driver>();
-    const processorId = 'sqlite-reset-occ';
-    const cp1 = bigIntProcessorCheckpoint(1n);
-    const cp3 = bigIntProcessorCheckpoint(3n);
-
-    await checkpointer.store(
+    const staleStore = await checkpointer.store(
       {
         processorId,
         version: 1,
-        message: makeMessage(cp3),
-        lastCheckpoint: null,
+        message: makeMessage(cp4),
+        lastCheckpoint: cp3,
       },
       checkpointerContext(),
     );
-
-    const mismatched = await checkpointer.reset(
-      { processorId, toPosition: 'BEGINNING', expectedCheckpoint: cp1 },
+    const storedAfter = await checkpointer.read(
+      { processorId },
       checkpointerContext(),
     );
-    assertDeepEqual(mismatched, { success: false, reason: 'MISMATCH' });
 
-    const mismatchedNull = await checkpointer.reset(
-      { processorId, toPosition: 'BEGINNING', expectedCheckpoint: null },
-      checkpointerContext(),
-    );
-    assertDeepEqual(mismatchedNull, { success: false, reason: 'MISMATCH' });
-
-    assertDeepEqual(
-      await checkpointer.read({ processorId }, checkpointerContext()),
-      { lastCheckpoint: cp3 },
-    );
-
-    const matched = await checkpointer.reset(
-      { processorId, toPosition: cp1, expectedCheckpoint: cp3 },
-      checkpointerContext(),
-    );
-    assertDeepEqual(matched, { success: true, newCheckpoint: cp1 });
-    assertDeepEqual(
-      await checkpointer.read({ processorId }, checkpointerContext()),
-      { lastCheckpoint: cp1 },
-    );
-  });
-
-  void it('handles reset idempotently when no checkpoint row exists yet', async () => {
-    const checkpointer = sqliteCheckpointer<OrderPlaced, Driver>();
-    const unknownBeginning = 'sqlite-reset-unknown-beginning';
-    const unknownExplicit = 'sqlite-reset-unknown-explicit';
-    const cp1 = bigIntProcessorCheckpoint(1n);
-
-    assertDeepEqual(
-      await checkpointer.reset(
-        { processorId: unknownBeginning },
-        checkpointerContext(),
-      ),
-      { success: true, newCheckpoint: null },
-    );
-    assertDeepEqual(
-      await checkpointer.read(
-        { processorId: unknownBeginning },
-        checkpointerContext(),
-      ),
-      { lastCheckpoint: null },
-    );
-
-    assertDeepEqual(
-      await checkpointer.reset(
-        { processorId: unknownExplicit, toPosition: cp1 },
-        checkpointerContext(),
-      ),
-      { success: true, newCheckpoint: cp1 },
-    );
-    assertDeepEqual(
-      await checkpointer.read(
-        { processorId: unknownExplicit },
-        checkpointerContext(),
-      ),
-      { lastCheckpoint: cp1 },
-    );
+    assertDeepEqual(staleStore, { success: false, reason: 'MISMATCH' });
+    assertDeepEqual(storedAfter, { lastCheckpoint: cp1 });
   });
 
   void it('rolls back the in-flight batch and stops without retrying on live checkpoint reset', async () => {
@@ -343,12 +395,13 @@ export const registerSQLiteCheckpointResetTests = <
     await run;
     await consumer.close();
 
+    const storedAfter = await checkpointer.read(
+      { processorId },
+      checkpointerContext(),
+    );
     assertEqual(secondBatchAttempts, 1);
     assertFalse(processor.isActive);
-    assertDeepEqual(
-      await checkpointer.read({ processorId }, checkpointerContext()),
-      { lastCheckpoint: checkpoint1 },
-    );
+    assertDeepEqual(storedAfter, { lastCheckpoint: checkpoint1 });
 
     if (fixture.supportsTransactionRollback) {
       const rows = await pool.execute.query<{ seq: number }>(
@@ -423,10 +476,11 @@ export const registerSQLiteCheckpointResetTests = <
     await secondConsumer.start();
     await secondConsumer.close();
 
-    assertDeepEqual(replayed, [2, 3, 4]);
-    assertDeepEqual(
-      await checkpointer.read({ processorId }, checkpointerContext()),
-      { lastCheckpoint: checkpoint4 },
+    const storedAfter = await checkpointer.read(
+      { processorId },
+      checkpointerContext(),
     );
+    assertDeepEqual(replayed, [2, 3, 4]);
+    assertDeepEqual(storedAfter, { lastCheckpoint: checkpoint4 });
   });
 };

@@ -33,6 +33,7 @@ Start each with a fresh context. Give it the file paths, the step number, the di
 - tests the step lists that are missing or check less than the step says;
 - tests that would pass without the change and do not guard behaviour the change could break;
 - new `if`, `else`, or error paths that no test runs;
+- every new or changed public function parameter, option, type, or export compared against the spec's agreed public API contracts (flag undocumented internal flags or options bolted onto public factories);
 - decisions on behaviour, public API, stored data, or the work an operation does that the step and the spec leave open;
 - work added each time an existing operation runs (such as an extra database query) that the spec does not allow;
 - changes the step does not ask for.
@@ -40,7 +41,7 @@ Start each with a fresh context. Give it the file paths, the step number, the di
 **Standards brief** — report (citing the rule or quoting existing code; skip what the linter and type checker already enforce):
 
 - every place the diff breaks a rule in `AGENTS.md`;
-- every place it differs from local conventions and sibling tests in structure, error handling, or test design (monolithic multi-behavior tests, duplicated setups splitting tightly related assertions, unnecessary new test files when an existing suite fits, fake timers on I/O tests, unnecessary real timeouts, or mocks/spies);
+- every place it differs from local conventions and sibling tests in structure, error handling, or test design (monolithic multi-behavior tests, duplicated setups splitting tightly related assertions, invoking operations under test inside assertion calls instead of separating Given/When/Then, chaining parameter variants in one test instead of parameterized cases, unnecessary new test files when an existing suite fits, fake timers on I/O tests, unnecessary real timeouts, or mocks/spies);
 - bolted-on solutions that do not fit the existing design or layer boundaries;
 - not reusing existing concepts or primitives when possible;
 - useless abstractions and overengineering;

@@ -649,59 +649,49 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
         { processorId, toPosition: checkpoint1 },
         context(),
       );
-      assertDeepEqual(reset, { success: true, newCheckpoint: checkpoint1 });
-      assertDeepEqual(await checkpointer.read({ processorId }, context()), {
-        lastCheckpoint: checkpoint1,
-      });
-
+      const stored = await checkpointer.read({ processorId }, context());
       const row = await pool.execute.query<{
         processor_instance_id: string;
         status: string;
       }>(
         SQL`SELECT processor_instance_id, status FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
       );
+
+      assertDeepEqual(reset, { success: true, newCheckpoint: checkpoint1 });
+      assertDeepEqual(stored, { lastCheckpoint: checkpoint1 });
       assertEqual(row.rows[0]?.processor_instance_id, instanceId);
       assertEqual(row.rows[0]?.status, 'running');
     });
 
-    void it('resets stored checkpoint to BEGINNING when toPosition is omitted or BEGINNING', async () => {
-      const checkpointer = postgreSQLCheckpointer<TestEvent>();
-      const processorId = 'processor-reset-pg-beginning';
+    void it.each([
+      { label: 'omitted', toPosition: undefined },
+      { label: 'BEGINNING', toPosition: 'BEGINNING' as const },
+    ])(
+      'resets stored checkpoint to BEGINNING when toPosition is $label',
+      async ({ label, toPosition }) => {
+        const checkpointer = postgreSQLCheckpointer<TestEvent>();
+        const processorId = `processor-reset-pg-beginning-${label}`;
 
-      await checkpointer.store(
-        {
-          processorId,
-          version: 1,
-          message: makeMessage(checkpoint3),
-          lastCheckpoint: null,
-        },
-        context(),
-      );
-
-      assertDeepEqual(await checkpointer.reset({ processorId }, context()), {
-        success: true,
-        newCheckpoint: null,
-      });
-      assertDeepEqual(await checkpointer.read({ processorId }, context()), {
-        lastCheckpoint: null,
-      });
-
-      await checkpointer.reset(
-        { processorId, toPosition: checkpoint1 },
-        context(),
-      );
-
-      assertDeepEqual(
-        await checkpointer.reset(
-          { processorId, toPosition: 'BEGINNING' },
+        await checkpointer.store(
+          {
+            processorId,
+            version: 1,
+            message: makeMessage(checkpoint3),
+            lastCheckpoint: null,
+          },
           context(),
-        ),
-        { success: true, newCheckpoint: null },
-      );
-      assertDeepEqual(await checkpointer.read({ processorId }, context()), {
-        lastCheckpoint: null,
-      });
-    });
+        );
+
+        const reset = await checkpointer.reset(
+          { processorId, toPosition },
+          context(),
+        );
+        const stored = await checkpointer.read({ processorId }, context());
+
+        assertDeepEqual(reset, { success: true, newCheckpoint: null });
+        assertDeepEqual(stored, { lastCheckpoint: null });
+      },
+    );
 
     void it('returns MISMATCH when storing with a stale checkpoint after reset', async () => {
       const checkpointer = postgreSQLCheckpointer<TestEvent>();
@@ -716,7 +706,6 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
         },
         context(),
       );
-
       await checkpointer.reset(
         { processorId, toPosition: checkpoint1 },
         context(),
@@ -731,12 +720,43 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
         },
         context(),
       );
+
       assertDeepEqual(staleStore, { success: false, reason: 'MISMATCH' });
     });
 
-    void it('enforces optimistic concurrency when expectedCheckpoint does not match', async () => {
+    void it.each([
+      { label: 'an earlier checkpoint', expectedCheckpoint: checkpoint1 },
+      { label: 'null', expectedCheckpoint: null },
+    ])(
+      'returns MISMATCH when expectedCheckpoint is $label instead of the stored checkpoint',
+      async ({ label, expectedCheckpoint }) => {
+        const checkpointer = postgreSQLCheckpointer<TestEvent>();
+        const processorId = `processor-reset-pg-occ-mismatch-${label.replace(/\s+/g, '-')}`;
+
+        await checkpointer.store(
+          {
+            processorId,
+            version: 1,
+            message: makeMessage(checkpoint3),
+            lastCheckpoint: null,
+          },
+          context(),
+        );
+
+        const reset = await checkpointer.reset(
+          { processorId, toPosition: 'BEGINNING', expectedCheckpoint },
+          context(),
+        );
+        const stored = await checkpointer.read({ processorId }, context());
+
+        assertDeepEqual(reset, { success: false, reason: 'MISMATCH' });
+        assertDeepEqual(stored, { lastCheckpoint: checkpoint3 });
+      },
+    );
+
+    void it('resets when expectedCheckpoint matches the stored checkpoint', async () => {
       const checkpointer = postgreSQLCheckpointer<TestEvent>();
-      const processorId = 'processor-reset-pg-occ';
+      const processorId = 'processor-reset-pg-occ-match';
 
       await checkpointer.store(
         {
@@ -748,31 +768,7 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
         context(),
       );
 
-      const mismatched = await checkpointer.reset(
-        {
-          processorId,
-          toPosition: 'BEGINNING',
-          expectedCheckpoint: checkpoint1,
-        },
-        context(),
-      );
-      assertDeepEqual(mismatched, { success: false, reason: 'MISMATCH' });
-
-      const mismatchedNull = await checkpointer.reset(
-        {
-          processorId,
-          toPosition: 'BEGINNING',
-          expectedCheckpoint: null,
-        },
-        context(),
-      );
-      assertDeepEqual(mismatchedNull, { success: false, reason: 'MISMATCH' });
-
-      assertDeepEqual(await checkpointer.read({ processorId }, context()), {
-        lastCheckpoint: checkpoint3,
-      });
-
-      const matched = await checkpointer.reset(
+      const reset = await checkpointer.reset(
         {
           processorId,
           toPosition: checkpoint1,
@@ -780,37 +776,35 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
         },
         context(),
       );
-      assertDeepEqual(matched, { success: true, newCheckpoint: checkpoint1 });
-      assertDeepEqual(await checkpointer.read({ processorId }, context()), {
-        lastCheckpoint: checkpoint1,
-      });
+      const stored = await checkpointer.read({ processorId }, context());
+
+      assertDeepEqual(reset, { success: true, newCheckpoint: checkpoint1 });
+      assertDeepEqual(stored, { lastCheckpoint: checkpoint1 });
     });
 
-    void it('handles reset idempotently when no checkpoint row exists yet', async () => {
+    void it('resets to BEGINNING idempotently when no checkpoint row exists yet', async () => {
       const checkpointer = postgreSQLCheckpointer<TestEvent>();
-      const unknownBeginning = 'processor-reset-unknown-beginning';
-      const unknownExplicit = 'processor-reset-unknown-explicit';
+      const processorId = 'processor-reset-unknown-beginning';
 
-      assertDeepEqual(
-        await checkpointer.reset({ processorId: unknownBeginning }, context()),
-        { success: true, newCheckpoint: null },
-      );
-      assertDeepEqual(
-        await checkpointer.read({ processorId: unknownBeginning }, context()),
-        { lastCheckpoint: null },
-      );
+      const reset = await checkpointer.reset({ processorId }, context());
+      const stored = await checkpointer.read({ processorId }, context());
 
-      assertDeepEqual(
-        await checkpointer.reset(
-          { processorId: unknownExplicit, toPosition: checkpoint1 },
-          context(),
-        ),
-        { success: true, newCheckpoint: checkpoint1 },
+      assertDeepEqual(reset, { success: true, newCheckpoint: null });
+      assertDeepEqual(stored, { lastCheckpoint: null });
+    });
+
+    void it('stores the target position when resetting a missing processor to an explicit position', async () => {
+      const checkpointer = postgreSQLCheckpointer<TestEvent>();
+      const processorId = 'processor-reset-unknown-explicit';
+
+      const reset = await checkpointer.reset(
+        { processorId, toPosition: checkpoint1 },
+        context(),
       );
-      assertDeepEqual(
-        await checkpointer.read({ processorId: unknownExplicit }, context()),
-        { lastCheckpoint: checkpoint1 },
-      );
+      const stored = await checkpointer.read({ processorId }, context());
+
+      assertDeepEqual(reset, { success: true, newCheckpoint: checkpoint1 });
+      assertDeepEqual(stored, { lastCheckpoint: checkpoint1 });
     });
   });
 });

@@ -297,7 +297,7 @@ void describe('Schema migrations tests', () => {
     await assertCanStoreAndReadCheckpoints(pool, result);
   });
 
-  void it('upgrades 0.43.0 schema preserving existing emt_processors rows and applying lock fencing and release update', async () => {
+  void it('upgrades 0.43.0 schema preserving existing emt_processors rows and adding v2 lock fencing procedures', async () => {
     await runSQLMigrations(pool, [
       ...migrations_0_36_0,
       ...migrations_0_38_7,
@@ -309,13 +309,9 @@ void describe('Schema migrations tests', () => {
       '00000000000000000001:0000000000000000005' as ReturnType<
         typeof bigIntProcessorCheckpoint
       >;
-    const seedResult = await storeProcessorCheckpoint(pool.execute, {
-      processorId: 'legacy',
-      version: 1,
-      newCheckpoint: legacyCheckpoint,
-      lastProcessedCheckpoint: null,
-    });
-    assertTrue(seedResult.success);
+    await pool.execute.command(
+      SQL`SELECT store_processor_checkpoint('legacy', 1, ${legacyCheckpoint}, NULL, pg_current_xact_id())`,
+    );
 
     await eventStore.schema.migrate();
 
@@ -327,11 +323,16 @@ void describe('Schema migrations tests', () => {
       lastProcessedCheckpoint: legacyCheckpoint,
     });
 
-    const prosrcResult = await pool.execute.query<{ prosrc: string }>(
-      SQL`SELECT prosrc FROM pg_proc WHERE proname = 'emt_release_processor_lock' AND pronamespace = current_schema()::regnamespace`,
+    const v2Prosrc = await pool.execute.query<{ prosrc: string }>(
+      SQL`SELECT prosrc FROM pg_proc WHERE proname = 'emt_release_processor_lock_v2' AND pronamespace = current_schema()::regnamespace`,
     );
+    const v1Exists = await functionExists(
+      pool.execute,
+      'emt_release_processor_lock',
+    );
+    assertTrue(v1Exists);
     assertFalse(
-      prosrcResult.rows[0]?.prosrc.includes('pg_advisory_unlock') ?? true,
+      v2Prosrc.rows[0]?.prosrc.includes('pg_advisory_unlock') ?? true,
     );
 
     await pool.execute.command(

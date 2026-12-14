@@ -387,3 +387,44 @@ export const readStream_0_43_0_rc_2 = async <
         streamExists: false,
       };
 };
+
+export const tryAcquireProcessorLock = async (
+  execute: SQLExecutor,
+  options: {
+    lockKey: string | bigint;
+    processorId: string;
+    version: number;
+    partition: string;
+    processorInstanceId: string;
+    lockTimeoutSeconds?: number;
+  },
+): Promise<{ acquired: boolean; lastProcessedCheckpoint: string | null }> => {
+  const lockKey =
+    typeof options.lockKey === 'bigint'
+      ? options.lockKey
+      : SQL`hashtextextended(${options.lockKey}, 0)`;
+
+  const row = await single(
+    execute.command<{
+      acquired: boolean;
+      last_processed_checkpoint: string | null;
+    }>(
+      SQL`SELECT * FROM emt_try_acquire_processor_lock(
+        ${lockKey},
+        ${options.processorId},
+        ${options.version},
+        ${options.partition},
+        ${options.processorInstanceId},
+        NULL,
+        NULL,
+        NULL,
+        ${options.lockTimeoutSeconds ?? 300}
+      )`,
+    ),
+  );
+
+  return {
+    acquired: row.acquired,
+    lastProcessedCheckpoint: row.last_processed_checkpoint,
+  };
+};

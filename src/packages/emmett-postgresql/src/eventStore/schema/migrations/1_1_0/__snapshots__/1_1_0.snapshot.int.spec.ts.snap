@@ -18,35 +18,187 @@ BEGIN
         "current_schema()",
         "
       AND p.proname = '",
+        "emt_try_acquire_processor_lock",
+        "'
+  ) THEN
+    ",
+        "
+CREATE OR REPLACE FUNCTION ",
+        "emt_try_acquire_processor_lock_v2",
+        "(
+    p_lock_key               BIGINT,
+    p_processor_id           TEXT,
+    p_version                INT,
+    p_partition              TEXT        DEFAULT '",
+        "emt:default",
+        "',
+    p_processor_instance_id  TEXT        DEFAULT '",
+        "emt:unknown",
+        "',
+    p_projection_name        TEXT        DEFAULT NULL,
+    p_projection_type        VARCHAR(1)  DEFAULT NULL,
+    p_projection_kind        TEXT        DEFAULT NULL,
+    p_lock_timeout_seconds   INT         DEFAULT 300,
+    p_now                    TIMESTAMPTZ DEFAULT NULL
+)
+RETURNS TABLE (acquired BOOLEAN, checkpoint TEXT)
+LANGUAGE plpgsql
+AS $emt_try_acquire_processor_lock_v2$
+DECLARE
+  v_current_time TIMESTAMPTZ := COALESCE(p_now, clock_timestamp());
+BEGIN
+    RETURN QUERY
+    WITH lock_check AS (
+        SELECT pg_try_advisory_xact_lock(p_lock_key) AS lock_acquired
+    ),
+    ownership_check AS (
+        INSERT INTO ",
+        "__P__",
+        " (
+            processor_id,
+            partition,
+            version,
+            processor_instance_id,
+            status,
+            last_processed_checkpoint,
+            last_processed_transaction_id,
+            created_at,
+            last_updated
+        )
+        SELECT p_processor_id, p_partition, p_version, p_processor_instance_id, 'running', '",
+        "0000000000000000000",
+        "', '0'::xid8, v_current_time, v_current_time
+        WHERE (SELECT lock_acquired FROM lock_check) = true
+        ON CONFLICT (processor_id, partition, version) DO UPDATE
+        SET processor_instance_id = p_processor_instance_id,
+            status = 'running',
+            last_updated = v_current_time
+        WHERE ",
+        "__P__",
+        ".processor_instance_id = p_processor_instance_id
+           OR ",
+        "__P__",
+        ".processor_instance_id = '",
+        "emt:unknown",
+        "'
+           OR ",
+        "__P__",
+        ".status = 'stopped'
+           OR ",
+        "__P__",
+        ".last_updated < v_current_time - (p_lock_timeout_seconds || ' seconds')::interval
+        RETURNING last_processed_checkpoint
+    ),
+    projection_status AS (
+        INSERT INTO ",
+        "__P__",
+        " (
+            name,
+            partition,
+            version,
+            type,
+            kind,
+            status,
+            definition
+        )
+        SELECT p_projection_name, p_partition, p_version, p_projection_type, p_projection_kind, 'async_processing', '{}'::jsonb
+        WHERE p_projection_name IS NOT NULL
+          AND (SELECT last_processed_checkpoint FROM ownership_check) IS NOT NULL
+        ON CONFLICT (name, partition, version) DO UPDATE
+        SET status = 'async_processing'
+        RETURNING name
+    )
+    SELECT
+        (SELECT COUNT(*) > 0 FROM ownership_check),
+        (SELECT oc.last_processed_checkpoint FROM ownership_check oc);
+END;
+$emt_try_acquire_processor_lock_v2$;
+",
+        "
+  END IF;
+END $$;
+",
+      ],
+      "sqlTokens": [
+        {
+          "SQL_TABLE_REFERENCE": true,
+          "databaseSchemaName": "dmb_default_schema",
+          "sqlTokenType": "SQL_TABLE_REFERENCE",
+          "tableName": "emt_processors",
+        },
+        {
+          "SQL_IDENTIFIER": true,
+          "sqlTokenType": "SQL_IDENTIFIER",
+          "value": "emt_processors",
+        },
+        {
+          "SQL_IDENTIFIER": true,
+          "sqlTokenType": "SQL_IDENTIFIER",
+          "value": "emt_processors",
+        },
+        {
+          "SQL_IDENTIFIER": true,
+          "sqlTokenType": "SQL_IDENTIFIER",
+          "value": "emt_processors",
+        },
+        {
+          "SQL_IDENTIFIER": true,
+          "sqlTokenType": "SQL_IDENTIFIER",
+          "value": "emt_processors",
+        },
+        {
+          "SQL_TABLE_REFERENCE": true,
+          "databaseSchemaName": "dmb_default_schema",
+          "sqlTokenType": "SQL_TABLE_REFERENCE",
+          "tableName": "emt_projections",
+        },
+      ],
+    },
+    {
+      "__brand": "tokenized-sql",
+      "sqlChunks": [
+        "
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = ",
+        "current_schema()",
+        "
+      AND p.proname = '",
         "emt_release_processor_lock",
         "'
   ) THEN
     ",
         "
 CREATE OR REPLACE FUNCTION ",
-        "emt_release_processor_lock",
+        "emt_release_processor_lock_v2",
         "(
     p_lock_key              BIGINT,
     p_processor_id          TEXT,
     p_partition             TEXT,
     p_version               INT,
-    p_processor_instance_id TEXT DEFAULT '",
+    p_processor_instance_id TEXT        DEFAULT '",
         "emt:unknown",
         "',
-    p_projection_name       TEXT DEFAULT NULL
+    p_projection_name       TEXT        DEFAULT NULL,
+    p_now                   TIMESTAMPTZ DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
-AS $emt_release_processor_lock$
+AS $emt_release_processor_lock_v2$
 DECLARE
     v_rows_updated INT;
+    v_current_time TIMESTAMPTZ := COALESCE(p_now, now());
 BEGIN
     IF p_projection_name IS NOT NULL THEN
         UPDATE ",
         "__P__",
         "
         SET status = 'active',
-            last_updated = clock_timestamp()
+            last_updated = v_current_time
         WHERE partition = p_partition
           AND name = p_projection_name
           AND version = p_version;
@@ -59,7 +211,7 @@ BEGIN
         processor_instance_id = '",
         "emt:unknown",
         "',
-        last_updated = clock_timestamp()
+        last_updated = v_current_time
     WHERE processor_id = p_processor_id
       AND partition = p_partition
       AND version = p_version
@@ -69,7 +221,7 @@ BEGIN
 
     RETURN v_rows_updated > 0;
 END;
-$emt_release_processor_lock$;
+$emt_release_processor_lock_v2$;
 ",
         "
   END IF;
@@ -111,23 +263,25 @@ BEGIN
     ",
         "
 CREATE OR REPLACE FUNCTION ",
-        "store_processor_checkpoint",
+        "store_processor_checkpoint_v2",
         "(
   p_processor_id           TEXT,
   p_version                BIGINT,
   p_position               TEXT,
   p_check_position         TEXT,
   p_transaction_id         xid8,
-  p_partition              TEXT DEFAULT '",
+  p_partition              TEXT        DEFAULT '",
         "emt:default",
         "',
-  p_processor_instance_id  TEXT DEFAULT '",
+  p_processor_instance_id  TEXT        DEFAULT '",
         "emt:unknown",
-        "'
-) RETURNS INT AS $spc$
+        "',
+  p_now                    TIMESTAMPTZ DEFAULT NULL
+) RETURNS INT AS $spc_v2$
 DECLARE
   current_position TEXT;
   current_instance_id TEXT;
+  v_current_time TIMESTAMPTZ := COALESCE(p_now, clock_timestamp());
 BEGIN
   IF p_check_position IS NOT NULL THEN
       UPDATE ",
@@ -136,7 +290,7 @@ BEGIN
       SET
         "last_processed_checkpoint" = p_position,
         "last_processed_transaction_id" = p_transaction_id,
-        "last_updated" = clock_timestamp()
+        "last_updated" = v_current_time
       WHERE "processor_id" = p_processor_id
         AND "last_processed_checkpoint" = p_check_position
         AND "partition" = p_partition
@@ -156,7 +310,7 @@ BEGIN
           SET
             "last_processed_checkpoint" = p_position,
             "last_processed_transaction_id" = p_transaction_id,
-            "last_updated" = clock_timestamp()
+            "last_updated" = v_current_time
           WHERE "processor_id" = p_processor_id
             AND "last_processed_checkpoint" = split_part(p_check_position, ':', 2)
             AND "last_processed_checkpoint" NOT LIKE '%:%'
@@ -172,7 +326,7 @@ BEGIN
           SET
             "last_processed_checkpoint" = p_position,
             "last_processed_transaction_id" = p_transaction_id,
-            "last_updated" = clock_timestamp()
+            "last_updated" = v_current_time
           WHERE "processor_id" = p_processor_id
             AND split_part("last_processed_checkpoint", ':', 2) = p_check_position
             AND "last_processed_checkpoint" LIKE '%:%'
@@ -217,7 +371,7 @@ BEGIN
       INSERT INTO ",
         "__P__",
         "("processor_id", "version", "last_processed_checkpoint", "partition", "last_processed_transaction_id", "processor_instance_id", "created_at", "last_updated")
-      VALUES (p_processor_id, p_version, p_position, p_partition, p_transaction_id, p_processor_instance_id, clock_timestamp(), clock_timestamp());
+      VALUES (p_processor_id, p_version, p_position, p_partition, p_transaction_id, p_processor_instance_id, v_current_time, v_current_time);
       RETURN 1;
   EXCEPTION WHEN unique_violation THEN
       UPDATE ",
@@ -226,7 +380,7 @@ BEGIN
       SET
         "last_processed_checkpoint" = p_position,
         "last_processed_transaction_id" = p_transaction_id,
-        "last_updated" = clock_timestamp()
+        "last_updated" = v_current_time
       WHERE "processor_id" = p_processor_id
         AND "last_processed_checkpoint" = '",
         "0000000000000000000",
@@ -267,7 +421,7 @@ BEGIN
       END IF;
   END;
 END;
-$spc$ LANGUAGE plpgsql;
+$spc_v2$ LANGUAGE plpgsql;
 ",
         "
   END IF;
@@ -1130,7 +1284,6 @@ CREATE OR REPLACE FUNCTION ",
 ) RETURNS INT AS $spc$
 DECLARE
   current_position TEXT;
-  current_instance_id TEXT;
 BEGIN
   IF p_check_position IS NOT NULL THEN
       UPDATE ",
@@ -1139,7 +1292,207 @@ BEGIN
       SET
         "last_processed_checkpoint" = p_position,
         "last_processed_transaction_id" = p_transaction_id,
-        "last_updated" = clock_timestamp()
+        "last_updated" = now()
+      WHERE "processor_id" = p_processor_id
+        AND "last_processed_checkpoint" = p_check_position
+        AND "partition" = p_partition
+        AND "version" = p_version;
+
+      IF FOUND THEN
+          RETURN 1;
+      END IF;
+
+      IF p_check_position LIKE '%:%' THEN
+          UPDATE ",
+        "__P__",
+        "
+          SET
+            "last_processed_checkpoint" = p_position,
+            "last_processed_transaction_id" = p_transaction_id,
+            "last_updated" = now()
+          WHERE "processor_id" = p_processor_id
+            AND "last_processed_checkpoint" = split_part(p_check_position, ':', 2)
+            AND "last_processed_checkpoint" NOT LIKE '%:%'
+            AND "partition" = p_partition
+            AND "version" = p_version;
+      ELSE
+          UPDATE ",
+        "__P__",
+        "
+          SET
+            "last_processed_checkpoint" = p_position,
+            "last_processed_transaction_id" = p_transaction_id,
+            "last_updated" = now()
+          WHERE "processor_id" = p_processor_id
+            AND split_part("last_processed_checkpoint", ':', 2) = p_check_position
+            AND "last_processed_checkpoint" LIKE '%:%'
+            AND "partition" = p_partition
+            AND "version" = p_version;
+      END IF;
+
+      IF FOUND THEN
+          RETURN 1;
+      END IF;
+
+      SELECT "last_processed_checkpoint" INTO current_position
+      FROM ",
+        "__P__",
+        "
+      WHERE "processor_id" = p_processor_id 
+        AND "partition" = p_partition 
+        AND "version" = p_version;
+
+      IF current_position = p_position THEN
+          RETURN 0;
+      ELSIF current_position > p_position THEN
+          RETURN 3;
+      ELSE
+          RETURN 2;
+      END IF;
+  END IF;
+
+  BEGIN
+      INSERT INTO ",
+        "__P__",
+        "("processor_id", "version", "last_processed_checkpoint", "partition", "last_processed_transaction_id", "created_at", "last_updated")
+      VALUES (p_processor_id, p_version, p_position, p_partition, p_transaction_id, now(), now());
+      RETURN 1;
+  EXCEPTION WHEN unique_violation THEN
+      UPDATE ",
+        "__P__",
+        "
+      SET
+        "last_processed_checkpoint" = p_position,
+        "last_processed_transaction_id" = p_transaction_id,
+        "last_updated" = now()
+      WHERE "processor_id" = p_processor_id
+        AND "last_processed_checkpoint" = '",
+        "0000000000000000000",
+        "'
+        AND "partition" = p_partition
+        AND "version" = p_version;
+
+      IF FOUND THEN
+          RETURN 1;
+      END IF;
+
+      SELECT "last_processed_checkpoint" INTO current_position
+      FROM ",
+        "__P__",
+        "
+      WHERE "processor_id" = p_processor_id 
+        AND "partition" = p_partition 
+        AND "version" = p_version;
+
+      IF current_position = p_position THEN
+          RETURN 0;
+      ELSIF current_position > p_position THEN
+          RETURN 3;
+      ELSE
+          RETURN 2;
+      END IF;
+  END;
+END;
+$spc$ LANGUAGE plpgsql;
+",
+        "
+END IF;
+END $$;
+",
+      ],
+      "sqlTokens": [
+        {
+          "SQL_TABLE_REFERENCE": true,
+          "databaseSchemaName": "dmb_default_schema",
+          "sqlTokenType": "SQL_TABLE_REFERENCE",
+          "tableName": "emt_processors",
+        },
+        {
+          "SQL_TABLE_REFERENCE": true,
+          "databaseSchemaName": "dmb_default_schema",
+          "sqlTokenType": "SQL_TABLE_REFERENCE",
+          "tableName": "emt_processors",
+        },
+        {
+          "SQL_TABLE_REFERENCE": true,
+          "databaseSchemaName": "dmb_default_schema",
+          "sqlTokenType": "SQL_TABLE_REFERENCE",
+          "tableName": "emt_processors",
+        },
+        {
+          "SQL_TABLE_REFERENCE": true,
+          "databaseSchemaName": "dmb_default_schema",
+          "sqlTokenType": "SQL_TABLE_REFERENCE",
+          "tableName": "emt_processors",
+        },
+        {
+          "SQL_TABLE_REFERENCE": true,
+          "databaseSchemaName": "dmb_default_schema",
+          "sqlTokenType": "SQL_TABLE_REFERENCE",
+          "tableName": "emt_processors",
+        },
+        {
+          "SQL_TABLE_REFERENCE": true,
+          "databaseSchemaName": "dmb_default_schema",
+          "sqlTokenType": "SQL_TABLE_REFERENCE",
+          "tableName": "emt_processors",
+        },
+        {
+          "SQL_TABLE_REFERENCE": true,
+          "databaseSchemaName": "dmb_default_schema",
+          "sqlTokenType": "SQL_TABLE_REFERENCE",
+          "tableName": "emt_processors",
+        },
+      ],
+    },
+    {
+      "__brand": "tokenized-sql",
+      "sqlChunks": [
+        "
+DO $$
+BEGIN
+IF NOT EXISTS (
+  SELECT 1
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = ",
+        "current_schema()",
+        "
+    AND p.proname = '",
+        "store_processor_checkpoint_v2",
+        "'
+) THEN
+  ",
+        "
+CREATE OR REPLACE FUNCTION ",
+        "store_processor_checkpoint_v2",
+        "(
+  p_processor_id           TEXT,
+  p_version                BIGINT,
+  p_position               TEXT,
+  p_check_position         TEXT,
+  p_transaction_id         xid8,
+  p_partition              TEXT        DEFAULT '",
+        "emt:default",
+        "',
+  p_processor_instance_id  TEXT        DEFAULT '",
+        "emt:unknown",
+        "',
+  p_now                    TIMESTAMPTZ DEFAULT NULL
+) RETURNS INT AS $spc_v2$
+DECLARE
+  current_position TEXT;
+  current_instance_id TEXT;
+  v_current_time TIMESTAMPTZ := COALESCE(p_now, clock_timestamp());
+BEGIN
+  IF p_check_position IS NOT NULL THEN
+      UPDATE ",
+        "__P__",
+        "
+      SET
+        "last_processed_checkpoint" = p_position,
+        "last_processed_transaction_id" = p_transaction_id,
+        "last_updated" = v_current_time
       WHERE "processor_id" = p_processor_id
         AND "last_processed_checkpoint" = p_check_position
         AND "partition" = p_partition
@@ -1159,7 +1512,7 @@ BEGIN
           SET
             "last_processed_checkpoint" = p_position,
             "last_processed_transaction_id" = p_transaction_id,
-            "last_updated" = clock_timestamp()
+            "last_updated" = v_current_time
           WHERE "processor_id" = p_processor_id
             AND "last_processed_checkpoint" = split_part(p_check_position, ':', 2)
             AND "last_processed_checkpoint" NOT LIKE '%:%'
@@ -1175,7 +1528,7 @@ BEGIN
           SET
             "last_processed_checkpoint" = p_position,
             "last_processed_transaction_id" = p_transaction_id,
-            "last_updated" = clock_timestamp()
+            "last_updated" = v_current_time
           WHERE "processor_id" = p_processor_id
             AND split_part("last_processed_checkpoint", ':', 2) = p_check_position
             AND "last_processed_checkpoint" LIKE '%:%'
@@ -1220,7 +1573,7 @@ BEGIN
       INSERT INTO ",
         "__P__",
         "("processor_id", "version", "last_processed_checkpoint", "partition", "last_processed_transaction_id", "processor_instance_id", "created_at", "last_updated")
-      VALUES (p_processor_id, p_version, p_position, p_partition, p_transaction_id, p_processor_instance_id, clock_timestamp(), clock_timestamp());
+      VALUES (p_processor_id, p_version, p_position, p_partition, p_transaction_id, p_processor_instance_id, v_current_time, v_current_time);
       RETURN 1;
   EXCEPTION WHEN unique_violation THEN
       UPDATE ",
@@ -1229,7 +1582,7 @@ BEGIN
       SET
         "last_processed_checkpoint" = p_position,
         "last_processed_transaction_id" = p_transaction_id,
-        "last_updated" = clock_timestamp()
+        "last_updated" = v_current_time
       WHERE "processor_id" = p_processor_id
         AND "last_processed_checkpoint" = '",
         "0000000000000000000",
@@ -1270,7 +1623,7 @@ BEGIN
       END IF;
   END;
 END;
-$spc$ LANGUAGE plpgsql;
+$spc_v2$ LANGUAGE plpgsql;
 ",
         "
 END IF;
@@ -1486,6 +1839,156 @@ IF NOT EXISTS (
         "current_schema()",
         "
     AND p.proname = '",
+        "emt_try_acquire_processor_lock_v2",
+        "'
+) THEN
+  ",
+        "
+CREATE OR REPLACE FUNCTION ",
+        "emt_try_acquire_processor_lock_v2",
+        "(
+    p_lock_key               BIGINT,
+    p_processor_id           TEXT,
+    p_version                INT,
+    p_partition              TEXT        DEFAULT '",
+        "emt:default",
+        "',
+    p_processor_instance_id  TEXT        DEFAULT '",
+        "emt:unknown",
+        "',
+    p_projection_name        TEXT        DEFAULT NULL,
+    p_projection_type        VARCHAR(1)  DEFAULT NULL,
+    p_projection_kind        TEXT        DEFAULT NULL,
+    p_lock_timeout_seconds   INT         DEFAULT 300,
+    p_now                    TIMESTAMPTZ DEFAULT NULL
+)
+RETURNS TABLE (acquired BOOLEAN, checkpoint TEXT)
+LANGUAGE plpgsql
+AS $emt_try_acquire_processor_lock_v2$
+DECLARE
+  v_current_time TIMESTAMPTZ := COALESCE(p_now, clock_timestamp());
+BEGIN
+    RETURN QUERY
+    WITH lock_check AS (
+        SELECT pg_try_advisory_xact_lock(p_lock_key) AS lock_acquired
+    ),
+    ownership_check AS (
+        INSERT INTO ",
+        "__P__",
+        " (
+            processor_id,
+            partition,
+            version,
+            processor_instance_id,
+            status,
+            last_processed_checkpoint,
+            last_processed_transaction_id,
+            created_at,
+            last_updated
+        )
+        SELECT p_processor_id, p_partition, p_version, p_processor_instance_id, 'running', '",
+        "0000000000000000000",
+        "', '0'::xid8, v_current_time, v_current_time
+        WHERE (SELECT lock_acquired FROM lock_check) = true
+        ON CONFLICT (processor_id, partition, version) DO UPDATE
+        SET processor_instance_id = p_processor_instance_id,
+            status = 'running',
+            last_updated = v_current_time
+        WHERE ",
+        "__P__",
+        ".processor_instance_id = p_processor_instance_id
+           OR ",
+        "__P__",
+        ".processor_instance_id = '",
+        "emt:unknown",
+        "'
+           OR ",
+        "__P__",
+        ".status = 'stopped'
+           OR ",
+        "__P__",
+        ".last_updated < v_current_time - (p_lock_timeout_seconds || ' seconds')::interval
+        RETURNING last_processed_checkpoint
+    ),
+    projection_status AS (
+        INSERT INTO ",
+        "__P__",
+        " (
+            name,
+            partition,
+            version,
+            type,
+            kind,
+            status,
+            definition
+        )
+        SELECT p_projection_name, p_partition, p_version, p_projection_type, p_projection_kind, 'async_processing', '{}'::jsonb
+        WHERE p_projection_name IS NOT NULL
+          AND (SELECT last_processed_checkpoint FROM ownership_check) IS NOT NULL
+        ON CONFLICT (name, partition, version) DO UPDATE
+        SET status = 'async_processing'
+        RETURNING name
+    )
+    SELECT
+        (SELECT COUNT(*) > 0 FROM ownership_check),
+        (SELECT oc.last_processed_checkpoint FROM ownership_check oc);
+END;
+$emt_try_acquire_processor_lock_v2$;
+",
+        "
+END IF;
+END $$;
+",
+      ],
+      "sqlTokens": [
+        {
+          "SQL_TABLE_REFERENCE": true,
+          "databaseSchemaName": "dmb_default_schema",
+          "sqlTokenType": "SQL_TABLE_REFERENCE",
+          "tableName": "emt_processors",
+        },
+        {
+          "SQL_IDENTIFIER": true,
+          "sqlTokenType": "SQL_IDENTIFIER",
+          "value": "emt_processors",
+        },
+        {
+          "SQL_IDENTIFIER": true,
+          "sqlTokenType": "SQL_IDENTIFIER",
+          "value": "emt_processors",
+        },
+        {
+          "SQL_IDENTIFIER": true,
+          "sqlTokenType": "SQL_IDENTIFIER",
+          "value": "emt_processors",
+        },
+        {
+          "SQL_IDENTIFIER": true,
+          "sqlTokenType": "SQL_IDENTIFIER",
+          "value": "emt_processors",
+        },
+        {
+          "SQL_TABLE_REFERENCE": true,
+          "databaseSchemaName": "dmb_default_schema",
+          "sqlTokenType": "SQL_TABLE_REFERENCE",
+          "tableName": "emt_projections",
+        },
+      ],
+    },
+    {
+      "__brand": "tokenized-sql",
+      "sqlChunks": [
+        "
+DO $$
+BEGIN
+IF NOT EXISTS (
+  SELECT 1
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = ",
+        "current_schema()",
+        "
+    AND p.proname = '",
         "emt_release_processor_lock",
         "'
 ) THEN
@@ -1514,7 +2017,7 @@ BEGIN
         "__P__",
         "
         SET status = 'active',
-            last_updated = clock_timestamp()
+            last_updated = now()
         WHERE partition = p_partition
           AND name = p_projection_name
           AND version = p_version;
@@ -1527,7 +2030,98 @@ BEGIN
         processor_instance_id = '",
         "emt:unknown",
         "',
-        last_updated = clock_timestamp()
+        last_updated = now()
+    WHERE processor_id = p_processor_id
+      AND partition = p_partition
+      AND version = p_version
+      AND processor_instance_id = p_processor_instance_id;
+
+    GET DIAGNOSTICS v_rows_updated = ROW_COUNT;
+
+    PERFORM pg_advisory_unlock(p_lock_key);
+
+    RETURN v_rows_updated > 0;
+END;
+$emt_release_processor_lock$;
+",
+        "
+END IF;
+END $$;
+",
+      ],
+      "sqlTokens": [
+        {
+          "SQL_TABLE_REFERENCE": true,
+          "databaseSchemaName": "dmb_default_schema",
+          "sqlTokenType": "SQL_TABLE_REFERENCE",
+          "tableName": "emt_projections",
+        },
+        {
+          "SQL_TABLE_REFERENCE": true,
+          "databaseSchemaName": "dmb_default_schema",
+          "sqlTokenType": "SQL_TABLE_REFERENCE",
+          "tableName": "emt_processors",
+        },
+      ],
+    },
+    {
+      "__brand": "tokenized-sql",
+      "sqlChunks": [
+        "
+DO $$
+BEGIN
+IF NOT EXISTS (
+  SELECT 1
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = ",
+        "current_schema()",
+        "
+    AND p.proname = '",
+        "emt_release_processor_lock_v2",
+        "'
+) THEN
+  ",
+        "
+CREATE OR REPLACE FUNCTION ",
+        "emt_release_processor_lock_v2",
+        "(
+    p_lock_key              BIGINT,
+    p_processor_id          TEXT,
+    p_partition             TEXT,
+    p_version               INT,
+    p_processor_instance_id TEXT        DEFAULT '",
+        "emt:unknown",
+        "',
+    p_projection_name       TEXT        DEFAULT NULL,
+    p_now                   TIMESTAMPTZ DEFAULT NULL
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+AS $emt_release_processor_lock_v2$
+DECLARE
+    v_rows_updated INT;
+    v_current_time TIMESTAMPTZ := COALESCE(p_now, now());
+BEGIN
+    IF p_projection_name IS NOT NULL THEN
+        UPDATE ",
+        "__P__",
+        "
+        SET status = 'active',
+            last_updated = v_current_time
+        WHERE partition = p_partition
+          AND name = p_projection_name
+          AND version = p_version;
+    END IF;
+
+    UPDATE ",
+        "__P__",
+        "
+    SET status = 'stopped',
+        processor_instance_id = '",
+        "emt:unknown",
+        "',
+        last_updated = v_current_time
     WHERE processor_id = p_processor_id
       AND partition = p_partition
       AND version = p_version
@@ -1537,7 +2131,7 @@ BEGIN
 
     RETURN v_rows_updated > 0;
 END;
-$emt_release_processor_lock$;
+$emt_release_processor_lock_v2$;
 ",
         "
 END IF;
@@ -1858,7 +2452,6 @@ CREATE OR REPLACE FUNCTION store_processor_checkpoint(
 ) RETURNS INT AS $spc$
 DECLARE
   current_position TEXT;
-  current_instance_id TEXT;
 BEGIN
   IF p_check_position IS NOT NULL THEN
       UPDATE "",
@@ -1867,35 +2460,23 @@ BEGIN
       SET
         "last_processed_checkpoint" = p_position,
         "last_processed_transaction_id" = p_transaction_id,
-        "last_updated" = clock_timestamp()
+        "last_updated" = now()
       WHERE "processor_id" = p_processor_id
         AND "last_processed_checkpoint" = p_check_position
         AND "partition" = p_partition
-        AND "version" = p_version
-        AND (p_processor_instance_id = '",
-          "emt:unknown",
-          "' OR "processor_instance_id" = p_processor_instance_id);
+        AND "version" = p_version;
 
       IF FOUND THEN
           RETURN 1;
       END IF;
 
-      SELECT "last_processed_checkpoint", "processor_instance_id"
-      INTO current_position, current_instance_id
+      SELECT "last_processed_checkpoint" INTO current_position
       FROM "",
           "emt_processors",
           ""
       WHERE "processor_id" = p_processor_id
         AND "partition" = p_partition
         AND "version" = p_version;
-
-      IF FOUND
-         AND p_processor_instance_id <> '",
-          "emt:unknown",
-          "'
-         AND current_instance_id IS DISTINCT FROM p_processor_instance_id THEN
-          RETURN 4;
-      END IF;
 
       IF current_position = p_position THEN
           RETURN 0;
@@ -1909,8 +2490,8 @@ BEGIN
   BEGIN
       INSERT INTO "",
           "emt_processors",
-          ""("processor_id", "version", "last_processed_checkpoint", "partition", "last_processed_transaction_id", "processor_instance_id", "created_at", "last_updated")
-      VALUES (p_processor_id, p_version, p_position, p_partition, p_transaction_id, p_processor_instance_id, clock_timestamp(), clock_timestamp());
+          ""("processor_id", "version", "last_processed_checkpoint", "partition", "last_processed_transaction_id", "created_at", "last_updated")
+      VALUES (p_processor_id, p_version, p_position, p_partition, p_transaction_id, now(), now());
       RETURN 1;
   EXCEPTION WHEN unique_violation THEN
       UPDATE "",
@@ -1919,37 +2500,25 @@ BEGIN
       SET
         "last_processed_checkpoint" = p_position,
         "last_processed_transaction_id" = p_transaction_id,
-        "last_updated" = clock_timestamp()
+        "last_updated" = now()
       WHERE "processor_id" = p_processor_id
         AND "last_processed_checkpoint" = '",
           "0000000000000000000",
           "'
         AND "partition" = p_partition
-        AND "version" = p_version
-        AND (p_processor_instance_id = '",
-          "emt:unknown",
-          "' OR "processor_instance_id" = p_processor_instance_id);
+        AND "version" = p_version;
 
       IF FOUND THEN
           RETURN 1;
       END IF;
 
-      SELECT "last_processed_checkpoint", "processor_instance_id"
-      INTO current_position, current_instance_id
+      SELECT "last_processed_checkpoint" INTO current_position
       FROM "",
           "emt_processors",
           ""
       WHERE "processor_id" = p_processor_id
         AND "partition" = p_partition
         AND "version" = p_version;
-
-      IF FOUND
-         AND p_processor_instance_id <> '",
-          "emt:unknown",
-          "'
-         AND current_instance_id IS DISTINCT FROM p_processor_instance_id THEN
-          RETURN 4;
-      END IF;
 
       IF current_position = p_position THEN
           RETURN 0;
