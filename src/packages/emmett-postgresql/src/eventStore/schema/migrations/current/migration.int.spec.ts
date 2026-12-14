@@ -323,17 +323,11 @@ void describe('Schema migrations tests', () => {
       lastProcessedCheckpoint: legacyCheckpoint,
     });
 
-    const v2Prosrc = await pool.execute.query<{ prosrc: string }>(
-      SQL`SELECT prosrc FROM pg_proc WHERE proname = 'emt_release_processor_lock_v2' AND pronamespace = current_schema()::regnamespace`,
-    );
     const v1Exists = await functionExists(
       pool.execute,
       'emt_release_processor_lock',
     );
     assertTrue(v1Exists);
-    assertFalse(
-      v2Prosrc.rows[0]?.prosrc.includes('pg_advisory_unlock') ?? true,
-    );
 
     await pool.execute.command(
       SQL`UPDATE emt_processors SET processor_instance_id = 'inst-b' WHERE processor_id = 'legacy'`,

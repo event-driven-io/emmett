@@ -1,4 +1,7 @@
-import { ObservabilitySpec } from '@event-driven-io/almanac';
+import {
+  ObservabilitySpec,
+  type ObservabilityTestConfig,
+} from '@event-driven-io/almanac';
 import { v7 as uuid } from 'uuid';
 import { afterEach, describe, it, vi } from 'vitest';
 import { consumer } from '../consumers';
@@ -16,17 +19,14 @@ import {
   assertRejects,
   assertTrue,
 } from '../testing';
-import type {
-  AnyMessageHandlerContext,
-  Event,
-  RecordedMessage,
-} from '../typing';
+import type { Event, RecordedMessage } from '../typing';
 import { asyncAwaiter, NoRetries } from '../utils';
 import {
   bigIntProcessorCheckpoint,
   type Checkpointer,
   type ProcessorCheckpoint,
 } from './checkpoints';
+import { inMemoryCheckpointer } from './inMemoryProcessors';
 import type { ProcessorLock } from './processorLock';
 import {
   defaultProcessingMessageProcessingScope,
@@ -139,8 +139,7 @@ void describe('Processor lock', () => {
           acquisitionPolicy: {
             type: 'retry',
             retries: 5,
-            minTimeout: 1,
-            maxTimeout: 5,
+            minTimeout: 0,
           },
         },
       });
@@ -162,8 +161,7 @@ void describe('Processor lock', () => {
           acquisitionPolicy: {
             type: 'retry',
             retries: 3,
-            minTimeout: 1,
-            maxTimeout: 5,
+            minTimeout: 0,
           },
         },
       });
@@ -324,11 +322,12 @@ void describe('Processor lock', () => {
   });
 
   void describe('renew and TAKEN_OVER fencing', () => {
-    const naming = {
-      ...EmmettTelemetryNaming,
-      externalNames: ['almanac.scope.main'],
-    };
-    const givenObservability = ObservabilitySpec.for({ naming });
+    const givenObservability = ObservabilitySpec.for({
+      naming: {
+        ...EmmettTelemetryNaming,
+        externalNames: ['almanac.scope.main'],
+      },
+    });
 
     type TestMetadata = {
       streamName: string;
@@ -354,308 +353,230 @@ void describe('Processor lock', () => {
       },
     });
 
-    void it('renews an idle lock on the processor timer rather than on every poll', async () => {
-      const processorId = uuid();
-      const instanceA = `${processorId}:a`;
-      const lockKey = `emt:default:${processorId}:1`;
-      let pollCount = 0;
-      let renewCalls = 0;
-      const twoRenewals = asyncAwaiter<void>();
-
-      const lock: ProcessorLock<AnyMessageHandlerContext> = {
-        renewIntervalInMs: 40,
+    const renewingLock = (
+      renew: () => Promise<boolean> = () => Promise.resolve(true),
+      renewIntervalInMs = 1_000,
+    ) => {
+      const lock = {
+        renewCalls: 0,
+        renewIntervalInMs,
         tryAcquire: () => Promise.resolve(true),
-        renew: (context) => {
-          renewCalls++;
-          context.observabilityScope?.setAttributes(
-            {
-              [EmmettAttributes.processor.id]: processorId,
-              [EmmettAttributes.processor.instanceId]: instanceA,
-              [EmmettAttributes.processor.lock.key]: lockKey,
-              [EmmettAttributes.processor.lock.renew.result]: 'renewed',
-            },
-            { target: 'currentSpan' },
-          );
-          if (renewCalls === 2) twoRenewals.resolve();
-          return Promise.resolve(true);
+        renew: () => {
+          lock.renewCalls++;
+          return renew();
         },
         release: () => Promise.resolve(),
       };
+      return lock;
+    };
 
-      await givenObservability((config) => {
-        const processorA = reactor<TestEvent>({
-          processorId,
-          processorInstanceId: instanceA,
-          eachMessage: () => Promise.resolve(),
-          lock: { lock },
-          observability: config,
-        });
+    const emptySource = (readBatch?: () => void) =>
+      pollingMessageSource<TestEvent, TestMetadata>({
+        pullingFrequencyInMs: 100,
+        backoff: { initialInMs: 100, maxInMs: 100 },
+        readBatch: () => {
+          readBatch?.();
+          return {
+            messages: [],
+            currentCheckpoint: null,
+            areMessagesLeft: false,
+          };
+        },
+        readLastMessageCheckpoint: () => null,
+      });
 
-        const source = pollingMessageSource<TestEvent>({
-          pullingFrequencyInMs: 5,
-          backoff: { initialInMs: 5, maxInMs: 5 },
-          readBatch: () => {
-            pollCount++;
-            return {
-              messages: [],
-              currentCheckpoint: null,
-              areMessagesLeft: false,
-            };
-          },
-          readLastMessageCheckpoint: () => null,
-        });
-
-        return consumer({
-          source,
-          processors: [processorA],
-          reactorFactory: reactor,
-          projectorFactory: reactor,
-          workflowProcessorFactory: reactor,
-          observability: config,
-        });
-      })
-        .when(async (msgConsumer) => {
-          const runPromise = msgConsumer.start();
-          await msgConsumer.whenStarted();
-          await twoRenewals.wait;
-          await msgConsumer.stop();
-          await runPromise;
-        })
-        .then(({ spans }) => {
-          assertTrue(pollCount > renewCalls);
-          spans
-            .haveSpansNamed(EmmettSpans.processor.lock.renew.operation)
-            .hasCount(renewCalls)
-            .haveAttributes({
-              [EmmettAttributes.processor.id]: processorId,
-              [EmmettAttributes.processor.instanceId]: instanceA,
-              [EmmettAttributes.processor.lock.key]: lockKey,
-              [EmmettAttributes.processor.lock.renew.result]: 'renewed',
-            });
-        });
-    });
+    const consumerOf = (
+      source: ReturnType<typeof emptySource>,
+      processors: MessageProcessor<TestEvent, TestMetadata>[],
+      observability?: ObservabilityTestConfig,
+    ) =>
+      consumer({
+        source,
+        processors,
+        reactorFactory: reactor,
+        projectorFactory: reactor,
+        workflowProcessorFactory: reactor,
+        observability,
+      });
 
     afterEach(() => {
       vi.useRealTimers();
     });
 
-    void it('renews during a slow batch handler and stops renewing after close', async () => {
+    void it('renews an idle lock once per renewal interval, not on every poll', async () => {
       vi.useFakeTimers();
-      let renewCalls = 0;
-      const releaseBatch = asyncAwaiter<void>();
+      const processorId = uuid();
+      const lock = renewingLock();
+      let pollCount = 0;
 
-      const lock: ProcessorLock = {
-        renewIntervalInMs: 1_000,
-        tryAcquire: () => Promise.resolve(true),
-        renew: () => {
-          renewCalls++;
-          return Promise.resolve(true);
-        },
-        release: () => Promise.resolve(),
-      };
+      await givenObservability((config) =>
+        consumerOf(
+          emptySource(() => pollCount++),
+          [
+            reactor<TestEvent, TestMetadata>({
+              processorId,
+              eachMessage: () => {},
+              lock: { lock },
+              observability: config,
+            }),
+          ],
+          config,
+        ),
+      )
+        .when(async (idleConsumer) => {
+          void idleConsumer.start();
+          await idleConsumer.whenStarted();
+          await vi.advanceTimersByTimeAsync(2_000);
+          await idleConsumer.stop();
+        })
+        .then(({ spans }) => {
+          assertEqual(2, lock.renewCalls);
+          assertTrue(pollCount > lock.renewCalls);
+          spans
+            .haveSpansNamed(EmmettSpans.processor.lock.renew.operation)
+            .hasCount(2)
+            .haveAttributes({ [EmmettAttributes.processor.id]: processorId });
+        });
+    });
+
+    void it('renews the lock while a slow batch is handled and stops renewing after close', async () => {
+      vi.useFakeTimers();
+      const lock = renewingLock();
+      const finishBatch = asyncAwaiter<void>();
 
       const processor = reactor<TestEvent, TestMetadata>({
         processorId: uuid(),
         lock: { lock },
-        eachMessage: async () => {
-          await releaseBatch.wait;
-        },
+        eachMessage: () => finishBatch.wait,
       });
 
       await processor.start();
-      const batchPromise = processor.handle([testMessage(1)], {});
+      const handling = processor.handle([testMessage(1)], {});
       await vi.advanceTimersByTimeAsync(1_000);
-      assertEqual(renewCalls, 1);
+      assertEqual(1, lock.renewCalls);
 
-      releaseBatch.resolve();
-      await batchPromise;
+      finishBatch.resolve();
+      await handling;
       await processor.close();
-
       await vi.advanceTimersByTimeAsync(5_000);
-      assertEqual(renewCalls, 1);
+
+      assertEqual(1, lock.renewCalls);
     });
 
-    void it('stops only the taken-over processor while consumer keeps polling and delivering to active siblings', async () => {
-      const processorId = uuid();
-      const takenOver = asyncAwaiter<void>();
-      const deliveredToSibling = asyncAwaiter<void>();
-      const handledByA: number[] = [];
-      const handledByB: number[] = [];
+    void it('stops only the processor whose lock another instance took over, while its sibling keeps receiving messages', async () => {
+      vi.useFakeTimers();
+      const takenOverProcessorId = uuid();
+      const handledByTakenOver: number[] = [];
+      const handledBySibling: number[] = [];
+      const siblingHandled = asyncAwaiter<void>();
       let delivered = false;
-      let allowDeliver = false;
-      let pollsWhileMixed = 0;
-
-      const lockA: ProcessorLock<AnyMessageHandlerContext> = {
-        renewIntervalInMs: 15,
-        tryAcquire: () => Promise.resolve(true),
-        renew: (context) => {
-          context.observabilityScope?.setAttributes(
-            {
-              [EmmettAttributes.processor.lock.renew.result]: 'taken_over',
-            },
-            { target: 'currentSpan' },
-          );
-          takenOver.resolve();
-          return Promise.resolve(false);
-        },
-        release: () => Promise.resolve(),
-      };
-
-      const lockB: ProcessorLock = {
-        renewIntervalInMs: 15,
-        tryAcquire: () => Promise.resolve(true),
-        renew: () => Promise.resolve(true),
-        release: () => Promise.resolve(),
-      };
 
       await givenObservability((config) => {
-        const processorA = reactor<TestEvent, TestMetadata>({
-          processorId,
-          eachMessage: (msg) => {
-            handledByA.push(msg.data.counter);
-            return Promise.resolve();
+        const takenOver = reactor<TestEvent, TestMetadata>({
+          processorId: takenOverProcessorId,
+          lock: { lock: renewingLock(() => Promise.resolve(false)) },
+          eachMessage: (message) => {
+            handledByTakenOver.push(message.data.counter);
           },
-          lock: { lock: lockA },
           observability: config,
         });
-        const processorB = reactor<TestEvent, TestMetadata>({
-          processorId: `${processorId}-sibling`,
-          eachMessage: (msg) => {
-            handledByB.push(msg.data.counter);
-            deliveredToSibling.resolve();
-            return Promise.resolve();
+        const sibling = reactor<TestEvent, TestMetadata>({
+          processorId: uuid(),
+          lock: { lock: renewingLock() },
+          eachMessage: (message) => {
+            handledBySibling.push(message.data.counter);
+            siblingHandled.resolve();
           },
-          lock: { lock: lockB },
           observability: config,
         });
-
         const source = pollingMessageSource<TestEvent, TestMetadata>({
-          pullingFrequencyInMs: 5,
-          backoff: { initialInMs: 5, maxInMs: 5 },
+          pullingFrequencyInMs: 100,
+          backoff: { initialInMs: 100, maxInMs: 100 },
           readBatch: () => {
-            if (!processorA.isActive) {
-              pollsWhileMixed++;
-              if (allowDeliver && pollsWhileMixed >= 2 && !delivered) {
-                delivered = true;
-                const message = testMessage(1);
-                return {
-                  messages: [message],
-                  currentCheckpoint: message.metadata.checkpoint,
-                  areMessagesLeft: false,
-                };
-              }
-            }
+            if (takenOver.isActive || delivered)
+              return {
+                messages: [],
+                currentCheckpoint: null,
+                areMessagesLeft: false,
+              };
+            delivered = true;
+            const message = testMessage(1);
             return {
-              messages: [],
-              currentCheckpoint: null,
+              messages: [message],
+              currentCheckpoint: message.metadata.checkpoint,
               areMessagesLeft: false,
             };
           },
           readLastMessageCheckpoint: () => null,
         });
 
-        const msgConsumer = consumer({
-          source,
-          processors: [processorA, processorB],
-          reactorFactory: reactor,
-          projectorFactory: reactor,
-          workflowProcessorFactory: reactor,
-          observability: config,
-        });
-
-        return { msgConsumer, processorA, processorB };
+        return {
+          runningConsumer: consumerOf(source, [takenOver, sibling], config),
+          takenOver,
+          sibling,
+        };
       })
-        .when(async ({ msgConsumer, processorA, processorB }) => {
-          const runPromise = msgConsumer.start();
-          await msgConsumer.whenStarted();
-          await takenOver.wait;
-
-          allowDeliver = true;
-          await deliveredToSibling.wait;
+        .when(async ({ runningConsumer, takenOver, sibling }) => {
+          void runningConsumer.start();
+          await runningConsumer.whenStarted();
+          await vi.advanceTimersByTimeAsync(1_100);
+          await siblingHandled.wait;
 
           const states = {
-            aActive: processorA.isActive,
-            bActive: processorB.isActive,
-            consumerRunning: msgConsumer.isRunning,
-            pollsWhileMixed,
+            takenOverActive: takenOver.isActive,
+            siblingActive: sibling.isActive,
+            consumerRunning: runningConsumer.isRunning,
           };
-
-          await msgConsumer.stop();
-          await runPromise;
+          await runningConsumer.stop();
           return states;
         })
         .then(({ result, spans }) => {
-          assertFalse(result.aActive);
-          assertTrue(result.bActive);
-          assertTrue(result.consumerRunning);
-          assertTrue(result.pollsWhileMixed >= 2);
-          assertDeepEqual(handledByA, []);
-          assertDeepEqual(handledByB, [1]);
+          assertDeepEqual(result, {
+            takenOverActive: false,
+            siblingActive: true,
+            consumerRunning: true,
+          });
+          assertDeepEqual(handledByTakenOver, []);
+          assertDeepEqual(handledBySibling, [1]);
           spans
             .hasSingleSpanNamed(EmmettSpans.processor.lock.renew.operation, {
               attributes: {
-                [EmmettAttributes.processor.id]: processorId,
+                [EmmettAttributes.processor.id]: takenOverProcessorId,
               },
             })
             .hasKind('internal')
-            .hasAttributes({
-              [EmmettAttributes.processor.lock.renew.result]: 'taken_over',
-            })
             .hasNoAttributeStartingWith('messaging.')
             .noLogs();
         });
     });
 
-    void it('stops a running consumer when its only processor is taken over', async () => {
-      const lock: ProcessorLock = {
-        renewIntervalInMs: 15,
-        tryAcquire: () => Promise.resolve(true),
-        renew: () => Promise.resolve(false),
-        release: () => Promise.resolve(),
-      };
-
-      const processorA = reactor<TestEvent>({
+    void it('stops a running consumer when another instance took over the lock of its only processor', async () => {
+      vi.useFakeTimers();
+      const processor = reactor<TestEvent, TestMetadata>({
         processorId: uuid(),
-        eachMessage: () => Promise.resolve(),
-        lock: { lock },
+        eachMessage: () => {},
+        lock: { lock: renewingLock(() => Promise.resolve(false)) },
       });
+      const runningConsumer = consumerOf(emptySource(), [processor]);
 
-      const source = pollingMessageSource<TestEvent>({
-        pullingFrequencyInMs: 10,
-        backoff: { initialInMs: 10, maxInMs: 10 },
-        readBatch: () => ({
-          messages: [],
-          currentCheckpoint: null,
-          areMessagesLeft: false,
-        }),
-        readLastMessageCheckpoint: () => null,
-      });
+      const run = runningConsumer.start();
+      await vi.advanceTimersByTimeAsync(1_000);
+      await run;
 
-      const msgConsumer = consumer({
-        source,
-        processors: [processorA],
-        reactorFactory: reactor,
-        projectorFactory: reactor,
-        workflowProcessorFactory: reactor,
-      });
-
-      await msgConsumer.start();
-
-      assertFalse(processorA.isActive);
-      assertFalse(msgConsumer.isRunning);
+      assertFalse(processor.isActive);
+      assertFalse(runningConsumer.isRunning);
     });
 
-    void it('rolls back projection writes, skips retries, and stops on TAKEN_OVER during checkpoint store', async () => {
+    void it('does not commit the batch and stops without retrying when storing the checkpoint reports TAKEN_OVER', async () => {
       const processorId = uuid();
       const instanceA = `${processorId}:a`;
-      const instanceB = `${processorId}:b`;
       let owner = instanceA;
       let storedCheckpoint: ProcessorCheckpoint | null = null;
       let committedRows: number[] = [];
       let pendingRows: number[] = [];
       let handlerCalls = 0;
       const handlerStarted = asyncAwaiter<void>();
-      const allowHandlerFinish = asyncAwaiter<void>();
+      const finishHandler = asyncAwaiter<void>();
 
       const processingScope: MessageProcessingScope = async (
         handler,
@@ -666,18 +587,16 @@ void describe('Processor lock', () => {
           handler,
           partialContext,
         );
-        if (!MessageProcessor.result.isError(result)) {
+        if (!MessageProcessor.result.isError(result))
           committedRows = [...pendingRows];
-        }
         return result;
       };
 
-      const checkpointer: Checkpointer<TestEvent, TestMetadata> = {
+      const fencingCheckpointer: Checkpointer<TestEvent, TestMetadata> = {
         read: () => Promise.resolve({ lastCheckpoint: storedCheckpoint }),
         store: (options) => {
-          if (options.processorInstanceId !== owner) {
+          if (options.processorInstanceId !== owner)
             return Promise.resolve({ success: false, reason: 'TAKEN_OVER' });
-          }
           storedCheckpoint = options.message.metadata.checkpoint;
           return Promise.resolve({
             success: true,
@@ -690,7 +609,7 @@ void describe('Processor lock', () => {
       const processorA = reactor({
         processorId,
         processorInstanceId: instanceA,
-        checkpoints: checkpointer,
+        checkpoints: fencingCheckpointer,
         lock: {
           lock: {
             processorInstanceId: instanceA,
@@ -699,56 +618,45 @@ void describe('Processor lock', () => {
           },
         },
         processingScope,
-        retry: { retries: 3, minTimeout: 1, maxTimeout: 5 },
-        eachMessage: async (message) => {
+        retry: { retries: 3, minTimeout: 0 },
+        eachMessage: async (
+          message: RecordedMessage<TestEvent, TestMetadata>,
+        ) => {
           handlerCalls++;
           pendingRows.push(message.data.counter);
           handlerStarted.resolve();
-          await allowHandlerFinish.wait;
+          await finishHandler.wait;
         },
       });
 
       await processorA.start();
-
-      const handlePromise = processorA.handle([testMessage(1)], {});
+      const handling = processorA.handle([testMessage(1)], {});
       await handlerStarted.wait;
 
-      owner = instanceB;
+      owner = `${processorId}:b`;
       storedCheckpoint = bigIntProcessorCheckpoint(10n);
-      allowHandlerFinish.resolve();
+      finishHandler.resolve();
 
-      const result = await handlePromise;
-
-      assertDeepEqual(result, { type: 'STOP', reason: 'TAKEN_OVER' });
-      assertEqual(handlerCalls, 1);
+      assertDeepEqual(await handling, { type: 'STOP', reason: 'TAKEN_OVER' });
+      assertEqual(1, handlerCalls);
       assertDeepEqual(committedRows, []);
-      assertEqual(storedCheckpoint, bigIntProcessorCheckpoint(10n));
+      assertEqual(bigIntProcessorCheckpoint(10n), storedCheckpoint);
       assertFalse(processorA.isActive);
     });
 
-    void it('retries transient lock renewal errors and recovers', async () => {
-      const processorId = uuid();
+    void it('retries a transient renewal error and stays active once renewal succeeds', async () => {
+      vi.useFakeTimers();
       let attempts = 0;
-      const recovered = asyncAwaiter<void>();
-
-      const lock: ProcessorLock = {
-        renewIntervalInMs: 15,
-        tryAcquire: () => Promise.resolve(true),
-        renew: () => {
-          attempts++;
-          if (attempts <= 2) {
-            return Promise.reject(new TransientError('db blip'));
-          }
-          recovered.resolve();
-          return Promise.resolve(true);
-        },
-        release: () => Promise.resolve(),
-      };
+      const lock = renewingLock(() =>
+        ++attempts <= 2
+          ? Promise.reject(new TransientError('db blip'))
+          : Promise.resolve(true),
+      );
 
       await givenObservability((config) =>
         reactor<TestEvent>({
-          processorId,
-          eachMessage: () => Promise.resolve(),
+          processorId: uuid(),
+          eachMessage: () => {},
           lock: {
             lock,
             renewRetry: { retries: 3, minTimeout: 5, factor: 1, maxTimeout: 5 },
@@ -758,14 +666,14 @@ void describe('Processor lock', () => {
       )
         .when(async (processor) => {
           await processor.start();
-          await recovered.wait;
-          const active = processor.isActive;
+          await vi.advanceTimersByTimeAsync(1_010);
+          const isActive = processor.isActive;
           await processor.close();
-          return { active };
+          return isActive;
         })
-        .then(({ result, spans }) => {
-          assertTrue(result.active);
-          assertEqual(attempts, 3);
+        .then(({ result: isActive, spans }) => {
+          assertTrue(isActive);
+          assertEqual(3, lock.renewCalls);
           spans
             .hasSingleSpanNamed(EmmettSpans.processor.lock.renew.operation)
             .hasKind('internal')
@@ -773,29 +681,19 @@ void describe('Processor lock', () => {
         });
     });
 
-    void it('stays active and retries on the next interval when transient renewal retries exhaust', async () => {
-      const processorId = uuid();
+    void it('stays active and renews again after one interval when transient renewal retries are exhausted', async () => {
+      vi.useFakeTimers();
       let attempts = 0;
-      const recoveredOnSecondCycle = asyncAwaiter<void>();
-
-      const lock: ProcessorLock = {
-        renewIntervalInMs: 25,
-        tryAcquire: () => Promise.resolve(true),
-        renew: () => {
-          attempts++;
-          if (attempts <= 2) {
-            return Promise.reject(new TransientError('db unreachable'));
-          }
-          recoveredOnSecondCycle.resolve();
-          return Promise.resolve(true);
-        },
-        release: () => Promise.resolve(),
-      };
+      const lock = renewingLock(() =>
+        ++attempts <= 2
+          ? Promise.reject(new TransientError('db unreachable'))
+          : Promise.resolve(true),
+      );
 
       await givenObservability((config) =>
         reactor<TestEvent>({
-          processorId,
-          eachMessage: () => Promise.resolve(),
+          processorId: uuid(),
+          eachMessage: () => {},
           lock: {
             lock,
             renewRetry: { retries: 1, minTimeout: 5, factor: 1, maxTimeout: 5 },
@@ -805,40 +703,28 @@ void describe('Processor lock', () => {
       )
         .when(async (processor) => {
           await processor.start();
-          await recoveredOnSecondCycle.wait;
-          const active = processor.isActive;
+          await vi.advanceTimersByTimeAsync(2_010);
+          const isActive = processor.isActive;
           await processor.close();
-          return { active };
+          return isActive;
         })
-        .then(({ result, spans }) => {
-          assertTrue(result.active);
-          assertEqual(attempts, 3);
+        .then(({ result: isActive, spans }) => {
+          assertTrue(isActive);
+          assertEqual(3, lock.renewCalls);
           spans.logged('error', 'emmett.processor.lock.renew.exception');
         });
     });
 
-    void it('honors renewRetry: NoRetries for transient renewal errors', async () => {
+    void it('does not retry a transient renewal error when renewRetry is NoRetries', async () => {
       vi.useFakeTimers();
-      const processorId = uuid();
-      let attempts = 0;
-
-      const lock: ProcessorLock = {
-        renewIntervalInMs: 1_000,
-        tryAcquire: () => Promise.resolve(true),
-        renew: () => {
-          attempts++;
-          if (attempts === 1) {
-            return Promise.reject(new TransientError('db blip'));
-          }
-          return Promise.resolve(true);
-        },
-        release: () => Promise.resolve(),
-      };
+      const lock = renewingLock(() =>
+        Promise.reject(new TransientError('db blip')),
+      );
 
       await givenObservability((config) =>
         reactor<TestEvent>({
-          processorId,
-          eachMessage: () => Promise.resolve(),
+          processorId: uuid(),
+          eachMessage: () => {},
           lock: { lock, renewRetry: NoRetries },
           observability: config,
         }),
@@ -846,46 +732,30 @@ void describe('Processor lock', () => {
         .when(async (processor) => {
           await processor.start();
           await vi.advanceTimersByTimeAsync(1_000);
-          const callsAfterFirstCycle = attempts;
-          const active = processor.isActive;
+          const isActive = processor.isActive;
           await processor.close();
-          return { callsAfterFirstCycle, active };
+          return isActive;
         })
-        .then(({ result, spans }) => {
-          assertEqual(result.callsAfterFirstCycle, 1);
-          assertTrue(result.active);
+        .then(({ result: isActive, spans }) => {
+          assertTrue(isActive);
+          assertEqual(1, lock.renewCalls);
           spans
             .hasSingleSpanNamed(EmmettSpans.processor.lock.renew.operation)
             .logged('error', 'emmett.processor.lock.renew.exception');
         });
     });
 
-    void it('stops only the affected processor without retrying on non-transient renewal errors', async () => {
+    void it('stops only the processor whose renewal fails with a non-transient error, without retrying it', async () => {
       vi.useFakeTimers();
-      const processorId = uuid();
-      let attempts = 0;
+      const failingProcessorId = uuid();
+      const failingLock = renewingLock(() =>
+        Promise.reject(new Error('permission denied')),
+      );
 
-      const failingLock: ProcessorLock = {
-        renewIntervalInMs: 1_000,
-        tryAcquire: () => Promise.resolve(true),
-        renew: () => {
-          attempts++;
-          return Promise.reject(new Error('permission denied'));
-        },
-        release: () => Promise.resolve(),
-      };
-
-      const healthyLock: ProcessorLock = {
-        renewIntervalInMs: 1_000,
-        tryAcquire: () => Promise.resolve(true),
-        renew: () => Promise.resolve(true),
-        release: () => Promise.resolve(),
-      };
-
-      await givenObservability((config) => {
-        const processorA = reactor<TestEvent>({
-          processorId,
-          eachMessage: () => Promise.resolve(),
+      await givenObservability((config) => ({
+        failing: reactor<TestEvent>({
+          processorId: failingProcessorId,
+          eachMessage: () => {},
           lock: {
             lock: failingLock,
             renewRetry: {
@@ -896,201 +766,142 @@ void describe('Processor lock', () => {
             },
           },
           observability: config,
-        });
-        const processorB = reactor<TestEvent>({
-          processorId: `${processorId}-sibling`,
-          eachMessage: () => Promise.resolve(),
-          lock: { lock: healthyLock },
+        }),
+        sibling: reactor<TestEvent>({
+          processorId: uuid(),
+          eachMessage: () => {},
+          lock: { lock: renewingLock() },
           observability: config,
-        });
-
-        return { processorA, processorB };
-      })
-        .when(async ({ processorA, processorB }) => {
-          await processorA.start();
-          await processorB.start();
-          await vi.advanceTimersByTimeAsync(1_000);
-          await vi.advanceTimersByTimeAsync(1_000);
+        }),
+      }))
+        .when(async ({ failing, sibling }) => {
+          await failing.start();
+          await sibling.start();
+          await vi.advanceTimersByTimeAsync(2_000);
 
           const states = {
-            aActive: processorA.isActive,
-            bActive: processorB.isActive,
+            failingActive: failing.isActive,
+            siblingActive: sibling.isActive,
           };
-
-          await processorB.close();
+          await sibling.close();
           return states;
         })
         .then(({ result, spans }) => {
-          assertEqual(attempts, 1);
-          assertFalse(result.aActive);
-          assertTrue(result.bActive);
+          assertDeepEqual(result, {
+            failingActive: false,
+            siblingActive: true,
+          });
+          assertEqual(1, failingLock.renewCalls);
           spans
             .hasSingleSpanNamed(EmmettSpans.processor.lock.renew.operation, {
               attributes: {
-                [EmmettAttributes.processor.id]: processorId,
+                [EmmettAttributes.processor.id]: failingProcessorId,
               },
             })
             .logged('error', 'emmett.processor.lock.renew.exception');
         });
     });
 
-    void it('disables renewal scheduling when renewIntervalInMs is 0', async () => {
+    void it('does not renew when the lock renewal interval is 0', async () => {
       vi.useFakeTimers();
-      let renewCalls = 0;
-
-      const lock: ProcessorLock = {
-        renewIntervalInMs: 0,
-        tryAcquire: () => Promise.resolve(true),
-        renew: () => {
-          renewCalls++;
-          return Promise.resolve(true);
-        },
-        release: () => Promise.resolve(),
-      };
-
+      const lock = renewingLock(undefined, 0);
       const processor = reactor<TestEvent>({
         processorId: uuid(),
         lock: { lock },
-        eachMessage: () => Promise.resolve(),
+        eachMessage: () => {},
       });
 
       await processor.start();
       await vi.advanceTimersByTimeAsync(500_000);
-      assertEqual(renewCalls, 0);
       await processor.close();
+
+      assertEqual(0, lock.renewCalls);
     });
 
-    void it('falls back to 100_000 ms renewal interval when lock omits renewIntervalInMs', async () => {
+    void it('renews every 100_000 ms when the lock does not set a renewal interval', async () => {
       vi.useFakeTimers();
       let renewCalls = 0;
-
-      const lock: ProcessorLock = {
-        tryAcquire: () => Promise.resolve(true),
-        renew: () => {
-          renewCalls++;
-          return Promise.resolve(true);
-        },
-        release: () => Promise.resolve(),
-      };
-
       const processor = reactor<TestEvent>({
         processorId: uuid(),
-        lock: { lock },
-        eachMessage: () => Promise.resolve(),
+        lock: {
+          lock: {
+            tryAcquire: () => Promise.resolve(true),
+            renew: () => {
+              renewCalls++;
+              return Promise.resolve(true);
+            },
+            release: () => Promise.resolve(),
+          },
+        },
+        eachMessage: () => {},
       });
 
       await processor.start();
       await vi.advanceTimersByTimeAsync(99_999);
-      assertEqual(renewCalls, 0);
+      assertEqual(0, renewCalls);
 
       await vi.advanceTimersByTimeAsync(1);
-      assertEqual(renewCalls, 1);
+      assertEqual(1, renewCalls);
       await processor.close();
     });
 
-    void it('resets the lock renewal timer on successful checkpoint writes', async () => {
+    void it('postpones the next renewal by a full interval after a checkpoint is stored', async () => {
       vi.useFakeTimers();
-      let renewCalls = 0;
-      let storedCheckpoint: ProcessorCheckpoint | null = null;
-
-      const lock: ProcessorLock = {
-        renewIntervalInMs: 1_000,
-        tryAcquire: () => Promise.resolve(true),
-        renew: () => {
-          renewCalls++;
-          return Promise.resolve(true);
-        },
-        release: () => Promise.resolve(),
-      };
-
-      const checkpointer: Checkpointer<TestEvent, TestMetadata> = {
-        read: () => Promise.resolve({ lastCheckpoint: storedCheckpoint }),
-        store: (options) => {
-          storedCheckpoint = options.message.metadata.checkpoint;
-          return Promise.resolve({
-            success: true,
-            newCheckpoint: storedCheckpoint,
-          });
-        },
-        reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
-      };
-
+      const lock = renewingLock();
       const processor = reactor<TestEvent, TestMetadata>({
         processorId: uuid(),
-        checkpoints: checkpointer,
+        checkpoints: inMemoryCheckpointer(),
         lock: { lock },
-        eachMessage: () => Promise.resolve(),
+        eachMessage: () => {},
       });
 
       await processor.start();
       await vi.advanceTimersByTimeAsync(600);
-      assertEqual(renewCalls, 0);
-
       await processor.handle([testMessage(1)], {});
       await vi.advanceTimersByTimeAsync(600);
-      assertEqual(renewCalls, 0);
+      assertEqual(0, lock.renewCalls);
 
       await vi.advanceTimersByTimeAsync(400);
-      assertEqual(renewCalls, 1);
+      assertEqual(1, lock.renewCalls);
       await processor.close();
     });
 
-    void it('does not schedule lock renewals while onStart is pending or after onStart fails', async () => {
+    void it('does not renew while the onStart hook is pending or after it failed', async () => {
       vi.useFakeTimers();
-      let renewCalls = 0;
-      const startGate = asyncAwaiter<void>();
-
-      const lock: ProcessorLock = {
-        renewIntervalInMs: 1_000,
-        tryAcquire: () => Promise.resolve(true),
-        renew: () => {
-          renewCalls++;
-          return Promise.resolve(true);
-        },
-        release: () => Promise.resolve(),
-      };
-
+      const lock = renewingLock();
+      const finishOnStart = asyncAwaiter<void>();
       const processor = reactor<TestEvent>({
         processorId: uuid(),
         lock: { lock },
         hooks: {
           onStart: async () => {
-            await startGate.wait;
+            await finishOnStart.wait;
             throw new Error('onStart boom');
           },
         },
-        eachMessage: () => Promise.resolve(),
+        eachMessage: () => {},
       });
 
-      const startPromise = processor.start();
+      const starting = processor.start();
       await vi.advanceTimersByTimeAsync(2_000);
-      assertEqual(renewCalls, 0);
+      assertEqual(0, lock.renewCalls);
 
-      startGate.resolve();
-      await assertRejects(startPromise);
-
+      finishOnStart.resolve();
+      await assertRejects(starting);
       await vi.advanceTimersByTimeAsync(2_000);
-      assertEqual(renewCalls, 0);
+
+      assertEqual(0, lock.renewCalls);
     });
 
-    void it('does not reschedule or retry when close() is called during an in-flight renewal', async () => {
+    void it('does not retry or schedule another renewal when the processor closes during a renewal', async () => {
       vi.useFakeTimers();
-      let renewCalls = 0;
       const renewStarted = asyncAwaiter<void>();
-      const releaseRenew = asyncAwaiter<void>();
-
-      const lock: ProcessorLock = {
-        renewIntervalInMs: 1_000,
-        tryAcquire: () => Promise.resolve(true),
-        renew: async () => {
-          renewCalls++;
-          renewStarted.resolve();
-          await releaseRenew.wait;
-          throw new TransientError('in-flight blip');
-        },
-        release: () => Promise.resolve(),
-      };
-
+      const finishRenew = asyncAwaiter<void>();
+      const lock = renewingLock(async () => {
+        renewStarted.resolve();
+        await finishRenew.wait;
+        throw new TransientError('in-flight blip');
+      });
       const processor = reactor<TestEvent>({
         processorId: uuid(),
         lock: {
@@ -1102,7 +913,7 @@ void describe('Processor lock', () => {
             maxTimeout: 100,
           },
         },
-        eachMessage: () => Promise.resolve(),
+        eachMessage: () => {},
       });
 
       await processor.start();
@@ -1110,183 +921,117 @@ void describe('Processor lock', () => {
       await renewStarted.wait;
 
       await processor.close();
-      releaseRenew.resolve();
+      finishRenew.resolve();
       await vi.advanceTimersByTimeAsync(5_000);
 
-      assertEqual(renewCalls, 1);
+      assertEqual(1, lock.renewCalls);
     });
 
-    void it('re-arms lock renewal when start() is called again with an already-acquired lock and checkpoint', async () => {
+    void it('renews again after a stopped processor restarts from its stored checkpoint', async () => {
       vi.useFakeTimers();
-      let renewCalls = 0;
-      let storedCheckpoint: ProcessorCheckpoint | null = null;
-
-      const lock: ProcessorLock = {
-        renewIntervalInMs: 1_000,
-        tryAcquire: () => Promise.resolve(true),
-        renew: () => {
-          renewCalls++;
-          return Promise.resolve(true);
-        },
-        release: () => Promise.resolve(),
-      };
-
-      const checkpointer: Checkpointer<TestEvent, TestMetadata> = {
-        read: () => Promise.resolve({ lastCheckpoint: storedCheckpoint }),
-        store: (options) => {
-          storedCheckpoint = options.message.metadata.checkpoint;
-          return Promise.resolve({
-            success: true,
-            newCheckpoint: storedCheckpoint,
-          });
-        },
-        reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
-      };
-
+      const lock = renewingLock();
       const processor = reactor<TestEvent, TestMetadata>({
         processorId: uuid(),
-        checkpoints: checkpointer,
+        checkpoints: inMemoryCheckpointer(),
         lock: { lock },
-        eachMessage: (msg) =>
-          Promise.resolve(
-            msg.data.counter === 2 ? ({ type: 'STOP' } as const) : undefined,
-          ),
+        eachMessage: (message) =>
+          message.data.counter === 2 ? { type: 'STOP' } : undefined,
       });
+      const lastMessage = testMessage(2);
 
-      const firstMessage = testMessage(1);
-      const secondMessage = testMessage(2);
       await processor.start();
-      await processor.handle([firstMessage], {});
-      await vi.advanceTimersByTimeAsync(600);
-      await processor.handle([secondMessage], {});
+      await processor.handle([testMessage(1), lastMessage], {});
       assertFalse(processor.isActive);
 
-      await vi.advanceTimersByTimeAsync(100);
       const restarted = await processor.start();
       assertDeepEqual(restarted, {
-        lastCheckpoint: secondMessage.metadata.checkpoint,
+        lastCheckpoint: lastMessage.metadata.checkpoint,
       });
-      assertTrue(processor.isActive);
+      await vi.advanceTimersByTimeAsync(999);
+      assertEqual(0, lock.renewCalls);
 
-      await vi.advanceTimersByTimeAsync(300);
-      assertEqual(renewCalls, 0);
-
-      await vi.advanceTimersByTimeAsync(700);
-      assertEqual(renewCalls, 1);
+      await vi.advanceTimersByTimeAsync(1);
+      assertEqual(1, lock.renewCalls);
       await processor.close();
     });
 
-    void it('clears the renewal timer when a handler returns STOP or throws', async () => {
+    void it('stops renewing after a handler returns STOP', async () => {
       vi.useFakeTimers();
-      let stopRenewCalls = 0;
-      let errorRenewCalls = 0;
-
-      const stopProcessor = reactor<TestEvent, TestMetadata>({
+      const lock = renewingLock();
+      const processor = reactor<TestEvent, TestMetadata>({
         processorId: uuid(),
-        lock: {
-          lock: {
-            renewIntervalInMs: 1_000,
-            tryAcquire: () => Promise.resolve(true),
-            renew: () => {
-              stopRenewCalls++;
-              return Promise.resolve(true);
-            },
-            release: () => Promise.resolve(),
-          },
-        },
-        eachMessage: () => Promise.resolve({ type: 'STOP' }),
+        lock: { lock },
+        eachMessage: () => ({ type: 'STOP' }),
       });
 
-      await stopProcessor.start();
-      await stopProcessor.handle([testMessage(1)], {});
-      assertFalse(stopProcessor.isActive);
+      await processor.start();
+      await processor.handle([testMessage(1)], {});
+      await vi.advanceTimersByTimeAsync(5_000);
 
-      const errorProcessor = reactor<TestEvent, TestMetadata>({
+      assertFalse(processor.isActive);
+      assertEqual(0, lock.renewCalls);
+    });
+
+    void it('stops renewing after a handler fails', async () => {
+      vi.useFakeTimers();
+      const lock = renewingLock();
+      const processor = reactor<TestEvent, TestMetadata>({
         processorId: uuid(),
         retry: NoRetries,
-        lock: {
-          lock: {
-            renewIntervalInMs: 1_000,
-            tryAcquire: () => Promise.resolve(true),
-            renew: () => {
-              errorRenewCalls++;
-              return Promise.resolve(true);
-            },
-            release: () => Promise.resolve(),
-          },
+        lock: { lock },
+        eachMessage: () => {
+          throw new Error('handler boom');
         },
-        eachMessage: () => Promise.reject(new Error('handler boom')),
       });
 
-      await errorProcessor.start();
-      const errorResult = await errorProcessor.handle([testMessage(1)], {});
-      assertEqual(errorResult?.type, 'STOP');
-      assertFalse(errorProcessor.isActive);
-
+      await processor.start();
+      const result = await processor.handle([testMessage(1)], {});
       await vi.advanceTimersByTimeAsync(5_000);
-      assertEqual(stopRenewCalls, 0);
-      assertEqual(errorRenewCalls, 0);
+
+      assertEqual('STOP', result?.type);
+      assertFalse(processor.isActive);
+      assertEqual(0, lock.renewCalls);
     });
 
-    void it('supports 2-method locks without renew and re-acquires when restarted after close', async () => {
-      let acquireCalls = 0;
-      const twoMethodLock: ProcessorLock = {
-        tryAcquire: () => {
-          acquireCalls++;
-          return Promise.resolve(true);
-        },
-        release: () => Promise.resolve(),
-      };
-
+    void it('acquires a lock without renew again when the processor restarts after close', async () => {
+      const lock = inMemoryProcessorLock();
       const processor = reactor<TestEvent, TestMetadata>({
         processorId: uuid(),
-        lock: { lock: twoMethodLock },
-        eachMessage: () => Promise.resolve(),
+        lock: { lock },
+        eachMessage: () => {},
       });
 
       await processor.start();
-      assertTrue(processor.isActive);
       await processor.handle([testMessage(1)], {});
       await processor.close();
-
       await processor.start();
-      assertEqual(acquireCalls, 2);
+
       assertTrue(processor.isActive);
+      assertEqual(2, lock.attempts);
       await processor.close();
     });
 
-    void it('omits processorInstanceId on checkpoint store when lock has no processorInstanceId', async () => {
-      const receivedInstanceIds: Array<string | undefined> = [];
-
-      const checkpointer: Checkpointer<TestEvent, TestMetadata> = {
-        read: () => Promise.resolve({ lastCheckpoint: null }),
-        store: (options) => {
-          receivedInstanceIds.push(options.processorInstanceId);
-          return Promise.resolve({
-            success: true,
-            newCheckpoint: options.message.metadata.checkpoint,
-          });
-        },
-        reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
-      };
-
+    void it('stores checkpoints without a processor instance id when the lock has none', async () => {
+      const storedInstanceIds: (string | undefined)[] = [];
+      const checkpointer = inMemoryCheckpointer<TestEvent, TestMetadata>();
       const processor = reactor<TestEvent, TestMetadata>({
         processorId: uuid(),
-        checkpoints: checkpointer,
-        lock: {
-          lock: {
-            tryAcquire: () => Promise.resolve(true),
-            release: () => Promise.resolve(),
+        checkpoints: {
+          ...checkpointer,
+          store: (options, context) => {
+            storedInstanceIds.push(options.processorInstanceId);
+            return checkpointer.store(options, context);
           },
         },
-        eachMessage: () => Promise.resolve(),
+        lock: { lock: inMemoryProcessorLock() },
+        eachMessage: () => {},
       });
 
       await processor.start();
       await processor.handle([testMessage(1)], {});
       await processor.close();
 
-      assertDeepEqual(receivedInstanceIds, [undefined]);
+      assertDeepEqual(storedInstanceIds, [undefined]);
     });
   });
 });

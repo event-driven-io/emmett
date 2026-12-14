@@ -754,6 +754,67 @@ void describe('createEventStoreSchema with configured database schemas', () => {
         WHERE name = ${migrationName}`),
     );
   };
+
+  void describe.each(pgBouncerConnectionModes)('behind %s', (mode) => {
+    void it('runs concurrent schema migrations and EnsureMigrated checks without leaking advisory locks', async () => {
+      // Given
+      const pooledDatabase = await sharedPostgreSQLDatabase(mode);
+      const customSchema = schemaName('concurrent_migrate');
+      const migrators = Array.from({ length: 3 }, (_, index) =>
+        getPostgreSQLEventStore({
+          driver: pgEventStoreDriver,
+          connectionString: pooledDatabase.connectionStringFor({
+            applicationName: `migrator-${index + 1}`,
+          }),
+          schema: {
+            databaseSchemaName: customSchema,
+            autoMigration: 'CreateOrUpdate',
+          },
+        }),
+      );
+      const runtimeStore = getPostgreSQLEventStore({
+        driver: pgEventStoreDriver,
+        connectionString: pooledDatabase.connectionStringFor({
+          applicationName: 'runtime-store',
+        }),
+        schema: {
+          databaseSchemaName: customSchema,
+          autoMigration: 'EnsureMigrated',
+        },
+      });
+      onTestFinished(async () => {
+        await Promise.all([
+          ...migrators.map((store) => store.close()),
+          runtimeStore.close(),
+        ]);
+        await pooledDatabase.close();
+      });
+
+      // When
+      await Promise.all(migrators.map((store) => store.schema.migrate()));
+      await runtimeStore.appendToStream<ProductItemAdded>('migrated-stream', [
+        {
+          type: 'ProductItemAdded',
+          data: {
+            productItem: {
+              productId: 'sku-after-migrate',
+              quantity: 1,
+              price: 10,
+            },
+          },
+        },
+      ]);
+
+      // Then
+      const stream =
+        await runtimeStore.readStream<ProductItemAdded>('migrated-stream');
+      assertEqual(1, stream.events.length);
+      assertEqual(
+        0,
+        await countAdvisoryLocks(pooledDatabase.directConnectionString),
+      );
+    });
+  });
 });
 
 void describe('createEventStoreSchema sharing a database with a configured schema', () => {
@@ -831,67 +892,6 @@ void describe('createEventStoreSchema sharing a database with a configured schem
     } finally {
       await defaultStore.close();
     }
-  });
-
-  void describe.each(pgBouncerConnectionModes)('behind %s', (mode) => {
-    void it('runs concurrent schema migrations and EnsureMigrated checks without leaking advisory locks', async () => {
-      // Given
-      const pooledDatabase = await sharedPostgreSQLDatabase(mode);
-      const customSchema = schemaName('concurrent_migrate');
-      const migrators = Array.from({ length: 3 }, (_, index) =>
-        getPostgreSQLEventStore({
-          driver: pgEventStoreDriver,
-          connectionString: pooledDatabase.connectionStringFor({
-            applicationName: `migrator-${index + 1}`,
-          }),
-          schema: {
-            databaseSchemaName: customSchema,
-            autoMigration: 'CreateOrUpdate',
-          },
-        }),
-      );
-      const runtimeStore = getPostgreSQLEventStore({
-        driver: pgEventStoreDriver,
-        connectionString: pooledDatabase.connectionStringFor({
-          applicationName: 'runtime-store',
-        }),
-        schema: {
-          databaseSchemaName: customSchema,
-          autoMigration: 'EnsureMigrated',
-        },
-      });
-      onTestFinished(async () => {
-        await Promise.all([
-          ...migrators.map((store) => store.close()),
-          runtimeStore.close(),
-        ]);
-        await pooledDatabase.close();
-      });
-
-      // When
-      await Promise.all(migrators.map((store) => store.schema.migrate()));
-      await runtimeStore.appendToStream<ProductItemAdded>('migrated-stream', [
-        {
-          type: 'ProductItemAdded',
-          data: {
-            productItem: {
-              productId: 'sku-after-migrate',
-              quantity: 1,
-              price: 10,
-            },
-          },
-        },
-      ]);
-
-      // Then
-      const stream =
-        await runtimeStore.readStream<ProductItemAdded>('migrated-stream');
-      assertEqual(stream.events.length, 1);
-      assertEqual(
-        await countAdvisoryLocks(pooledDatabase.directConnectionString),
-        0,
-      );
-    });
   });
 });
 

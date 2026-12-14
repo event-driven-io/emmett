@@ -1,4 +1,4 @@
-import { dumbo, type Dumbo } from '@event-driven-io/dumbo';
+import { dumbo, SQL, type Dumbo } from '@event-driven-io/dumbo';
 import {
   assertDeepEqual,
   assertEqual,
@@ -257,7 +257,7 @@ void describe.each(postgreSQLConnectionModes)(
           canHandle: ['GuestCheckedIn'],
           retry: {
             retries: 1,
-            minTimeout: 100,
+            minTimeout: 0,
             shouldRetryError: isExpectedVersionConflictError,
           },
           stopAfter: (event) => event.data.guestId === guestId,
@@ -343,6 +343,54 @@ void describe.each(postgreSQLConnectionModes)(
           events.map(({ data }) => data),
           [{ guestId }],
         );
+      },
+    );
+
+    void it(
+      'retries a reactor in a new transaction after its handler wrote with SQL and then failed',
+      withDeadline,
+      async () => {
+        // Given
+        const guestId = uuid();
+        const tableName = `guest_attempts_${uuid().replaceAll('-', '_')}`;
+        let attempts = 0;
+
+        await observerPool.execute.command(
+          SQL`CREATE TABLE ${SQL.identifier(tableName)} (guest_id TEXT PRIMARY KEY, attempt INT NOT NULL)`,
+        );
+        await eventStore.appendToStream(`guestStay-${guestId}`, [
+          { type: 'GuestCheckedIn', data: { guestId } },
+        ]);
+
+        const consumer = postgreSQLEventStoreConsumer({ connectionString });
+        consumer.reactor<GuestStayEvent>({
+          processorId: uuid(),
+          canHandle: ['GuestCheckedIn'],
+          retry: { retries: 1, minTimeout: 0 },
+          stopAfter: (event) => event.data.guestId === guestId,
+          eachMessage: async (event, context) => {
+            attempts++;
+            await context.execute.command(
+              SQL`INSERT INTO ${SQL.identifier(tableName)} (guest_id, attempt) VALUES (${event.data.guestId}, ${attempts})`,
+            );
+            if (attempts === 1) throw new Error('transient handler failure');
+          },
+        });
+
+        // When
+        try {
+          await consumer.start();
+        } finally {
+          await consumer.close();
+        }
+
+        // Then
+        const rows = await observerPool.execute.query<{
+          guest_id: string;
+          attempt: number;
+        }>(SQL`SELECT guest_id, attempt FROM ${SQL.identifier(tableName)}`);
+        assertEqual(2, attempts);
+        assertDeepEqual(rows.rows, [{ guest_id: guestId, attempt: 2 }]);
       },
     );
 

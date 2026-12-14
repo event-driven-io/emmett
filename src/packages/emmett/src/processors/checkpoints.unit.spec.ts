@@ -328,7 +328,7 @@ void describe('Checkpointer.reset', () => {
       processorId,
       checkpoints: checkpointer,
       processingScope,
-      retry: { retries: 3, minTimeout: 1 },
+      retry: { retries: 3, minTimeout: 0 },
       eachMessage: async (message) => {
         stagedRows.push(message.data.counter);
         if (message.data.counter === 4) secondBatchAttempts++;

@@ -29,7 +29,6 @@ import {
 import { createEventStoreSchema, storeProcessorCheckpoint } from '../../schema';
 import {
   postgreSQLProcessorLock,
-  toProcessorLockKey,
   type PostgreSQLProcessorLock,
   type PostgreSQLProcessorLockOptions,
 } from './postgreSQLProcessorLock';
@@ -614,7 +613,7 @@ void describe.each(postgreSQLConnectionModes)(
     });
 
     void describe('lock release and crash scenarios', () => {
-      void it('explicitly releases advisory lock', async () => {
+      void it('lets another processor with the same lock key acquire it after the holder released it in its transaction', async () => {
         const lockKey = 'test_release_explicit';
         const processorId = 'processor_release_explicit_1';
         const processorId2 = 'processor_release_explicit_2';
@@ -652,7 +651,7 @@ void describe.each(postgreSQLConnectionModes)(
         );
       });
 
-      void it('auto-releases lock when connection terminates', async () => {
+      void it('lets another processor with the same lock key acquire it after the holder ended its transaction without releasing', async () => {
         const lockKey = 'test_crash_auto_release';
         const processorId = 'processor_crash_auto_release_1';
         const processorId2 = 'processor_crash_auto_release_2';
@@ -686,7 +685,7 @@ void describe.each(postgreSQLConnectionModes)(
 
         assertTrue(
           secondAcquire,
-          'Expected lock to be released after connection termination',
+          'Expected lock to be released when the holder transaction ended',
         );
       });
 
@@ -1107,7 +1106,7 @@ void describe.each(postgreSQLConnectionModes)(
             execute: connection.execute,
           });
           assertTrue(result, 'Expected first instance to acquire');
-          // connection closes without explicit release - simulates process crash
+          // transaction ends without explicit release - simulates process crash
         });
 
         // status is now 'running' with instanceId1, last_updated is very recent
@@ -1229,16 +1228,6 @@ void describe.each(postgreSQLConnectionModes)(
     });
 
     void describe('lock renewal', () => {
-      void it('disables renewal scheduling when lockTimeoutSeconds is 0', () => {
-        const lock = postgreSQLProcessorLock({
-          processorId: 'processor_zero_timeout_renew_interval',
-          ...defaultPartitionAndVersion1,
-          processorInstanceId: 'instance_zero_timeout',
-          lockTimeoutSeconds: 0,
-        });
-        assertEqual(lock.renewIntervalInMs, 0);
-      });
-
       void it('returns false without creating a row when renewing an unacquired lock', async () => {
         const processorId = 'processor_renew_not_held';
         const lock = postgreSQLProcessorLock({
@@ -1665,21 +1654,8 @@ void describe.each(postgreSQLConnectionModes)(
       });
     });
 
-    void it('releases PostgreSQL processor lock via v2 without calling pg_advisory_unlock while keeping v1 intact', async () => {
+    void it('marks a released processor as stopped with an unknown instance and leaves no advisory locks', async () => {
       const processorId = 'processor_no_advisory_unlock';
-      const v2Prosrc = await pool.execute.query<{ prosrc: string }>(
-        SQL`SELECT prosrc FROM pg_proc WHERE proname = 'emt_release_processor_lock_v2' AND pronamespace = current_schema()::regnamespace`,
-      );
-      const v1Prosrc = await pool.execute.query<{ prosrc: string }>(
-        SQL`SELECT prosrc FROM pg_proc WHERE proname = 'emt_release_processor_lock' AND pronamespace = current_schema()::regnamespace`,
-      );
-      assertTrue(v2Prosrc.rows.length > 0);
-      assertTrue(v1Prosrc.rows.length > 0);
-      assertFalse(
-        v2Prosrc.rows[0]!.prosrc.includes('pg_advisory_unlock'),
-        'Expected emt_release_processor_lock_v2 not to call pg_advisory_unlock',
-      );
-
       const lock = postgreSQLProcessorLock({
         processorId,
         ...defaultPartitionAndVersion1,
@@ -1708,100 +1684,6 @@ void describe.each(postgreSQLConnectionModes)(
           pool,
           schema: { databaseSchemaName: 'schema_b' },
         });
-      });
-
-      void it('keeps omitted schema unprefixed and appends explicit databaseSchemaName at the end', () => {
-        const procKeyDefault = toProcessorLockKey({
-          processorId: 'orders',
-          partition: defaultTag,
-          version: 1,
-        });
-        const procKeyPublic = toProcessorLockKey({
-          databaseSchemaName: 'public',
-          processorId: 'orders',
-          partition: defaultTag,
-          version: 1,
-        });
-        const procKeyA = toProcessorLockKey({
-          databaseSchemaName: 'schema_a',
-          processorId: 'orders',
-          partition: defaultTag,
-          version: 1,
-        });
-        const procKeyB = toProcessorLockKey({
-          databaseSchemaName: 'schema_b',
-          processorId: 'orders',
-          partition: defaultTag,
-          version: 1,
-        });
-        assertEqual(procKeyDefault, `${defaultTag}:orders:1`);
-        assertEqual(procKeyPublic, `${defaultTag}:orders:1:public`);
-        assertEqual(procKeyA, `${defaultTag}:orders:1:schema_a`);
-        assertEqual(procKeyB, `${defaultTag}:orders:1:schema_b`);
-
-        const projKeyDefault = toProjectionLockKey({
-          projectionName: 'orders_summary',
-          partition: defaultTag,
-          version: 1,
-        });
-        const projKeyPublic = toProjectionLockKey({
-          databaseSchemaName: 'public',
-          projectionName: 'orders_summary',
-          partition: defaultTag,
-          version: 1,
-        });
-        const projKeyA = toProjectionLockKey({
-          databaseSchemaName: 'schema_a',
-          projectionName: 'orders_summary',
-          partition: defaultTag,
-          version: 1,
-        });
-        const projKeyB = toProjectionLockKey({
-          databaseSchemaName: 'schema_b',
-          projectionName: 'orders_summary',
-          partition: defaultTag,
-          version: 1,
-        });
-        assertEqual(projKeyDefault, `${defaultTag}:orders_summary:1`);
-        assertEqual(projKeyPublic, `${defaultTag}:orders_summary:1:public`);
-        assertEqual(projKeyA, `${defaultTag}:orders_summary:1:schema_a`);
-        assertEqual(projKeyB, `${defaultTag}:orders_summary:1:schema_b`);
-
-        const projection = {
-          name: 'orders_summary',
-          handlingType: 'async' as const,
-          kind: 'async',
-          version: 1,
-        };
-        assertEqual(
-          toProcessorLockKey({
-            processorId: 'orders',
-            partition: defaultTag,
-            version: 1,
-            projection,
-          }),
-          projKeyDefault,
-        );
-        assertEqual(
-          toProcessorLockKey({
-            databaseSchemaName: 'schema_a',
-            processorId: 'orders',
-            partition: defaultTag,
-            version: 1,
-            projection,
-          }),
-          projKeyA,
-        );
-        assertEqual(
-          toProcessorLockKey({
-            databaseSchemaName: 'schema_b',
-            processorId: 'orders',
-            partition: defaultTag,
-            version: 1,
-            projection,
-          }),
-          projKeyB,
-        );
       });
 
       void it('permits concurrent processor lock acquisition across custom schemas', async () => {

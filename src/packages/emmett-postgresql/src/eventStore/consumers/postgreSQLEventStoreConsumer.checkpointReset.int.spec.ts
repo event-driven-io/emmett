@@ -11,9 +11,8 @@ import {
 import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import { pgEventStoreDriver } from '../../pg';
 import {
-  isolatedPostgreSQLCluster,
   postgreSQLConnectionModes,
-  type IsolatedPostgreSQLCluster,
+  sharedPostgreSQLDatabase,
   type PostgreSQLTestDatabase,
 } from '../../testing/postgreSQLTestDatabase';
 import {
@@ -28,25 +27,16 @@ import {
 
 type OrderPlaced = Event<'OrderPlaced', { seq: number }>;
 
-void describe('PostgreSQL consumer checkpoint reset', () => {
-  let cluster: IsolatedPostgreSQLCluster;
-
-  beforeAll(async () => {
-    cluster = await isolatedPostgreSQLCluster();
-  });
-
-  afterAll(async () => {
-    await cluster?.close();
-  });
-
-  void describe.each(postgreSQLConnectionModes)('%s', (mode) => {
+void describe.each(postgreSQLConnectionModes)(
+  'PostgreSQL consumer checkpoint reset (%s)',
+  (mode) => {
     let database: PostgreSQLTestDatabase;
     let connectionString: string;
     let pool: PgPool;
     let eventStore: PostgresEventStore;
 
     beforeAll(async () => {
-      database = await cluster.createDatabase(mode);
+      database = await sharedPostgreSQLDatabase(mode);
       connectionString = database.connectionString;
       pool = dumbo({
         driver: pgDumboDriver,
@@ -85,15 +75,17 @@ void describe('PostgreSQL consumer checkpoint reset', () => {
       const processorId = 'pg-reset-occ-mismatch';
       const streamId = `orders-${processorId}`;
       const checkpointer = postgreSQLCheckpointer<OrderPlaced>();
+      const staleCheckpoint =
+        '00000000000000000000:0000000000000000000' as ProcessorCheckpoint;
 
-      await eventStore.appendToStream<OrderPlaced>(streamId, [
-        { type: 'OrderPlaced', data: { seq: 1 } },
-      ]);
+      const { lastEventGlobalPosition } =
+        await eventStore.appendToStream<OrderPlaced>(streamId, [
+          { type: 'OrderPlaced', data: { seq: 1 } },
+        ]);
 
       const consumer = postgreSQLEventStoreConsumer<OrderPlaced>({
         connectionString,
         pulling: { pullingFrequencyInMs: 20, batchSize: 10 },
-        until: { noMessagesLeft: true },
       });
       onTestFinished(() => consumer.close());
 
@@ -101,22 +93,27 @@ void describe('PostgreSQL consumer checkpoint reset', () => {
         processorId,
         eachMessage: () => Promise.resolve(),
       });
-      await consumer.start();
+      void consumer.start();
+      await consumer.whenProcessed(lastEventGlobalPosition);
 
       // When
       const result = await checkpointer.reset(
         {
           processorId,
           toPosition: 'BEGINNING',
-          expectedCheckpoint:
-            '00000000000000000000:0000000000000000000' as ProcessorCheckpoint,
+          expectedCheckpoint: staleCheckpoint,
         },
         checkpointerContext(),
       );
 
       // Then
       assertFalse(result.success);
-      assertEqual(result.reason, 'MISMATCH');
+      assertEqual('MISMATCH', result.reason);
+      const stored = await checkpointer.read(
+        { processorId },
+        checkpointerContext(),
+      );
+      assertDeepEqual(stored, { lastCheckpoint: lastEventGlobalPosition });
     });
 
     void it('rolls back the in-flight batch and stops without retrying on live checkpoint reset', async () => {
@@ -154,7 +151,7 @@ void describe('PostgreSQL consumer checkpoint reset', () => {
 
       const processor = consumer.reactor<OrderPlaced>({
         processorId,
-        retry: { retries: 3, minTimeout: 5 },
+        retry: { retries: 3, minTimeout: 0 },
         eachMessage: async (message, ctx) => {
           if (message.metadata.streamName !== streamId) return;
           if (message.data.seq === 4) secondBatchAttempts++;
@@ -195,7 +192,7 @@ void describe('PostgreSQL consumer checkpoint reset', () => {
         SQL`SELECT seq FROM test_reset_projections WHERE processor_id = ${processorId} ORDER BY id ASC`,
       );
 
-      assertEqual(secondBatchAttempts, 1);
+      assertEqual(1, secondBatchAttempts);
       assertFalse(processor.isActive);
       assertDeepEqual(stored, { lastCheckpoint: checkpoint1 });
       assertDeepEqual(
@@ -224,12 +221,10 @@ void describe('PostgreSQL consumer checkpoint reset', () => {
       const firstConsumer = postgreSQLEventStoreConsumer<OrderPlaced>({
         connectionString,
         pulling: { pullingFrequencyInMs: 20, batchSize: 10 },
-        until: { noMessagesLeft: true },
       });
       const secondConsumer = postgreSQLEventStoreConsumer<OrderPlaced>({
         connectionString,
         pulling: { pullingFrequencyInMs: 20, batchSize: 10 },
-        until: { noMessagesLeft: true },
       });
       onTestFinished(async () => {
         await firstConsumer.close();
@@ -240,7 +235,9 @@ void describe('PostgreSQL consumer checkpoint reset', () => {
         processorId,
         eachMessage: () => Promise.resolve(),
       });
-      await firstConsumer.start();
+      void firstConsumer.start();
+      await firstConsumer.whenProcessed(appended.lastEventGlobalPosition);
+      await firstConsumer.stop();
 
       await checkpointer.reset(
         { processorId, toPosition: checkpoint1 },
@@ -258,7 +255,8 @@ void describe('PostgreSQL consumer checkpoint reset', () => {
           return Promise.resolve();
         },
       });
-      await secondConsumer.start();
+      void secondConsumer.start();
+      await secondConsumer.whenProcessed(appended.lastEventGlobalPosition);
 
       // Then
       const stored = await checkpointer.read(
@@ -271,5 +269,5 @@ void describe('PostgreSQL consumer checkpoint reset', () => {
         lastCheckpoint: appended.lastEventGlobalPosition,
       });
     });
-  });
-});
+  },
+);

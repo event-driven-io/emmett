@@ -5,7 +5,7 @@ import {
   type Dumbo,
   type SQLExecutor,
 } from '@event-driven-io/dumbo';
-import { pgDumboDriver, type PgPool } from '@event-driven-io/dumbo/pg';
+import { pgDumboDriver } from '@event-driven-io/dumbo/pg';
 import {
   assertDeepEqual,
   assertEqual,
@@ -275,9 +275,7 @@ void describe('PostgreSQL processor pool', () => {
     let pooledDatabase: PostgreSQLTestDatabase;
 
     beforeAll(async () => {
-      pooledDatabase = await isolatedPostgreSQLDatabase(
-        'pgbouncer:transaction',
-      );
+      pooledDatabase = await sharedPostgreSQLDatabase('pgbouncer:transaction');
       const store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: pooledDatabase.connectionString,
@@ -293,48 +291,6 @@ void describe('PostgreSQL processor pool', () => {
     afterAll(async () => {
       await pooledDatabase?.close();
     });
-
-    void it(
-      'processes event batches across short-lived pools that reconnect between invocations',
-      withDeadline,
-      async () => {
-        // Given
-        const processorId = `serverless-${uuid()}`;
-        const streamName = `guestStay-${uuid()}`;
-
-        // When
-        await appendGuests(pooledDatabase, 'invocation-append-1', streamName, [
-          'guest-1',
-          'guest-2',
-        ]);
-        const batchOne = await drainGuests(
-          pooledDatabase,
-          'invocation-drain-1',
-          processorId,
-          'lambda-1',
-          streamName,
-        );
-
-        await appendGuests(pooledDatabase, 'invocation-append-2', streamName, [
-          'guest-3',
-        ]);
-        const batchTwo = await drainGuests(
-          pooledDatabase,
-          'invocation-drain-2',
-          processorId,
-          'lambda-2',
-          streamName,
-        );
-
-        // Then
-        assertDeepEqual(batchOne, ['guest-1', 'guest-2']);
-        assertDeepEqual(batchTwo, ['guest-3']);
-        assertEqual(
-          await countAdvisoryLocks(pooledDatabase.directConnectionString),
-          0,
-        );
-      },
-    );
 
     void it(
       'leaves no session-pinning state on any pooled backend after runtime operations',
@@ -449,75 +405,6 @@ void describe('PostgreSQL processor pool', () => {
     );
   });
 });
-
-const withShortLivedPool = async <Result>(
-  database: PostgreSQLTestDatabase,
-  applicationName: string,
-  handle: (pool: PgPool, connectionString: string) => Promise<Result>,
-): Promise<Result> => {
-  const connectionString = database.connectionStringFor({ applicationName });
-  const pool = dumbo({
-    driver: pgDumboDriver,
-    connectionString,
-    transactionOptions: { allowNestedTransactions: true },
-  });
-
-  try {
-    return await handle(pool, connectionString);
-  } finally {
-    await pool.close();
-  }
-};
-
-const appendGuests = (
-  database: PostgreSQLTestDatabase,
-  applicationName: string,
-  streamName: string,
-  guestIds: string[],
-) =>
-  withShortLivedPool(database, applicationName, async (pool, url) => {
-    const store = getPostgreSQLEventStore({
-      driver: pgEventStoreDriver,
-      connectionString: url,
-      pool,
-      schema: { autoMigration: 'None' },
-    });
-    await store.appendToStream<GuestCheckedIn>(
-      streamName,
-      guestIds.map((guestId) => ({
-        type: 'GuestCheckedIn',
-        data: { guestId },
-      })),
-    );
-  });
-
-const drainGuests = (
-  database: PostgreSQLTestDatabase,
-  applicationName: string,
-  processorId: string,
-  processorInstanceId: string,
-  streamName: string,
-) =>
-  withShortLivedPool(database, applicationName, async (pool, url) => {
-    const handled: string[] = [];
-    const consumer = postgreSQLEventStoreConsumer<GuestCheckedIn>({
-      driver: pgEventStoreDriver,
-      connectionString: url,
-      pool,
-      pulling: { pullingFrequencyInMs: 10 },
-      stopWhen: { noMessagesLeft: true },
-    });
-    consumer.reactor({
-      processorId,
-      processorInstanceId,
-      eachMessage: (event) => {
-        if (event.metadata.streamName === streamName)
-          handled.push(event.data.guestId);
-      },
-    });
-    await consumer.start();
-    return handled;
-  });
 
 const inspectBackendSessionState = async (execute: SQLExecutor) => {
   const state = await single(

@@ -1,11 +1,14 @@
-import { DumboError } from '@event-driven-io/dumbo';
-import type { EmmettError } from '@event-driven-io/emmett';
+import { dumbo, DumboError, SQL } from '@event-driven-io/dumbo';
+import { pgDumboDriver } from '@event-driven-io/dumbo/pg';
+import type { EmmettError, Event } from '@event-driven-io/emmett';
 import {
+  assertDeepEqual,
   assertEqual,
   assertFails,
   assertFalse,
   assertThrowsAsync,
   assertTrue,
+  getProjectorId,
   MessageProcessorType,
 } from '@event-driven-io/emmett';
 import {
@@ -15,9 +18,11 @@ import {
   beforeEach,
   describe,
   it,
+  onTestFinished,
 } from 'vitest';
 import { v4 as uuid } from 'uuid';
 import {
+  postgreSQLConnectionModes,
   sharedPostgreSQLDatabase,
   type PostgreSQLTestDatabase,
 } from '../../testing/postgreSQLTestDatabase';
@@ -25,6 +30,8 @@ import {
   getPostgreSQLEventStore,
   type PostgresEventStore,
 } from '../postgreSQLEventStore';
+import { postgreSQLRawSQLProjection } from '../projections';
+import { readProcessorCheckpoint } from '../schema/readProcessorCheckpoint';
 import {
   postgreSQLEventStoreConsumer,
   type PostgreSQLEventStoreConsumer,
@@ -34,6 +41,8 @@ import type { PostgreSQLProcessor } from './postgreSQLProcessor';
 import { pgEventStoreDriver } from '../../pg';
 
 const withDeadline = { timeout: 30000 };
+
+type OrderPlaced = Event<'OrderPlaced', { orderId: string }>;
 
 void describe('PostgreSQL event store consumer', () => {
   let database: PostgreSQLTestDatabase;
@@ -343,3 +352,104 @@ void describe('PostgreSQL event store consumer', () => {
     });
   });
 });
+
+void describe.each(postgreSQLConnectionModes)(
+  'PostgreSQL event store consumer with many processors (%s)',
+  (mode) => {
+    let database: PostgreSQLTestDatabase;
+    let eventStore: PostgresEventStore;
+
+    beforeAll(async () => {
+      database = await sharedPostgreSQLDatabase(mode);
+      eventStore = getPostgreSQLEventStore({
+        driver: pgEventStoreDriver,
+        connectionString: database.connectionString,
+      });
+      await eventStore.schema.migrate();
+    });
+
+    afterAll(async () => {
+      await eventStore?.close();
+      await database?.close();
+    });
+
+    void it(
+      'runs a reactor and an async projector together, each storing its own checkpoint',
+      withDeadline,
+      async () => {
+        // Given
+        const streamName = `order-${uuid()}`;
+        const reactorId = `reactor-${uuid()}`;
+        const projectionName = `projector-${uuid()}`;
+        const tableName = `orders_${uuid().replaceAll('-', '_')}`;
+        const reacted: string[] = [];
+
+        const consumer = postgreSQLEventStoreConsumer<OrderPlaced>({
+          driver: pgEventStoreDriver,
+          connectionString: database.connectionString,
+          pulling: { pullingFrequencyInMs: 20 },
+        });
+        onTestFinished(() => consumer.close());
+
+        consumer.reactor<OrderPlaced>({
+          processorId: reactorId,
+          eachMessage: (event) => {
+            reacted.push(event.data.orderId);
+          },
+        });
+        consumer.projector<OrderPlaced>({
+          projection: postgreSQLRawSQLProjection<OrderPlaced>({
+            name: projectionName,
+            canHandle: ['OrderPlaced'],
+            init: () =>
+              SQL`CREATE TABLE IF NOT EXISTS ${SQL.identifier(tableName)} (order_id TEXT PRIMARY KEY)`,
+            evolve: (event) =>
+              SQL`INSERT INTO ${SQL.identifier(tableName)} (order_id) VALUES (${event.data.orderId})`,
+          }),
+        });
+
+        // When
+        const { lastEventGlobalPosition } =
+          await eventStore.appendToStream<OrderPlaced>(streamName, [
+            { type: 'OrderPlaced', data: { orderId: 'order-1' } },
+            { type: 'OrderPlaced', data: { orderId: 'order-2' } },
+          ]);
+
+        void consumer.start();
+        await consumer.whenProcessed(lastEventGlobalPosition);
+
+        // Then
+        const pool = dumbo({
+          driver: pgDumboDriver,
+          connectionString: database.connectionString,
+        });
+        onTestFinished(() => pool.close());
+
+        const projected = await pool.execute.query<{ order_id: string }>(
+          SQL`SELECT order_id FROM ${SQL.identifier(tableName)} ORDER BY order_id`,
+        );
+        const reactorCheckpoint = await readProcessorCheckpoint(pool.execute, {
+          processorId: reactorId,
+        });
+        const projectorCheckpoint = await readProcessorCheckpoint(
+          pool.execute,
+          { processorId: getProjectorId({ projectionName }) },
+        );
+
+        assertDeepEqual(reacted, ['order-1', 'order-2']);
+        assertDeepEqual(
+          projected.rows.map((row) => row.order_id),
+          ['order-1', 'order-2'],
+        );
+        assertEqual(
+          lastEventGlobalPosition,
+          reactorCheckpoint.lastProcessedCheckpoint,
+        );
+        assertEqual(
+          lastEventGlobalPosition,
+          projectorCheckpoint.lastProcessedCheckpoint,
+        );
+      },
+    );
+  },
+);
