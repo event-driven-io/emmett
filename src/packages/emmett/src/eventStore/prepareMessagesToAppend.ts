@@ -5,7 +5,7 @@ import type {
   Message,
   MessageKindOf,
 } from '../typing';
-import { systemClock, type Clock } from '../utils/clock';
+import { Clock } from '../utils/clock';
 import { toTimestamp } from '../validation';
 import {
   downcastRecordedMessage,
@@ -96,7 +96,7 @@ export const prepareMessageToAppend = <
   const timestamp =
     toTimestamp(existingMetadata.timestamp) ??
     options?.timestamp ??
-    new Date((options?.clock ?? systemClock).now());
+    Clock.nowDate(options?.clock);
 
   return {
     ...storedEvent,
@@ -128,8 +128,7 @@ export const prepareMessagesToAppend = <
   >,
 ): PreparedMessageToAppend<MessagePayloadType>[] => {
   if (events.length === 0) return [];
-  const timestamp =
-    options?.timestamp ?? new Date((options?.clock ?? systemClock).now());
+  const timestamp = options?.timestamp ?? Clock.nowDate(options?.clock);
   return events.map((event) =>
     prepareMessageToAppend(streamName, event, { ...options, timestamp }),
   );

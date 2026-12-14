@@ -11,6 +11,7 @@ import {
   assertTrue,
   asyncAwaiter,
   bigIntProcessorCheckpoint,
+  Clock,
   defaultTag,
   delay,
   EmmettAttributes,
@@ -68,6 +69,7 @@ export const registerSQLiteProcessorLockTests = <
     const instanceA = `${processorId}:a`;
     const instanceB = `${processorId}:b`;
     const lockTimeoutSeconds = 1;
+    const clock = Clock.fixed(1_000);
 
     const lockB = sqliteProcessorLock({
       processorId,
@@ -75,6 +77,7 @@ export const registerSQLiteProcessorLockTests = <
       version: 1,
       processorInstanceId: instanceB,
       lockTimeoutSeconds,
+      clock,
     });
 
     await givenObservability((config) => {
@@ -94,6 +97,7 @@ export const registerSQLiteProcessorLockTests = <
         pool,
         ...fixture.getConsumerConnectionOptions(),
         source,
+        clock,
         pulling: { batchSize: 1, batchDeadlineInMs: 0 },
         schema: { autoMigration: 'None' },
         observability: config,
@@ -112,9 +116,7 @@ export const registerSQLiteProcessorLockTests = <
         const runPromise = consumerInstance.start();
         await consumerInstance.whenStarted();
 
-        await pool.execute.command(
-          SQL`UPDATE emt_processors SET last_updated = ${Date.now() - 5_000} WHERE processor_id = ${processorId}`,
-        );
+        const expectedMinTimestamp = clock.advanceBy(5_000);
 
         const deadline = Date.now() + 3_000;
         let refreshed = false;
@@ -126,7 +128,7 @@ export const registerSQLiteProcessorLockTests = <
           if (
             lastUpdated !== null &&
             lastUpdated !== undefined &&
-            lastUpdated > Date.now() - 1_000
+            lastUpdated >= expectedMinTimestamp
           ) {
             refreshed = true;
             break;
@@ -169,6 +171,7 @@ export const registerSQLiteProcessorLockTests = <
     const instanceA = `${processorId}:a`;
     const instanceB = `${processorId}:b`;
     const lockTimeoutSeconds = 1;
+    const clock = Clock.fixed(1_000);
 
     const lockB = sqliteProcessorLock({
       processorId,
@@ -176,6 +179,7 @@ export const registerSQLiteProcessorLockTests = <
       version: 1,
       processorInstanceId: instanceB,
       lockTimeoutSeconds,
+      clock,
     });
 
     await givenObservability((config) => {
@@ -195,6 +199,7 @@ export const registerSQLiteProcessorLockTests = <
         pool,
         ...fixture.getConsumerConnectionOptions(),
         source,
+        clock,
         pulling: { batchSize: 1, batchDeadlineInMs: 0 },
         schema: { autoMigration: 'None' },
         observability: config,
@@ -213,9 +218,7 @@ export const registerSQLiteProcessorLockTests = <
         const runPromise = consumerInstance.start();
         await consumerInstance.whenStarted();
 
-        await pool.execute.command(
-          SQL`UPDATE emt_processors SET last_updated = ${Date.now() - 5_000} WHERE processor_id = ${processorId}`,
-        );
+        clock.advanceBy(5_000);
         const lockBAcquired = await lockB.tryAcquire({ execute: pool.execute });
         assertTrue(lockBAcquired);
 
@@ -239,8 +242,7 @@ export const registerSQLiteProcessorLockTests = <
   void it('renews lock timestamps and blocks takeover using an injected clock', async () => {
     const pool = fixture.getPool();
     const processorId = 'sqlite-clock-renew';
-    let now = 1_000;
-    const clock = { now: () => now };
+    const clock = Clock.fixed(1_000);
 
     const lockA = sqliteProcessorLock({
       processorId,
@@ -261,13 +263,13 @@ export const registerSQLiteProcessorLockTests = <
 
     const acquiredA = await lockA.tryAcquire({ execute: pool.execute });
 
-    now = 20_000;
+    clock.set(20_000);
     const renewedA = await lockA.renew!({ execute: pool.execute });
 
-    now = 45_000;
+    clock.set(45_000);
     const blockedB = await lockB.tryAcquire({ execute: pool.execute });
 
-    now = 51_000;
+    clock.set(51_000);
     const acquiredB = await lockB.tryAcquire({ execute: pool.execute });
     const renewedAAfterTakeover = await lockA.renew!({ execute: pool.execute });
 
@@ -285,8 +287,7 @@ export const registerSQLiteProcessorLockTests = <
     const processorId = 'sqlite-steady-checkpoint-refresh';
     const instanceA = `${processorId}:a`;
     const instanceB = `${processorId}:b`;
-    let now = 1_000;
-    const clock = { now: () => now };
+    const clock = Clock.fixed(1_000);
 
     const lockA = sqliteProcessorLock({
       processorId,
@@ -307,7 +308,7 @@ export const registerSQLiteProcessorLockTests = <
 
     const acquiredA = await lockA.tryAcquire({ execute: pool.execute });
 
-    now = 20_000;
+    clock.set(20_000);
     const cp1 = bigIntProcessorCheckpoint(1n);
     const cp2 = bigIntProcessorCheckpoint(2n);
     const store1 = await storeProcessorCheckpoint(pool.execute, {
@@ -319,7 +320,7 @@ export const registerSQLiteProcessorLockTests = <
       clock,
     });
 
-    now = 45_000;
+    clock.set(45_000);
     const blockedAfterCp1 = await lockB.tryAcquire({ execute: pool.execute });
 
     const store2 = await storeProcessorCheckpoint(pool.execute, {
@@ -331,10 +332,10 @@ export const registerSQLiteProcessorLockTests = <
       clock,
     });
 
-    now = 70_000;
+    clock.set(70_000);
     const blockedAfterCp2 = await lockB.tryAcquire({ execute: pool.execute });
 
-    now = 76_000;
+    clock.set(76_000);
     const acquiredAfterExpiry = await lockB.tryAcquire({
       execute: pool.execute,
     });
@@ -407,8 +408,7 @@ export const registerSQLiteProcessorLockTests = <
     const processorId = 'sqlite-owner-fencing-initial';
     const instanceA = `${processorId}:a`;
     const instanceB = `${processorId}:b`;
-    let now = 1_000;
-    const clock = { now: () => now };
+    const clock = Clock.fixed(1_000);
     const cp1 = bigIntProcessorCheckpoint(1n);
 
     const lockA = sqliteProcessorLock({
@@ -429,7 +429,7 @@ export const registerSQLiteProcessorLockTests = <
     });
 
     await lockA.tryAcquire({ execute: pool.execute });
-    now = 35_000;
+    clock.set(35_000);
     await lockB.tryAcquire({ execute: pool.execute });
 
     const staleStore = await storeProcessorCheckpoint(pool.execute, {
@@ -458,8 +458,7 @@ export const registerSQLiteProcessorLockTests = <
     const processorId = 'sqlite-owner-fencing-steady';
     const instanceA = `${processorId}:a`;
     const instanceB = `${processorId}:b`;
-    let now = 1_000;
-    const clock = { now: () => now };
+    const clock = Clock.fixed(1_000);
     const cp1 = bigIntProcessorCheckpoint(1n);
     const cp2 = bigIntProcessorCheckpoint(2n);
 
@@ -481,7 +480,7 @@ export const registerSQLiteProcessorLockTests = <
     });
 
     await lockA.tryAcquire({ execute: pool.execute });
-    now = 35_000;
+    clock.set(35_000);
     await lockB.tryAcquire({ execute: pool.execute });
     await storeProcessorCheckpoint(pool.execute, {
       processorId,
@@ -522,6 +521,7 @@ export const registerSQLiteProcessorLockTests = <
     const readyForTakeover = asyncAwaiter<void>();
     const takeoverCompleted = asyncAwaiter<void>();
     let handlerCalls = 0;
+    const clock = Clock.fixed(1_000);
 
     await pool.execute.command(
       SQL`CREATE TABLE IF NOT EXISTS test_fencing_projections (id TEXT PRIMARY KEY)`,
@@ -563,6 +563,7 @@ export const registerSQLiteProcessorLockTests = <
       pool,
       ...fixture.getConsumerConnectionOptions(),
       source,
+      clock,
       pulling: { batchSize: 10, batchDeadlineInMs: 0 },
       schema: { autoMigration: 'None' },
     } as never);
@@ -584,9 +585,7 @@ export const registerSQLiteProcessorLockTests = <
     await consumerA.whenStarted();
     await readyForTakeover.wait;
 
-    await pool.execute.command(
-      SQL`UPDATE emt_processors SET last_updated = ${Date.now() - 35_000} WHERE processor_id = ${processorId}`,
-    );
+    clock.advanceBy(35_000);
 
     const lockB = sqliteProcessorLock({
       processorId,
@@ -594,14 +593,21 @@ export const registerSQLiteProcessorLockTests = <
       version: 1,
       processorInstanceId: instanceB,
       lockTimeoutSeconds: 30,
+      clock,
     });
     const lockBAcquired = await lockB.tryAcquire({ execute: pool.execute });
     assertTrue(lockBAcquired);
 
     const replicaBCheckpoint = bigIntProcessorCheckpoint(999n);
-    await pool.execute.command(
-      SQL`UPDATE emt_processors SET last_processed_checkpoint = ${replicaBCheckpoint} WHERE processor_id = ${processorId}`,
-    );
+    const storeB = await storeProcessorCheckpoint(pool.execute, {
+      processorId,
+      version: 1,
+      lastProcessedCheckpoint: null,
+      newCheckpoint: replicaBCheckpoint,
+      processorInstanceId: instanceB,
+      clock,
+    });
+    assertTrue(storeB.success);
 
     takeoverCompleted.resolve();
     await runPromise;
@@ -980,8 +986,7 @@ export const registerSQLiteProcessorLockTests = <
 
   void it('records acquired, reused, renewed, and released outcomes on lock spans', async () => {
     const processorId = 'sqlite-lock-obs-lifecycle';
-    let now = 1_000;
-    const clock = { now: () => now };
+    const clock = Clock.fixed(1_000);
 
     await givenObservability((config) =>
       observedLock(
@@ -999,7 +1004,7 @@ export const registerSQLiteProcessorLockTests = <
       .when(async (lock) => {
         await lock.tryAcquire();
         await lock.tryAcquire();
-        now = 10_000;
+        clock.set(10_000);
         await lock.renew();
         await lock.release();
       })
@@ -1030,8 +1035,7 @@ export const registerSQLiteProcessorLockTests = <
   void it('records taken_over on renew after another instance takes over the lock', async () => {
     const pool = fixture.getPool();
     const processorId = 'sqlite-lock-obs-renew-taken-over';
-    let now = 1_000;
-    const clock = { now: () => now };
+    const clock = Clock.fixed(1_000);
 
     await givenObservability(async (config) => {
       const lockA = sqliteProcessorLock({
@@ -1051,7 +1055,7 @@ export const registerSQLiteProcessorLockTests = <
         clock,
       });
       await lockA.tryAcquire({ execute: pool.execute });
-      now = 50_000;
+      clock.set(50_000);
       await lockB.tryAcquire({ execute: pool.execute });
       return {
         lock: observedLock(lockA, config),
@@ -1071,8 +1075,7 @@ export const registerSQLiteProcessorLockTests = <
   void it('records taken_over on release when another instance already took over the lock', async () => {
     const pool = fixture.getPool();
     const processorId = 'sqlite-lock-obs-release-taken-over';
-    let now = 1_000;
-    const clock = { now: () => now };
+    const clock = Clock.fixed(1_000);
 
     await givenObservability(async (config) => {
       const lockA = sqliteProcessorLock({
@@ -1092,7 +1095,7 @@ export const registerSQLiteProcessorLockTests = <
         clock,
       });
       await lockA.tryAcquire({ execute: pool.execute });
-      now = 50_000;
+      clock.set(50_000);
       await lockB.tryAcquire({ execute: pool.execute });
       return {
         lock: observedLock(lockA, config),

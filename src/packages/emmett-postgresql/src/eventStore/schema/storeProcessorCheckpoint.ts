@@ -1,7 +1,7 @@
 import { single, SQL, type SQLExecutor } from '@event-driven-io/dumbo';
 import {
   bigInt,
-  type Clock,
+  Clock,
   type ProcessorCheckpoint,
 } from '@event-driven-io/emmett';
 import { createFunctionIfDoesNotExistSQL } from './createFunctionIfDoesNotExist';
@@ -319,10 +319,7 @@ export const storeProcessorCheckpoint = async (
     clock?: Clock;
   },
 ): Promise<StoreProcessorCheckpointResult> => {
-  const now =
-    options.clock !== undefined
-      ? new Date(options.clock.now()).toISOString()
-      : null;
+  const now = options.clock ? Clock.nowIso(options.clock) : null;
 
   const { result } = await single(
     execute.command<{ result: 0 | 1 | 2 | 3 | 4 }>(

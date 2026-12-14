@@ -2,12 +2,57 @@ export type Clock = {
   now(): number;
 };
 
-export const systemClock: Clock = {
+export type FixedClock = Clock & {
+  nowDate: () => Date;
+  nowIso: () => string;
+  advanceBy: (ms: number) => number;
+  set: (time: number | Date | string) => number;
+};
+
+const toEpochMs = (time: number | Date | string): number =>
+  typeof time === 'number'
+    ? time
+    : time instanceof Date
+      ? time.getTime()
+      : Date.parse(time);
+
+const createSystemClock = (): Clock => ({
   now: (): number => {
     const anchor = getClockAnchor();
     return anchor.epochMilliseconds + (performance.now() - anchor.elapsedMs);
   },
+});
+
+const defaultSystemClock: Clock = createSystemClock();
+
+export const Clock = {
+  system: defaultSystemClock,
+  fixed: (
+    initial: number | Date | string = defaultSystemClock.now(),
+  ): FixedClock => {
+    let current = toEpochMs(initial);
+
+    return {
+      now: () => current,
+      nowDate: () => new Date(current),
+      nowIso: () => new Date(current).toISOString(),
+      advanceBy: (ms: number) => {
+        current += ms;
+        return current;
+      },
+      set: (time: number | Date | string) => {
+        current = toEpochMs(time);
+        return current;
+      },
+    };
+  },
+  now: (clock: Clock = defaultSystemClock): number => clock.now(),
+  nowDate: (clock: Clock = defaultSystemClock): Date => new Date(clock.now()),
+  nowIso: (clock: Clock = defaultSystemClock): string =>
+    new Date(clock.now()).toISOString(),
 };
+
+export const systemClock: Clock = Clock.system;
 
 export const unrefTimer = (timer: TimerHandle): void => {
   if (typeof timer === 'object' && timer !== null && 'unref' in timer) {

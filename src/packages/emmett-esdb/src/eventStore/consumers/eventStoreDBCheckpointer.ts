@@ -1,4 +1,5 @@
 import {
+  Clock,
   ProcessorCheckpoint,
   defaultProcessorPartition,
   getCheckpoint,
@@ -6,7 +7,6 @@ import {
   type AnyMessage,
   type AnyReadEventMetadata,
   type Checkpointer,
-  type Clock,
   type DefaultRecord,
   type ReadProcessorCheckpointResult,
   type ResetProcessorCheckpointResult,
@@ -80,7 +80,7 @@ const checkpointStored = (
     data: {
       subscriptionId,
       position,
-      checkpointedAt: new Date(clock.now()).toISOString(),
+      checkpointedAt: Clock.nowIso(clock),
     },
   });
 
