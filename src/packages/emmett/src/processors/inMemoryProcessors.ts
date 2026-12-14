@@ -26,6 +26,8 @@ import type { ProcessorCheckpoint } from './checkpoints';
 import { getCheckpoint, type Checkpointer } from './checkpoints';
 import type { MessageProcessor } from './processors';
 import {
+  defaultProcessorPartition,
+  defaultProcessorVersion,
   projector,
   reactor,
   type MessageProcessingScope,
@@ -81,6 +83,31 @@ export type InMemoryCheckpointer<
   HandlerContext extends DefaultRecord = DefaultRecord,
 > = Checkpointer<MessageType, MessageMetadataType, HandlerContext>;
 
+const toInMemoryCheckpointKey = ({
+  processorId,
+  partition,
+  version,
+}: {
+  processorId: string;
+  partition?: string;
+  version?: number;
+}): string => {
+  const normalizedPartition =
+    partition && partition !== defaultProcessorPartition
+      ? partition
+      : undefined;
+  const normalizedVersion =
+    version !== undefined && version !== defaultProcessorVersion
+      ? version
+      : undefined;
+
+  if (!normalizedPartition && normalizedVersion === undefined) {
+    return processorId;
+  }
+
+  return `${normalizedPartition ?? defaultProcessorPartition}:${processorId}:${normalizedVersion ?? defaultProcessorVersion}`;
+};
+
 export const inMemoryCheckpointer = <
   MessageType extends AnyMessage = AnyMessage,
   MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
@@ -95,18 +122,18 @@ export const inMemoryCheckpointer = <
     (fallbackDatabase ??= getInMemoryDatabase());
 
   const readCheckpoint = async (
-    processorId: string,
+    checkpointKey: string,
     context: HandlerContext,
   ): Promise<ProcessorCheckpoint | null> => {
     const checkpoint = await resolveDatabase(context)
       .collection<CheckpointDocument>('emt_processor_checkpoints')
-      .findOne((d) => d._id === processorId);
+      .findOne((d) => d._id === checkpointKey);
 
     return checkpoint?.lastCheckpoint ?? null;
   };
 
   const storeCheckpoint = async (
-    processorId: string,
+    checkpointKey: string,
     newCheckpoint: ProcessorCheckpoint | null,
     expectedCheckpoint: ProcessorCheckpoint | null,
     allowRewind: boolean,
@@ -116,7 +143,9 @@ export const inMemoryCheckpointer = <
       'emt_processor_checkpoints',
     );
 
-    const checkpoint = await checkpoints.findOne((d) => d._id === processorId);
+    const checkpoint = await checkpoints.findOne(
+      (d) => d._id === checkpointKey,
+    );
     const currentPosition = checkpoint?.lastCheckpoint ?? null;
 
     if (currentPosition === null && expectedCheckpoint !== null) {
@@ -148,7 +177,7 @@ export const inMemoryCheckpointer = <
     }
 
     let matched = true;
-    await checkpoints.handle(processorId, (existing) => {
+    await checkpoints.handle(checkpointKey, (existing) => {
       if ((existing?.lastCheckpoint ?? null) !== expectedCheckpoint) {
         matched = false;
         return existing;
@@ -156,7 +185,7 @@ export const inMemoryCheckpointer = <
 
       return {
         ...(existing ?? {}),
-        _id: processorId,
+        _id: checkpointKey,
         lastCheckpoint: newCheckpoint,
       };
     });
@@ -169,18 +198,32 @@ export const inMemoryCheckpointer = <
   };
 
   return {
-    read: async ({ processorId }, context) => ({
-      lastCheckpoint: await readCheckpoint(processorId, context),
+    read: async ({ processorId, partition, version }, context) => ({
+      lastCheckpoint: await readCheckpoint(
+        toInMemoryCheckpointKey({ processorId, partition, version }),
+        context,
+      ),
     }),
-    store: ({ message, processorId, lastCheckpoint }, context) =>
+    store: (
+      { message, processorId, partition, version, lastCheckpoint },
+      context,
+    ) =>
       storeCheckpoint(
-        processorId,
+        toInMemoryCheckpointKey({ processorId, partition, version }),
         getCheckpoint(message),
         lastCheckpoint,
         false,
         context,
       ),
-    reset: async ({ processorId, toPosition, expectedCheckpoint }, context) => {
+    reset: async (
+      { processorId, partition, version, toPosition, expectedCheckpoint },
+      context,
+    ) => {
+      const checkpointKey = toInMemoryCheckpointKey({
+        processorId,
+        partition,
+        version,
+      });
       const nextCheckpoint =
         toPosition === undefined || toPosition === 'BEGINNING'
           ? null
@@ -188,10 +231,10 @@ export const inMemoryCheckpointer = <
       const expected =
         expectedCheckpoint !== undefined
           ? expectedCheckpoint
-          : await readCheckpoint(processorId, context);
+          : await readCheckpoint(checkpointKey, context);
 
       const result = await storeCheckpoint(
-        processorId,
+        checkpointKey,
         nextCheckpoint,
         expected,
         true,

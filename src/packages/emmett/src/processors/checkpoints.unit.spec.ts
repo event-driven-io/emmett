@@ -159,6 +159,59 @@ void describe('Checkpointer.reset', () => {
     );
   });
 
+  void it('isolates checkpoints by partition and version in inMemoryCheckpointer', async () => {
+    const checkpointer = inMemoryCheckpointer<TestEvent, TestMetadata>({
+      database: getInMemoryDatabase(),
+    });
+    const processorId = uuid();
+    const m1 = recordedEvent(1);
+    const m2 = recordedEvent(2);
+    const m3 = recordedEvent(3);
+
+    await checkpointer.store(
+      { processorId, version: 1, message: m1, lastCheckpoint: null },
+      {},
+    );
+    await checkpointer.store(
+      { processorId, version: 2, message: m2, lastCheckpoint: null },
+      {},
+    );
+    await checkpointer.store(
+      {
+        processorId,
+        partition: 'emt:queue:audit-stream',
+        version: 1,
+        message: m3,
+        lastCheckpoint: null,
+      },
+      {},
+    );
+
+    await checkpointer.reset(
+      {
+        processorId,
+        partition: 'emt:queue:audit-stream',
+        version: 1,
+        toPosition: 'BEGINNING',
+      },
+      {},
+    );
+
+    assertDeepEqual(await checkpointer.read({ processorId, version: 1 }, {}), {
+      lastCheckpoint: m1.metadata.checkpoint,
+    });
+    assertDeepEqual(await checkpointer.read({ processorId, version: 2 }, {}), {
+      lastCheckpoint: m2.metadata.checkpoint,
+    });
+    assertDeepEqual(
+      await checkpointer.read(
+        { processorId, partition: 'emt:queue:audit-stream', version: 1 },
+        {},
+      ),
+      { lastCheckpoint: null },
+    );
+  });
+
   void it('returns MISMATCH when expectedCheckpoint does not match the stored checkpoint', async () => {
     const checkpointer = inMemoryCheckpointer<TestEvent, TestMetadata>({
       database: getInMemoryDatabase(),

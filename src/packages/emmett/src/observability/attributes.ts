@@ -261,7 +261,6 @@ export const EmmettSpans = {
     },
     checkpoint: {
       read: spanDefinition('emmett.processor.checkpoint.read'),
-      reset: spanDefinition('emmett.processor.checkpoint.reset'),
     },
     hooks: {
       onStart: spanDefinition('emmett.processor.hooks.on_start'),
