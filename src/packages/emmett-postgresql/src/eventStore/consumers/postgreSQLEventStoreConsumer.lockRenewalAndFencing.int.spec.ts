@@ -230,7 +230,8 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
         await pool.execute.command(
           SQL`UPDATE emt_processors SET last_updated = clock_timestamp() - interval '5 seconds' WHERE processor_id = ${processorId}`,
         );
-        assertTrue(await lockB.tryAcquire({ execute: pool.execute }));
+        const lockBAcquired = await lockB.tryAcquire({ execute: pool.execute });
+        assertTrue(lockBAcquired);
 
         await runPromise;
         await lockB.release({ execute: pool.execute });
@@ -302,7 +303,8 @@ void describe('PostgreSQL consumer processor lock renewal and TAKEN_OVER fencing
       processorInstanceId: instanceB,
       lockTimeoutSeconds: 30,
     });
-    assertTrue(await lockB.tryAcquire({ execute: pool.execute }));
+    const lockBAcquired = await lockB.tryAcquire({ execute: pool.execute });
+    assertTrue(lockBAcquired);
 
     const replicaBCheckpoint = '99999999999999999999:9999999999999999999';
     await pool.execute.command(

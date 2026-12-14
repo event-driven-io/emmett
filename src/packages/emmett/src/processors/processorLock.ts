@@ -13,6 +13,7 @@ import type { AsyncRetryOptions } from '../utils/retry';
 export type ProcessorLock<
   HandlerContext extends DefaultRecord = DefaultRecord,
 > = {
+  processorInstanceId?: string;
   tryAcquire: (context: HandlerContext) => Promise<boolean>;
   release: (context: HandlerContext) => Promise<void>;
   renew?: (context: HandlerContext) => Promise<boolean>;

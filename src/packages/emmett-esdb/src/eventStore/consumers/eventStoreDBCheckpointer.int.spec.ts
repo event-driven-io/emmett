@@ -345,20 +345,154 @@ void describe('EventStoreDB processor checkpointer', () => {
         { session: { client } },
       );
 
-      assertDeepEqual(
-        await checkpointer.reset(
-          { processorId, toPosition: pos1 },
-          { session: { client } },
-        ),
-        { success: true, newCheckpoint: pos1 },
+      const resetResult = await checkpointer.reset(
+        { processorId, toPosition: pos1 },
+        { session: { client } },
       );
-      assertDeepEqual(
-        await checkpointer.read({ processorId }, { session: { client } }),
-        { lastCheckpoint: pos1 },
+      const afterReset = await checkpointer.read(
+        { processorId },
+        { session: { client } },
       );
+
+      assertDeepEqual(resetResult, { success: true, newCheckpoint: pos1 });
+      assertDeepEqual(afterReset, { lastCheckpoint: pos1 });
     });
 
-    void it('resets a stored checkpoint to BEGINNING when toPosition is omitted or BEGINNING', async () => {
+    void it.each([
+      { label: 'omitted', toPosition: undefined },
+      { label: 'BEGINNING', toPosition: 'BEGINNING' as const },
+    ])(
+      'resets a stored checkpoint to BEGINNING when toPosition is $label',
+      async ({ toPosition }) => {
+        const processorId = uuid();
+        const pos3 = ProcessorCheckpoint('30');
+        const checkpointer = eventStoreDBCheckpointer<
+          TestEvent,
+          ReadEventMetadataWithGlobalPosition
+        >();
+
+        const initial = await checkpointer.read(
+          { processorId },
+          { session: { client } },
+        );
+        await checkpointer.store(
+          {
+            processorId,
+            version: 1,
+            message: makeMessage(pos3),
+            lastCheckpoint: initial.lastCheckpoint,
+          },
+          { session: { client } },
+        );
+
+        const resetResult = await checkpointer.reset(
+          { processorId, toPosition },
+          { session: { client } },
+        );
+        const afterReset = await checkpointer.read(
+          { processorId },
+          { session: { client } },
+        );
+
+        assertDeepEqual(resetResult, { success: true, newCheckpoint: null });
+        assertDeepEqual(afterReset, { lastCheckpoint: null });
+      },
+    );
+
+    void it('handles reset to BEGINNING idempotently without creating a stream when no checkpoint exists yet', async () => {
+      const processorId = uuid();
+      const checkpointer = eventStoreDBCheckpointer<
+        TestEvent,
+        ReadEventMetadataWithGlobalPosition
+      >();
+
+      const resetResult = await checkpointer.reset(
+        { processorId },
+        { session: { client } },
+      );
+      const storedAfter = await readEventStoreDBProcessorCheckpoint(client, {
+        processorId,
+      });
+
+      assertDeepEqual(resetResult, { success: true, newCheckpoint: null });
+      assertDeepEqual(storedAfter, {
+        lastCheckpoint: null,
+        storeRevision: null,
+      });
+    });
+
+    void it('sets an explicit position when no checkpoint stream exists yet', async () => {
+      const processorId = uuid();
+      const pos1 = ProcessorCheckpoint('10');
+      const checkpointer = eventStoreDBCheckpointer<
+        TestEvent,
+        ReadEventMetadataWithGlobalPosition
+      >();
+
+      const resetResult = await checkpointer.reset(
+        { processorId, toPosition: pos1 },
+        { session: { client } },
+      );
+      const afterReset = await checkpointer.read(
+        { processorId },
+        { session: { client } },
+      );
+      const explicitStreamName = getEventStoreDBCheckpointStreamName({
+        processorId,
+      });
+      const explicitMetadata =
+        await client.getStreamMetadata(explicitStreamName);
+
+      assertDeepEqual(resetResult, { success: true, newCheckpoint: pos1 });
+      assertDeepEqual(afterReset, { lastCheckpoint: pos1 });
+      assertEqual(explicitMetadata.metadata?.maxCount, 1);
+    });
+
+    void it.each([
+      {
+        label: 'another position',
+        expectedCheckpoint: ProcessorCheckpoint('10'),
+      },
+      { label: 'null', expectedCheckpoint: null },
+    ])(
+      'returns MISMATCH and leaves stored checkpoint unchanged when expectedCheckpoint is $label',
+      async ({ expectedCheckpoint }) => {
+        const processorId = uuid();
+        const pos3 = ProcessorCheckpoint('30');
+        const checkpointer = eventStoreDBCheckpointer<
+          TestEvent,
+          ReadEventMetadataWithGlobalPosition
+        >();
+
+        const initial = await checkpointer.read(
+          { processorId },
+          { session: { client } },
+        );
+        await checkpointer.store(
+          {
+            processorId,
+            version: 1,
+            message: makeMessage(pos3),
+            lastCheckpoint: initial.lastCheckpoint,
+          },
+          { session: { client } },
+        );
+
+        const resetResult = await checkpointer.reset(
+          { processorId, toPosition: 'BEGINNING', expectedCheckpoint },
+          { session: { client } },
+        );
+        const afterReset = await checkpointer.read(
+          { processorId },
+          { session: { client } },
+        );
+
+        assertDeepEqual(resetResult, { success: false, reason: 'MISMATCH' });
+        assertDeepEqual(afterReset, { lastCheckpoint: pos3 });
+      },
+    );
+
+    void it('succeeds when expectedCheckpoint matches the stored checkpoint', async () => {
       const processorId = uuid();
       const pos1 = ProcessorCheckpoint('10');
       const pos3 = ProcessorCheckpoint('30');
@@ -381,128 +515,63 @@ void describe('EventStoreDB processor checkpointer', () => {
         { session: { client } },
       );
 
-      assertDeepEqual(
-        await checkpointer.reset({ processorId }, { session: { client } }),
-        { success: true, newCheckpoint: null },
+      const resetResult = await checkpointer.reset(
+        { processorId, toPosition: pos1, expectedCheckpoint: pos3 },
+        { session: { client } },
       );
-      assertDeepEqual(
-        await checkpointer.read({ processorId }, { session: { client } }),
-        { lastCheckpoint: null },
+      const afterReset = await checkpointer.read(
+        { processorId },
+        { session: { client } },
       );
 
+      assertDeepEqual(resetResult, { success: true, newCheckpoint: pos1 });
+      assertDeepEqual(afterReset, { lastCheckpoint: pos1 });
+    });
+
+    void it('causes a subsequent store using the pre-reset checkpoint to return MISMATCH', async () => {
+      const processorId = uuid();
+      const pos1 = ProcessorCheckpoint('10');
+      const pos3 = ProcessorCheckpoint('30');
+      const pos4 = ProcessorCheckpoint('40');
+      const checkpointer = eventStoreDBCheckpointer<
+        TestEvent,
+        ReadEventMetadataWithGlobalPosition
+      >();
+
+      const initial = await checkpointer.read(
+        { processorId },
+        { session: { client } },
+      );
+      await checkpointer.store(
+        {
+          processorId,
+          version: 1,
+          message: makeMessage(pos3),
+          lastCheckpoint: initial.lastCheckpoint,
+        },
+        { session: { client } },
+      );
       await checkpointer.reset(
         { processorId, toPosition: pos1 },
         { session: { client } },
       );
 
-      assertDeepEqual(
-        await checkpointer.reset(
-          { processorId, toPosition: 'BEGINNING' },
-          { session: { client } },
-        ),
-        { success: true, newCheckpoint: null },
-      );
-      assertDeepEqual(
-        await checkpointer.read({ processorId }, { session: { client } }),
-        { lastCheckpoint: null },
-      );
-    });
-
-    void it('enforces optimistic concurrency when expectedCheckpoint does not match', async () => {
-      const processorId = uuid();
-      const pos1 = ProcessorCheckpoint('10');
-      const pos3 = ProcessorCheckpoint('30');
-      const checkpointer = eventStoreDBCheckpointer<
-        TestEvent,
-        ReadEventMetadataWithGlobalPosition
-      >();
-
-      const initial = await checkpointer.read(
-        { processorId },
-        { session: { client } },
-      );
-      await checkpointer.store(
+      const staleStore = await checkpointer.store(
         {
           processorId,
           version: 1,
-          message: makeMessage(pos3),
-          lastCheckpoint: initial.lastCheckpoint,
+          message: makeMessage(pos4),
+          lastCheckpoint: pos3,
         },
         { session: { client } },
       );
-
-      const mismatched = await checkpointer.reset(
-        { processorId, toPosition: 'BEGINNING', expectedCheckpoint: pos1 },
+      const storedAfter = await checkpointer.read(
+        { processorId },
         { session: { client } },
       );
-      assertDeepEqual(mismatched, { success: false, reason: 'MISMATCH' });
 
-      const mismatchedNull = await checkpointer.reset(
-        { processorId, toPosition: 'BEGINNING', expectedCheckpoint: null },
-        { session: { client } },
-      );
-      assertDeepEqual(mismatchedNull, { success: false, reason: 'MISMATCH' });
-
-      assertDeepEqual(
-        await checkpointer.read({ processorId }, { session: { client } }),
-        { lastCheckpoint: pos3 },
-      );
-
-      const matched = await checkpointer.reset(
-        { processorId, toPosition: pos1, expectedCheckpoint: pos3 },
-        { session: { client } },
-      );
-      assertDeepEqual(matched, { success: true, newCheckpoint: pos1 });
-      assertDeepEqual(
-        await checkpointer.read({ processorId }, { session: { client } }),
-        { lastCheckpoint: pos1 },
-      );
-    });
-
-    void it('handles reset idempotently when no checkpoint stream exists yet', async () => {
-      const unknownBeginning = uuid();
-      const unknownExplicit = uuid();
-      const pos1 = ProcessorCheckpoint('10');
-      const checkpointer = eventStoreDBCheckpointer<
-        TestEvent,
-        ReadEventMetadataWithGlobalPosition
-      >();
-
-      assertDeepEqual(
-        await checkpointer.reset(
-          { processorId: unknownBeginning },
-          { session: { client } },
-        ),
-        { success: true, newCheckpoint: null },
-      );
-      assertDeepEqual(
-        await readEventStoreDBProcessorCheckpoint(client, {
-          processorId: unknownBeginning,
-        }),
-        { lastCheckpoint: null, storeRevision: null },
-      );
-
-      assertDeepEqual(
-        await checkpointer.reset(
-          { processorId: unknownExplicit, toPosition: pos1 },
-          { session: { client } },
-        ),
-        { success: true, newCheckpoint: pos1 },
-      );
-      assertDeepEqual(
-        await checkpointer.read(
-          { processorId: unknownExplicit },
-          { session: { client } },
-        ),
-        { lastCheckpoint: pos1 },
-      );
-
-      const explicitStreamName = getEventStoreDBCheckpointStreamName({
-        processorId: unknownExplicit,
-      });
-      const explicitMetadata =
-        await client.getStreamMetadata(explicitStreamName);
-      assertEqual(explicitMetadata.metadata?.maxCount, 1);
+      assertDeepEqual(staleStore, { success: false, reason: 'MISMATCH' });
+      assertDeepEqual(storedAfter, { lastCheckpoint: pos1 });
     });
   });
 });

@@ -1229,7 +1229,7 @@ export const reactor = <
                   >,
                   lastCheckpoint: lastStoredCheckpoint,
                   partition,
-                  processorInstanceId: instanceId,
+                  processorInstanceId: lockOptions.lock?.processorInstanceId,
                 },
                 context,
               );

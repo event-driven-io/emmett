@@ -18,6 +18,7 @@ import type {
   AsyncRetryOptions,
   BatchRecordedMessageHandlerWithContext,
   Checkpointer,
+  Clock,
   CurrentMessageProcessorPosition,
   Event,
   JSONSerializationOptions,
@@ -218,7 +219,7 @@ export const postgreSQLCheckpointer = <
   MessageType extends Message = Message,
   Driver extends AnyPostgreSQLEventStoreDriver = AnyPostgreSQLEventStoreDriver,
 >(config?: {
-  useProcessorInstanceId?: boolean;
+  clock?: Clock;
 }): PostgreSQLCheckpointer<MessageType, Driver> => {
   const read: PostgreSQLCheckpointer<MessageType, Driver>['read'] = async (
     options,
@@ -245,10 +246,6 @@ export const postgreSQLCheckpointer = <
     read,
     store: async (options, context) => {
       const newCheckpoint = getCheckpoint(options.message);
-      const processorInstanceId =
-        config?.useProcessorInstanceId === false
-          ? unknownTag
-          : (options.processorInstanceId ?? unknownTag);
 
       const result = await storeProcessorCheckpoint(context.execute, {
         lastProcessedCheckpoint: options.lastCheckpoint,
@@ -256,8 +253,9 @@ export const postgreSQLCheckpointer = <
         processorId: options.processorId,
         partition: options.partition,
         version: options.version,
-        processorInstanceId,
+        processorInstanceId: options.processorInstanceId ?? unknownTag,
         databaseSchemaName: context.migrationOptions?.databaseSchemaName,
+        clock: config?.clock,
       });
 
       return result.success
@@ -274,16 +272,6 @@ export const postgreSQLCheckpointer = <
           ? options.expectedCheckpoint
           : (await read(options, context)).lastCheckpoint;
 
-      if (expectedCheckpoint === null && nextCheckpoint === null) {
-        if (options.expectedCheckpoint === null) {
-          const current = await read(options, context);
-          if (current.lastCheckpoint !== null) {
-            return { success: false, reason: 'MISMATCH' };
-          }
-        }
-        return { success: true, newCheckpoint: null };
-      }
-
       const result = await storeProcessorCheckpoint(context.execute, {
         lastProcessedCheckpoint: expectedCheckpoint,
         newCheckpoint: nextCheckpoint ?? placeholderCheckpoint,
@@ -292,6 +280,7 @@ export const postgreSQLCheckpointer = <
         version: options.version,
         processorInstanceId: unknownTag,
         databaseSchemaName: context.migrationOptions?.databaseSchemaName,
+        clock: config?.clock,
       });
 
       return result.success
@@ -530,6 +519,7 @@ const setupPostgreSQLReactor = <
     processorInstanceId: string;
     version: number;
     partition: string;
+    clock?: Clock;
     hooks?: ProcessorHooks<PostgreSQLProcessorHandlerContext<Driver>>;
     projection?: PostgreSQLProcessorLockOptions['projection'];
     schemaOf: (
@@ -552,6 +542,7 @@ const setupPostgreSQLReactor = <
     processorInstanceId,
     projection: options.projection,
     lockTimeoutSeconds: lock?.timeoutSeconds,
+    clock: options.clock,
   });
 
   const migrationOptions = {
@@ -671,7 +662,7 @@ export const postgreSQLProjector = <
       options.checkpoints === 'DISABLED'
         ? inMemoryCheckpointer<EventType>()
         : postgreSQLCheckpointer<EventType, Driver>({
-            useProcessorInstanceId: options.lock?.lock === undefined,
+            clock: options.clock,
           }),
   });
 };
@@ -734,7 +725,7 @@ export const postgreSQLWorkflowProcessor = <
       options.checkpoints === 'DISABLED'
         ? inMemoryCheckpointer<Input | Output, MetaDataType, HandlerContext>()
         : (postgreSQLCheckpointer<Input | Output>({
-            useProcessorInstanceId: options.lock?.lock === undefined,
+            clock: options.clock,
           }) as unknown as Checkpointer<
             Input | Output,
             MetaDataType,
@@ -776,7 +767,7 @@ export const postgreSQLReactor = <
       options.checkpoints === 'DISABLED'
         ? inMemoryCheckpointer<MessageType>()
         : postgreSQLCheckpointer<MessageType, Driver>({
-            useProcessorInstanceId: options.lock?.lock === undefined,
+            clock: options.clock,
           }),
   });
 };

@@ -221,6 +221,7 @@ export const sqliteProcessorLock = (
     );
 
   return {
+    processorInstanceId: options.processorInstanceId,
     renewIntervalInMs,
 
     tryAcquire: async (
@@ -561,59 +562,47 @@ const resolveSQLiteLock = <
   version: number;
   partition: string;
   clock?: Clock;
-}): {
-  lock?: ProcessorLockOptions<SQLiteProcessorHandlerContext<Driver>>;
-  usesInternalLock: boolean;
-} => {
+}): ProcessorLockOptions<SQLiteProcessorHandlerContext<Driver>> | undefined => {
   const { lock } = options;
 
   if (lock === undefined || lock === false) {
-    return { lock: undefined, usesInternalLock: false };
+    return undefined;
   }
 
   if (lock === true) {
     return {
-      lock: {
-        lock: sqliteProcessorLock({
-          databaseSchemaName: options.databaseSchemaName,
-          processorId: options.processorId,
-          version: options.version,
-          partition: options.partition,
-          processorInstanceId: options.processorInstanceId,
-          clock: options.clock,
-        }),
-        acquisitionPolicy: DefaultProcessorLockPolicy,
-      },
-      usesInternalLock: true,
-    };
-  }
-
-  if (lock.lock !== undefined) {
-    return {
-      lock: {
-        lock: lock.lock,
-        acquisitionPolicy: lock.acquisitionPolicy ?? DefaultProcessorLockPolicy,
-        renewRetry: lock.renewRetry,
-      },
-      usesInternalLock: false,
-    };
-  }
-
-  return {
-    lock: {
       lock: sqliteProcessorLock({
         databaseSchemaName: options.databaseSchemaName,
         processorId: options.processorId,
         version: options.version,
         partition: options.partition,
         processorInstanceId: options.processorInstanceId,
-        lockTimeoutSeconds: lock.timeoutSeconds,
         clock: options.clock,
       }),
+      acquisitionPolicy: DefaultProcessorLockPolicy,
+    };
+  }
+
+  if (lock.lock !== undefined) {
+    return {
+      lock: lock.lock,
       acquisitionPolicy: lock.acquisitionPolicy ?? DefaultProcessorLockPolicy,
       renewRetry: lock.renewRetry,
-    },
-    usesInternalLock: true,
+    };
+  }
+
+  return {
+    lock: sqliteProcessorLock({
+      databaseSchemaName: options.databaseSchemaName,
+      processorId: options.processorId,
+      version: options.version,
+      partition: options.partition,
+      processorInstanceId: options.processorInstanceId,
+      lockTimeoutSeconds: lock.timeoutSeconds,
+      clock: options.clock,
+    }),
+    acquisitionPolicy: lock.acquisitionPolicy ?? DefaultProcessorLockPolicy,
+    renewRetry: lock.renewRetry,
   };
 };
 
@@ -660,7 +649,7 @@ const setupSqliteReactor = <
         : undefined,
   };
 
-  const { lock, usesInternalLock } = resolveSQLiteLock<Driver>({
+  const lock = resolveSQLiteLock<Driver>({
     lock: options.lock,
     databaseSchemaName: migrationOptions.databaseSchemaName,
     processorId: options.processorId,
@@ -673,7 +662,6 @@ const setupSqliteReactor = <
   return {
     hooks,
     lock,
-    usesInternalLock,
     processingScope: sqliteProcessingScope<Driver>({
       ...getProcessorPool<Driver>(options),
       processorId: options.processorId,
@@ -744,7 +732,6 @@ export const sqliteWorkflowProcessor = <
       options.checkpoints === 'DISABLED'
         ? inMemoryCheckpointer<Input | Output, MetaDataType, HandlerContext>()
         : (sqliteCheckpointer<Input | Output, Driver>({
-            useProcessorInstanceId: setup.usesInternalLock,
             clock: options.clock,
           }) as unknown as Checkpointer<
             Input | Output,
@@ -798,7 +785,6 @@ export const sqliteReactor = <
       options.checkpoints === 'DISABLED'
         ? inMemoryCheckpointer<MessageType>()
         : sqliteCheckpointer<MessageType, Driver>({
-            useProcessorInstanceId: setup.usesInternalLock,
             clock: options.clock,
           }),
   });
@@ -873,7 +859,6 @@ export const sqliteProjector = <
       options.checkpoints === 'DISABLED'
         ? inMemoryCheckpointer<EventType>()
         : sqliteCheckpointer<EventType, Driver>({
-            useProcessorInstanceId: setup.usesInternalLock,
             clock: options.clock,
           }),
   });

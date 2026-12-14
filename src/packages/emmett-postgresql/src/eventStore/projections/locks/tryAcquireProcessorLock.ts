@@ -2,6 +2,7 @@ import { single, type SQLExecutor } from '@event-driven-io/dumbo';
 import {
   hashText,
   isBigint,
+  type Clock,
   type ProjectionHandlingType,
 } from '@event-driven-io/emmett';
 import {
@@ -9,6 +10,9 @@ import {
   callTryAcquireProcessorLock,
   renewProcessorLockSQL,
 } from '../../schema/processors/processorsLocks';
+
+const toNowIso = (clock?: Clock): string | null =>
+  clock !== undefined ? new Date(clock.now()).toISOString() : null;
 
 export type TryAcquireProcessorLockOptions = {
   databaseSchemaName?: string;
@@ -24,6 +28,7 @@ export type TryAcquireProcessorLockOptions = {
   };
   lockKey: string | bigint;
   lockTimeoutSeconds?: number;
+  clock?: Clock;
 };
 
 export type TryAcquireProcessorLockResult =
@@ -61,6 +66,7 @@ export const tryAcquireProcessorLock = async (
         projectionKind: options.projection?.kind ?? null,
         lockTimeoutSeconds:
           options.lockTimeoutSeconds ?? PROCESSOR_LOCK_DEFAULT_TIMEOUT_SECONDS,
+        now: toNowIso(options.clock),
       }),
     ),
   );
@@ -78,6 +84,7 @@ export type ReleaseProcessorLockOptions = {
   processorInstanceId: string;
   projectionName?: string;
   lockKey: string | bigint;
+  clock?: Clock;
 };
 
 export const releaseProcessorLock = async (
@@ -98,6 +105,7 @@ export const releaseProcessorLock = async (
         version: options.version,
         processorInstanceId: options.processorInstanceId,
         projectionName: options.projectionName ?? null,
+        now: toNowIso(options.clock),
       }),
     ),
   );
@@ -111,13 +119,23 @@ export type RenewProcessorLockOptions = {
   version: number;
   partition: string;
   processorInstanceId: string;
+  clock?: Clock;
 };
 
 export const renewProcessorLock = async (
   execute: SQLExecutor,
   options: RenewProcessorLockOptions,
 ): Promise<boolean> => {
-  const result = await execute.command(renewProcessorLockSQL(options));
+  const result = await execute.command(
+    renewProcessorLockSQL({
+      databaseSchemaName: options.databaseSchemaName,
+      processorId: options.processorId,
+      partition: options.partition,
+      version: options.version,
+      processorInstanceId: options.processorInstanceId,
+      now: toNowIso(options.clock),
+    }),
+  );
 
   return (result.rowCount ?? 0) > 0;
 };

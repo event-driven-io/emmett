@@ -2,6 +2,7 @@ import type { SQLExecutor } from '@event-driven-io/dumbo';
 import {
   DefaultProcessorLockPolicy,
   EmmettAttributes,
+  type Clock,
   type LockAcquisitionPolicy,
   type ObservabilityScope,
   type ProcessorLock,
@@ -30,6 +31,7 @@ export type PostgreSQLProcessorLockOptions = {
   };
   lockKey?: string | bigint;
   lockTimeoutSeconds?: number;
+  clock?: Clock;
   /** @deprecated Pass `lock.acquisitionPolicy` to the processor options instead */
   lockAcquisitionPolicy?: LockAcquisitionPolicy;
 };
@@ -73,6 +75,7 @@ export const postgreSQLProcessorLock = (
     );
 
   return {
+    processorInstanceId: options.processorInstanceId,
     renewIntervalInMs,
 
     tryAcquire: async (
@@ -109,6 +112,7 @@ export const postgreSQLProcessorLock = (
         partition: options.partition,
         version: options.version,
         processorInstanceId: options.processorInstanceId,
+        clock: options.clock,
       });
 
       if (!renewed) acquired = false;

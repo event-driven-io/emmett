@@ -9,7 +9,9 @@ import {
 } from './appendToStream';
 import {
   releaseProcessorLockSQLFor,
+  releaseProcessorLockV2SQLFor,
   tryAcquireProcessorLockSQLFor,
+  tryAcquireProcessorLockV2SQLFor,
 } from './processors';
 import {
   activateProjectionSQLFor,
@@ -17,7 +19,10 @@ import {
   registerProjectionSQLFor,
   tryAcquireProjectionLockSQLFor,
 } from './projections';
-import { storeSubscriptionCheckpointSQLFor } from './storeProcessorCheckpoint';
+import {
+  storeSubscriptionCheckpointSQLFor,
+  storeSubscriptionCheckpointV2SQLFor,
+} from './storeProcessorCheckpoint';
 import {
   addDefaultPartitionSQLFor,
   addPartitionSQLFor,
@@ -52,8 +57,11 @@ export const eventStoreSchemaSQL = (
     appendToStreamWithNumericSchemaVersionSQLFor(databaseSchemaName),
     addDefaultPartitionSQLFor(databaseSchemaName),
     storeSubscriptionCheckpointSQLFor(databaseSchemaName),
+    storeSubscriptionCheckpointV2SQLFor(databaseSchemaName),
     tryAcquireProcessorLockSQLFor(databaseSchemaName),
+    tryAcquireProcessorLockV2SQLFor(databaseSchemaName),
     releaseProcessorLockSQLFor(databaseSchemaName),
+    releaseProcessorLockV2SQLFor(databaseSchemaName),
     tryAcquireProjectionLockSQLFor(databaseSchemaName),
     registerProjectionSQLFor(databaseSchemaName),
     activateProjectionSQLFor(databaseSchemaName),
