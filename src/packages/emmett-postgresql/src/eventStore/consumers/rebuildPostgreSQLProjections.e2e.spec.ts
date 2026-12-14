@@ -2,14 +2,27 @@ import { dumbo, single, SQL, type Dumbo } from '@event-driven-io/dumbo';
 import { pgDumboDriver } from '@event-driven-io/dumbo/pg';
 import {
   assertDeepEqual,
+  assertEqual,
+  assertRejects,
   asyncAwaiter,
   projections,
   type ReadEvent,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 import {
-  isolatedPostgreSQLDatabase,
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  it,
+  onTestFinished,
+} from 'vitest';
+import { pgEventStoreDriver } from '../../pg';
+import {
+  countAdvisoryLocks,
+  isolatedPostgreSQLCluster,
+  postgreSQLConnectionModes,
+  type IsolatedPostgreSQLCluster,
   type PostgreSQLTestDatabase,
 } from '../../testing/postgreSQLTestDatabase';
 import type { ProductItemAdded } from '../../testing/shoppingCart.domain';
@@ -17,89 +30,105 @@ import {
   getPostgreSQLEventStore,
   type PostgresEventStore,
 } from '../postgreSQLEventStore';
-import { postgreSQLRawSQLProjection } from '../projections';
+import {
+  isInlineProjectionNotActiveError,
+  postgreSQLRawSQLProjection,
+} from '../projections';
 import { rebuildPostgreSQLProjections } from './rebuildPostgreSQLProjections';
-import { pgEventStoreDriver } from '../../pg';
 
 const withDeadline = { timeout: 10000 };
 
 void describe('PostgreSQL projection rebuild with advisory locking', () => {
-  let database: PostgreSQLTestDatabase;
-  let connectionString: string;
-  let eventStore: PostgresEventStore;
-  let pool: Dumbo;
+  let cluster: IsolatedPostgreSQLCluster;
 
   beforeAll(async () => {
-    database = await isolatedPostgreSQLDatabase();
-    connectionString = database.connectionString;
-
-    eventStore = getPostgreSQLEventStore({
-      driver: pgEventStoreDriver,
-      connectionString: connectionString,
-      projections: projections.inline([]),
-    });
-    pool = dumbo({
-      driver: pgDumboDriver,
-      connectionString,
-      transactionOptions: {
-        allowNestedTransactions: true,
-      },
-    });
-  });
-
-  beforeEach(async () => {
-    await eventStore.schema.dangerous.truncate({ truncateProjections: true });
+    cluster = await isolatedPostgreSQLCluster();
   });
 
   afterAll(async () => {
-    try {
-      await eventStore?.close();
-      await pool?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await cluster?.close();
   });
 
-  void describe('Projection setup and recovery', () => {
-    void it(
-      'creates projection status row when projection does not exist',
-      withDeadline,
-      async () => {
-        const streamName = `product-stream-${uuid()}`;
-        const productIds = Array.from({ length: 3 }, () => uuid());
-        const events: ProductItemAdded[] = productIds.map(
-          (productId, i): ProductItemAdded => ({
-            type: 'ProductItemAdded',
-            data: { productItem: { productId, quantity: i, price: i } },
-          }),
-        );
+  void describe.each(postgreSQLConnectionModes)('%s', (mode) => {
+    let database: PostgreSQLTestDatabase;
+    let connectionString: string;
+    let eventStore: PostgresEventStore;
+    let pool: Dumbo;
 
-        await eventStore.appendToStream(streamName, events);
+    beforeAll(async () => {
+      database = await cluster.createDatabase(mode);
+      connectionString = database.connectionString;
 
-        const { projection, rowCount, getProductIds } =
-          createRebuildTestProjection(
-            'new-projection-test',
-            'new_projection_test_events',
+      eventStore = getPostgreSQLEventStore({
+        driver: pgEventStoreDriver,
+        connectionString,
+        projections: projections.inline([]),
+      });
+      await eventStore.schema.migrate();
+      pool = dumbo({
+        driver: pgDumboDriver,
+        connectionString,
+        transactionOptions: {
+          allowNestedTransactions: true,
+        },
+      });
+    });
+
+    beforeEach(async () => {
+      await eventStore.schema.dangerous.truncate({ truncateProjections: true });
+    });
+
+    afterAll(async () => {
+      try {
+        await eventStore?.close();
+        await pool?.close();
+        await database?.close();
+      } catch (error) {
+        console.log(error);
+      }
+    });
+
+    void describe('Projection setup and recovery', () => {
+      void it(
+        'creates projection status row when projection does not exist',
+        withDeadline,
+        async () => {
+          // Given
+          const streamName = `product-stream-${uuid()}`;
+          const productIds = Array.from({ length: 3 }, () => uuid());
+          const events: ProductItemAdded[] = productIds.map(
+            (productId, i): ProductItemAdded => ({
+              type: 'ProductItemAdded',
+              data: { productItem: { productId, quantity: i, price: i } },
+            }),
           );
 
-        const beforeRebuild = await pool.execute.query<{
-          name: string;
-          status: string;
-        }>(
-          SQL`SELECT name, status FROM emt_projections WHERE name = 'new-projection-test'`,
-        );
+          await eventStore.appendToStream(streamName, events);
 
-        assertDeepEqual(beforeRebuild.rows.length, 0);
+          const { projection, rowCount, getProductIds } =
+            createRebuildTestProjection(
+              'new-projection-test',
+              'new_projection_test_events',
+            );
 
-        const consumer = rebuildPostgreSQLProjections({
-          connectionString,
-          projection,
-        });
+          const beforeRebuild = await pool.execute.query<{
+            name: string;
+            status: string;
+          }>(
+            SQL`SELECT name, status FROM emt_projections WHERE name = 'new-projection-test'`,
+          );
+          assertDeepEqual(beforeRebuild.rows.length, 0);
 
-        try {
+          const consumer = rebuildPostgreSQLProjections({
+            connectionString,
+            projection,
+          });
+          onTestFinished(() => consumer.close());
+
+          // When
           await consumer.start();
 
+          // Then
           const afterRebuild = await single<{ status: string }>(
             pool.execute.query(
               SQL`SELECT status FROM emt_projections WHERE name = 'new-projection-test'`,
@@ -112,271 +141,244 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
             (await getProductIds(pool)).sort(),
             productIds.sort(),
           );
-        } finally {
-          await consumer.close();
-        }
-      },
-    );
+          assertEqual(
+            await countAdvisoryLocks(database.directConnectionString),
+            0,
+          );
+        },
+      );
 
-    void it(
-      'continues rebuild from checkpoint after process restart',
-      withDeadline,
-      async () => {
-        const streamName = `product-stream-${uuid()}`;
-        const productIds = Array.from({ length: 10 }, () => uuid());
-        const events: ProductItemAdded[] = productIds.map(
-          (productId, i): ProductItemAdded => ({
-            type: 'ProductItemAdded',
-            data: { productItem: { productId, quantity: i, price: i } },
-          }),
-        );
-
-        await eventStore.appendToStream(streamName, events);
-
-        let shouldCrash = true;
-        const { projection, processedCount, reset, rowCount, getProductIds } =
-          createRebuildTestProjection(
-            'checkpoint-recovery-test',
-            'checkpoint_test_events',
-            {
-              onEvolve: (count) => {
-                if (shouldCrash && count === 6) {
-                  throw new Error('Simulated crash during rebuild');
-                }
-              },
-            },
+      void it(
+        'continues rebuild from checkpoint after process restart',
+        withDeadline,
+        async () => {
+          // Given
+          const streamName = `product-stream-${uuid()}`;
+          const productIds = Array.from({ length: 10 }, () => uuid());
+          const events: ProductItemAdded[] = productIds.map(
+            (productId, i): ProductItemAdded => ({
+              type: 'ProductItemAdded',
+              data: { productItem: { productId, quantity: i, price: i } },
+            }),
           );
 
-        const consumer1 = rebuildPostgreSQLProjections({
-          connectionString,
-          projection,
-          pulling: { batchSize: 1 },
-        });
+          await eventStore.appendToStream(streamName, events);
 
-        try {
-          await consumer1.start();
-        } catch {
-          // Expected crash
-        } finally {
-          await consumer1.close();
-        }
+          let shouldCrash = true;
+          const { projection, processedCount, reset, rowCount, getProductIds } =
+            createRebuildTestProjection(
+              'checkpoint-recovery-test',
+              'checkpoint_test_events',
+              {
+                onEvolve: (count) => {
+                  if (shouldCrash && count === 6) {
+                    throw new Error('Simulated crash during rebuild');
+                  }
+                },
+              },
+            );
 
-        assertDeepEqual(processedCount(), 5);
-        assertDeepEqual(await rowCount(pool), 5);
+          const consumer1 = rebuildPostgreSQLProjections({
+            connectionString,
+            projection,
+            pulling: { batchSize: 1 },
+          });
+          onTestFinished(() => consumer1.close());
 
-        const checkpointAfterCrash = await pool.execute.query<{
-          last_processed_checkpoint: string;
-        }>(
-          SQL`SELECT last_processed_checkpoint FROM emt_processors 
-              WHERE processor_id = 'emt:processor:projector:checkpoint-recovery-test'`,
-        );
+          try {
+            await consumer1.start();
+          } catch {
+            // Expected crash
+          }
 
-        assertDeepEqual(checkpointAfterCrash.rows.length, 1);
+          assertDeepEqual(processedCount(), 5);
+          assertDeepEqual(await rowCount(pool), 5);
 
-        reset();
-        shouldCrash = false;
+          const checkpointAfterCrash = await pool.execute.query<{
+            last_processed_checkpoint: string;
+          }>(
+            SQL`SELECT last_processed_checkpoint FROM emt_processors 
+                WHERE processor_id = 'emt:processor:projector:checkpoint-recovery-test'`,
+          );
+          assertDeepEqual(checkpointAfterCrash.rows.length, 1);
 
-        const consumer2 = rebuildPostgreSQLProjections({
-          connectionString,
-          projection,
-          pulling: { batchSize: 1 },
-        });
+          reset();
+          shouldCrash = false;
 
-        try {
+          const consumer2 = rebuildPostgreSQLProjections({
+            connectionString,
+            projection,
+            pulling: { batchSize: 1 },
+          });
+          onTestFinished(() => consumer2.close());
+
+          // When
           await consumer2.start();
 
+          // Then
           assertDeepEqual(processedCount(), 5);
           assertDeepEqual(await rowCount(pool), 10);
           assertDeepEqual(
             (await getProductIds(pool)).sort(),
             productIds.sort(),
           );
-        } finally {
-          await consumer2.close();
-        }
-      },
-    );
-  });
+          assertEqual(
+            await countAdvisoryLocks(database.directConnectionString),
+            0,
+          );
+        },
+      );
+    });
 
-  void describe.skip('Inline projection and rebuild coordination', () => {
-    void it(
-      'inline projections skip when rebuild holds exclusive lock',
-      withDeadline,
-      async () => {
-        const testProjectionName = 'inline-skip-test';
-        const tableName = 'inline_skip_test_events';
+    void describe('Inline projection and rebuild coordination', () => {
+      void it(
+        'enforces skip and fail inline projection policies during rebuild and reactivates after rebuild',
+        withDeadline,
+        async () => {
+          // Given
+          const projectionName = 'inline-rebuild-coordination';
+          const tableName = 'inline_rebuild_coordination_events';
+          const streamName = `product-stream-${uuid()}`;
+          const initialProductId = `rebuild-initial-${uuid()}`;
+          const skippedProductId = `rebuild-skip-${uuid()}`;
+          const failedProductId = `rebuild-fail-${uuid()}`;
+          const afterProductId = `rebuild-after-${uuid()}`;
 
-        const reachedMidpoint = asyncAwaiter();
-        const rebuildIsWaiting = asyncAwaiter();
-        const continueProcessing = asyncAwaiter();
-        let shouldWait = false;
+          const rebuildEntered = asyncAwaiter<void>();
+          const releaseRebuild = asyncAwaiter<void>();
 
-        const { projection, rowCount, reset } = createRebuildTestProjection(
-          testProjectionName,
-          tableName,
-          {
-            onEvolve: async (count) => {
-              console.log(
-                `[onEvolve] Processing event ${count}, shouldWait: ${shouldWait}`,
-              );
-              if (count === 1) {
-                console.log(`[onEvolve] Resolving reachedMidpoint`);
-                reachedMidpoint.resolve();
-              }
-              if (count > 1 && shouldWait) {
-                console.log(
-                  `[onEvolve] About to wait, signaling rebuildIsWaiting`,
-                );
-                rebuildIsWaiting.resolve();
-                console.log(`[onEvolve] Waiting for continueProcessing`);
-                await continueProcessing.wait;
-                console.log(`[onEvolve] Continuing after wait`);
-              }
-            },
-          },
-        );
-
-        const inlineEventStore = getPostgreSQLEventStore({
-          driver: pgEventStoreDriver,
-          connectionString: connectionString,
-          projections: projections.inline([projection]),
-        });
-
-        try {
-          console.log('[Test] Appending events to streamA');
-          const streamA = `stream-a-${uuid()}`;
-          const eventsA: ProductItemAdded[] = [
+          const rebuildProjection = createRebuildTestProjection(
+            projectionName,
+            tableName,
             {
-              type: 'ProductItemAdded',
-              data: {
-                productItem: { productId: uuid(), quantity: 1, price: 10 },
+              onEvolve: async (count) => {
+                if (count === 1) {
+                  rebuildEntered.resolve();
+                  await releaseRebuild.wait;
+                }
               },
             },
-            {
-              type: 'ProductItemAdded',
-              data: {
-                productItem: { productId: uuid(), quantity: 2, price: 20 },
-              },
+          );
+          const inlineProjection = createRebuildTestProjection(
+            projectionName,
+            tableName,
+          );
+
+          const skipStore = getPostgreSQLEventStore({
+            driver: pgEventStoreDriver,
+            connectionString: database.connectionStringFor({
+              applicationName: 'rebuild-inline-skip',
+            }),
+            schema: { autoMigration: 'None' },
+            projections: {
+              register: projections.inline([inlineProjection.projection]),
+              onInlineProjectionRefused: 'skip',
             },
-          ];
-
-          await inlineEventStore.appendToStream(streamA, eventsA);
-          console.log(
-            '[Test] StreamA appended, row count:',
-            await rowCount(pool),
-          );
-
-          assertDeepEqual(await rowCount(pool), 2);
-
-          console.log(
-            '[Test] Appending 2 more events to streamA for rebuild to process',
-          );
-          const moreEventsA: ProductItemAdded[] = [
-            {
-              type: 'ProductItemAdded',
-              data: {
-                productItem: { productId: uuid(), quantity: 5, price: 50 },
-              },
+          });
+          const failStore = getPostgreSQLEventStore({
+            driver: pgEventStoreDriver,
+            connectionString: database.connectionStringFor({
+              applicationName: 'rebuild-inline-fail',
+            }),
+            schema: { autoMigration: 'None' },
+            projections: {
+              register: projections.inline([inlineProjection.projection]),
+              onInlineProjectionRefused: 'fail',
             },
-            {
-              type: 'ProductItemAdded',
-              data: {
-                productItem: { productId: uuid(), quantity: 6, price: 60 },
-              },
-            },
-          ];
-          await inlineEventStore.appendToStream(streamA, moreEventsA);
-          console.log(
-            '[Test] More events appended, row count:',
-            await rowCount(pool),
-          );
-
-          console.log('[Test] Truncating projection table for rebuild');
-          await pool.execute.command(
-            SQL`TRUNCATE TABLE ${SQL.identifier(tableName)}`,
-          );
-
-          console.log('[Test] Resetting processed counter');
-          reset();
-
-          console.log('[Test] Enabling wait flag for rebuild');
-          shouldWait = true;
-
-          console.log('[Test] Starting rebuild consumer');
-          const consumer = rebuildPostgreSQLProjections({
-            connectionString,
-            projection,
-            pulling: { batchSize: 1 },
+          });
+          const rebuildConsumer = rebuildPostgreSQLProjections({
+            connectionString: database.connectionStringFor({
+              applicationName: 'rebuild-worker',
+            }),
+            projection: rebuildProjection.projection,
+          });
+          onTestFinished(async () => {
+            releaseRebuild.resolve();
+            await rebuildConsumer.close();
+            await skipStore.close();
+            await failStore.close();
           });
 
-          const rebuildPromise = consumer.start();
-
-          console.log('[Test] Waiting for reachedMidpoint');
-          await reachedMidpoint.wait;
-          console.log('[Test] Reached midpoint!');
-
-          console.log('[Test] Waiting for rebuild to be in waiting state');
-          await rebuildIsWaiting.wait;
-          console.log('[Test] Rebuild is now waiting!');
-
-          const statusDuringRebuild = await single<{ status: string }>(
-            pool.execute.query(
-              SQL`SELECT status FROM emt_projections WHERE name = ${testProjectionName}`,
-            ),
-          );
-
-          console.log(
-            '[Test] Status during rebuild:',
-            statusDuringRebuild.status,
-          );
-          assertDeepEqual(statusDuringRebuild.status, 'async_processing');
-
-          console.log('[Test] Appending events to streamB');
-          const streamB = `stream-b-${uuid()}`;
-          const eventsB: ProductItemAdded[] = [
+          await eventStore.appendToStream<ProductItemAdded>(streamName, [
             {
               type: 'ProductItemAdded',
               data: {
-                productItem: { productId: uuid(), quantity: 3, price: 30 },
+                productItem: {
+                  productId: initialProductId,
+                  quantity: 1,
+                  price: 10,
+                },
               },
             },
+          ]);
+
+          const rebuildRun = rebuildConsumer.start();
+          await rebuildEntered.wait;
+
+          // When
+          await skipStore.appendToStream<ProductItemAdded>(streamName, [
             {
               type: 'ProductItemAdded',
               data: {
-                productItem: { productId: uuid(), quantity: 4, price: 40 },
+                productItem: {
+                  productId: skippedProductId,
+                  quantity: 1,
+                  price: 10,
+                },
               },
             },
-          ];
+          ]);
+          await assertRejects(
+            failStore.appendToStream<ProductItemAdded>(streamName, [
+              {
+                type: 'ProductItemAdded',
+                data: {
+                  productItem: {
+                    productId: failedProductId,
+                    quantity: 1,
+                    price: 10,
+                  },
+                },
+              },
+            ]),
+            (error: Error) => isInlineProjectionNotActiveError(error),
+          );
 
-          await inlineEventStore.appendToStream(streamB, eventsB);
-          console.log('[Test] StreamB appended');
+          releaseRebuild.resolve();
+          await rebuildRun;
 
-          console.log('[Test] Row count after streamB:', await rowCount(pool));
-          assertDeepEqual(await rowCount(pool), 2);
+          await failStore.appendToStream<ProductItemAdded>(streamName, [
+            {
+              type: 'ProductItemAdded',
+              data: {
+                productItem: {
+                  productId: afterProductId,
+                  quantity: 1,
+                  price: 10,
+                },
+              },
+            },
+          ]);
 
-          console.log('[Test] Resolving continueProcessing');
-          continueProcessing.resolve();
-
-          console.log('[Test] Waiting for rebuild to complete');
-          await rebuildPromise;
-          console.log('[Test] Rebuild completed');
-
-          await consumer.close();
-          console.log('[Test] Consumer closed');
-
+          // Then
           const statusAfterRebuild = await single<{ status: string }>(
             pool.execute.query(
-              SQL`SELECT status FROM emt_projections WHERE name = ${testProjectionName}`,
+              SQL`SELECT status FROM emt_projections WHERE name = ${projectionName}`,
             ),
           );
 
-          assertDeepEqual(statusAfterRebuild.status, 'active');
-          assertDeepEqual(await rowCount(pool), 4);
-        } finally {
-          await inlineEventStore.close();
-        }
-      },
-    );
+          assertEqual(statusAfterRebuild.status, 'active');
+          assertDeepEqual(
+            (await rebuildProjection.getProductIds(pool)).sort(),
+            [initialProductId, afterProductId].sort(),
+          );
+          assertEqual(
+            await countAdvisoryLocks(database.directConnectionString),
+            0,
+          );
+        },
+      );
+    });
   });
 });
 

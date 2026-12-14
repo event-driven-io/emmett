@@ -8,13 +8,16 @@ import { pgDumboDriver } from '@event-driven-io/dumbo/pg';
 import {
   assertDeepEqual,
   assertEqual,
+  assertFalse,
   assertIsNotNull,
   assertMatches,
+  assertRejects,
   assertThatArray,
   assertThrowsAsync,
   assertTrue,
   EmmettAttributes,
   EmmettError,
+  ExpectedVersionConflictError,
   MessagingAttributes,
   projections,
   setupEmmettObservability,
@@ -33,9 +36,11 @@ import {
   beforeEach,
   describe,
   it,
+  onTestFinished,
 } from 'vitest';
 import { pgEventStoreDriver } from '../pg';
 import {
+  pgBouncerConnectionModes,
   sharedPostgreSQLDatabase,
   type PostgreSQLTestDatabase,
 } from '../testing/postgreSQLTestDatabase';
@@ -43,7 +48,10 @@ import {
   getPostgreSQLEventStore,
   type PostgresEventStore,
 } from './postgreSQLEventStore';
-import { postgreSQLProjection } from './projections';
+import {
+  postgreSQLProjection,
+  postgreSQLRawSQLProjection,
+} from './projections';
 import { pongoSingleStreamProjection } from './projections/pongo/pongoProjections';
 
 void describe('PostgreSQLEventStore', () => {
@@ -1530,6 +1538,176 @@ void describe('PostgreSQLEventStore', () => {
       assertEqual(state.loyaltyPoints, BigInt(loyaltyPointsString));
       assertEqual(state.totalCents, BigInt(totalCentsString));
       assertEqual(state.totalAmount, productItem.price * productItem.quantity);
+    });
+  });
+
+  void describe.each(pgBouncerConnectionModes)('behind %s', (mode) => {
+    let pooledDatabase: PostgreSQLTestDatabase;
+    let pooledStore: PostgresEventStore;
+    const inlineTable = `pooler_inline_${mode.replace(':', '_')}`;
+
+    beforeAll(async () => {
+      pooledDatabase = await sharedPostgreSQLDatabase(mode);
+      pooledStore = getPostgreSQLEventStore({
+        driver: pgEventStoreDriver,
+        connectionString: pooledDatabase.connectionString,
+        schema: { autoMigration: 'CreateOrUpdate' },
+        projections: projections.inline([
+          postgreSQLRawSQLProjection<ProductItemAdded>({
+            name: inlineTable,
+            canHandle: ['ProductItemAdded'],
+            init: () =>
+              SQL`CREATE TABLE IF NOT EXISTS ${SQL.identifier(inlineTable)} (product_id TEXT PRIMARY KEY)`,
+            evolve: (event) =>
+              SQL`INSERT INTO ${SQL.identifier(inlineTable)} (product_id) VALUES (${event.data.productItem.productId}) ON CONFLICT (product_id) DO NOTHING`,
+          }),
+        ]),
+      });
+      await pooledStore.schema.migrate();
+    });
+
+    afterAll(async () => {
+      await pooledStore?.close();
+      await pooledDatabase?.close();
+    });
+
+    void it('handles concurrent appends with optimistic concurrency and updates an inline SQL projection', async () => {
+      // Given
+      const streamId = `shopping_cart-race-${uuid()}`;
+      const racePrefix = `race-${uuid()}`;
+      const pool = dumbo({
+        driver: pgDumboDriver,
+        connectionString: pooledDatabase.connectionString,
+      });
+      onTestFinished(() => pool.close());
+
+      // When
+      const results = await Promise.allSettled(
+        Array.from({ length: 8 }, (_, index) =>
+          pooledStore.appendToStream<ShoppingCartEvent>(
+            streamId,
+            [
+              {
+                type: 'ProductItemAdded',
+                data: {
+                  productItem: {
+                    productId: `${racePrefix}-${index}`,
+                    quantity: 1,
+                    price: 10,
+                  },
+                },
+                metadata: { clientId },
+              },
+            ],
+            { expectedStreamVersion: 'STREAM_DOES_NOT_EXIST' },
+          ),
+        ),
+      );
+
+      // Then
+      const winners = results.filter((r) => r.status === 'fulfilled');
+      const conflicts = results.filter(
+        (r) =>
+          r.status === 'rejected' &&
+          r.reason instanceof ExpectedVersionConflictError,
+      );
+      const projectedRows = await pool.execute.query<{ product_id: string }>(
+        SQL`SELECT product_id FROM ${SQL.identifier(inlineTable)} WHERE product_id LIKE ${`${racePrefix}-%`}`,
+      );
+
+      assertEqual(winners.length, 1);
+      assertEqual(conflicts.length, 7);
+      assertEqual(projectedRows.rows.length, 1);
+    });
+
+    void it('rolls back a failed nested savepoint without aborting the outer withSession transaction', async () => {
+      // Given
+      const streamId = `shopping_cart-savepoint-${uuid()}`;
+      const savepointStore = getPostgreSQLEventStore({
+        driver: pgEventStoreDriver,
+        connectionString: pooledDatabase.connectionString,
+        connectionOptions: {
+          transactionOptions: {
+            allowNestedTransactions: true,
+            useSavepoints: true,
+          },
+        },
+        schema: { autoMigration: 'None' },
+      });
+      onTestFinished(() => savepointStore.close());
+
+      // When
+      await savepointStore.withSession(
+        async ({ eventStore: sessionStore }) => {
+          await sessionStore.appendToStream<ShoppingCartEvent>(streamId, [
+            {
+              type: 'ProductItemAdded',
+              data: { productItem: { ...productItem, productId: 'sp-1' } },
+              metadata: { clientId },
+            },
+          ]);
+
+          await assertRejects(
+            sessionStore.appendToStream<ShoppingCartEvent>(
+              streamId,
+              [
+                {
+                  type: 'ProductItemAdded',
+                  data: {
+                    productItem: { ...productItem, productId: 'sp-conflict' },
+                  },
+                  metadata: { clientId },
+                },
+              ],
+              { expectedStreamVersion: 'STREAM_DOES_NOT_EXIST' },
+            ),
+            (error: Error) => error instanceof ExpectedVersionConflictError,
+          );
+
+          await sessionStore.appendToStream<ShoppingCartEvent>(streamId, [
+            {
+              type: 'ProductItemAdded',
+              data: { productItem: { ...productItem, productId: 'sp-2' } },
+              metadata: { clientId },
+            },
+          ]);
+        },
+        { transaction: true },
+      );
+
+      // Then
+      const stream =
+        await savepointStore.readStream<ProductItemAdded>(streamId);
+      assertDeepEqual(
+        stream.events.map((event) => event.data.productItem.productId),
+        ['sp-1', 'sp-2'],
+      );
+    });
+
+    void it('rolls back the outer withSession transaction when its callback throws', async () => {
+      // Given
+      const streamId = `shopping_cart-abort-${uuid()}`;
+
+      // When & Then
+      await assertRejects(
+        pooledStore.withSession(
+          async ({ eventStore: sessionStore }) => {
+            await sessionStore.appendToStream<ShoppingCartEvent>(streamId, [
+              {
+                type: 'ProductItemAdded',
+                data: { productItem },
+                metadata: { clientId },
+              },
+            ]);
+            throw new Error('abort outer transaction');
+          },
+          { transaction: true },
+        ),
+        (error: Error) => error.message === 'abort outer transaction',
+      );
+
+      const stream = await pooledStore.readStream<ShoppingCartEvent>(streamId);
+      assertFalse(stream.streamExists);
     });
   });
 });

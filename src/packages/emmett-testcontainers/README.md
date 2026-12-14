@@ -234,17 +234,20 @@ const localClient = await getEventStoreDBTestClient(false);
 
 From `@event-driven-io/emmett-testcontainers/postgresql` and `@event-driven-io/emmett-testcontainers/mongodb`:
 
-| Function                                     | Description                                                            |
-| -------------------------------------------- | ---------------------------------------------------------------------- |
-| `getPostgreSQLContainer({ version })`        | Creates a PostgreSQL container, `postgres:18.1` by default             |
-| `getPostgreSQLStartedContainer({ version })` | Creates and starts it                                                  |
-| `getSharedPostgreSQLTestContainer()`         | Gets or starts the shared PostgreSQL container                         |
-| `releaseSharedPostgreSQLTestContainer()`     | Releases it; the last release stops it                                 |
-| `getPgBouncerStartedContainer(options?)`     | Starts PostgreSQL behind PgBouncer with configurable pool-mode aliases |
-| `getMongoDBContainer({ version })`           | Creates a MongoDB container, `mongo:8.0.38` by default                 |
-| `getMongoDBStartedContainer({ version })`    | Creates and starts it                                                  |
-| `getSharedMongoDBTestContainer()`            | Gets or starts the shared MongoDB container                            |
-| `releaseSharedMongoDBTestContainer()`        | Releases it; the last release stops it                                 |
+| Function                                        | Description                                                                  |
+| ----------------------------------------------- | ---------------------------------------------------------------------------- |
+| `getPostgreSQLContainer({ version })`           | Creates a PostgreSQL container, `postgres:18.1` by default                   |
+| `getPostgreSQLStartedContainer({ version })`    | Creates and starts it                                                        |
+| `getSharedPostgreSQLTestContainer()`            | Gets or starts the shared PostgreSQL container                               |
+| `releaseSharedPostgreSQLTestContainer()`        | Releases it; the last release stops it                                       |
+| `getPgBouncerStartedContainer(options?)`        | Starts PostgreSQL behind PgBouncer with configurable pool-mode aliases       |
+| `getPgBouncerClusterStartedContainer(options?)` | Starts PostgreSQL behind session and transaction PgBouncer wildcard sidecars |
+| `getSharedPgBouncerTestContainer()`             | Gets or starts the shared PostgreSQL + PgBouncer cluster                     |
+| `releaseSharedPgBouncerTestContainer()`         | Releases it; the last release stops it                                       |
+| `getMongoDBContainer({ version })`              | Creates a MongoDB container, `mongo:8.0.38` by default                       |
+| `getMongoDBStartedContainer({ version })`       | Creates and starts it                                                        |
+| `getSharedMongoDBTestContainer()`               | Gets or starts the shared MongoDB container                                  |
+| `releaseSharedMongoDBTestContainer()`           | Releases it; the last release stops it                                       |
 
 The containers are Testcontainers' `PostgreSqlContainer` and `MongoDBContainer`.
 
