@@ -123,6 +123,7 @@ Idea (verbatim):
 > Thank you
 >
 > I'd prefer to discuss pross and cons first, especially to what I said around PostgreSQL partition and queues, and we'd need to research on how tools like pgbus, wolverine, etc. are doing it. My concern is around transation ids and performance and contentions and iops if we were appending and deleting it, so we have in my view 3 options:
+>
 > 1. Add it first as transactional outbox just for the event store and having separate table with pointers to events.
 > 2. Same as above but also duplicating to the specific streams on the "queues" partitions with proper stream name prefix etc. so something like workflow, but with removable messages.
 > 3. having entirely different stuff for queues
@@ -160,6 +161,7 @@ keep all the research findings and drafts and read docs in the folders inside th
 Good catch — I had summarized your initial prompt instead of logging it verbatim. I fixed [qa.md](file:///home/oskar/repos/emmett/specs/transactional-outbox-and-queues/qa.md) to record your full opening prompt, Q1 + your verbatim answer, and your note, and I will append every Q&A verbatim from here on.
 
 All three research subagents finished:
+
 - [Emmett Internals](file:///home/oskar/repos/emmett/specs/transactional-outbox-and-queues/research-emmett-internals/findings.md)
 - [EventSourcing.NetCore PR #332 PoC](file:///home/oskar/repos/emmett/specs/transactional-outbox-and-queues/research-pr332-outbox-poc/findings.md)
 - [PostgreSQL Queues, Outboxes & Multi-Store Patterns](file:///home/oskar/repos/emmett/specs/transactional-outbox-and-queues/research-pg-queues-outbox/findings.md)
@@ -169,12 +171,14 @@ All three research subagents finished:
 ### Pros & Cons of Your 3 Options (Against Your PG Concerns)
 
 #### Option 1: Event-store transactional outbox with a separate pointer table
+
 A small table holding pointers (`stream_id`, `stream_position`, `partition`, `global_position`, plus queue/lease fields) written inside the same transaction as `emt_append_to_stream` (via `onBeforeCommit` / `withSession`).
 
 - **Pros:** Keeps `emt_messages` strictly append-only; small rows (no JSONB/TOAST duplication); isolated autovacuum & `fillfactor`; atomic with event appends in PostgreSQL and SQLite; solves Antônio's Lambda scaling via `FOR UPDATE SKIP LOCKED` + batch claiming (and supports PR #332's fast-path `PublishStored` + `OutboxSweep`).
 - **Cons:** Requires joining/reading back from `emt_messages` on consume; **cannot** carry non-event messages (commands, scheduled/delayed messages, integration envelopes not stored in `emt_messages`, or standalone non-ES usage like PR #332); a single flat pointer table still hits noisy-neighbor bloat and `SKIP LOCKED` head contention when multiple destinations share it.
 
 #### Option 2: Ephemeral "queues" partition inside `emt_messages` with removable messages
+
 Duplicating/appending messages into streams on a `queues` partition of `emt_messages` and deleting/archiving them once handled.
 
 - **Pros:** Reuses `appendToStream`, `readStream`, and existing projections/consumers conceptually.
@@ -184,21 +188,23 @@ Duplicating/appending messages into streams on a `queues` partition of `emt_mess
   3. **`is_archived` causes cross-partition row movement:** Flipping `is_archived` moves the tuple from `_active` to `_archived` (an internal `DELETE` + `INSERT`, doubling WAL and never HOT).
   4. **Global sequence churn:** Every queue write consumes `emt_global_message_position`, creating gaps and contention with real events.
   5. **Shared XID / buffer-pool blast radius:** High-churn `INSERT` → `UPDATE vt` → `DELETE` burns 2–3 cluster-wide XIDs/msg (forcing anti-wraparound vacuums across big `emt_messages` partitions unless all-frozen) and competes for `shared_buffers`.
-- **Where ephemeral streams *do* work:** An append-only **log ring-buffer** (PGQ/PgQue style: `INSERT`-only into rotating child tables, cursor reads, `TRUNCATE`/`DROP` once all consumers pass) has **zero dead tuples** — and EventStoreDB's `$maxAge`/`$maxCount` works the same way — but that gives cursor/offset delivery, not SQS-style per-message `vt`/ack/nack/retry/DLQ.
+- **Where ephemeral streams _do_ work:** An append-only **log ring-buffer** (PGQ/PgQue style: `INSERT`-only into rotating child tables, cursor reads, `TRUNCATE`/`DROP` once all consumers pass) has **zero dead tuples** — and EventStoreDB's `$maxAge`/`$maxCount` works the same way — but that gives cursor/offset delivery, not SQS-style per-message `vt`/ack/nack/retry/DLQ.
 
 #### Option 3: Dedicated queue tables (e.g., `emt_queues` partitioned by `queue_name`, or per-queue tables like `pgmq` / `pg-boss v10+`)
+
 Separate queue storage (`vt`, `read_ct`, `group_id`, `lease_token`, `payload` or optional event pointer) written atomically in the same DB transaction (`withSession` / `onBeforeCommit`), plus a dedicated DLQ table.
 
 - **Pros:**
   - Full schema & vacuum isolation from `emt_messages` (`fillfactor = 80`, aggressive per-queue `autovacuum`, minimal poll index, instant `TRUNCATE`/`DROP` per queue, zero noisy-neighbor bloat).
   - Unlocks full SQS/SNS semantics: **Standard** (unordered, shard-bucketed to avoid `SKIP LOCKED` $O(N^2)$ head contention), **FIFO Message Groups** (`group_id` + `(queue_name, group_id, msg_id)` + `vt` head-of-line check + `pg_try_advisory_xact_lock`, PgBouncer/Lambda-safe with zero group-table bloat), **delayed delivery** unified into `vt`, **lease fencing** (`lease_token`), **DLQ + redrive**, and **SNS-like topic fan-out** (write-time routing to subscriber queues).
-  - Works both for **event-store transactional outbox** (events or pointers enqueued in the append tx) *and* standalone commands / scheduled messages / workflows (closing the gap in Emmett's `MessageBus` + `MessageScheduler`).
+  - Works both for **event-store transactional outbox** (events or pointers enqueued in the append tx) _and_ standalone commands / scheduled messages / workflows (closing the gap in Emmett's `MessageBus` + `MessageScheduler`).
   - Avoids `pg_snapshot_xmin` stalls (an unrelated 10-minute query freezes offset consumers, but does not stall `SKIP LOCKED` visibility).
 - **Cons:** New storage tables and competing-consumer worker contract separate from `emt_messages` / offset consumers; still burns 2–3 XIDs/msg under heavy `INSERT`/`UPDATE`/`DELETE` (mitigated by batch claiming `LIMIT 10..100`, avoiding `SAVEPOINT` loops and FKs to `emt_streams`, and optionally epoch-partition rotation later); projections don't read queues unless wired explicitly.
 
-*(Note: Option 1 and Option 3 aren't mutually exclusive — Option 1's event-store transactional outbox can be a routing/forwarding layer that enqueues pointers or envelopes into Option 3's dedicated queues.)*
+_(Note: Option 1 and Option 3 aren't mutually exclusive — Option 1's event-store transactional outbox can be a routing/forwarding layer that enqueues pointers or envelopes into Option 3's dedicated queues.)_
 
 #### Multi-store reality check (your question on SQLite, MongoDB, EventStoreDB)
+
 - **PostgreSQL:** Full support (`SKIP LOCKED` + `pg_try_advisory_xact_lock`, partitioned by queue, Lambda/PgBouncer transaction-mode safe).
 - **SQLite:** 100% atomic transactional outbox/queue in WAL mode using `BEGIN IMMEDIATE` + atomic `UPDATE ... WHERE msg_id IN (SELECT ... LIMIT ?) RETURNING *`. No `SKIP LOCKED` needed (single writer serializes claims, making FIFO groups race-free).
 - **MongoDB:** Harder — multi-doc ACID transactions require a Replica Set + `ClientSession` plumbing (not in `emmett-mongodb` yet), and `findOneAndUpdate` only claims 1 doc at a time. Change Streams work for offset-based tailing (replica set + oplog window limits).
@@ -209,6 +215,7 @@ Separate queue storage (`vt`, `read_ct`, `group_id`, `lease_token`, `payload` or
 ### Q2. Primary Architectural Direction
 
 Given those PostgreSQL storage tradeoffs (especially why mutable competing-consumer queues inside `emt_messages` break down), which direction do you want to take for Emmett:
+
 1. **Dedicated queue subsystem (Option 3)** with **event-store transactional outbox** (and SNS-like routing) built on top of it — supporting both event forwarding and general messages/commands/scheduled jobs,
 2. **Event-store-only transactional outbox pointer table (Option 1)** first, keeping general queues out of scope for now, or
 3. **Both distinct concepts**: keep `emt_messages` for immutable/ephemeral append-only streams (offset/ring-buffer) AND add dedicated queues (Option 3) for competing-consumer SQS/outbox delivery?
@@ -252,6 +259,7 @@ It supports two ways to enqueue into `emt_queues`:
 - **Option 3** makes the **durable queue** the core primitive (with SQS/SNS-like semantics), and makes the **event-store transactional outbox** a thin layer that feeds those queues inside the append transaction.
 
 With that distinction clear, which scope do you want to commit to for this design?
+
 - **A (Option 3 full foundation):** Build dedicated durable queues (`emt_queues` with SQS/SNS-like features) and wire the event-store transactional outbox on top of them (also usable standalone for commands/schedules/non-ES outbox).
 - **B (Option 1 event-store outbox only):** Build only a lightweight event-store transactional outbox table (pointers to `emt_messages`), leaving general queues and SNS-like routing out of scope for now.
 - **C (Option 3 architecture, phased scope):** Design the dedicated queue foundation now so nothing has to be rewritten later, but limit v1 to a minimal subset (and put extra queue/SNS features in follow-ups).
@@ -314,7 +322,7 @@ Here are the concrete tradeoffs based on Emmett's actual `emt_messages` schema a
   - Tiny queue row (~100 B: `ref_partition`, `ref_stream_id`, `ref_stream_position`). Wide 8-way fan-out writes 8 tiny rows (~800 B total) with zero TOAST churn.
 - **Read / consume path (and Emmett-specific friction):**
   - `emt_messages` has `PRIMARY KEY (stream_id, stream_position, partition, is_archived)`. Claiming a batch of 50 pointers requires joining back to `emt_messages` (with runtime partition lookup across partitions when pointers span partitions) and pulling `emt_messages` pages into `shared_buffers` on every consume and every retry.
-  - **Mixed queues problem:** If one queue holds both direct messages and event-store pointers, *every* claim has to `LEFT JOIN emt_messages` — or you must forbid mixing them in the same queue.
+  - **Mixed queues problem:** If one queue holds both direct messages and event-store pointers, _every_ claim has to `LEFT JOIN emt_messages` — or you must forbid mixing them in the same queue.
   - **Dangling pointers:** Archiving (`is_archived = TRUE`), deleting, or truncating a stream breaks in-flight/DLQ pointers.
   - **No enqueue-time transformation:** Must emit the raw stored event unless transformed later on consume.
 
@@ -338,15 +346,21 @@ In Emmett today, `CommonRecordedMessageMetadata` (in [message.ts](file:///home/o
    `queueName`, `queueMessageId`, `messageId` (preserved from the original event when coming from `emt_messages`, or newly generated on direct enqueue), `groupId?`, `receiveCount`, `enqueuedAt`, `visibleAt`, `leaseToken`.
 2. **Origin / event-store metadata (only present when the message came from `emt_messages`):**
    `streamName`, `streamPosition`, `globalPosition`, `partition` — absent when published directly to a queue.
-   *(Correlation/tracing fields — `correlationId`, `causationId`, `traceId`, `spanId`, `timestamp` — plus user metadata work the same in both cases.)*
+   _(Correlation/tracing fields — `correlationId`, `causationId`, `traceId`, `spanId`, `timestamp` — plus user metadata work the same in both cases.)_
 
 How should we represent queue delivery metadata vs. event-store origin metadata on a claimed message?
 
 - **A (Separate envelope wrapper — `QueuedMessage<M>`):** Keep transport/delivery state outside the domain message:
   ```ts
   {
-    message: M, // for event-store outbox: RecordedMessage with streamName, streamPosition, globalPosition, partition; for direct publish: Message with messageId + user/trace metadata
-    queueName, queueMessageId, groupId, receiveCount, enqueuedAt, visibleAt, leaseToken
+    message: (M, // for event-store outbox: RecordedMessage with streamName, streamPosition, globalPosition, partition; for direct publish: Message with messageId + user/trace metadata
+      queueName,
+      queueMessageId,
+      groupId,
+      receiveCount,
+      enqueuedAt,
+      visibleAt,
+      leaseToken);
   }
   ```
   Forwarding `queued.message` to SQS or an existing Emmett handler/reactor never leaks internal DB fields like `leaseToken` or `visibleAt`, and event-store messages keep their exact `ReadEvent` shape (while direct messages simply don't have stream fields).
@@ -399,7 +413,7 @@ Given how `CommonRecordedMessageMetadata` and `MessageHandlerContext` actually w
 - **B (Same as A, but put non-secret queue metadata on `message.metadata` too):**
   Put `queueName`, `queueMessageId`, `groupId?`, `receiveCount`, `enqueuedAt`, `visibleAt` on `message.metadata` (alongside optional `streamName?`, `streamPosition?`, `globalPosition?` when from `emt_messages`), keeping only operational lease control (`leaseToken` / `ack` / `nack` / `extendLease`) on `context`.
 - **C (Keep `CommonRecordedMessageMetadata` unchanged by mapping `streamName = queueName` and `streamPosition = queueMessageId`):**
-  Every queued message satisfies existing `RecordedMessage` without changing `CommonRecordedMessageMetadata`; messages from `emt_messages` carry an extra `source?: { streamName, streamPosition, globalPosition, partition }` field on `message.metadata` to distinguish them from direct publishes. *(Tradeoff: `streamName` means queue name for direct messages, which can surprise handlers expecting an event-store stream ID.)*
+  Every queued message satisfies existing `RecordedMessage` without changing `CommonRecordedMessageMetadata`; messages from `emt_messages` carry an extra `source?: { streamName, streamPosition, globalPosition, partition }` field on `message.metadata` to distinguish them from direct publishes. _(Tradeoff: `streamName` means queue name for direct messages, which can surprise handlers expecting an event-store stream ID.)_
 
 **Follow-up Note:**
 Fixed — [qa.md](file:///home/oskar/repos/emmett/specs/transactional-outbox-and-queues/qa.md) now contains the full verbatim messages (including the full Q2 pros/cons analysis and the full Q6 message), and I will append my full verbatim messages going forward.
@@ -413,6 +427,7 @@ You need to give me more grokable explanation so I could make decision
 Here is what your handler `(message, context) => { ... }` actually sees in each option, side by side.
 
 Imagine two messages:
+
 1. `OrderPlaced` — appended to `emt_messages` on stream `'order-123'`, then put into queue `'orders-outbox'` in the same transaction.
 2. `SendEmail` — published directly to queue `'emails'` (never in `emt_messages`).
 
@@ -423,46 +438,46 @@ Imagine two messages:
 ```ts
 // 1) Came from emt_messages:
 message = {
-  type: 'OrderPlaced',
-  kind: 'Event',
-  data: { orderId: '123' },
+  type: "OrderPlaced",
+  kind: "Event",
+  data: { orderId: "123" },
   metadata: {
-    messageId: 'uuid-1',
-    streamName: 'order-123',     // present (came from emt_messages)
-    streamPosition: 4n,          // present
-    globalPosition: '001:0042',  // present
-    correlationId: 'corr-1',
+    messageId: "uuid-1",
+    streamName: "order-123", // present (came from emt_messages)
+    streamPosition: 4n, // present
+    globalPosition: "001:0042", // present
+    correlationId: "corr-1",
     timestamp: Date,
   },
 };
 context.delivery = {
-  queueName: 'orders-outbox',
+  queueName: "orders-outbox",
   queueMessageId: 91n,
-  groupId: 'order-123',
+  groupId: "order-123",
   receiveCount: 1,
   enqueuedAt: Date,
   visibleAt: Date,
-  leaseToken: 'tok-abc',
+  leaseToken: "tok-abc",
 };
 
 // 2) Published directly to queue:
 message = {
-  type: 'SendEmail',
-  kind: 'Command',
-  data: { to: 'a@b.com' },
+  type: "SendEmail",
+  kind: "Command",
+  data: { to: "a@b.com" },
   metadata: {
-    messageId: 'uuid-2',         // NO streamName, streamPosition, globalPosition
-    correlationId: 'corr-1',
+    messageId: "uuid-2", // NO streamName, streamPosition, globalPosition
+    correlationId: "corr-1",
     timestamp: Date,
   },
 };
 context.delivery = {
-  queueName: 'emails',
+  queueName: "emails",
   queueMessageId: 12n,
   receiveCount: 1,
   enqueuedAt: Date,
   visibleAt: Date,
-  leaseToken: 'tok-def',
+  leaseToken: "tok-def",
 };
 ```
 
@@ -476,22 +491,22 @@ context.delivery = {
 ```ts
 // 1) Came from emt_messages:
 message.metadata = {
-  messageId: 'uuid-1',
-  queueName: 'orders-outbox',
+  messageId: "uuid-1",
+  queueName: "orders-outbox",
   queueMessageId: 91n,
-  groupId: 'order-123',
+  groupId: "order-123",
   receiveCount: 1,
   enqueuedAt: Date,
   visibleAt: Date,
-  streamName: 'order-123',       // present (came from emt_messages)
+  streamName: "order-123", // present (came from emt_messages)
   streamPosition: 4n,
-  globalPosition: '001:0042',
+  globalPosition: "001:0042",
 };
 
 // 2) Published directly to queue:
 message.metadata = {
-  messageId: 'uuid-2',
-  queueName: 'emails',
+  messageId: "uuid-2",
+  queueName: "emails",
   queueMessageId: 12n,
   receiveCount: 1,
   enqueuedAt: Date,
@@ -510,16 +525,20 @@ message.metadata = {
 ```ts
 // 1) Came from emt_messages:
 message.metadata = {
-  messageId: 'uuid-1',
-  streamName: 'orders-outbox',   // <-- queue name, NOT 'order-123'
-  streamPosition: 91n,           // <-- queue message id
-  source: { streamName: 'order-123', streamPosition: 4n, globalPosition: '001:0042' },
+  messageId: "uuid-1",
+  streamName: "orders-outbox", // <-- queue name, NOT 'order-123'
+  streamPosition: 91n, // <-- queue message id
+  source: {
+    streamName: "order-123",
+    streamPosition: 4n,
+    globalPosition: "001:0042",
+  },
 };
 
 // 2) Published directly to queue:
 message.metadata = {
-  messageId: 'uuid-2',
-  streamName: 'emails',          // <-- queue name
+  messageId: "uuid-2",
+  streamName: "emails", // <-- queue name
   streamPosition: 12n,
   // no source
 };
@@ -538,11 +557,13 @@ Looking at those actual objects, which shape do you want: **A**, **B**, or **C**
 what is lease control? I also don't want to immitate sqs, it was more about capabilities, we may inspire by rabbitmq with exchanges and queues, we don't need fully compliant, but bringing familiar concepts and capabilties. I think that B or C for now, or some mixture of marking somehow that's coming from queue. Although we still need to think on how to shape metadata as our message smay come from other messaging tooling, that's planned, so this could be a pilot.
 
 **Reply & Q6 (Refined):**
+
 ### What is lease control?
 
 When Worker 1 claims a message from a queue, the queue hides that message from other workers for a lock window (for example, 30 seconds). That temporary lock is a **lease**.
 
 **Lease control** is the three operations on that lock:
+
 1. **Ack:** "I finished — delete the message." The worker sends back the lock's token (`leaseToken`). If Worker 1 stalled for 45 seconds and Worker 2 already took over the message with a new token, Worker 1's stale ack is ignored instead of deleting Worker 2's active message.
 2. **Nack:** "I failed — make it visible again (immediately, after a backoff delay, or move to dead letters)."
 3. **Extend (heartbeat):** "I am still working on it — extend the lock by another 30 seconds."
@@ -604,7 +625,7 @@ message = {
 };
 ```
 
-*(Internal lock tokens like `leaseToken` / RabbitMQ `deliveryTag` / SQS `ReceiptHandle` stay out of `message.metadata` — they live on the worker/context for `ack`/`nack`/`extend`.)*
+_(Internal lock tokens like `leaseToken` / RabbitMQ `deliveryTag` / SQS `ReceiptHandle` stay out of `message.metadata` — they live on the worker/context for `ack`/`nack`/`extend`.)_
 
 ---
 
@@ -613,7 +634,7 @@ message = {
 Does this broker-neutral `metadata.delivery` shape (with stream fields `streamName`/`streamPosition`/`globalPosition` kept only when the message originated from an event store, and `CommonRecordedMessageMetadata` generalized so stream fields aren't forced on queue/broker messages) fit your vision for Emmett's messaging pilot — or would you prefer to adjust how stream vs. delivery metadata is grouped?
 
 **Answer:**
-I'm no sure if I like delivery name, but maybeyes, we'll need to discuss it.  maybe, regarding the queue, will it have the same structure as emt_messages? How will you allow queue ordering guarantee? Also we may eventually provide different styles/shims for e.g. rabbimq, sqs, plus also kafka-like stlye, thoughts? There are also kafka clones in postgresql, you can check it.
+I'm no sure if I like delivery name, but maybeyes, we'll need to discuss it. maybe, regarding the queue, will it have the same structure as emt_messages? How will you allow queue ordering guarantee? Also we may eventually provide different styles/shims for e.g. rabbimq, sqs, plus also kafka-like stlye, thoughts? There are also kafka clones in postgresql, you can check it.
 
 ## Q7. Research PostgreSQL Kafka Clones & Broker Patterns
 
@@ -621,18 +642,23 @@ I'm no sure if I like delivery name, but maybeyes, we'll need to discuss it.  ma
 Quick answers to your three points before we research PostgreSQL Kafka clones:
 
 ### 1. Will the queue table have the same structure as `emt_messages`?
+
 Mostly yes on the **message columns**, different on the **lifecycle columns**:
+
 - **Shared with `emt_messages` (and your PR #332):** `message_id`, `message_type`, `message_kind`, `message_schema_version`, `message_data`, `message_metadata`, `created` (plus optional `stream_id`, `stream_position`, `global_position` or kept inside `message_metadata`).
 - **Queue-specific columns (absent from `emt_messages`):** `queue_name`, `queue_position` (per-queue/table sequence), `group_id` (ordering/partition key), `routing_key` / `exchange`, `visible_at` (covers both lease timeout and delayed delivery), `receive_count`, `lease_token`.
 - **What it intentionally drops from `emt_messages`:** No `emt_streams` row lock on enqueue, no `is_archived` sub-partition row movement, and no shared `emt_global_message_position` sequence. Partitioned `BY LIST (queue_name)` instead.
 
 ### 2. How do we support ordering guarantees on a queue?
+
 Three levels on the same table:
+
 1. **Unordered (highest throughput):** Any Lambda/worker grabs a batch where `visible_at <= now()` via `FOR UPDATE SKIP LOCKED` (with optional shard bucketing to avoid head contention).
-2. **Per-group FIFO (e.g. `group_id = streamName`, tenant ID, or aggregate ID):** Messages with the *same* `group_id` run strictly in `queue_position` order — if message #1 of `order-42` is in-flight (`visible_at > now()`), message #2 of `order-42` is blocked, while `order-99` runs in parallel on another Lambda. Enforced in PG via `(queue_name, group_id, queue_position)` index + head-of-line `visible_at` check + `pg_try_advisory_xact_lock(hashtext(queue_name), hashtext(group_id))` (PgBouncer/Lambda-safe, zero group-table bloat). In SQLite it is race-free via `BEGIN IMMEDIATE`.
+2. **Per-group FIFO (e.g. `group_id = streamName`, tenant ID, or aggregate ID):** Messages with the _same_ `group_id` run strictly in `queue_position` order — if message #1 of `order-42` is in-flight (`visible_at > now()`), message #2 of `order-42` is blocked, while `order-99` runs in parallel on another Lambda. Enforced in PG via `(queue_name, group_id, queue_position)` index + head-of-line `visible_at` check + `pg_try_advisory_xact_lock(hashtext(queue_name), hashtext(group_id))` (PgBouncer/Lambda-safe, zero group-table bloat). In SQLite it is race-free via `BEGIN IMMEDIATE`.
 3. **Strict queue-wide FIFO:** Same mechanism with a single fixed group (or use existing offset-based `emt_messages` consumers when you want global replayable order).
 
 ### 3. Different styles / shims (RabbitMQ, SQS, Kafka-like)
+
 - **RabbitMQ** (exchanges + bindings + routing keys → queues) and **SQS** (standard/FIFO queues + groups + visibility timeout + DLQ) share the **same competing-consumer queue engine** underneath, so thin shims/APIs over one queue core fit naturally.
 - **Kafka** is a different animal: an **append-only partitioned log with consumer-group offsets** (replayable, fan-out on read, partition assignment across consumers, retention/partition drop instead of per-message delete). In PostgreSQL, that is much closer to `emt_messages` + `emt_processors` (or partitioned append-only log tables) than to a delete-on-ack queue.
 
@@ -659,7 +685,7 @@ Quick thoughts on your questions before we pull the research:
 1. **Queue as a stream (`stream_id` always present + optional NATS-style expected offset):**
    This maps directly to **NATS JetStream**: every queue/topic is a stream with monotonic positions, optional expected-offset checks on append, and configurable retention (**work-queue** delete-on-ack vs. **limits/retention** keep-and-rewind like Kafka). The key PostgreSQL constraint to crunch is **lock granularity**: if every enqueue locks one shared queue-head row to increment a stream version, producers serialize; if optional expected-offset checks happen per `stream_id` / subject (or are skipped when `NO_CONCURRENCY_CHECK`), producers stay parallel.
 2. **Offset rewinding & retention without deleting messages:**
-   If we separate **stored messages** (append-only, optionally partitioned by retention epoch/time so old partitions can be `DROP`ped cleanly) from **delivery/consumer state** (either a competing-consumer claim/pending state for serverless outbox OR offset checkpoints for Kafka-style consumers), one foundation can support **serverless transactional outbox as the minimum v1** *and* unlock offset rewinding, retention policies, and RabbitMQ/Kafka/SQS shims later without changing the core tables.
+   If we separate **stored messages** (append-only, optionally partitioned by retention epoch/time so old partitions can be `DROP`ped cleanly) from **delivery/consumer state** (either a competing-consumer claim/pending state for serverless outbox OR offset checkpoints for Kafka-style consumers), one foundation can support **serverless transactional outbox as the minimum v1** _and_ unlock offset rewinding, retention policies, and RabbitMQ/Kafka/SQS shims later without changing the core tables.
 3. **PostgreSQL functions:**
    `emmett-postgresql` already uses PL/pgSQL functions (`emt_append_to_stream`, `store_processor_checkpoint`, lock functions) to keep multi-step operations to 1 round-trip (huge on Lambda). We should compare small PG functions vs. single-CTE SQL, especially considering **RDS Proxy** pinning behavior and SQLite parity.
 4. **Pluggable locking for RDS Proxy:**
@@ -674,7 +700,7 @@ May I run two fresh-context research subagents in parallel so we design the tabl
 1. **`research-pg-kafka-and-nats-streams/`**: Check PostgreSQL Kafka clones (`pg_kafka`, `PGQ`/`PgQue`, `Sequin`, `Watermill SQL`, `pgstream`) and **NATS JetStream's** stream/retention/consumer model (`Limits` / `WorkQueue` / `Interest`, optional expected-offset append, offset rewinding + competing consumers) — and evaluate unified table foundations on PG + SQLite.
 2. **`research-emmett-rds-proxy-and-rebuilding/`**: Check `event-driven-io/emmett` GitHub issues around RDS Proxy & locking, plus your article [rebuilding_event_driven_read_models](https://event-driven.io/en/rebuilding_event_driven_read_models/), so we don't miss any RDS Proxy constraints or rebuild/rewind requirements.
 
-*(If GitHub issue pages or your blog need direct `curl` outside the sandbox, I will fetch them into the research subfolder first just like PR #332.)*
+_(If GitHub issue pages or your blog need direct `curl` outside the sandbox, I will fetch them into the research subfolder first just like PR #332.)_
 
 **Answer:**
 And consider also SQLite specifics, not only posgtresql
@@ -683,6 +709,7 @@ And consider also SQLite specifics, not only posgtresql
 
 **Question:**
 Both research subagents finished:
+
 - [PG/SQLite Kafka Clones, NATS JetStream & Unified Foundations](file:///home/oskar/repos/emmett/specs/transactional-outbox-and-queues/research-pg-kafka-and-nats-streams/findings.md)
 - [Emmett RDS Proxy, Locking Issues, SQLite/D1/DO & Read Model Rebuilding](file:///home/oskar/repos/emmett/specs/transactional-outbox-and-queues/research-emmett-rds-proxy-and-rebuilding/findings.md)
 
@@ -692,7 +719,7 @@ Both research subagents finished:
 
 1. **AWS RDS Proxy & Emmett locking issues (`#328`, `#474`, `#461`):**
    - **Safe on RDS Proxy & PgBouncer transaction mode:** `FOR UPDATE SKIP LOCKED` (inside explicit `BEGIN...COMMIT`), `pg_try_advisory_xact_lock*`, table lease CAS (`UPDATE ... WHERE ... RETURNING`), and `GENERATED ALWAYS AS IDENTITY` columns.
-   - **Pins or breaks on RDS Proxy:** session `pg_advisory_lock*` (and RDS Proxy does *not* inspect PL/pgSQL function bodies, so hidden session unlocks/locks leak across multiplexed backends), `LISTEN/NOTIFY`, `SET`/`set_config`, named prepared statements, temp tables, and explicit `nextval()`/`setval()`.
+   - **Pins or breaks on RDS Proxy:** session `pg_advisory_lock*` (and RDS Proxy does _not_ inspect PL/pgSQL function bodies, so hidden session unlocks/locks leak across multiplexed backends), `LISTEN/NOTIFY`, `SET`/`set_config`, named prepared statements, temp tables, and explicit `nextval()`/`setval()`.
    - Also confirmed from `#474`: existing `emt_processors` lease rows currently lack idle heartbeats and owner fencing in `store_processor_checkpoint` — good lesson to bake `lease_token`/owner fencing into our new design from day one.
 
 2. **SQLite, Cloudflare D1 & Durable Objects specifics:**
@@ -704,13 +731,14 @@ Both research subagents finished:
    - Single-statement **writable CTEs** in plain parameterized SQL give the **exact same 1-RTT latency on Lambda** as PL/pgSQL functions, without `_v_0_43_0`-style function versioning pain, with transparent RDS Proxy behavior, clean `pg_stat_statements`, and direct parity with SQLite (which has no stored functions). Small PL/pgSQL functions are only needed for dynamic PG partition DDL.
 
 4. **Rebuilding read models + NATS JetStream / Kafka clones (`Kafgres`, `Tansu`, `Sequin`, `PGQ`, `Watermill SQL`):**
-   - **NATS JetStream** gives the cleanest unifying model: every queue/topic is a **Stream** with monotonic `seq`, always-present `subject` (`stream_id` / routing key / group key), optional OCC (`expectedLastSeq` / `expectedLastSubjectSeq`), and retention policies: **`work_queue`** (delete on ack), **`limits`** (keep by age/count, rewind offsets like Kafka — matching your *Rebuilding Event-Driven Read Models* article), and **`interest`** (keep until all consumers ack).
+   - **NATS JetStream** gives the cleanest unifying model: every queue/topic is a **Stream** with monotonic `seq`, always-present `subject` (`stream_id` / routing key / group key), optional OCC (`expectedLastSeq` / `expectedLastSubjectSeq`), and retention policies: **`work_queue`** (delete on ack), **`limits`** (keep by age/count, rewind offsets like Kafka — matching your _Rebuilding Event-Driven Read Models_ article), and **`interest`** (keep until all consumers ack).
 
 ---
 
 ### Two Candidate Table Foundations Compared
 
 #### Foundation Y1 (Two-layer — Append-Only Messages + Narrow Delivery State)
+
 - **`stream_messages` (Layer 1 — immutable, append-only):** `seq` (`GENERATED ALWAYS AS IDENTITY` on PG / `AUTOINCREMENT` on SQLite), `stream_name`, `subject` (always non-null, e.g. aggregate `streamName` or defaults to `stream_name`), `message_id`, `message_type`, `message_kind`, `message_schema_version`, `message_data`, `message_metadata`, `created`. Never `UPDATE`d on claim/retry (zero JSONB/TOAST dead tuples). Partitioned on PG so `limits` retention drops cold partitions via `DETACH PARTITION CONCURRENTLY` + `DROP TABLE`.
 - **`deliveries` (Layer 2 — narrow ~90 B rows, mutable):** `delivery_id`, `stream_name`, `consumer_name`, `seq` / `message_id`, `subject`, `visible_at`, `receive_count`, `lease_token`. Parallel Lambdas claim batches here via pluggable locking (`SKIP LOCKED` / `advisory_xact` per subject / `lease_cas` for D1 & SQLite) and PK-join `stream_messages` for payloads. Deleted on ack (and in `work_queue` mode, the ack CTE also deletes the Layer 1 row).
 - **`consumer_offsets` + `dead_letters` + lazy `stream_heads`:**
@@ -719,6 +747,7 @@ Both research subagents finished:
   - `dead_letters`: stores poisoned deliveries with reason & redrive support.
 
 #### Foundation X (Single mutable `queue_messages` table + `dead_letters`)
+
 - One table holds both payload and mutable delivery fields (`visible_at`, `receive_count`, `lease_token`), deleted on ack.
 - **Pros:** Simplest v1, zero join on claim.
 - **Cons:** Mutating full JSONB rows causes 2–3x dead-tuple/TOAST bloat per message; cannot cleanly support multi-consumer offset rewinding or `limits` retention without duplicating payloads or bulk-updating rows.
@@ -729,7 +758,7 @@ Both research subagents finished:
 
 Does **Foundation Y1** (two-layer: append-only `stream_messages` + narrow `deliveries` + `consumer_offsets` + lazy `stream_heads` + `dead_letters`, with v1 focused on the serverless transactional outbox / competing consumers while keeping the schema ready for retention & offset rewinding) match the foundation you want from the get-go — or would you prefer **Foundation X** (single mutable queue table) or a tweak to Y1?
 
-*(Note: we'll tackle exact v1 scope, PL/pgSQL vs plain SQL, D1 atomicity, and naming/metadata in the next questions one by one.)*
+_(Note: we'll tackle exact v1 scope, PL/pgSQL vs plain SQL, D1 atomicity, and naming/metadata in the next questions one by one.)_
 
 **Answer:**
 read also https://wiki.postgresql.org/wiki/Don%27t_Do_This and don't forget on https://postgres.fm/episodes/column-tetris, did you read my PR in eventsourcing.net core without summary but fully? Also Foundation v1 sounds to me like gibberish, not a proper explanation if I say yes or no, did you challenged with the research you did or just made up from memory?
@@ -757,6 +786,7 @@ Fair call on all three points — let me answer each directly:
 Once you cut out the redundant tables, there are only **two real table designs** to choose between:
 
 #### Design 1: One message table (PR #332 style)
+
 Tables: **`emt_queue_messages`** (exact same message shape as `emt_messages` / PR #332, Column Tetris ordered) + **`emt_dead_letters`** (+ existing **`emt_processors`** when a stream uses offset-based consumers).
 
 - **How serverless publish-and-delete works (0 `UPDATE`s on happy path):**
@@ -765,9 +795,10 @@ Tables: **`emt_queue_messages`** (exact same message shape as `emt_messages` / P
   3. If caller crashes or broker fails, a sweep/drainer grabs leftover rows older than grace period (pluggable locking: `FOR UPDATE SKIP LOCKED`, `pg_try_advisory_xact_lock`, or none on PG; single-statement on SQLite/D1), publishes, and `DELETE`s (or moves to `emt_dead_letters` on matching retry-policy rules).
 - **How retained / rewindable streams work on the same table:**
   - Same columns; rows are **not** deleted after publish (expired later by retention / PG partition drop / SQLite batch prune). Offset consumers read via `emt_processors` and rewind checkpoints just like PR #332's `Reset`.
-- **Honest limit:** A given queue/stream is *either* publish-and-delete (parallel Lambdas, gone once deleted) *or* retained offset-based (rewindable, single-owner checkpoint per consumer). You cannot run *both* competing-consumer per-message leases *and* 7-day Kafka-style rewind on the exact same stream without adding a delivery table.
+- **Honest limit:** A given queue/stream is _either_ publish-and-delete (parallel Lambdas, gone once deleted) _or_ retained offset-based (rewindable, single-owner checkpoint per consumer). You cannot run _both_ competing-consumer per-message leases _and_ 7-day Kafka-style rewind on the exact same stream without adding a delivery table.
 
 #### Design 2: Two tables (Append-only message table + tiny pending-deliveries table)
+
 Tables: **`emt_queue_messages`** (strictly append-only, never `UPDATE`d) + **`emt_queue_deliveries`** (tiny ~64 B fixed-width rows, zero JSONB: `seq`, `created_at`, `visible_at`, `queue_name`, `consumer_name`, `stream_id`) + **`emt_dead_letters`** (+ existing `emt_processors` for offset consumers).
 
 - **How it works:**
@@ -783,7 +814,7 @@ Tables: **`emt_queue_messages`** (strictly append-only, never `UPDATE`d) + **`em
 Looking at the concrete row flow and tradeoffs above, which table foundation should we build on: **Design 1** (single message table like PR #332, where a queue/stream is either publish-and-delete or retained offset-based) or **Design 2** (append-only message table + tiny deliveries table so competing consumers and retention/rewinding work on the same stream)?
 
 **Answer:**
-Do you seriuosly think that I can make decision based on such short note without tradeoffs? Also  you seem to made it up based on the material I just send instead of comparing you with the research  you did on the pg queue tooling implementations. Also please read all of those implementations and considerations and research around them and compare with what I wrote, then analyse and come back to me with a proper research, not just made up swinging like pendulum
+Do you seriuosly think that I can make decision based on such short note without tradeoffs? Also you seem to made it up based on the material I just send instead of comparing you with the research you did on the pg queue tooling implementations. Also please read all of those implementations and considerations and research around them and compare with what I wrote, then analyse and come back to me with a proper research, not just made up swinging like pendulum
 because you made it up, right?
 I want a proper performant solutiond, and you doing a proper research against those solutions, not just overheard made up claims from summaries or your memory
 
@@ -824,7 +855,7 @@ All 4 primary-source audits and case-study reports are complete, and I replaced 
 - [Kafka-on-DB & append-only logs source audit](file:///home/oskar/repos/emmett/specs/transactional-outbox-and-queues/research-source-code-audit/audit-kafka-on-db-and-logs/findings.md) (`pg_broker` OMB benchmarks, `Tansu`/`Nisshi` PG + SQLite, `PGQ`, `Kafgres`, `Sequin`)
 - [Published production case studies & postmortems](file:///home/oskar/repos/emmett/specs/transactional-outbox-and-queues/research-performance-case-studies/findings.md) (`Hatchet V1`, `incident.io`, `Brandur/River`, `Tembo/pgmq`, `Solid Queue`, `Milan Jovanović/MassTransit`, `GitLab`, `Sentry`, `Stephen Margheim SQLite WAL`, `Cloudflare D1/DO`)
 
-*(Raw downloaded files are currently in `research-source-code-audit/sources/` (~2.1 MB) for reference; every finding includes direct GitHub links + concise explanations so we can delete `sources/` whenever you want.)*
+_(Raw downloaded files are currently in `research-source-code-audit/sources/` (~2.1 MB) for reference; every finding includes direct GitHub links + concise explanations so we can delete `sources/` whenever you want.)_
 
 ---
 
@@ -847,7 +878,7 @@ Both architectures below include **all 14 verified PG/SQLite/RDS-Proxy/D1 rules*
 - **Architecture 1 — Single Partitioned Table (`pg-boss v10/v11` / `pgmq` / `River` / `Graphile Worker` / `PR #332` lineage):**
   - 2 new tables (`emt_queue_messages` partitioned by `queue_name`, `emt_queue_dead_letters`) + existing `emt_processors`.
   - **Wins:** Minimum v1 complexity; fastest pure publish-and-delete happy path (1 table `INSERT` + 1 `DELETE`, 0 joins); cleanest Cloudflare D1 path (3 statements in atomic event+outbox `DB.batch`, 1-statement `UPDATE ... RETURNING *` claim). Proven 30k–196k/s on PG, ~10k/s on SQLite.
-  - **Costs:** A stream/queue is *either* competing-consumer delete-on-ack *or* retained offset-based (like RabbitMQ Queues vs. RabbitMQ Streams — Event Sourcing users still rebuild/rewind from `emt_messages`, and retained standalone streams live on separate partitions); 1-to-N fan-out duplicates payloads per subscriber queue; heavy pull/retry workloads rewrite inline (<2 KB) payloads on `UPDATE visible_at` (forcing bloat/reindex management if rows are retained instead of hard-deleted).
+  - **Costs:** A stream/queue is _either_ competing-consumer delete-on-ack _or_ retained offset-based (like RabbitMQ Queues vs. RabbitMQ Streams — Event Sourcing users still rebuild/rewind from `emt_messages`, and retained standalone streams live on separate partitions); 1-to-N fan-out duplicates payloads per subscriber queue; heavy pull/retry workloads rewrite inline (<2 KB) payloads on `UPDATE visible_at` (forcing bloat/reindex management if rows are retained instead of hard-deleted).
 
 - **Architecture 2 — Two-Layer Split (`Solid Queue` / `Hatchet V1` / `incident.io` / `NATS JetStream` / `PGQ` retry-isolation lineage):**
   - 3 new tables: strictly append-only `emt_stream_messages` (partitioned by `stream_name` + optional epoch for 0-dead-tuple `DROP PARTITION`) + narrow ~80 B `emt_stream_deliveries` (0 JSONB, 0 FKs, 2 minimal indexes, hard-`DELETE` on ack — ~80–100 rows/page, matching `incident.io`'s 3.5× gain) + `emt_queue_dead_letters` + existing `emt_processors`.
@@ -858,20 +889,20 @@ After reviewing the full evidence in [architecture-analysis.md](file:///home/osk
 
 **Answer:**
 Tradeoff: a given queue/stream is either competing-consumer delete-on-ack or retained offset-based (just like RabbitMQ Queues vs. RabbitMQ
-  Streams, and relying on emt_messages for Event Sourcing rebuilds); 1-to-N fan-out copies payload per subscriber queue; heavy pull-retry
-  workloads rewrite inline payloads.
-  Architecture 2 (Two-Layer Split — Solid Queue/Hatchet V1/incident.io/NATS JetStream lineage):
-  Wins on unified NATS JetStream semantics (same stream supports competing Lambda pools + 7-day Kafka-style rewind + partition-drop
-  retention with 0 payload dead tuples), 1-to-N fan-out WAL efficiency (1× payload +
-  N
-  ×
-  80
-  N×80 B deliveries), and sustained high-backlog / retry pull throughput (tiny ~80 B hot claim table, ~7×–15× higher shared_buffers density).
-  Tradeoff: every enqueue writes 2 tables, every pull/sweep does 1 PK join, and Cloudflare D1 batches carry 1 extra statement on enqueue and
-  claim.
+Streams, and relying on emt_messages for Event Sourcing rebuilds); 1-to-N fan-out copies payload per subscriber queue; heavy pull-retry
+workloads rewrite inline payloads.
+Architecture 2 (Two-Layer Split — Solid Queue/Hatchet V1/incident.io/NATS JetStream lineage):
+Wins on unified NATS JetStream semantics (same stream supports competing Lambda pools + 7-day Kafka-style rewind + partition-drop
+retention with 0 payload dead tuples), 1-to-N fan-out WAL efficiency (1× payload +
+N
+×
+80
+N×80 B deliveries), and sustained high-backlog / retry pull throughput (tiny ~80 B hot claim table, ~7×–15× higher shared_buffers density).
+Tradeoff: every enqueue writes 2 tables, every pull/sweep does 1 PK join, and Cloudflare D1 batches carry 1 extra statement on enqueue and
+claim.
 
-  Do better,, and based on what you found analyse all the findings.md not from memory or summaries but knowing my requirements properly
-  analyse again without assumptions of what you wrote in The single irreducible architectural choice between them in this review
+Do better,, and based on what you found analyse all the findings.md not from memory or summaries but knowing my requirements properly
+analyse again without assumptions of what you wrote in The single irreducible architectural choice between them in this review
 and don't use subagents for comparing all of that, do it on your own
 
 ## Q13. Storage Foundation Choice (Model A vs. Model B vs. Model C)
@@ -883,7 +914,7 @@ I read all 10 `findings.md` documents directly myself (no subagents) and rebuilt
 
 Reading every findings file in full exposed five real flaws in that earlier "Architecture 1 vs Architecture 2" framing:
 
-1. **It erased a third real architecture (Model C) that aligns directly with Emmett `#442` and RabbitMQ:** Both RabbitMQ (Classic/Quorum Queues vs. Streams) and Watermill SQL (`QueueSchema` vs. `OffsetSchema`) keep **ephemeral competing-consumer work queues** separate from **append-only retained offset streams** because their physical PostgreSQL/SQLite access patterns are opposites. Both my old Architecture 1 and Architecture 2 created a *second* append-only log overlapping with Emmett's existing `emt_messages` / `#442 MessageStore`.
+1. **It erased a third real architecture (Model C) that aligns directly with Emmett `#442` and RabbitMQ:** Both RabbitMQ (Classic/Quorum Queues vs. Streams) and Watermill SQL (`QueueSchema` vs. `OffsetSchema`) keep **ephemeral competing-consumer work queues** separate from **append-only retained offset streams** because their physical PostgreSQL/SQLite access patterns are opposites. Both my old Architecture 1 and Architecture 2 created a _second_ append-only log overlapping with Emmett's existing `emt_messages` / `#442 MessageStore`.
 2. **It conflated hard-delete queues with in-place retained queues:** `pg-boss v11+` and `River` keep completed rows inside the active queue table (which is what forced `pg-boss` to build automated `REINDEX CONCURRENTLY` + `xmin_horizon` watchdogs across 17 indexes). By contrast, `Graphile Worker` (**183k–196k jobs/s** with 2 partial indexes and 0 FKs), `pgmq.delete` (**>30k msg/s**), `Wolverine ServerlessWithOutbox`, and your `PR #332` **hard-delete on ack** — zero retained-row bloat, and **0 `UPDATE`s on the outbox happy path**.
 3. **It misstated `incident.io` and HOT updates on a narrow delivery table:** `incident.io` got HOT updates by keeping `claimed_until` **out of all indexes** + `fillfactor = 85` (viable only when the active table has no future-delayed backlog). `pg-boss` (`job_i11`) proved omitting `start_after`/`visible_at` from the poll index causes a **450× regression (`0.04 ms -> 18 ms`)** under 50k deferred rows. So indexing `visible_at` for delayed delivery and self-healing serverless lease expiry makes claim `UPDATE`s **non-HOT even on an 80 B delivery table** (unless you split further into `ready` + `claimed` tables like Solid Queue).
 4. **It missed two concrete costs of Model B (Two-Layer Split) specific to Emmett:**
@@ -899,14 +930,14 @@ All 3 models share the exact same 14 source-verified engineering rules (fast-pat
 
 Here is where the 3 models genuinely differ:
 
-| Dimension | **Model A: Single Partitioned Table** (`emt_queue_messages`, mode per `queue_name` partition — `PR #332` / `pg-boss v10` / `Graphile Worker` / `pgmq` lineage) | **Model B: Two-Layer Split** (`emt_stream_messages` + narrow `emt_stream_deliveries` — `Solid Queue` / `Hatchet V1` / `NATS JetStream` lineage) | **Model C: Two Specialized Primitives** (Ultra-lean hard-delete `emt_queue_messages` for serverless outbox/queues + separate append-only retained stream engine aligned with `#442` — RabbitMQ Queues vs. Streams / Watermill lineage) |
-| :--- | :--- | :--- | :--- |
-| **ES Serverless Outbox (`emt_messages` + outbox)** | **2 tables**, 0 `UPDATE`s happy path, 0 joins. ES rebuilds stay on `emt_messages`. | **3 tables (2× payload copy)**, 1 PK join on pull. | **2 tables**, 0 `UPDATE`s happy path, 0 joins. ES rebuilds stay on `emt_messages`. |
-| **Standalone Serverless Outbox (no ES)** | **1 table**, 0 `UPDATE`s happy path, 0 joins. | **2 tables**, 1 PK join on pull. | **1 table** (`emt_queue_messages` for delete-on-ack; retained stream for offset outbox). |
-| **50k Backlog Pull/Retry & Held `xmin`** | Hard-delete keeps steady-state small; non-fast-path claim `UPDATE` rewrites inline (<2 KB) payloads; wider dead tuples under held `xmin`. | **Best pull/retry cache density** (~80 B rows, ~80/page, 0 payload rewrites, faster FIFO head scans, 5×–15× less bloat under held `xmin`); still non-HOT on indexed `visible_at`. | Same as A on work queues; **0 dead tuples** (and `PGQ`-style retry isolation) via Kafka-style $P$-partitioned consumer groups on retained streams. |
-| **Competing Lambdas + 7-Day Rewind on the *Same* Non-ES Stream** | **No** without Exchange routing to 2 partitions (copies payload). | **Yes** — 1 payload write feeds both `emt_stream_deliveries` and `emt_processors` (`DROP PARTITION`, 0 payload dead tuples), and 1-to-N competing fan-out writes payload once. | **No** without Exchange routing to both primitives (copies payload), unless using Kafka-style $P$-partitioned consumer groups on the retained stream. |
-| **Cloudflare D1 & SQLite WAL** | **Cleanest:** 1-stmt claim, 3-stmt ES+outbox `DB.batch`, 2 hot indexes. | **Heaviest:** 2-stmt claim, 4-stmt ES+outbox `DB.batch`, **+2 extra indexes** (`message_id`, `lease_token`). | **Cleanest:** identical to A on work queues; reuses `emmett-sqlite` on retained streams. |
-| **Schema & `#442` Fit** | Standalone & self-contained; retained partitions overlap `#442` and carry ~24 B unused lease columns. | Unified NATS model; overlaps `#442` and penalizes ES outbox + D1. | **Cleanest fit with `#442`:** zero unused columns on either primitive; v1 ships only the lean work queue/outbox + `#474` fixes, while time-partitioned retained streams + Exchanges plug in cleanly beside it later with zero migration rewrite. |
+| Dimension                                                        | **Model A: Single Partitioned Table** (`emt_queue_messages`, mode per `queue_name` partition — `PR #332` / `pg-boss v10` / `Graphile Worker` / `pgmq` lineage) | **Model B: Two-Layer Split** (`emt_stream_messages` + narrow `emt_stream_deliveries` — `Solid Queue` / `Hatchet V1` / `NATS JetStream` lineage)                                   | **Model C: Two Specialized Primitives** (Ultra-lean hard-delete `emt_queue_messages` for serverless outbox/queues + separate append-only retained stream engine aligned with `#442` — RabbitMQ Queues vs. Streams / Watermill lineage)           |
+| :--------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **ES Serverless Outbox (`emt_messages` + outbox)**               | **2 tables**, 0 `UPDATE`s happy path, 0 joins. ES rebuilds stay on `emt_messages`.                                                                             | **3 tables (2× payload copy)**, 1 PK join on pull.                                                                                                                                | **2 tables**, 0 `UPDATE`s happy path, 0 joins. ES rebuilds stay on `emt_messages`.                                                                                                                                                               |
+| **Standalone Serverless Outbox (no ES)**                         | **1 table**, 0 `UPDATE`s happy path, 0 joins.                                                                                                                  | **2 tables**, 1 PK join on pull.                                                                                                                                                  | **1 table** (`emt_queue_messages` for delete-on-ack; retained stream for offset outbox).                                                                                                                                                         |
+| **50k Backlog Pull/Retry & Held `xmin`**                         | Hard-delete keeps steady-state small; non-fast-path claim `UPDATE` rewrites inline (<2 KB) payloads; wider dead tuples under held `xmin`.                      | **Best pull/retry cache density** (~80 B rows, ~80/page, 0 payload rewrites, faster FIFO head scans, 5×–15× less bloat under held `xmin`); still non-HOT on indexed `visible_at`. | Same as A on work queues; **0 dead tuples** (and `PGQ`-style retry isolation) via Kafka-style $P$-partitioned consumer groups on retained streams.                                                                                               |
+| **Competing Lambdas + 7-Day Rewind on the _Same_ Non-ES Stream** | **No** without Exchange routing to 2 partitions (copies payload).                                                                                              | **Yes** — 1 payload write feeds both `emt_stream_deliveries` and `emt_processors` (`DROP PARTITION`, 0 payload dead tuples), and 1-to-N competing fan-out writes payload once.    | **No** without Exchange routing to both primitives (copies payload), unless using Kafka-style $P$-partitioned consumer groups on the retained stream.                                                                                            |
+| **Cloudflare D1 & SQLite WAL**                                   | **Cleanest:** 1-stmt claim, 3-stmt ES+outbox `DB.batch`, 2 hot indexes.                                                                                        | **Heaviest:** 2-stmt claim, 4-stmt ES+outbox `DB.batch`, **+2 extra indexes** (`message_id`, `lease_token`).                                                                      | **Cleanest:** identical to A on work queues; reuses `emmett-sqlite` on retained streams.                                                                                                                                                         |
+| **Schema & `#442` Fit**                                          | Standalone & self-contained; retained partitions overlap `#442` and carry ~24 B unused lease columns.                                                          | Unified NATS model; overlaps `#442` and penalizes ES outbox + D1.                                                                                                                 | **Cleanest fit with `#442`:** zero unused columns on either primitive; v1 ships only the lean work queue/outbox + `#474` fixes, while time-partitioned retained streams + Exchanges plug in cleanly beside it later with zero migration rewrite. |
 
 ---
 
@@ -923,6 +954,7 @@ We **never** modify the message's business payload (`message_data`). The `UPDATE
 Here is exactly when an `UPDATE` happens — and when it does **not**:
 
 ### 1. When ZERO `UPDATE`s happen
+
 - **Offset-based append-only log** (`emt_messages`, `pg_broker`, `Tansu`, your PR #332 `OffsetBased`): `INSERT` only. Never updated, never deleted per row.
 - **Fast-path transactional outbox** (your PR #332 `PublishStored`, Wolverine `ServerlessWithOutbox`):
   1. App tx: `INSERT` into outbox → `COMMIT`.
@@ -931,6 +963,7 @@ Here is exactly when an `UPDATE` happens — and when it does **not**:
   - **0 `UPDATE`s** on the happy path (99%+ of healthy traffic).
 
 ### 2. The ONLY reason an `UPDATE` exists: releasing the DB transaction before external I/O
+
 Look at what happens during a **leftover sweep, 50k backlog drain, or background queue worker** when a Lambda calls `SQSClient.send()` or an HTTP webhook:
 
 - **Option 1 — Hold the DB transaction open (what PR #332's `OutboxSweep` and Watermill SQL do):**
@@ -941,7 +974,7 @@ Look at what happens during a **leftover sweep, 50k backlog drain, or background
     - On **SQLite WAL**, holding a write tx open during an HTTP/SQS call blocks every writer in the app (`SQLITE_BUSY`).
     - On **Cloudflare D1**, interactive transactions do not even exist.
 - **Option 2 — Short claim tx → close DB tx → call SQS → short delete tx (what `pgmq`, `pg-boss`, `River`, `Solid Queue`, `Liteque` all do):**
-  1. **Short tx 1 (claim):** Tell other Lambdas *"don't touch row #42 for the next 30 seconds — I'm working on it"* and immediately `COMMIT`.
+  1. **Short tx 1 (claim):** Tell other Lambdas _"don't touch row #42 for the next 30 seconds — I'm working on it"_ and immediately `COMMIT`.
      ```sql
      UPDATE emt_queue_messages
      SET visible_at = clock_timestamp() + interval '30 seconds',
@@ -952,17 +985,20 @@ Look at what happens during a **leftover sweep, 50k backlog drain, or background
      ```
   2. **No DB tx open:** Call `SQSClient.send()` / run handler.
   3. **Short tx 2 (ack):** `DELETE FROM emt_queue_messages WHERE seq = 42 AND lease_token = $tok`.
-  *(Explicit backoff retry `nack(delay)` or lease heartbeat `extendLease()` is the same `UPDATE visible_at`.)*
+     _(Explicit backoff retry `nack(delay)` or lease heartbeat `extendLease()` is the same `UPDATE visible_at`.)_
 
-*(Option 3 — `DELETE ... RETURNING *` before calling SQS — avoids `UPDATE`, but crashes lose the message, breaking at-least-once delivery.)*
+_(Option 3 — `DELETE ... RETURNING *` before calling SQS — avoids `UPDATE`, but crashes lose the message, breaking at-least-once delivery.)_
 
-### 3. Why that single `UPDATE` matters in PostgreSQL (and how much it *actually* matters)
+### 3. Why that single `UPDATE` matters in PostgreSQL (and how much it _actually_ matters)
+
 In PostgreSQL, `UPDATE emt_queue_messages SET visible_at = ...` does **not** overwrite 8 bytes in place. MVCC copies the **entire row** into a new tuple version and leaves the old tuple dead for `VACUUM`:
+
 - If `message_data` is **inline (<2 KB)**, PostgreSQL copies that JSONB bytes into the new tuple version too.
 - If `message_data` is **TOASTed (>2 KB)**, PostgreSQL does **not** rewrite the TOAST data — it only copies the 18-byte TOAST pointer.
 - And in **Model B**, putting `visible_at`/`lease_token` in a separate ~80 B `emt_stream_deliveries` table means that claim `UPDATE` copies 80 bytes instead of 500 B–2 KB.
 
 **Honest reality check on how big that difference is:**
+
 - On **happy-path fast-path outbox**: **zero difference** (no `UPDATE` runs at all).
 - On a **single-attempt pull drain** (1 `INSERT` → 1 `UPDATE visible_at` → 1 `DELETE`): `pgmq` runs that exact 1-table pattern with 1 KB payloads and still sustained **>30,000 msg/s** for 1 hour on 16 vCPU (`Graphile Worker` hit **183k/s**, `River` hit **46k/s**).
 - It only starts hurting noticeably under **repeated retries/heartbeats on wide inline rows**, **deep FIFO backlog scans**, or **a 30-minute held `xmin` pinning dead tuples** (where 100k dead rows × 1 KB = ~100 MB vs 100k × 80 B = ~8 MB).
@@ -982,6 +1018,7 @@ Sorry — I blurred two different locks together earlier. We **DO** use `FOR UPD
 There are two completely separate locking problems:
 
 ### 1. Parallel competing consumers (Lambdas draining a queue/outbox) → **`FOR UPDATE SKIP LOCKED` is the default**
+
 - **Goal:** 50 Lambdas hit the queue at the same millisecond and must grab **disjoint** batches (Lambda 1 gets rows 1–50, Lambda 2 gets rows 51–100) without blocking each other.
 - **Why `FOR UPDATE SKIP LOCKED` IS safe everywhere on PostgreSQL (Direct, PgBouncer transaction mode, AND AWS RDS Proxy):**
   - It is a standard transaction-scoped row lock — AWS RDS Proxy does **not** pin connections for it.
@@ -992,12 +1029,14 @@ There are two completely separate locking problems:
     3. `DELETE WHERE seq = ANY($ids) AND lease_token = $tok`.
 
 ### 2. Where do advisory locks come in? (Two very specific places — NEVER session-scoped!)
+
 - **What we NEVER use:** **Session-scoped** `pg_try_advisory_lock` (breaks PgBouncer transaction pooling, pins AWS RDS Proxy, and hides leaks inside PL/pgSQL).
 - **Where transaction-scoped `pg_try_advisory_xact_lock` IS used (100% RDS Proxy & PgBouncer safe, released in ~1 ms on `COMMIT`):**
   1. **Per-`stream_id` FIFO claiming on PG:** If `order-1` has msg #1 and msg #2 ready, raw `SKIP LOCKED` alone would let Lambda 1 grab msg #1 and Lambda 2 skip msg #1 and grab msg #2 concurrently — breaking FIFO. Adding `pg_try_advisory_xact_lock(hashtext(queue_name), hashtext(stream_id))` inside the ~1 ms claim tx lets Lambda 1 lock `order-1` while Lambda 2 skips `order-1` and claims `order-2` instead.
   2. **Optional `SingleSweep` mode** (same as PR #332's `SweepLocking.SingleSweep` if someone explicitly wants only 1 sweeper running at a time).
 
 ### 3. What about singleton offset consumers (`emt_processors`, `#328`/`#474`) & SQLite?
+
 - **Offset-based singleton processors (`emt_processors`):** Only 1 replica runs `"OrderSummary"` at a time, so `SKIP LOCKED` doesn't apply here, and session advisory locks break RDS Proxy. Ownership uses the **durable table lease** in `emt_processors` (`processor_instance_id` + `last_updated` heartbeat + fencing check on checkpoint write).
 - **SQLite / Cloudflare D1 / Durable Objects:** Neither `FOR UPDATE SKIP LOCKED` nor advisory locks exist in SQLite. Writes are already serialized (`BEGIN IMMEDIATE` / D1 single primary), so claiming is a plain single-statement `UPDATE ... WHERE seq IN (SELECT ... LIMIT ?) RETURNING *`.
 
@@ -1005,12 +1044,12 @@ There are two completely separate locking problems:
 
 ### Quick Lock Map
 
-| Scenario | PostgreSQL (Direct / PgBouncer / RDS Proxy) | SQLite / D1 / Durable Objects |
-| :--- | :--- | :--- |
-| **Parallel queue/outbox claim (unordered)** | **Default:** 1 ms `FOR UPDATE SKIP LOCKED` + `UPDATE visible_at, lease_token` | Single-statement `UPDATE ... RETURNING *` |
-| **Parallel queue claim (per-`stream_id` FIFO)** | 1 ms `pg_try_advisory_xact_lock(queue, stream_id)` + head-of-line `visible_at` check | Single-statement `UPDATE` with `ROW_NUMBER()` |
-| **Optional single-sweeper mode** | `pg_try_advisory_xact_lock(schema, queue)` | Serialized by writer / table lease |
-| **Singleton offset processor (`emt_processors`)** | Durable table lease + heartbeat + owner fencing (`#474`) | Durable table lease + owner fencing |
+| Scenario                                          | PostgreSQL (Direct / PgBouncer / RDS Proxy)                                          | SQLite / D1 / Durable Objects                 |
+| :------------------------------------------------ | :----------------------------------------------------------------------------------- | :-------------------------------------------- |
+| **Parallel queue/outbox claim (unordered)**       | **Default:** 1 ms `FOR UPDATE SKIP LOCKED` + `UPDATE visible_at, lease_token`        | Single-statement `UPDATE ... RETURNING *`     |
+| **Parallel queue claim (per-`stream_id` FIFO)**   | 1 ms `pg_try_advisory_xact_lock(queue, stream_id)` + head-of-line `visible_at` check | Single-statement `UPDATE` with `ROW_NUMBER()` |
+| **Optional single-sweeper mode**                  | `pg_try_advisory_xact_lock(schema, queue)`                                           | Serialized by writer / table lease            |
+| **Singleton offset processor (`emt_processors`)** | Durable table lease + heartbeat + owner fencing (`#474`)                             | Durable table lease + owner fencing           |
 
 ---
 
@@ -1029,12 +1068,14 @@ Fair hit on all three points — let me answer each one strictly from the 13 aud
 There are **4 exact lifecycle moments** where queue engines run `UPDATE` on a message row, and **4 distinct strategies** across the audited tools for whether that `UPDATE` touches the message table at all:
 
 **The 4 moments an `UPDATE` happens in 1-table queue engines (`pgmq`, `pg-boss`, `River`, `Graphile Worker`, `Liteque`):**
+
 1. **Claiming a lease so the DB transaction can close before external I/O** (`pgmq.read`: `SET vt = clock_timestamp() + ..., read_ct += 1`; `pg-boss` `fetchNextJob`: `SET state = 'active', started_on = ...`; `River` `JobGetAvailable`: `SET state = 'running', attempt += 1`; `Liteque`: `SET status = 'running', expireAt = ..., allocationId = ...`).
 2. **Extending a lease / heartbeat on a long-running handler** (`pg-boss` `touchJobs`: `SET heartbeat_on = ...`; `pgmq.set_vt`: `SET vt = ...`).
-3. **Scheduling a retry / backoff on failure** (`River`: `SET state = 'retryable', scheduled_at = ...`; `Graphile Worker`: `SET run_at = now() + exp(...), attempts += 1`; `Liteque`: `SET status = 'pending_retry', availableAt = ...`). *(Exception: `pg-boss` `failJobsBody` runs `DELETE` + `INSERT` instead of `UPDATE` so unique-index conflicts on retry fall back to `'failed'`.)*
+3. **Scheduling a retry / backoff on failure** (`River`: `SET state = 'retryable', scheduled_at = ...`; `Graphile Worker`: `SET run_at = now() + exp(...), attempts += 1`; `Liteque`: `SET status = 'pending_retry', availableAt = ...`). _(Exception: `pg-boss` `failJobsBody` runs `DELETE` + `INSERT` instead of `UPDATE` so unique-index conflicts on retry fall back to `'failed'`.)_
 4. **In-place completion / retention** (`pg-boss`: `SET state = 'completed', completed_on = ...`; `River`: `SET state = 'completed', finalized_at = ...`; `Watermill Queue` when `DeleteOnAck = false`: `SET acked = true`). **Hard-delete engines (`Graphile Worker`, `pgmq.delete`, `Wolverine ServerlessWithOutbox`) skip step 4 completely.**
 
 **How the other audited tools AVOID `UPDATE`ing the message row:**
+
 - **Move-between-tables (`Solid Queue`, `Wolverine PostgresqlQueue` durable):**
   - `Solid Queue` never `UPDATE`s `solid_queue_jobs` on claim — it `INSERT`s a tiny row into `solid_queue_claimed_executions` and `DELETE`s from `solid_queue_ready_executions`. (`solid_queue_jobs` is only `UPDATE`d once at `finished_at` if retention is on.)
   - `Wolverine PostgresqlQueue` durable mode runs one CTE: `DELETE FROM wolverine_queue_<name> WHERE CTID IN (... FOR UPDATE SKIP LOCKED) RETURNING *` piped into `INSERT INTO wolverine_incoming_envelopes`. Zero `UPDATE` on the queue table, at the cost of copying the row into the inbox table.
@@ -1050,15 +1091,15 @@ So the **only** reason a work queue/outbox ever `UPDATE`s a row is when you want
 
 When I said "`FOR UPDATE SKIP LOCKED` is the default", here is the full menu of locking/claiming strategies actually implemented across the audited repositories and their verified tradeoffs:
 
-| Locking / Claiming Strategy | Audited Tools Using It | RDS Proxy & PgBouncer Tx-Mode | Tradeoffs Verified in Source & Benchmarks |
-| :--- | :--- | :--- | :--- |
-| **1. `FOR UPDATE SKIP LOCKED` + short-tx lease** | `pgmq`, `pg-boss`, `River`, `Solid Queue`, `Wolverine` (`TryClaimIncomingAsync`, `PostgresqlQueue`), `incident.io`, `MassTransit` | **Safe** (tx-scoped row lock) | Parallel across N Lambdas with zero blocking. **Limit:** head-of-index scan degrades $O(W \cdot K)$ under too many concurrent pollers (`incident.io`, `Hatchet V1` — mitigated by batching, 1 claimer/pod, or shard buckets). PG-only (not SQLite/D1). |
-| **2. Transaction advisory lock (`pg_try_advisory_xact_lock`)** | `pgmq.read_grouped_rr`, `pg-boss` (`locked()`, `tryAdvisoryLock`), `Wolverine` (`TryGetGlobalTxLock`), `Watermill` (schema init) | **Safe** (tx-scoped; explicitly exempt from RDS Proxy pinning) | Non-blocking, zero deadlocks, zero extra lock-table bloat for high-cardinality keys (`stream_id`). Used **per-group** to enforce FIFO head-of-line across concurrent claimers, or **per-queue** to run a single sweeper/scheduler. Cannot outlive a transaction on its own. PG-only. |
-| **3. Optimistic Lease CAS (no `FOR UPDATE`, no advisory lock)** | `Liteque` (`WHERE id = ? AND allocationId = ?`), `Solid Queue` (`UNIQUE(job_id)` on `claimed_executions`), `pg-boss` (`noSkipLocked` CockroachDB profile, `attemptFence`) | **Safe** (pure DML) | Works on every SQL DB & proxy (PG, SQLite, D1, CockroachDB). **Limit:** under 50 parallel Lambdas hitting the same queue head, all 50 read the same top rows, 1 wins the CAS, and 49 get 0 rows and retry (thundering-herd contention). |
-| **4. Dedicated queue/partition lock row (`FOR UPDATE [SKIP LOCKED]` on parent row)** | `Graphile Worker` (`_private_job_queues`), `Solid Queue` (`semaphores`), `pg_broker` (`partitions`), `Tansu` (`watermark`), `Watermill Offset` (`offsets`) | **Safe** (tx-scoped row lock) | Clean `concurrency=1` per named queue or Kafka-style partition (no hash collisions). **Limit:** parallelism capped at partition count; high-cardinality dynamic keys (millions of `order_id`s) bloat the lock table (`Graphile Worker` explicitly warns against dynamic queue names; `Solid Queue` warns `semaphores` break bulk enqueue and aren't strict FIFO). |
-| **5. Session advisory lock (`pg_try_advisory_lock`)** | `Wolverine` (`PostgresqlQueueFence` + `ClearPool`) | **BROKEN / UNSAFE** (corrupts PgBouncer tx-mode; pins RDS Proxy; leaks silently inside PL/pgSQL) | Instant failover on TCP disconnect on **direct non-pooled PG only**. Never safe as a default; only viable as an explicit opt-in for direct PG deployments. |
-| **6. Serialized single-writer `UPDATE ... RETURNING`** | `River` (`riversqlite`), `Liteque` (`BEGIN IMMEDIATE` + `wasEmpty`), `Tansu` (`produce_concurrency=1`) | N/A (SQLite / D1 / DO) | Mandatory on SQLite/D1/DO (no `SKIP LOCKED` or advisory locks). Scales to ~10k jobs/s on local SQLite (`River`), collapses past ~10 concurrent writers on WAL (Margheim), ~1,000 QPS soft ceiling on D1. |
-| **7. External pluggable lock (e.g., Redis / DynamoDB / etcd)** | Emmett `#382` `ProcessorLock` seam (planned follow-up) | **Safe** (offloads PG) | Useful for singleton/partition leadership when PG sits behind strict proxy/read-replica topologies; adds an external dependency. |
+| Locking / Claiming Strategy                                                          | Audited Tools Using It                                                                                                                                                    | RDS Proxy & PgBouncer Tx-Mode                                                                    | Tradeoffs Verified in Source & Benchmarks                                                                                                                                                                                                                                                                                                                         |
+| :----------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :----------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1. `FOR UPDATE SKIP LOCKED` + short-tx lease**                                     | `pgmq`, `pg-boss`, `River`, `Solid Queue`, `Wolverine` (`TryClaimIncomingAsync`, `PostgresqlQueue`), `incident.io`, `MassTransit`                                         | **Safe** (tx-scoped row lock)                                                                    | Parallel across N Lambdas with zero blocking. **Limit:** head-of-index scan degrades $O(W \cdot K)$ under too many concurrent pollers (`incident.io`, `Hatchet V1` — mitigated by batching, 1 claimer/pod, or shard buckets). PG-only (not SQLite/D1).                                                                                                            |
+| **2. Transaction advisory lock (`pg_try_advisory_xact_lock`)**                       | `pgmq.read_grouped_rr`, `pg-boss` (`locked()`, `tryAdvisoryLock`), `Wolverine` (`TryGetGlobalTxLock`), `Watermill` (schema init)                                          | **Safe** (tx-scoped; explicitly exempt from RDS Proxy pinning)                                   | Non-blocking, zero deadlocks, zero extra lock-table bloat for high-cardinality keys (`stream_id`). Used **per-group** to enforce FIFO head-of-line across concurrent claimers, or **per-queue** to run a single sweeper/scheduler. Cannot outlive a transaction on its own. PG-only.                                                                              |
+| **3. Optimistic Lease CAS (no `FOR UPDATE`, no advisory lock)**                      | `Liteque` (`WHERE id = ? AND allocationId = ?`), `Solid Queue` (`UNIQUE(job_id)` on `claimed_executions`), `pg-boss` (`noSkipLocked` CockroachDB profile, `attemptFence`) | **Safe** (pure DML)                                                                              | Works on every SQL DB & proxy (PG, SQLite, D1, CockroachDB). **Limit:** under 50 parallel Lambdas hitting the same queue head, all 50 read the same top rows, 1 wins the CAS, and 49 get 0 rows and retry (thundering-herd contention).                                                                                                                           |
+| **4. Dedicated queue/partition lock row (`FOR UPDATE [SKIP LOCKED]` on parent row)** | `Graphile Worker` (`_private_job_queues`), `Solid Queue` (`semaphores`), `pg_broker` (`partitions`), `Tansu` (`watermark`), `Watermill Offset` (`offsets`)                | **Safe** (tx-scoped row lock)                                                                    | Clean `concurrency=1` per named queue or Kafka-style partition (no hash collisions). **Limit:** parallelism capped at partition count; high-cardinality dynamic keys (millions of `order_id`s) bloat the lock table (`Graphile Worker` explicitly warns against dynamic queue names; `Solid Queue` warns `semaphores` break bulk enqueue and aren't strict FIFO). |
+| **5. Session advisory lock (`pg_try_advisory_lock`)**                                | `Wolverine` (`PostgresqlQueueFence` + `ClearPool`)                                                                                                                        | **BROKEN / UNSAFE** (corrupts PgBouncer tx-mode; pins RDS Proxy; leaks silently inside PL/pgSQL) | Instant failover on TCP disconnect on **direct non-pooled PG only**. Never safe as a default; only viable as an explicit opt-in for direct PG deployments.                                                                                                                                                                                                        |
+| **6. Serialized single-writer `UPDATE ... RETURNING`**                               | `River` (`riversqlite`), `Liteque` (`BEGIN IMMEDIATE` + `wasEmpty`), `Tansu` (`produce_concurrency=1`)                                                                    | N/A (SQLite / D1 / DO)                                                                           | Mandatory on SQLite/D1/DO (no `SKIP LOCKED` or advisory locks). Scales to ~10k jobs/s on local SQLite (`River`), collapses past ~10 concurrent writers on WAL (Margheim), ~1,000 QPS soft ceiling on D1.                                                                                                                                                          |
+| **7. External pluggable lock (e.g., Redis / DynamoDB / etcd)**                       | Emmett `#382` `ProcessorLock` seam (planned follow-up)                                                                                                                    | **Safe** (offloads PG)                                                                           | Useful for singleton/partition leadership when PG sits behind strict proxy/read-replica topologies; adds an external dependency.                                                                                                                                                                                                                                  |
 
 ---
 
@@ -1083,24 +1124,28 @@ Suppose an app saves an order and puts an `OrderPlaced` message into PostgreSQL 
 There are **3 simple ways** to design the tables:
 
 ### Option 1 — One table (`emt_queue_messages`), deleted when done
+
 One table holds the message and its lock timestamp (`visible_at`).
+
 - **Normal case (outbox):** Save order + `INSERT` message → commit → Lambda sends to SQS → `DELETE` row.
 - **Backlog / crash recovery:** Lambda grabs 50 rows, sets `visible_at = now + 30s` (so other Lambdas skip them while it calls SQS), commits, sends to SQS, then runs `DELETE`.
 - **Simple, fast, 1 table, works cleanly on SQLite & Cloudflare D1.**
 - **Catch:** Deleted rows are gone. If you also want Kafka-style rewind, you keep that on a separate append-only stream (like `emt_messages` for Event Sourcing, or a separate stream table that never deletes rows).
 
 ### Option 2 — Two tables (`emt_stream_messages` + `emt_stream_deliveries`)
+
 - **Table 1 (`emt_stream_messages`):** Stores the message payload. Never updated or deleted per row (old partitions get dropped after e.g. 7 days).
 - **Table 2 (`emt_stream_deliveries`):** Stores only tiny lock rows `(message_seq, visible_at, lease_token)` — no payload.
 - **How it works:** Lambdas lock and delete only the tiny rows in Table 2, and join Table 1 to read the JSON.
-- **Win:** On the **exact same stream**, 20 Lambdas can compete to forward messages *while* another consumer rewinds 7 days of history like Kafka, and 1-to-N fan-out stores the payload once.
+- **Win:** On the **exact same stream**, 20 Lambdas can compete to forward messages _while_ another consumer rewinds 7 days of history like Kafka, and 1-to-N fan-out stores the payload once.
 - **Catch:** Every write touches **2 tables** (or **3 tables** when also appending to `emt_messages`!), every claim joins 2 tables, and Cloudflare D1 needs extra indexes and batch steps.
 
 ### Option 3 — Two separate tools (like RabbitMQ Queues vs. RabbitMQ Streams)
+
 - **Tool 1 — Work Queue / Serverless Outbox (`emt_queue_messages`):** Exact same 1-table delete-when-done design as Option 1. Small, fast, simple.
 - **Tool 2 — Retained Stream (for Kafka-style rewind & read-model rebuilds):** Stays separate on Emmett's append-only store (`emt_messages` / `#442 MessageStore`, or a dedicated append-only log later).
 - **Win:** Neither tool compromises the other; Event Sourcing + outbox writes only 2 tables (`emt_messages` + `emt_queue_messages`); v1 stays small and clean.
-- **Catch:** If a *non*-Event-Sourced app wants BOTH 20 competing Lambdas AND 7-day rewind on the same messages, it writes to both (copying the payload).
+- **Catch:** If a _non_-Event-Sourced app wants BOTH 20 competing Lambdas AND 7-day rewind on the same messages, it writes to both (copying the payload).
 
 ---
 
@@ -1110,7 +1155,7 @@ Which of these three fits how you want Emmett to work: **Option 1** (one table, 
 
 **Follow-up Question from Oskar:**
 • Catch: Deleted rows are gone. If you also want Kafka-style rewind, you keep that on a separate append-only stream (like emt_messages
-  for Event Sourcing, or a separate stream table that never deletes rows). - we can have switch either this or that for specific type of queue, right? Is it an issue?
+for Event Sourcing, or a separate stream table that never deletes rows). - we can have switch either this or that for specific type of queue, right? Is it an issue?
 
 **Reply (Assistant):**
 **Yes — you can switch per queue, and it is NOT an issue.**
@@ -1124,7 +1169,8 @@ Here is why it works cleanly on both PostgreSQL and SQLite:
 - **SQLite / Cloudflare D1:** Same single table; partial indexes (`WHERE visible_at IS NOT NULL`) keep retained rows completely out of the queue-claim index.
 
 **The only real limit to accept:**
-- A single `queue_name` is *either* competing-consumer delete-on-ack *or* retained offset-based — not both at the exact same time (just like RabbitMQ Queues vs. RabbitMQ Streams). If you ever need both on the same non-Event-Sourced messages, you route them to two queues/streams; and for Event Sourcing apps, `emt_messages` already handles full replay and rebuilds.
+
+- A single `queue_name` is _either_ competing-consumer delete-on-ack _or_ retained offset-based — not both at the exact same time (just like RabbitMQ Queues vs. RabbitMQ Streams). If you ever need both on the same non-Event-Sourced messages, you route them to two queues/streams; and for Event Sourcing apps, `emt_messages` already handles full replay and rebuilds.
 
 ---
 
@@ -1149,6 +1195,7 @@ The **only** real difference is where **retained, Kafka-style rewindable streams
   - **Con:** No time-based `DROP PARTITION` retention without changing `emt_messages`'s partitioning, and high-concurrency appends to a single shared topic stream still serialize on `emt_streams` unless `emt_append_to_stream` changes.
 
 ### My take
+
 I lean **Option 1**: keeping `transaction_id xid8` (8 bytes) on `emt_queue_messages` costs almost nothing on work-queue partitions (no extra index on them!), avoids touching `emt_messages`'s Event Sourcing partitioning, and gives you time-based retention (`DROP PARTITION`) + standalone Kafka/RabbitMQ-Stream style queues from the exact same table foundation — while Event Sourcing apps still use `emt_messages` for permanent domain streams.
 
 ---
@@ -1210,6 +1257,7 @@ With the exact columns visible, do you want to lock in **Option 1** (this `emt_q
 So what's the difference between 1 and 2 is option 1 modifying anything? Which tools are doing close to 1 and 3?
 
 **Reply (Assistant):**
+
 ### 1. Difference between Option 1 and Option 2 — and does Option 1 modify rows?
 
 - **Option 1 DOES run `UPDATE` on the row in one case:** when a worker pulls from a **work queue / backlog sweep**, it updates those 3 lease columns (`visible_at`, `lease_token`, `receive_count`) on the `emt_queue_messages` row (and again on retry/lease extension).
@@ -1217,7 +1265,7 @@ So what's the difference between 1 and 2 is option 1 modifying anything? Which t
   - On a **retained offset stream partition**: **0 `UPDATE`s** (rows stay untouched; consumers update only `emt_processors`).
 - **Option 2 moves those 3 lease columns into a second table (`emt_stream_deliveries`):**
   - So the message table (`emt_stream_messages`) is **never updated**, only the tiny second table is.
-  - That lets the **exact same stream** have 20 competing Lambdas (updating/deleting Table 2) *and* 7-day Kafka rewind (reading Table 1) at the same time — whereas Option 1 picks *either* delete-on-ack *or* retained per queue.
+  - That lets the **exact same stream** have 20 competing Lambdas (updating/deleting Table 2) _and_ 7-day Kafka rewind (reading Table 1) at the same time — whereas Option 1 picks _either_ delete-on-ack _or_ retained per queue.
 
 ### 2. Which audited tools map closest to each option?
 
@@ -1225,8 +1273,8 @@ So what's the difference between 1 and 2 is option 1 modifying anything? Which t
   - **`pgmq`** (per-queue table, `UPDATE vt` on claim, `DELETE` on ack — >30k msg/s)
   - **`Graphile Worker`** (1 jobs table, `UPDATE locked_at` on claim, `DELETE` on ack — 183k–196k jobs/s)
   - **`Wolverine ServerlessWithOutbox`** (1 outbox table: inline fast-path `INSERT` + `DELETE` with 0 `UPDATE`s; stale rows >60s claimed via `UPDATE owner_id`)
-  - **`pg-boss` v10/v11** (`PARTITION BY LIST (name)` with policy-specific indexes per partition; *difference:* keeps completed rows in-place instead of deleting on ack)
-  - **`River`** PG & SQLite (`UPDATE state='running'` on claim; *difference:* keeps completed rows until batch prune)
+  - **`pg-boss` v10/v11** (`PARTITION BY LIST (name)` with policy-specific indexes per partition; _difference:_ keeps completed rows in-place instead of deleting on ack)
+  - **`River`** PG & SQLite (`UPDATE state='running'` on claim; _difference:_ keeps completed rows until batch prune)
   - **`Liteque`** SQLite (`UPDATE status='running', expireAt, allocationId` on claim, `DELETE` on ack)
 - **Closest to Option 2** (immutable message table + tiny mutable delivery table):
   - **`Solid Queue`** (`solid_queue_jobs` + tiny `ready_executions` / `claimed_executions`)
@@ -1247,21 +1295,22 @@ Between **Option 1** (one partitioned `emt_queue_messages` table with per-queue 
 and what's the difference between emt_messages and the new tables in option 1.
 
 Option 1 DOES run UPDATE on the row in one case: when a worker pulls from a work queue / backlog sweep, it updates those 3 lease
-  columns (visible_at, lease_token, receive_count) on the emt_queue_messages row (and again on retry/lease extension). - why?
+columns (visible_at, lease_token, receive_count) on the emt_queue_messages row (and again on retry/lease extension). - why?
 
 **Reply (Assistant):**
+
 ### 1. Concrete difference between `emt_messages` (today) and `emt_queue_messages` (Option 1)
 
-| | `emt_messages` (today) | `emt_queue_messages` (Option 1) |
-| :--- | :--- | :--- |
-| **Purpose** | Permanent Event Sourcing streams (append-only, never deleted) | Queues & transactional outbox (delete-on-ack OR time-retained streams) |
-| **Primary key** | `(stream_id, stream_position, partition, is_archived)` | `(queue_name, seq)` |
-| **PG partitioning** | `LIST (partition)` → `LIST (is_archived)` (`_active` / `_archived`) | `LIST (queue_name)` (+ optional time/epoch sub-partitions so old data drops via `DROP PARTITION`) |
-| **Sequence / ID** | Shared `nextval('emt_global_message_position')` across all streams | `seq BIGINT GENERATED ALWAYS AS IDENTITY` on PG (`INTEGER PRIMARY KEY AUTOINCREMENT` on SQLite so empty drains never reuse IDs) |
-| **Write lock on enqueue** | `emt_append_to_stream` locks & updates `emt_streams(stream_id)` on every append (serializes writers to the same `stream_id`) | **No `emt_streams` lock** — concurrent writers insert into the same queue in parallel (optional OCC only when caller asks) |
-| **Lease / delay columns** | None | `visible_at`, `receive_count`, `lease_token` (nullable — used on work queues, `NULL` on retained streams) |
-| **Dead letters** | None | Paired with `emt_dead_letters` (failed messages stored with reason + redrive) |
-| **Shared columns** | `stream_id`, `transaction_id`, `message_id`, `message_kind`, `message_type`, `message_schema_version`, `message_data`, `message_metadata`, `created` | Same message columns (upgraded to `TEXT` instead of `VARCHAR(1)`, `clock_timestamp()`, Column Tetris order, `COMPRESSION lz4`) |
+|                           | `emt_messages` (today)                                                                                                                               | `emt_queue_messages` (Option 1)                                                                                                 |
+| :------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------ |
+| **Purpose**               | Permanent Event Sourcing streams (append-only, never deleted)                                                                                        | Queues & transactional outbox (delete-on-ack OR time-retained streams)                                                          |
+| **Primary key**           | `(stream_id, stream_position, partition, is_archived)`                                                                                               | `(queue_name, seq)`                                                                                                             |
+| **PG partitioning**       | `LIST (partition)` → `LIST (is_archived)` (`_active` / `_archived`)                                                                                  | `LIST (queue_name)` (+ optional time/epoch sub-partitions so old data drops via `DROP PARTITION`)                               |
+| **Sequence / ID**         | Shared `nextval('emt_global_message_position')` across all streams                                                                                   | `seq BIGINT GENERATED ALWAYS AS IDENTITY` on PG (`INTEGER PRIMARY KEY AUTOINCREMENT` on SQLite so empty drains never reuse IDs) |
+| **Write lock on enqueue** | `emt_append_to_stream` locks & updates `emt_streams(stream_id)` on every append (serializes writers to the same `stream_id`)                         | **No `emt_streams` lock** — concurrent writers insert into the same queue in parallel (optional OCC only when caller asks)      |
+| **Lease / delay columns** | None                                                                                                                                                 | `visible_at`, `receive_count`, `lease_token` (nullable — used on work queues, `NULL` on retained streams)                       |
+| **Dead letters**          | None                                                                                                                                                 | Paired with `emt_dead_letters` (failed messages stored with reason + redrive)                                                   |
+| **Shared columns**        | `stream_id`, `transaction_id`, `message_id`, `message_kind`, `message_type`, `message_schema_version`, `message_data`, `message_metadata`, `created` | Same message columns (upgraded to `TEXT` instead of `VARCHAR(1)`, `clock_timestamp()`, Column Tetris order, `COMPRESSION lz4`)  |
 
 ---
 
@@ -1270,14 +1319,16 @@ Option 1 DOES run UPDATE on the row in one case: when a worker pulls from a work
 Walk through **Lambda A** and **Lambda B** both waking up to forward 100 waiting messages to SQS:
 
 **If we do NOT run that `UPDATE`, there are only two other ways — and both break:**
+
 1. **Hold the DB transaction open while calling SQS** (`BEGIN` → `SELECT ... FOR UPDATE SKIP LOCKED` → call `SQSClient.send()` → `DELETE` → `COMMIT`):
    - **Cloudflare D1:** impossible (no open interactive SQL transactions).
    - **SQLite WAL:** holding a write tx open during `SQSClient.send()` locks the whole DB file and blocks every other write (`SQLITE_BUSY`).
    - **PostgreSQL (AWS RDS Proxy / PgBouncer):** 200 concurrent Lambdas calling SQS pin 200 DB connections open and stall `VACUUM` / offset consumers.
-2. **Delete *before* calling SQS** (`DELETE ... RETURNING *` → call `SQSClient.send()`):
+2. **Delete _before_ calling SQS** (`DELETE ... RETURNING *` → call `SQSClient.send()`):
    - If Lambda A crashes before SQS accepts the batch, those 50 messages are **permanently lost**.
 
 **Why the 3-column `UPDATE` fixes both:**
+
 1. **Tx 1 (~1 ms, then `COMMIT` immediately):** Lambda A sets `visible_at = clock_timestamp() + 30s`, `lease_token = 'tok-A'`, `receive_count = receive_count + 1` on rows 1–50 and **closes the DB transaction**.
    - `visible_at = now + 30s` hides rows 1–50 from **Lambda B** (so Lambda B grabs rows 51–100 right away) **and** auto-recovers them after 30s if Lambda A crashes.
    - `receive_count` counts attempts so a poison message isn't retried forever.
@@ -1285,7 +1336,7 @@ Walk through **Lambda A** and **Lambda B** both waking up to forward 100 waiting
 2. **Outside any DB transaction (0 locks, 0 pinned connections):** Lambda A calls `SQSClient.send()`.
 3. **Tx 2 (~1 ms):** Lambda A runs `DELETE ... WHERE seq = ANY($ids) AND lease_token = 'tok-A'`.
 
-*(And on the normal **fast-path outbox**, the request that just inserted the row sends it to SQS right after commit and runs `DELETE` — so that `UPDATE` doesn't even run unless the request crashed or SQS failed.)*
+_(And on the normal **fast-path outbox**, the request that just inserted the row sends it to SQS right after commit and runs `DELETE` — so that `UPDATE` doesn't even run unless the request crashed or SQS failed.)_
 
 ---
 
@@ -1300,6 +1351,7 @@ and pgmq and wolverine does such updates?
 Yes — verified directly from their source code:
 
 ### 1. `pgmq` — **YES**, on every `read()` ([audit-pg-queues/findings.md](file:///home/oskar/repos/emmett/specs/transactional-outbox-and-queues/research-source-code-audit/audit-pg-queues/findings.md#L67-L78), `pgmq.sql` L388–407)
+
 ```sql
 WITH cte AS (
     SELECT msg_id FROM pgmq.q_<name>
@@ -1313,9 +1365,11 @@ SET last_read_at = clock_timestamp(),
 FROM cte WHERE m.msg_id = cte.msg_id
 RETURNING ...;
 ```
-Then after the worker finishes (outside the DB tx), it runs `DELETE FROM pgmq.q_<name> WHERE msg_id = ANY($1)`. *(Same pattern in `pg-boss`, `River`, `Graphile Worker`, and `Liteque` — only difference is `pgmq` has no `lease_token` fence on `delete`, whereas `pg-boss` and `Liteque` do.)*
+
+Then after the worker finishes (outside the DB tx), it runs `DELETE FROM pgmq.q_<name> WHERE msg_id = ANY($1)`. _(Same pattern in `pg-boss`, `River`, `Graphile Worker`, and `Liteque` — only difference is `pgmq` has no `lease_token` fence on `delete`, whereas `pg-boss` and `Liteque` do.)_
 
 ### 2. `Wolverine` — **depends on the path** ([audit-outbox-and-dual-queues/findings.md](file:///home/oskar/repos/emmett/specs/transactional-outbox-and-queues/research-source-code-audit/audit-outbox-and-dual-queues/findings.md#L98-L158))
+
 - **Serverless outbox happy path (`ServerlessWithOutbox`):** **NO `UPDATE`.** Inserts with `owner_id = 0`, publishes inline right after commit, then batch-`DELETE`s.
 - **Claiming stale / unassigned envelopes (`TryClaimIncomingAsync`, `PostgresqlMessageStore.cs` L728–760):** **YES — runs `UPDATE`:**
   ```sql
@@ -1350,6 +1404,7 @@ Option 1 is a strong choice: it keeps v1 lean and fast on both PostgreSQL and SQ
 Here is a proposed v1 boundary so we don't bloat the first release while keeping the foundation right from day one:
 
 **Ship in v1:**
+
 1. **Schema & migrations (`emmett-postgresql`, `emmett-sqlite` for `sqlite3` / `d1` / `durableObject`):** `emt_queue_messages` (Option 1 layout with `transaction_id`, nullable lease columns, PG `PARTITION BY LIST (queue_name)`, SQLite `AUTOINCREMENT`) + `emt_dead_letters`.
 2. **Transactional enqueue:**
    - Atomic with `eventStore.appendToStream` (including Cloudflare D1 single-`DB.batch` atomicity + optional event filter/mapper).
@@ -1363,6 +1418,7 @@ Here is a proposed v1 boundary so we don't bloat the first release while keeping
 4. **Core abstractions (`emmett`):** Transport-neutral queue/outbox interfaces + in-memory implementation + simple forwarder hook (e.g., forwarding to SQS / RabbitMQ / `MessageBus` without coupling to a specific broker SDK).
 
 **Keep schema/interfaces ready, implement in follow-up specs (Later):**
+
 - **Retained offset mode** (`retain` partitions + time/epoch `DROP PARTITION` retention + offset rewinding via `emt_processors`).
 - **RabbitMQ-style Exchanges / Bindings** routing tables & SQS/Kafka shims.
 - **NATS-style expected-offset OCC** (`emt_queue_heads`).
@@ -1373,7 +1429,7 @@ Does this **v1 vs. Later** split look right, or is there anything you want moved
 
 **Clarifying Question from Oskar:**
 simple forwarder hook (e.g.,
-  forwarding to SQS / RabbitMQ / MessageBus without coupling to a specific broker SDK). - what does it mean?
+forwarding to SQS / RabbitMQ / MessageBus without coupling to a specific broker SDK). - what does it mean?
 
 **Reply (Assistant):**
 It just means v1 does **not** add dependencies on `@aws-sdk/client-sqs` or `amqplib` — instead, the outbox drainer / queue worker takes a plain handler function (just like Emmett's `eachBatch` / `eachMessage`), plus a helper for Emmett's `MessageBus`:
@@ -1381,7 +1437,7 @@ It just means v1 does **not** add dependencies on `@aws-sdk/client-sqs` or `amqp
 ```ts
 // Example 1: Antônio's AWS SQS Lambda (no @event-driven-io/emmett-sqs package needed in v1)
 const outbox = postgreSQLOutbox(pool, {
-  queueName: 'orders-outbox',
+  queueName: "orders-outbox",
   eachBatch: async (messages) => {
     await sqsClient.send(
       new SendMessageBatchCommand({
@@ -1397,12 +1453,12 @@ const outbox = postgreSQLOutbox(pool, {
 
 // Example 2: Forwarding to Emmett's MessageBus (reusing existing pattern)
 const outbox = postgreSQLOutbox(pool, {
-  queueName: 'orders-outbox',
+  queueName: "orders-outbox",
   eachMessage: forwardToMessageBus(messageBus),
 });
 ```
 
-Later, a dedicated `@event-driven-io/emmett-sqs` or `@event-driven-io/emmett-rabbitmq` package can plug straight into that same handler/forwarder shape. *(Even partial-batch failures — like SQS returning 8 succeeded + 2 failed in `SendMessageBatch` — can be reported via the return value so only the 8 succeeded rows are deleted.)*
+Later, a dedicated `@event-driven-io/emmett-sqs` or `@event-driven-io/emmett-rabbitmq` package can plug straight into that same handler/forwarder shape. _(Even partial-batch failures — like SQS returning 8 succeeded + 2 failed in `SendMessageBatch` — can be reported via the return value so only the 8 succeeded rows are deleted.)_
 
 ---
 
@@ -1416,6 +1472,7 @@ Retained offset mode (retain partitions + time/epoch DROP PARTITION retention + 
 this should be also here: #474 emt_processors lock fixes (keep as its own PR/spec, or pull into this spec?)
 
 **Reply (Assistant):**
+
 1. **What "Retained offset mode" means:**
    Running a queue partition like **Kafka / RabbitMQ Streams** instead of deleting messages when done:
    - Messages stay in `emt_queue_messages` for a retention window (e.g. 7 days) instead of being deleted on ack.
@@ -1449,17 +1506,17 @@ Everything fits directly into Emmett's existing **Consumer + Processor (`reactor
 ```ts
 // 1. Produce / transactional outbox (queue API + eventStore integration)
 const queue = getPostgreSQLMessageQueue(pool); // or getSQLiteMessageQueue(...)
-await queue.enqueue('orders-outbox', [message], { transaction }); // standalone or atomic with eventStore.appendToStream
+await queue.enqueue("orders-outbox", [message], { transaction }); // standalone or atomic with eventStore.appendToStream
 
 // 2. Consume with the exact same Emmett Consumer + Processor model
 const consumer = postgreSQLQueueConsumer({
   connectionString, // or pool / queue
-  queue: 'orders-outbox',
+  queue: "orders-outbox",
   // serverless one-shot drain OR continuous loop (same stopWhen / signal lifecycle as eventStoreConsumer)
 });
 
 consumer.reactor({
-  processorId: 'sqs-forwarder',
+  processorId: "sqs-forwarder",
   eachBatch: async (messages) => {
     await sqsClient.send(/* ... */);
   },
@@ -1470,6 +1527,7 @@ await consumer.drain({ signal }); // or consumer.start() with stopWhen: { noMess
 ```
 
 Look how cleanly both Option 1 queue modes map onto Emmett's existing abstractions:
+
 - **`delete-on-ack` queue (competing consumers / serverless outbox):** `queueConsumer` claims leased batches (`visible_at` + `lease_token`), runs the plugged processor (`reactor` with `eachBatch` / `eachMessage` — outside the claim DB tx!), and fenced-deletes / nacks / dead-letters.
 - **`retain` queue (append-only offset stream):** plugs straight into Emmett's **existing** checkpointed `MessageSource` + `consumer` + `reactor`/`projector` (reading `(transaction_id, seq)` with checkpoints in `emt_processors`)!
 
@@ -1482,21 +1540,22 @@ With `#474` (`emt_processors` lock fixes) included in **v1** and the API aligned
 Should **v1** also include basic **`retain` offset-based queue consumption** (just a `MessageSource` over `emt_queue_messages` feeding existing `consumer`/`reactor` + checkpoint reset, leaving automated `DROP PARTITION` retention sweeps for later), or keep v1 strictly **`delete-on-ack`** queues + `#474`?
 
 **Answer:**
+
 1. What "Retained offset mode" means:
-  Running a queue partition like Kafka / RabbitMQ Streams instead of deleting messages when done:
-      • Messages stay in emt_queue_messages for a retention window (e.g. 7 days) instead of being deleted on ack.
-      • Consumers read in (transaction_id, seq) order and store/rewind their own checkpoints in emt_processors (multiple consumers, blue-
-      green rebuilds, catch-up).
-      • When a retention window expires on PostgreSQL, old sub-partitions (e.g. per day/epoch) are dropped via DETACH PARTITION
-      CONCURRENTLY + DROP TABLE (instant, 0 dead tuples; bounded batch delete on SQLite).
-      • Because emt_queue_messages already has transaction_id, seq, created_at, and nullable lease columns in v1, we can either include
-      basic retained offset reading in v1 or add it in a follow-up without changing the table.
-  2. What emt_queue_heads (NATS-style OCC) is — and how it compares to emt_messages / emt_streams:
-      • It is the exact same idea as emt_streams, except opt-in (lazy):
-      • On emt_messages, emt_append_to_stream always locks and updates a row in emt_streams — even with NO_CONCURRENCY_CHECK. If 50 Lambdas
-      write to the same stream name, they wait on 1 row lock.
-      • On emt_queue_messages, normal writes touch no head table at all (100% parallel inserts). Only when a writer explicitly asks for
-      NATS-style OCC (expectedLastSeq / expectedLastStreamSeq / expectedLastMessageId) would it check and update a row in emt_queue_heads.
+   Running a queue partition like Kafka / RabbitMQ Streams instead of deleting messages when done:
+   • Messages stay in emt_queue_messages for a retention window (e.g. 7 days) instead of being deleted on ack.
+   • Consumers read in (transaction_id, seq) order and store/rewind their own checkpoints in emt_processors (multiple consumers, blue-
+   green rebuilds, catch-up).
+   • When a retention window expires on PostgreSQL, old sub-partitions (e.g. per day/epoch) are dropped via DETACH PARTITION
+   CONCURRENTLY + DROP TABLE (instant, 0 dead tuples; bounded batch delete on SQLite).
+   • Because emt_queue_messages already has transaction_id, seq, created_at, and nullable lease columns in v1, we can either include
+   basic retained offset reading in v1 or add it in a follow-up without changing the table.
+2. What emt_queue_heads (NATS-style OCC) is — and how it compares to emt_messages / emt_streams:
+   • It is the exact same idea as emt_streams, except opt-in (lazy):
+   • On emt_messages, emt_append_to_stream always locks and updates a row in emt_streams — even with NO_CONCURRENCY_CHECK. If 50 Lambdas
+   write to the same stream name, they wait on 1 row lock.
+   • On emt_queue_messages, normal writes touch no head table at all (100% parallel inserts). Only when a writer explicitly asks for
+   NATS-style OCC (expectedLastSeq / expectedLastStreamSeq / expectedLastMessageId) would it check and update a row in emt_queue_heads.
 
 We can already prepare tables structure and possibly procesures if needed and initial api, or not? full resiliency if hard can come later, right?
 
@@ -1506,6 +1565,7 @@ We can already prepare tables structure and possibly procesures if needed and in
 Yes — that is the sweet spot.
 
 **Locked in for v1:**
+
 - **Tables & schema:** `emt_queue_messages` (`PRIMARY KEY (queue_name, seq)` — note that `seq` in the PK means PG retained queues can later sub-partition `BY RANGE (seq)` and drop old partitions by age or count via `DETACH PARTITION CONCURRENTLY` + `DROP TABLE` with **zero** table rewrite!), `emt_dead_letters`, and `#474` `emt_processors` lease/fencing upgrades (`emt_queue_heads` for NATS OCC is purely additive and needs zero changes to `emt_queue_messages` when added).
 - **Initial API aligned with Emmett's Consumer + Processor model:**
   - `MessageQueue` API (`enqueue` standalone or atomic with `eventStore.appendToStream` including D1 `DB.batch`, delayed delivery, `claim`/`ack`/`nack`/`extendLease`, `redrive`, optional fast-path inline publish + batch delete).
@@ -1521,6 +1581,7 @@ Yes — that is the sweet spot.
 Back in Q6 you flagged that you weren't sure about the `delivery` name and want this metadata shape to act as the **pilot for future external messaging tools** (RabbitMQ, SQS, Kafka, Service Bus).
 
 Today, `RecordedMessage.metadata` looks like this for Event Store messages:
+
 ```ts
 metadata: {
   messageId: 'uuid-1',
@@ -1584,9 +1645,9 @@ Wiring it through Emmett's existing `hooks` with syntactic sugar covers **both**
 const eventStore = getPostgreSQLEventStore(connectionString, {
   hooks: {
     onBeforeCommit: forwardToQueue(queue, {
-      queue: 'orders-outbox',
-      filter: (msg) => msg.type === 'OrderPlaced', // optional
-      map: (msg) => msg,                           // optional transform
+      queue: "orders-outbox",
+      filter: (msg) => msg.type === "OrderPlaced", // optional
+      map: (msg) => msg, // optional transform
     }),
     // Optional fast-path (Antônio's "drain at the end of Lambda" or inline publish):
     // onAfterCommit: ...
@@ -1595,7 +1656,8 @@ const eventStore = getPostgreSQLEventStore(connectionString, {
 ```
 
 Two small plumbing details we'll include under the hood so this works seamlessly on all 4 drivers:
-1. **Add `hooks.onAfterCommit` to `PostgresEventStore` and `SQLiteEventStore`** (firing strictly *after* the outer transaction commits — including `withSession({ transaction: true })`), so optional fast-path publish-and-delete works through the same hook mechanism.
+
+1. **Add `hooks.onAfterCommit` to `PostgresEventStore` and `SQLiteEventStore`** (firing strictly _after_ the outer transaction commits — including `withSession({ transaction: true })`), so optional fast-path publish-and-delete works through the same hook mechanism.
 2. **Cloudflare D1 atomicity:** Because D1 has no interactive SQL transactions (`appendToStreamRaw` auto-commits its `DB.batch` before `onBeforeCommit` runs), `forwardToQueue` on `emmett-sqlite` will also support contributing its `INSERT` SQL into `appendToStreamRaw`'s **same `execute.batchCommand([...])`** — so users write the exact same hook code on PG, `sqlite3`, D1, and Durable Objects.
 
 ---
@@ -1603,6 +1665,7 @@ Two small plumbing details we'll include under the hood so this works seamlessly
 ### Holding on Q15 (Message Metadata Shape & Naming)
 
 For messages consumed from a queue or future external broker (RabbitMQ, SQS, Kafka), which metadata shape fits Emmett best:
+
 - **A** — Flat fields on `message.metadata` (`queueName`, `queuePosition`, `attempt`, ...)
 - **B** — Nested object on `message.metadata` (e.g. `metadata.channel` / `metadata.source` / `metadata.queue` — tell me your preferred name)
 - **C** — Keep `message.metadata` strictly business/message-level (`messageId`, `streamName`, `correlationId`, `causationId`, `timestamp`, optional `streamPosition`/`globalPosition`), and put all transport/queue details (`queue`, `position`, `attempt`, `leaseToken`, `ack`/`nack`/`extend`) on handler **`context`** (matching how `partition` and `messageSource` live on `context` today)?
@@ -1622,8 +1685,9 @@ Locked in for **Q15**: **Option B with `metadata.channel`** (matching AsyncAPI's
 ### Q16. Event Store → Outbox Integration: `hooks` (`onBeforeCommit` + `onAfterCommit`) vs. a Separate Pluggable Abstraction
 
 Yes — when fast-path publish-and-delete (or Durable Objects `setAlarm()`) is enabled, you need **both**:
+
 1. **Before commit:** atomically insert into `emt_queue_messages` inside the same transaction (or inside `appendToStreamRaw`'s `DB.batch` on Cloudflare D1).
-2. **After the outer transaction commits:** publish immediately to the broker and batch-delete (or schedule a DO alarm). *(Wait until the outer `withSession({ transaction: true })` commits so uncommitted messages are never published.)*
+2. **After the outer transaction commits:** publish immediately to the broker and batch-delete (or schedule a DO alarm). _(Wait until the outer `withSession({ transaction: true })` commits so uncommitted messages are never published.)_
 
 Two clean ways to wire this on `EventStore`:
 
@@ -1664,12 +1728,12 @@ but you said A won't work for D1, or will it?
 **Reply (Assistant):**
 It **will** work 100% atomically on D1 — here is why:
 
-- What **doesn't** work on D1 is calling a plain async `onBeforeCommit(messages, ctx)` function *after* `appendToStreamRaw` has already run its `DB.batch` (because D1 auto-commits each `DB.batch`).
+- What **doesn't** work on D1 is calling a plain async `onBeforeCommit(messages, ctx)` function _after_ `appendToStreamRaw` has already run its `DB.batch` (because D1 auto-commits each `DB.batch`).
 - In **Option A**, `SQLiteBeforeCommitHook` accepts **either** a normal function (existing behavior on `sqlite3` / `durableObject`) **or** `{ onBeforeCommit, prepareBatchStatements }` — and our `forwardToQueue(queue, ...)` helper automatically includes `prepareBatchStatements`!
 - So on D1, `appendToStreamRaw` packs all 3 statements into **one atomic `execute.batchCommand([...])`**:
   1. `UPDATE/INSERT emt_streams`
   2. `INSERT INTO emt_messages`
-  3. `INSERT INTO emt_queue_messages ... FROM json_each(?)` *(returned by `prepareBatchStatements`; can even read `emt_messages.global_position` since statement 2 already ran in the same batch!)*
+  3. `INSERT INTO emt_queue_messages ... FROM json_each(?)` _(returned by `prepareBatchStatements`; can even read `emt_messages.global_position` since statement 2 already ran in the same batch!)_
 - Then `appendToStream` skips calling `onBeforeCommit` a second time for that hook, and runs `onAfterCommit` afterward.
 - The user writes the **exact same** `hooks: forwardToQueue(queue, ...)` code on PostgreSQL, `sqlite3`, Cloudflare D1, and Durable Objects.
 
@@ -1710,6 +1774,7 @@ we should have dead letters more on the processor side as a general mechanism, a
 
 **Question:**
 Yes — making dead-lettering a **general processor-level mechanism** (`DeadLetterStore` / dead-letter policy on `MessageProcessor`, backed by one shared `emt_dead_letters` table) is much cleaner:
+
 - **Regular Event Store consumers (`emt_messages`) & `retain` queue consumers:** Copy the dead-lettered message + `processor_id` + `reason` into `emt_dead_letters` in the **same transaction** as advancing the checkpoint in `emt_processors` (leaving the append-only log untouched).
 - **`delete-on-ack` queue consumers:** Move the row atomically (`DELETE` from `emt_queue_messages` + `INSERT` into `emt_dead_letters`). Plus an optional `maxReceiveCount` crash-loop guard on the queue itself for hard crashes (Lambda OOM / SIGKILL where no JS error handler runs).
 - Default policy stays **error-aware (Option A)**: transient errors retry with backoff instead of filling `emt_dead_letters` during a broker outage; non-transient or explicitly matched errors dead-letter via the processor policy.
@@ -1743,20 +1808,21 @@ I mean, it sounds good, but work on the naming to be consistent with our termino
 Good catch — checking [processorLock.ts](file:///home/oskar/repos/emmett/src/packages/emmett/src/processors/processorLock.ts), [postgreSQLProcessorLock.ts](file:///home/oskar/repos/emmett/src/packages/emmett-postgresql/src/eventStore/projections/locks/postgreSQLProcessorLock.ts), and our 13 audited tools exposed two concrete improvements:
 
 ### 1. Drop `leaseCas` on PostgreSQL (our own audit didn't justify it)
+
 None of the audited PostgreSQL engines (`pgmq`, `pg-boss`, `River`, `Graphile Worker`, `Solid Queue`, `Wolverine`) offer an optimistic CAS claim mode on PostgreSQL — `pg-boss` only has `noSkipLocked` for CockroachDB, and `River`/`Liteque` use plain `UPDATE ... RETURNING` on **SQLite** (single writer). On PostgreSQL, `FOR UPDATE SKIP LOCKED` is already 100% safe behind AWS RDS Proxy and PgBouncer transaction pooling, whereas CAS without `SKIP LOCKED` causes a 50-Lambda thundering herd. So PG only needs **3 real modes**, and SQLite/D1/DO automatically uses serialized `UPDATE ... RETURNING`.
 
 ### 2. Align every name with Emmett + industry terminology
 
-| Concept | My old draft name | Consistent Emmett + Industry Name | Where It Comes From |
-| :--- | :--- | :--- | :--- |
-| **Queue mode / retention** | `delete-on-ack` vs `retain` | `retention: 'work_queue' \| 'retain'` *(or `'limits'` later)* | NATS JetStream (`WorkQueue` vs `Limits`), RabbitMQ (`Queue` vs `Stream`) |
-| **Ordering mode** | unordered / per-stream FIFO | `ordering: 'unordered' \| 'fifo_per_stream'` *(future: `'strict'`)* | SQS/PGMQ/pg-boss (`key_strict_fifo` / grouped FIFO) + Emmett `stream` vocabulary |
-| **PG claim concurrency / lock strategy** | `rowLocks` / `singleWorker` / `leaseCas` / `none` | `claimMode` (or `locking`): `'competing'` (default: `SKIP LOCKED` + per-stream xact lock for FIFO) \| `'exclusive'` (`pg_try_advisory_xact_lock` single claimer) \| `'none'` (no lock, single-instance/dev) | Behavior-named like `pg-boss` (`exclusive`), `Wolverine` (`Solo`), and Emmett's `LockAcquisitionPolicy` — not raw SQL jargon |
-| **Message lease duration** | `vt` / `visibilityTimeout` | `leaseTimeoutInMs` *(or `visibilityTimeoutInMs`)* | Matches Emmett's `*InMs` convention (`afterInMs`, `pullingFrequencyInMs`, `batchDeadlineInMs`) |
-| **Lease operations on handler context** | `ack` / `nack` / `extendLease` | `ack` / `nack` / `renewLease` | Matches `ProcessorLock.renew`, RabbitMQ/NATS `ack`/`nack`, Azure Service Bus `RenewLock`, Kafka KIP-1222 `RENEW` |
-| **Processor lock lifecycle (`#474`)** | `tryAcquire` / `renew` / `release` | `ProcessorLock`: `tryAcquire`, `renew`, `release` + `'taken_over'` outcome | Directly extends [processorLock.ts](file:///home/oskar/repos/emmett/src/packages/emmett/src/processors/processorLock.ts) and [postgreSQLProcessorLock.ts](file:///home/oskar/repos/emmett/src/packages/emmett-postgresql/src/eventStore/projections/locks/postgreSQLProcessorLock.ts#L61) (which already emits `'taken_over'`) |
-| **Processor dead-lettering** | DLQ rules | `DeadLetterStore` + `DeadLetterPolicy` (on `MessageProcessor`) | Mirrors Emmett's `Checkpointer` + `ProcessorLock` + `LockAcquisitionPolicy` naming |
-| **Queue & consumer factories** | `postgreSQLOutbox` | `getPostgreSQLMessageQueue` / `getSQLiteMessageQueue` + `postgreSQLQueueConsumer` / `sqliteQueueConsumer` + `forwardToQueue` | Mirrors `getPostgreSQLEventStore` + `postgreSQLEventStoreConsumer` + `forwardToMessageBus` |
+| Concept                                  | My old draft name                                 | Consistent Emmett + Industry Name                                                                                                                                                                           | Where It Comes From                                                                                                                                                                                                                                                                                                            |
+| :--------------------------------------- | :------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Queue mode / retention**               | `delete-on-ack` vs `retain`                       | `retention: 'work_queue' \| 'retain'` _(or `'limits'` later)_                                                                                                                                               | NATS JetStream (`WorkQueue` vs `Limits`), RabbitMQ (`Queue` vs `Stream`)                                                                                                                                                                                                                                                       |
+| **Ordering mode**                        | unordered / per-stream FIFO                       | `ordering: 'unordered' \| 'fifo_per_stream'` _(future: `'strict'`)_                                                                                                                                         | SQS/PGMQ/pg-boss (`key_strict_fifo` / grouped FIFO) + Emmett `stream` vocabulary                                                                                                                                                                                                                                               |
+| **PG claim concurrency / lock strategy** | `rowLocks` / `singleWorker` / `leaseCas` / `none` | `claimMode` (or `locking`): `'competing'` (default: `SKIP LOCKED` + per-stream xact lock for FIFO) \| `'exclusive'` (`pg_try_advisory_xact_lock` single claimer) \| `'none'` (no lock, single-instance/dev) | Behavior-named like `pg-boss` (`exclusive`), `Wolverine` (`Solo`), and Emmett's `LockAcquisitionPolicy` — not raw SQL jargon                                                                                                                                                                                                   |
+| **Message lease duration**               | `vt` / `visibilityTimeout`                        | `leaseTimeoutInMs` _(or `visibilityTimeoutInMs`)_                                                                                                                                                           | Matches Emmett's `*InMs` convention (`afterInMs`, `pullingFrequencyInMs`, `batchDeadlineInMs`)                                                                                                                                                                                                                                 |
+| **Lease operations on handler context**  | `ack` / `nack` / `extendLease`                    | `ack` / `nack` / `renewLease`                                                                                                                                                                               | Matches `ProcessorLock.renew`, RabbitMQ/NATS `ack`/`nack`, Azure Service Bus `RenewLock`, Kafka KIP-1222 `RENEW`                                                                                                                                                                                                               |
+| **Processor lock lifecycle (`#474`)**    | `tryAcquire` / `renew` / `release`                | `ProcessorLock`: `tryAcquire`, `renew`, `release` + `'taken_over'` outcome                                                                                                                                  | Directly extends [processorLock.ts](file:///home/oskar/repos/emmett/src/packages/emmett/src/processors/processorLock.ts) and [postgreSQLProcessorLock.ts](file:///home/oskar/repos/emmett/src/packages/emmett-postgresql/src/eventStore/projections/locks/postgreSQLProcessorLock.ts#L61) (which already emits `'taken_over'`) |
+| **Processor dead-lettering**             | DLQ rules                                         | `DeadLetterStore` + `DeadLetterPolicy` (on `MessageProcessor`)                                                                                                                                              | Mirrors Emmett's `Checkpointer` + `ProcessorLock` + `LockAcquisitionPolicy` naming                                                                                                                                                                                                                                             |
+| **Queue & consumer factories**           | `postgreSQLOutbox`                                | `getPostgreSQLMessageQueue` / `getSQLiteMessageQueue` + `postgreSQLQueueConsumer` / `sqliteQueueConsumer` + `forwardToQueue`                                                                                | Mirrors `getPostgreSQLEventStore` + `postgreSQLEventStoreConsumer` + `forwardToMessageBus`                                                                                                                                                                                                                                     |
 
 ---
 
@@ -1788,7 +1854,7 @@ ok, makes sense
 retention: 'work_queue' | 'retain' - what does it mean?
 
 ordering: 'unordered' |
-  'fifo_per_stream', - same, where did you took it?
+'fifo_per_stream', - same, where did you took it?
 
 ack/nack/renewLease - where is it used?
 
@@ -1796,26 +1862,32 @@ ack/nack/renewLease - where is it used?
 Good catches — let me clarify all three and fix the mismatch:
 
 ### 1. `retention: 'work_queue' | 'retain'` — you caught a mismatched pair
+
 Mixing a noun (`'work_queue'`) and a verb (`'retain'`) was awkward. What other tools actually call this:
+
 - **NATS JetStream:** `retention: 'workqueue' | 'limits' | 'interest'` (`workqueue` = delete once acked; `limits` = keep until maxAge/maxMsgs).
 - **RabbitMQ:** separate queue `type` (`'quorum'` vs `'stream'`).
 - **Clean Emmett discriminated union (matching `LockAcquisitionPolicy`):**
   ```ts
   type QueueRetentionPolicy =
-    | { type: 'delete_on_ack' } // work queue / serverless outbox
-    | { type: 'retain' };       // append-only offset stream (later: maxAgeInMs?, maxMessages?)
+    | { type: "delete_on_ack" } // work queue / serverless outbox
+    | { type: "retain" }; // append-only offset stream (later: maxAgeInMs?, maxMessages?)
   ```
   Plain English, zero mismatch, and ready to add `maxAgeInMs` / `maxMessages` later without breaking the type.
 
 ### 2. `ordering: 'unordered' | 'fifo_per_stream'` — where it came from
+
 I mashed together AWS SQS (`Standard` vs `FIFO` by `MessageGroupId`), PGMQ (`read` vs `read_grouped`), `pg-boss` (`standard` vs `key_strict_fifo`), and KurrentDB (`RoundRobin` vs `Pinned`).
+
 - Saying just `'fifo'` is ambiguous (whole queue vs per stream), so a cleaner Emmett-style name is simply:
   ```ts
-  ordering: 'none' | 'per_stream' // future: 'strict' (whole-queue single-file FIFO)
+  ordering: "none" | "per_stream"; // future: 'strict' (whole-queue single-file FIFO)
   ```
 
 ### 3. Where `ack` / `nack` / `renewLease` are used
+
 Two places — **most users never call them directly**:
+
 1. **Automatic inside `queueConsumer` + `reactor` (95% of usage):** Just like Emmett's existing `reactor`, returning normally (or `{ type: 'ACK' }`) automatically calls `ack` (deletes the row with `lease_token`); throwing calls `nack` (backoff delay) or moves to `emt_dead_letters`. Only a long-running handler that knows it needs extra time calls `context.lease?.renew()`.
 2. **Low-level `MessageQueue` API (5% power users & `queueConsumer` internals):** `queue.enqueue`, `queue.claim`, `queue.ack`, `queue.nack`, `queue.renewLease` — used by `queueConsumer` under the hood, and exposed for anyone building custom drainers or integrations.
 
@@ -1826,6 +1898,7 @@ Two places — **most users never call them directly**:
 Are you happy with these cleaned-up names (`retention: { type: 'delete_on_ack' } | { type: 'retain' }`, `ordering: 'none' | 'per_stream'`, `claimMode: 'competing' | 'exclusive' | 'none'`, `leaseTimeoutInMs`, `DeadLetterStore`/`DeadLetterPolicy`, `ProcessorLock.renew`)?
 
 **Feedback from Oskar:**
+
 1. I still don't understand what do you mean.
 2. I also don't think that per stream speaks to anyone.
 3. ok
@@ -1834,32 +1907,40 @@ Are you happy with these cleaned-up names (`retention: { type: 'delete_on_ack' }
 Fair — both names were unclear. Here is what they actually mean in plain words:
 
 ### 1. The queue style (don't call it `retention`!)
-Calling this `retention` was the mistake — "retention" sounds like *"keep for 7 days"*, not *"how consumers read this queue"*.
+
+Calling this `retention` was the mistake — "retention" sounds like _"keep for 7 days"_, not _"how consumers read this queue"_.
 
 In Option 1, a queue works in **one of two styles**:
+
 - **Competing queue** (like RabbitMQ Queue / SQS / serverless outbox): multiple workers grab different messages in parallel and **delete** each message when done.
 - **Offset stream** (like Kafka / RabbitMQ Stream / `emt_messages`): messages **stay** in the table (not deleted on read); each processor tracks its own checkpoint in `emt_processors` and can rewind.
 
 So instead of `retention`, name the **kind/mode** directly — e.g.:
-- `mode: 'competing' | 'offset'` *(or RabbitMQ's exact words: `type: 'queue' | 'stream'` — and later `'stream'` can add a real `retention: { maxAgeInMs }` option!)*
+
+- `mode: 'competing' | 'offset'` _(or RabbitMQ's exact words: `type: 'queue' | 'stream'` — and later `'stream'` can add a real `retention: { maxAgeInMs }` option!)_
 
 ### 2. Ordering on a competing queue (drop `per_stream`)
+
 Two behaviors on a competing queue:
+
 - Any worker grabs any message in parallel (default).
 - Messages with the same key (`streamId`, e.g., `order-42`) run strictly one-by-one in FIFO order, while `order-42` and `order-99` still run in parallel.
 
 Names people actually recognize from SQS / `pgmq` / `pg-boss` / RabbitMQ:
-- **`ordering: 'unordered' | 'grouped_fifo'`** *(or simply **`ordering: 'standard' | 'fifo'`** where FIFO groups by `streamId`/key, and `'strict_fifo'` later if someone wants 1-at-a-time across the entire queue).*
+
+- **`ordering: 'unordered' | 'grouped_fifo'`** _(or simply **`ordering: 'standard' | 'fifo'`** where FIFO groups by `streamId`/key, and `'strict_fifo'` later if someone wants 1-at-a-time across the entire queue)._
 
 ---
 
 ### Confirming Q18 (just those 2 names)
 
 Which pair reads clearest to you for Emmett:
+
 1. Queue style: **`type: 'queue' | 'stream'`** (RabbitMQ style) or **`mode: 'competing' | 'offset'`** (or another name you prefer)?
 2. Ordering: **`ordering: 'unordered' | 'grouped_fifo'`** or **`ordering: 'standard' | 'fifo'`**?
 
 **Answer:**
+
 1. queue | stream
 2. standard | fifo
 
@@ -1881,7 +1962,7 @@ What should happen once message #1 of `order-42` **moves to `emt_dead_letters`**
 
 Which behavior should v1 use: **Option A** (unblock stream when dead-lettered) or **Option B** (block stream until resolved)?
 
-*(Note: After this, all core goals, schema, APIs, edge cases, and naming are settled — I'll ask if you're ready for me to write `spec.md`.)*
+_(Note: After this, all core goals, schema, APIs, edge cases, and naming are settled — I'll ask if you're ready for me to write `spec.md`.)_
 
 **Clarifying Question from Oskar:**
 leaning to 1, but tell me what's the question behind the question
@@ -1905,7 +1986,7 @@ That makes **Option A** the clean v1 choice: zero hot-table bloat, natural SQS F
 
 Are we locked in on **Option A** (dead-lettering unblocks the stream), and are you ready for me to write the full specification (`spec.md`) — or is there any other topic you want to discuss first?
 
-*(Also quick housekeeping note: we still have ~2.1 MB of raw downloaded third-party files in `research-source-code-audit/sources/`, including Elastic-Licensed `kafgres` — I can remove that raw `sources/` folder once we finish the spec while keeping all `findings.md` files with their direct GitHub links.)*
+_(Also quick housekeeping note: we still have ~2.1 MB of raw downloaded third-party files in `research-source-code-audit/sources/`, including Elastic-Licensed `kafgres` — I can remove that raw `sources/` folder once we finish the spec while keeping all `findings.md` files with their direct GitHub links.)_
 
 **Answer:**
 fine by me
@@ -1916,13 +1997,16 @@ fine by me
 Before I write `spec.md` (r1), two quick checks required by the specification process:
 
 ### 1. Testing Seams (Highest-Level Existing Seams)
+
 We will test through the public APIs using Emmett's existing test harnesses (zero internal-only test seams):
+
 1. **`emmett` (unit):** `getInMemoryMessageQueue`, `inMemoryQueueConsumer`, `reactor` (`DeadLetterStore` / `DeadLetterPolicy` and `ProcessorLock.renew`), `EventStore` hooks (`onBeforeCommit`, `onAfterCommit`, `forwardToQueue`), and `ObservabilitySpec.for({ naming: EmmettTelemetryNaming })` (existing Almanac seam).
 2. **`emmett-postgresql` (integration via Testcontainers):** Public `getPostgreSQLMessageQueue`, `postgreSQLQueueConsumer`, `getPostgreSQLEventStore` (`forwardToQueue`), and `postgreSQLEventStoreConsumer` — mirroring existing `postgreSQLProcessorLock.int.spec.ts`, `postgreSQLProcessor.transactions.int.spec.ts`, `messagesPollIndex.int.spec.ts` (`EXPLAIN` index checks), and `postgreSQLEventStore.databaseRole.int.spec.ts` (DML-only runtime role).
 3. **`emmett-sqlite` (integration across all 3 drivers):** Public `getSQLiteMessageQueue`, `sqliteQueueConsumer`, `getSQLiteEventStore` (`forwardToQueue`), and `sqliteEventStoreConsumer` across the existing `sqlite3`, `d1`, and `durableObject` test suites.
 4. **Deterministic time seam:** Injectable clock (`now?: () => Date`, plus SQL clock parameter where needed) so lease expiry, grace periods, backoff, and `#474` idle heartbeats test without real 30s/300s sleeps.
 
 ### 2. Small Concrete Defaults (So the Spec Has Zero Guesses)
+
 - **PG default partition:** Create `emt_queue_messages_default` (`DEFAULT` partition) so any queue works out of the box without manual DDL, plus an explicit helper (`ensureQueuePartition` / `emt_add_queue_partition`) to attach a dedicated per-queue partition with policy-specific indexes.
 - **`leaseTimeoutInMs`:** `30_000` (30s) default for claimed `'queue'` messages.
 - **`gracePeriodInMs`:** `60_000` (60s) default for optional fast-path publish-and-delete (`publishAfterCommit` is opt-in on `forwardToQueue`).
@@ -1931,6 +2015,7 @@ We will test through the public APIs using Emmett's existing test harnesses (zer
 - **`ProcessorLock.renew` heartbeat (`#474`):** Runs on idle polls and at `lockTimeoutSeconds / 3` (100s for the 300s default).
 
 ### 3. Review Subagents Permission (`specification` Step 9)
+
 After writing `spec.md` r1, may I run `review-specification`'s 2 parallel fresh-context review subagents (`Q&A` and `Quality`) to review `spec.md` against `qa.md` before presenting it to you?
 
 Do these testing seams, concrete defaults, and the 2 review subagents look good?
@@ -1953,7 +2038,7 @@ Now let's settle the remaining design decisions one by one in `/brainstorm`:
 
 What should `message.metadata.channel.position` be for PostgreSQL and SQLite queues (keeping in mind this is also the pilot for RabbitMQ, SQS, and Kafka)?
 
-- **A — `string` using raw decimal `seq.toString()` (e.g., `'91'`)** — works uniformly for external brokers with non-numeric IDs/tokens (SQS `MessageId`, Kafka `'partition:offset'`, MongoDB resume tokens), and is JSON-serializable without `BigInt` issues. *(Checkpoint sorting on `type: 'stream'` still uses Emmett's internal padded `ProcessorCheckpoint` on `metadata.checkpoint`, separate from `channel.position`.)*
+- **A — `string` using raw decimal `seq.toString()` (e.g., `'91'`)** — works uniformly for external brokers with non-numeric IDs/tokens (SQS `MessageId`, Kafka `'partition:offset'`, MongoDB resume tokens), and is JSON-serializable without `BigInt` issues. _(Checkpoint sorting on `type: 'stream'` still uses Emmett's internal padded `ProcessorCheckpoint` on `metadata.checkpoint`, separate from `channel.position`.)_
 - **B — `bigint` (e.g., `91n`) for PG/SQLite queues (or generic `Position = string` on core `MessageChannelMetadata<Position = string>`)** — matches `seq` directly on PG/SQLite and `streamPosition: bigint`, while future non-numeric brokers parameterize `Position = string`.
 - **C — `string` using Emmett's padded `ProcessorCheckpoint` format** (`'000...txId:000...seq'` on PG `type: 'stream'`, 20-digit padded `'000...091'` on SQLite / PG `type: 'queue'`).
 
@@ -1977,15 +2062,15 @@ Because `forwardToQueue(queue, ...)` returns a hooks object `{ onBeforeCommit, o
   ```ts
   hooks: [
     { onBeforeCommit: myCustomHook },
-    forwardToQueue(queue, { queue: 'orders-outbox' }),
-  ]
+    forwardToQueue(queue, { queue: "orders-outbox" }),
+  ];
   ```
 - **B — Keep `hooks` as one object, and allow `onBeforeCommit` / `onAfterCommit` fields to accept arrays** (plus a small `composeHooks(...)` helper):
   ```ts
   hooks: composeHooks(
     { onBeforeCommit: myCustomHook },
-    forwardToQueue(queue, { queue: 'orders-outbox' }),
-  )
+    forwardToQueue(queue, { queue: "orders-outbox" }),
+  );
   ```
 - **C — Both A and B** (`hooks` accepts an array of hooks objects, AND individual `onBeforeCommit`/`onAfterCommit` fields also accept arrays).
 
@@ -1997,6 +2082,7 @@ or not?
 
 **Reply (Assistant):**
 I'd keep **`metadata.channel.position`** (not `checkpoint`):
+
 - `message.metadata.checkpoint` **already exists** at the top level of `CommonRecordedMessageMetadata` for Emmett's processor checkpoints — adding `metadata.channel.checkpoint` would duplicate the same name in two places.
 - `position` also reads naturally for future external brokers (Kafka offset, RabbitMQ stream offset, SQS/PG/SQLite sequence), while still storing Emmett's padded `ProcessorCheckpoint` string format (and mirroring into top-level `metadata.checkpoint` when consumed by an offset processor).
 
@@ -2027,7 +2113,7 @@ When a caller or processor uses `eventStore.withSession({ transaction: existingT
 If `hooks.onAfterCommit` (or `forwardToQueue`'s `publishAfterCommit`) is configured, what should happen?
 
 - **A — Suppress `onAfterCommit` / `publishAfterCommit` inside caller-managed transactions (`{ transaction: existingTx }`)** — the outbox row is still committed atomically inside `existingTx` via `onBeforeCommit`, and background `queueConsumer` / `drain()` picks it up after `gracePeriodInMs` (with zero risk of publishing uncommitted messages if `existingTx` later rolls back).
-- **B — Plumb a post-commit flush inside Emmett's own `processingScope` (`postgreSQLProcessingScope` / `sqliteProcessingScope`)** so processor appends *do* run `onAfterCommit` after the processor transaction commits, while arbitrary external `{ transaction: existingTx }` suppresses it (or exposes an optional `session.flushAfterCommit()`).
+- **B — Plumb a post-commit flush inside Emmett's own `processingScope` (`postgreSQLProcessingScope` / `sqliteProcessingScope`)** so processor appends _do_ run `onAfterCommit` after the processor transaction commits, while arbitrary external `{ transaction: existingTx }` suppresses it (or exposes an optional `session.flushAfterCommit()`).
 
 Which behavior do you want: **A** or **B**?
 
@@ -2040,9 +2126,10 @@ So in A there's no append/delete dance, right or not?
 100% agreed on typed channel metadata — generic `CommonChannelMetadata` (`{ name, routingKey?, attempt?, enqueuedAt? }`) extended per messaging system (e.g., `PostgreSQLQueueChannelMetadata` / `SQLiteQueueChannelMetadata` adding typed `position: string`, while a future `RabbitMQQueueChannelMetadata` adds `exchange` / `redelivered` without a fake `position`). No lowest common denominator.
 
 On your question about **A**:
+
 - In **A**, inside a caller-managed transaction (`{ transaction: existingTx }`), the event is still atomically `INSERT`ed into `emt_queue_messages` via `onBeforeCommit`, **and** fast-path `publishAfterCommit` + immediate `DELETE` does **not** run inside that caller/processor.
 - Even better: because `forwardToQueue` knows `publishAfterCommit` is suppressed for that write, it sets `visible_at = now` (immediately ready, **no 60s grace delay**), so the next `queueConsumer` / `drain()` forwards and deletes it right away!
-- In **B**, Emmett's own `processingScope` flushes `onAfterCommit` right after the processor's transaction commits, so the processor itself *does* run fast-path `publishAfterCommit` + immediate `DELETE`.
+- In **B**, Emmett's own `processingScope` flushes `onAfterCommit` right after the processor's transaction commits, so the processor itself _does_ run fast-path `publishAfterCommit` + immediate `DELETE`.
 
 ---
 
@@ -2067,12 +2154,14 @@ Existing `BatchMessageHandlerResult` only models a contiguous prefix (`lastSucce
 How should `eachBatch` and `publishAfterCommit` report partial batch results?
 
 - **A — Add a `{ type: 'PARTIAL' }` result variant for batch handlers + make `publishAfterCommit` take a batch returning that same result (or `void`):**
+
   ```ts
-  type PartialBatchMessageHandlerResult<MessageType extends Message = Message> = {
-    type: 'PARTIAL';
-    succeeded: MessageType[]; // or messageIds
-    failed: Array<{ message: MessageType; error: unknown }>;
-  };
+  type PartialBatchMessageHandlerResult<MessageType extends Message = Message> =
+    {
+      type: "PARTIAL";
+      succeeded: MessageType[]; // or messageIds
+      failed: Array<{ message: MessageType; error: unknown }>;
+    };
   ```
   - Returning `void` or `{ type: 'ACK' }` → all messages in the batch succeeded.
   - Returning `{ type: 'PARTIAL', succeeded, failed }` → `succeeded` are acked/deleted, and each item in `failed` is nacked or dead-lettered individually according to `DeadLetterPolicy`.
@@ -2082,28 +2171,30 @@ How should `eachBatch` and `publishAfterCommit` report partial batch results?
 
 Which option do you prefer: **A** (both `eachBatch` and `publishAfterCommit` are batch-oriented using `{ type: 'PARTIAL', succeeded, failed }`) or **B** (`publishAfterCommit` is per-message, `eachBatch` uses `{ type: 'PARTIAL' }`)?
 
-*(Note: for `succeeded` / `failed`, passing `message` objects or `messageId: string` — tell me if you prefer one over the other.)*
+_(Note: for `succeeded` / `failed`, passing `message` objects or `messageId: string` — tell me if you prefer one over the other.)_
 
 **Clarifying Question from Oskar:**
 what's partial?
 
 **Reply (Assistant):**
 Suppose a Lambda grabs 3 messages `[m1, m2, m3]` and calls AWS SQS `SendMessageBatch([m1, m2, m3])`:
+
 - SQS succeeds on `m1` and `m3`, and fails only on `m2`.
 - Today Emmett's `eachBatch` only supports `lastSuccessfulMessage: m1` — which assumes everything after `m1` failed, so `m3` would stay in the queue and get re-sent as a duplicate.
 - Returning `{ type: 'PARTIAL', succeeded: [m1, m3], failed: [{ message: m2, error }] }` (like AWS Lambda's `batchItemFailures`) tells Emmett: **"delete `m1` and `m3`, and retry or dead-letter only `m2`."**
 
-*(On an ordered `type: 'stream'` / `emt_messages` consumer, checkpoints are sequential so `PARTIAL` is only for `type: 'queue'` competing batches — or `publishAfterCommit`!)*
+_(On an ordered `type: 'stream'` / `emt_messages` consumer, checkpoints are sequential so `PARTIAL` is only for `type: 'queue'` competing batches — or `publishAfterCommit`!)_
 
 ---
 
 ### Holding on Q24
 
 Which option do you prefer:
+
 - **A** — Both `eachBatch` and `publishAfterCommit` take a batch and support returning `{ type: 'PARTIAL', succeeded, failed }` (passing `message` objects — or `messageId` if you prefer).
 - **B** — `publishAfterCommit` runs per-message (`(message) => Promise<void>`) while `eachBatch` supports `{ type: 'PARTIAL', succeeded, failed }`.
 
-*(Or a third option if you'd rather just list `failed` like AWS Lambda's `batchItemFailures` and treat everything else in the batch as succeeded!)*
+_(Or a third option if you'd rather just list `failed` like AWS Lambda's `batchItemFailures` and treat everything else in the batch as succeeded!)_
 
 **Clarifying Question 2 from Oskar:**
 And didn't my previous answer gave it a go?
@@ -2166,7 +2257,7 @@ Locked in **Q25 (Option B)** with the exact settlement rule: for each message ac
 
 When AWS Lambda receives `SIGTERM` (or a deadline `AbortController` fires) while `consumer.drain({ signal })` is **mid-way through handling an already-claimed batch**, what should `drain({ signal })` do?
 
-- **A — Graceful finish of the current batch (no new claims):** Pass `signal` to handlers, stop claiming any new batches, wait for the currently in-flight batch to finish and settle (`ack`/`nack`/dead-letter), then resolve cleanly. *(Matches how Lambda SIGTERM graceful shutdown drains in-flight work before exit; if the process is hard-killed anyway, `leaseTimeoutInMs` auto-recovers.)*
+- **A — Graceful finish of the current batch (no new claims):** Pass `signal` to handlers, stop claiming any new batches, wait for the currently in-flight batch to finish and settle (`ack`/`nack`/dead-letter), then resolve cleanly. _(Matches how Lambda SIGTERM graceful shutdown drains in-flight work before exit; if the process is hard-killed anyway, `leaseTimeoutInMs` auto-recovers.)_
 - **B — Immediate stop without settling:** Stop awaiting handlers immediately on abort, leaving claimed rows leased in `emt_queue_messages` until `leaseTimeoutInMs` expires.
 
 Which behavior do you want: **A** or **B**?
@@ -2192,19 +2283,21 @@ On a `type: 'queue'` consumer, how should **in-process `reactor` retries** and *
   - Non-transient errors skip in-process retries immediately and evaluate `DeadLetterPolicy` (using `receive_count` as the attempt number).
 - **B — On `type: 'queue'`, disable in-process retries by default (`retries: 0`) and immediately `nack` every transient failure back to the DB** with that same exponential backoff (`1s → 60s` with jitter), keeping Lambda invocations as short as possible.
 
-Which default do you prefer: **A** or **B**? *(And are the backoff defaults `initialDelayInMs: 1_000`, `factor: 2`, `maxDelayInMs: 60_000`, `randomize: true` good?)*
+Which default do you prefer: **A** or **B**? _(And are the backoff defaults `initialDelayInMs: 1_000`, `factor: 2`, `maxDelayInMs: 60_000`, `randomize: true` good?)_
 
 **Clarifying Question from Oskar:**
 How others are doing it? Sounds like this is something we could make it configurable?
 
 **Reply (Assistant):**
 From our audited tools:
+
 - **`pg-boss`, `River`, `Graphile Worker`, `Liteque`:** Single retry mechanism — immediately reschedule in DB with exponential backoff + jitter (`pg-boss`: `retry_delay * 2^(attempt+1)` capped at `retry_delay_max`; `Graphile Worker`: `exp(least(attempts, 10))`; `River`: `attempt^4 + jitter`), no hidden in-process retry loop.
 - **`Wolverine`:** Configurable — supports fast in-process retries first and/or DB-scheduled retry backoff.
 
 Yes, **both** are configurable in Emmett (`reactor`'s existing `retry` option + queue's `nackBackoff` option with defaults `initialDelayInMs: 1_000`, `factor: 2`, `maxDelayInMs: 60_000`, `randomize: true`).
 
 ### Holding on Q27 (just the default for `type: 'queue'`)
+
 - **Default A:** Keep `reactor`'s existing `retries: 3` (100–225 ms) in-process first, then DB `nackBackoff`.
 - **Default B:** Set in-process `retries: 0` by default on `type: 'queue'` (one clear retry path via DB `nackBackoff`, matching `pg-boss`/`River`/`Graphile Worker`, while users can opt into in-process `retry`).
 
@@ -2257,7 +2350,7 @@ Great catch — `store` / `list` felt like a separate CRUD API instead of a queu
 
 Which dead-letter design do you prefer: **Option A** (dedicated `emt_dead_letters` table with queue-aligned `DeadLetterQueue`: `enqueue` / `read` / `delete` / `redrive`) or **Option B** (dead letters live as regular queues inside `emt_queue_messages`, like `pg-boss` / RabbitMQ / SQS — eliminating the `emt_dead_letters` table)?
 
-*(And assuming items 2 & 3 stay: opt-in on `eventStoreConsumer`, enabled by default on `queueConsumer`, error-aware `DeadLetterPolicy` defaulting to `!isTransientError(error)`.)*
+_(And assuming items 2 & 3 stay: opt-in on `eventStoreConsumer`, enabled by default on `queueConsumer`, error-aware `DeadLetterPolicy` defaulting to `!isTransientError(error)`.)_
 
 **Comment from Oskar:**
 also shouldn't dead letter be processor responsibility, not eventstore consumer?
@@ -2270,10 +2363,11 @@ Yes — dead-lettering belongs on the **processor** (`reactor` / `projector` / `
 ### Holding on Q28 (just storage shape: A vs B)
 
 Should dead letters be stored in:
+
 - **Option A — Dedicated `emt_dead_letters` table** with a queue-aligned `DeadLetterQueue` API (`enqueue`, `read`, `delete`, `redrive`) and typed SQL columns (`processor_id`, `source_type`, `source_name`, `reason`, `error_details`)?
 - **Option B — Regular queues inside `emt_queue_messages`** (e.g. `dlq:<name>`, `pg-boss` / RabbitMQ / SQS style, storing failure details in `message_metadata.deadLetter` — no separate `emt_dead_letters` table)?
 
-*(With `processorDefaults.deadLetter` opt-in on `eventStoreConsumer` and enabled by default on `queueConsumer`.)*
+_(With `processorDefaults.deadLetter` opt-in on `eventStoreConsumer` and enabled by default on `queueConsumer`.)_
 
 **Answer:**
 I think B
@@ -2291,7 +2385,7 @@ On `eventStoreConsumer` (`emt_messages`) and `type: 'stream'` consumers, Emmett 
 
 - **A — Roll back the failed batch transaction, re-run and commit the clean prefix (`#1`), then in a fresh transaction enqueue `#2` into the DLQ + advance `emt_processors` past `#2`, then continue with `#3`:**
   - `#2`'s partial SQL writes are rolled back cleanly; uses **zero `SAVEPOINT`s** (avoiding PostgreSQL `SubtransSLRU`/`MultiXact` stalls and working across SQLite/D1).
-  - *(For `eachBatch` handlers like `projector`, if a batch throws without identifying the failing message, fall back to processing that batch one message at a time to isolate `#2` cleanly.)*
+  - _(For `eachBatch` handlers like `projector`, if a batch throws without identifying the failing message, fall back to processing that batch one message at a time to isolate `#2` cleanly.)_
 - **B — Catch `#2` inside the same batch transaction, enqueue `#2` to the DLQ, and continue to `#3`** (no rollback, so any SQL writes `#2` executed before throwing would commit).
 
 Which behavior do you want: **A** or **B**?
@@ -2320,6 +2414,7 @@ How many questions are left?
 
 **Reply (Assistant):**
 Just **4 quick questions left** (including Q30 right now), then we write `spec.md` r2:
+
 - **Q30 (now):** `emt_processors` scoping (`Quality-7`)
 - **Q31:** Checkpoint reset API (`Quality-8`)
 - **Q32:** `ProcessorLock.renew` cadence/config (`Quality-2`)
@@ -2346,11 +2441,12 @@ Sounds like A, but I'm not sure, what would this partition give us??
 Today on PostgreSQL, `emt_processors` is `PARTITION BY LIST (partition)` and only has `'emt:default'` — inserting `partition = 'emt:queue:audit-stream'` throws `no partition found for row` unless a partition exists.
 
 Adding `emt_processors_default` (`DEFAULT` partition) gives us three things:
+
 1. `processor_id` stays clean (`'p1'`, matching logs, metrics, and `emt_processors` queries — no mangled prefix).
 2. Any `type: 'stream'` queue works out of the box with **zero per-queue DDL** (so DML-only runtime roles work).
 3. Queue checkpoints stay cleanly separated from `emt_messages`'s `'emt:default'` partition.
 
-*(Only caveat: `emt_processors` only holds ~1 tiny row per processor, so queues never need individual leaf partitions on `emt_processors` — `emt_processors_default` handles all of them cleanly.)*
+_(Only caveat: `emt_processors` only holds ~1 tiny row per processor, so queues never need individual leaf partitions on `emt_processors` — `emt_processors_default` handles all of them cleanly.)_
 
 Good to lock in **A** for **Q30**?
 
@@ -2368,7 +2464,7 @@ Yes — **A** keeps `processor_id` clean and lets DML-only roles work with zero 
 
 Today `Checkpointer` only defines `read` and `store` — there is no reset API in Emmett yet. Where should checkpoint rewinding live?
 
-- **A — Add optional `reset(options, context)` on core `Checkpointer` + expose `resetCheckpoint(processorId, toPosition?)` on `QueueConsumer` / `MessageQueue`** (works for `type: 'stream'` queues *and* regular Event Store checkpointers; omitting `toPosition` or passing `'BEGINNING'` resets to the start, passing a `ProcessorCheckpoint` resets to that position; a running processor detects the change via checkpoint `MISMATCH` and reloads).
+- **A — Add optional `reset(options, context)` on core `Checkpointer` + expose `resetCheckpoint(processorId, toPosition?)` on `QueueConsumer` / `MessageQueue`** (works for `type: 'stream'` queues _and_ regular Event Store checkpointers; omitting `toPosition` or passing `'BEGINNING'` resets to the start, passing a `ProcessorCheckpoint` resets to that position; a running processor detects the change via checkpoint `MISMATCH` and reloads).
 - **B — Keep `resetCheckpoint(queueName, processorId, toPosition?)` only on `MessageQueue`**, leaving core `Checkpointer` unchanged.
 
 Which do you prefer: **A** or **B**?
@@ -2378,6 +2474,7 @@ A, and it shouldn't be optional, right?
 
 **Reply (Assistant):**
 One quick TypeScript check before locking that in: `emmett-mongodb` and `emmett-esdb` also implement `Checkpointer` (and are out of scope for queues in v1).
+
 - **Required `reset`:** cleaner interface, and means we also add `reset` to `inMemoryCheckpointer`, `mongoDBCheckpointer`, and `eventStoreDBCheckpointer` (small ~10-line additions) so the monorepo compiles.
 - **Optional `reset?`:** leaves `emmett-mongodb` and `emmett-esdb` untouched in this spec, while implementing `reset` on InMemory, PostgreSQL, and SQLite.
 
@@ -2408,6 +2505,7 @@ Which do you prefer: **A** or **B**?
 What are the pros and cons?
 
 **Reply (Assistant):**
+
 - **Option A (`renewIntervalInMs` on `ProcessorLock`):**
   - **Pros:** The lock already owns `lockTimeoutSeconds`, so `renewIntervalInMs` stays automatically in sync (`lockTimeoutSeconds: 30` → `10_000` ms; a Redis lock with a 15s TTL → `5_000` ms). Core `MessageProcessor` stays generic.
   - **Cons:** Custom `ProcessorLock` implementations that define `renew` either set `renewIntervalInMs` or fall back to a default (`100_000` ms).
@@ -2436,19 +2534,23 @@ If `ensureQueuePartition('orders-outbox', ...)` is called when `emt_queue_messag
 - **A — Fail fast with a clear error** (PostgreSQL rejects `ATTACH PARTITION` when the default partition holds matching rows; callers run `ensureQueuePartition` at setup/migration time or drain first — avoids locking `emt_queue_messages_default` to copy rows).
 - **B — Automatically move existing rows** out of `emt_queue_messages_default` into the new leaf partition inside the same DDL transaction.
 
-**A** or **B**? *(Once you answer, I'll write `spec.md` Revision 2 with all fixes and new answers, and run the two-axis re-review!)*
+**A** or **B**? _(Once you answer, I'll write `spec.md` Revision 2 with all fixes and new answers, and run the two-axis re-review!)_
 
 **Clarifying Question from Oskar:**
+
 1. Can we also allow pgpartman here?
 
 Plus how others are doing so?
 
 **Reply (Assistant):**
+
 ### 1. How the audited tools handle this
+
 - **`pg-boss` (`src/plans.ts` L1162–1251):** Keeps a `DEFAULT` partition (`job_common`) carrying all policy indexes so non-partitioned queues work immediately. `createQueue(name, { partition: true })` attaches a dedicated leaf partition with only its policy-specific indexes and **fails fast** if `job_common` already holds rows for that queue (Option A — no surprise row-copying lock).
 - **`pgmq` (`pgmq.sql` L1483–1538, L1626–1631):** Does not share a default partition; for partitioned queues (`pgmq.create_partitioned()`), it delegates range partitioning (`msg_id` or `enqueued_at`) and retention drops (`retention_keep_table = false`) to **`pg_partman`** (`partman.create_parent(...)`). Caveat verified in source: `pg_partman` is an external extension (not available on every managed PG, and mutates `search_path`), so it must stay optional.
 
 ### 2. Can we allow `pg_partman` on `emt_queue_messages`?
+
 **Yes — with zero schema changes!** Because `emt_queue_messages` has `PRIMARY KEY (queue_name, seq)` and `PARTITION BY LIST (queue_name)`, a dedicated queue partition can be created as `PARTITION BY RANGE (seq)` and handed directly to `partman.create_parent(..., p_control => 'seq')` — keeping primary key uniqueness intact (unlike `pgmq`, which had to drop its PK on partitioned queues). We can note `pg_partman` compatibility directly in `spec.md` (with optional helper wiring in the retention follow-up spec, or an optional `subPartitionBySeq: true` flag on `ensureQueuePartition` if you want it ready right away).
 
 ---
@@ -2461,8 +2563,9 @@ Good to lock in **Option A** (fail fast if `emt_queue_messages_default` already 
 What are the tradeoffs?
 
 **Reply (Assistant):**
+
 - **Option A (fail fast if `emt_queue_messages_default` has rows for that queue):**
-  - **Pros:** Instant, predictable DDL; never holds a long `ACCESS EXCLUSIVE` lock on `emt_queue_messages_default` (which would block every *other* unpartitioned queue while copying rows); matches `pg-boss`.
+  - **Pros:** Instant, predictable DDL; never holds a long `ACCESS EXCLUSIVE` lock on `emt_queue_messages_default` (which would block every _other_ unpartitioned queue while copying rows); matches `pg-boss`.
   - **Cons:** If a queue started on the default partition and later grew busy, an operator must drain it (or migrate rows in a maintenance window) before calling `ensureQueuePartition`.
 - **Option B (auto-move existing rows inside `ensureQueuePartition`):**
   - **Pros:** One-call convenience when promoting an already-populated queue.
@@ -2483,6 +2586,7 @@ anyone does b?
 Ok
 
 ## Note from Oskar (during spec r2 review)
+
 - Allow provisioning dedicated queue partitions through built-in migrations (`queues` list on PostgreSQL queue/schema options) alongside `ensureQueuePartition`.
 - Add clickable relative links to `qa.md`, `architecture-analysis.md`, and all research `findings.md` files in `Further Notes`.
 - Rewrite `## Solution` as a cleaner, gradual user-facing explanation (moving column/option details strictly to `## Implementation Decisions`).
@@ -2511,13 +2615,14 @@ read/delete/redrive? Wot?
 
 **Reply (Assistant):**
 Those are the three management methods on `MessageQueue` (used especially since dead letters are regular queues in `emt_queue_messages`):
+
 - `queue.read(queueName, { afterPosition?, limit? })`: browse/peek messages without claiming or modifying leases (e.g., inspect `'dlq:orders-outbox'`).
 - `queue.delete(queueName, positions)`: force-delete specific rows without a lease (e.g., discard bad DLQ messages).
 - `queue.redrive(fromQueue, toQueue, { positions? | limit? })`: move rows from `'dlq:orders-outbox'` back to `'orders-outbox'` to reprocess them.
 
 **Holding on Q34:** Unify all `MessageQueue` methods (`ack`, `nack`, `renewLease`, `read`, `delete`, `redrive`) on **`position: string`** (padded `ProcessorCheckpoint`, matching `message.metadata.channel.position`) — **Option A** — or keep `seq: bigint` on `ack`/`nack`/`renewLease` (**Option B**)?
 
-*(Or tell me if you'd prefer different names for `read`/`delete`/`redrive`, e.g. `peek` instead of `read`.)*
+_(Or tell me if you'd prefer different names for `read`/`delete`/`redrive`, e.g. `peek` instead of `read`.)_
 
 **Clarifying Question 2 from Oskar:**
 those methods seem different to our emmett conventions, where do those names come from?
@@ -2531,6 +2636,7 @@ Here is where each name came from vs. Emmett's existing conventions:
 - **`redrive`:** AWS SQS / `pg-boss` DLQ replay term — **`move`** (or `redrive`) is more broker-neutral (`move(fromQueue, toQueue, ...)`).
 
 If we align everything cleanly with Emmett:
+
 - `enqueue`, `claim`, `ack`, `nack`, `renewLease`, `peek`, `delete`, `move` (or `redrive`), `resetCheckpoint`
 - And unify every method on **`position: string`** (padded `ProcessorCheckpoint`, matching `message.metadata.channel.position` — **Option A**).
 
@@ -2562,6 +2668,7 @@ hm, what would be safest, thoughts?
 
 **Reply (Assistant):**
 **Option A (roll back and `STOP`) is safest and simplest:**
+
 - On a multi-processor consumer sharing one `MessageSource` (`'p1'` and `'p2'`), live-rewinding the shared cursor in Option B forces `'p2'` to re-read and skip all historical messages too, and adds a new seek protocol into `pollingMessageSource`.
 - With Option A, `'MISMATCH'` (just like `'TAKEN_OVER'`) rolls back the stale batch immediately so zero corrupt writes commit and stops that processor cleanly; restarting the consumer resumes from the reset checkpoint.
 
@@ -2610,24 +2717,27 @@ To the previous question. btw. shouldn't we have for PostgreSQL and SQLIte proes
 how could m2 fail if m3 succeeded for stream and offset based?
 
 **Reply (Assistant):**
+
 1. **On Q36 (`messageStore` + forwarding outputs to queues):**
    Yes! `postgreSQLQueueConsumer` and `sqliteQueueConsumer` already hold the `pool`, so passing `messageStore` (e.g., an event store wired with `forwardToQueue`) binds `context.session.messageStore` to the same transaction — AND exposing `queue` on `context.session` also lets any `reactor` or `workflowProcessor` enqueue outputs directly into queues in the same transaction. (Standalone queue consumers without `emt_messages` simply omit `messageStore` unless registering a `workflowProcessor`.)
 
 2. **On Q37 ("how could `m2` fail if `m3` succeeded on a stream / offset consumer?"):**
-   Only when an `eachBatch` handler calls an **external batch API** like AWS SQS `SendMessageBatch([m1, m2, m3])` where SQS accepts `m1` and `m3` and rejects `m2`. Because an offset consumer only stores **one single cursor** in `emt_processors`, it cannot record *"done `m1` and `m3`, retry `m2`"* — it would either have to stop at `m1` (which existing `STOP` + `lastSuccessfulMessage: m1` already does!) or dead-letter `m2`.
+   Only when an `eachBatch` handler calls an **external batch API** like AWS SQS `SendMessageBatch([m1, m2, m3])` where SQS accepts `m1` and `m3` and rejects `m2`. Because an offset consumer only stores **one single cursor** in `emt_processors`, it cannot record _"done `m1` and `m3`, retry `m2`"_ — it would either have to stop at `m1` (which existing `STOP` + `lastSuccessfulMessage: m1` already does!) or dead-letter `m2`.
    - That is why **Option A** (keeping `PARTIAL` strictly on `QueueBatchMessageHandlerResult` for `type: 'queue'` & `publishAfterCommit`) gives compile-time safety so offset consumers use `lastSuccessfulMessage` / dead-lettering instead of silently skipping `m2`.
 
 **Holding on Q37:** **A** (`QueueBatchMessageHandlerResult` only) or **B** (global `BatchMessageHandlerResult`, runtime `STOP` on offset consumers)?
 
 **Follow-up Question 2 from Oskar:**
-Then  either we should reject batch or deadletter m2, probably defininable by policy? How others are doing it?
+Then either we should reject batch or deadletter m2, probably defininable by policy? How others are doing it?
 
 **Reply (Assistant):**
 How others handle partial batch failure:
+
 - **Competing queues (AWS SQS + Lambda `ReportBatchItemFailures`, `pgmq`, `pg-boss`, `River`, `Solid Queue`):** Per-message rows allow acking `m1` & `m3` while nacking or dead-lettering only `m2`.
 - **Offset streams (Kafka, RabbitMQ Streams, `Watermill SQL Offset`, `pg_broker`, `Tansu`):** Only one monotonic offset exists, so they never skip `m2` for later retry — they either **dead-letter `m2` (when `DeadLetterPolicy` matches) and commit offset `m3`**, OR **reject/roll back the whole batch** if `m2`'s error is retryable.
 
 That gives two clean choices for **Q37**:
+
 - **A — Keep `PARTIAL` only on `QueueBatchMessageHandlerResult`** (`type: 'queue'` + `publishAfterCommit`); offset `eachBatch` keeps existing `BatchMessageHandlerResult` (`ACK`/`SKIP`/`STOP` + `lastSuccessfulMessage`, or throwing to isolate per Q29).
 - **B — Put `PARTIAL` on global `BatchMessageHandlerResult` governed by `DeadLetterPolicy`:** on `type: 'queue'`, failed items are nacked or dead-lettered individually; on offset streams (`eventStoreConsumer` / `type: 'stream'`), if **all** `failedMessages` match `DeadLetterPolicy` they are dead-lettered and the checkpoint advances past the batch, otherwise the batch is rejected (rolled back and retried/`STOP`).
 
@@ -2637,6 +2747,7 @@ That gives two clean choices for **Q37**:
 What are the downsides?
 
 **Reply (Assistant):**
+
 - **Downside of A (`QueueBatchMessageHandlerResult` only):** Adds a second batch-result type, and an `eventStoreConsumer` / `type: 'stream'` batch forwarder (e.g., SQS `SendMessageBatch`) cannot report `m2` as permanently failed without throwing and re-running the batch 1-by-1.
 - **Downside of B (global `BatchMessageHandlerResult` + `DeadLetterPolicy`):** Slightly more settlement logic in `MessageProcessor`, and assumes a handler returning `PARTIAL` on an offset stream did not already commit partial SQL mutations for `m2` inside the shared transaction (naturally true for broker forwarders like SQS; SQL handlers throwing still roll back per Q29).
 
@@ -2647,6 +2758,7 @@ I'm still having a hard time deciding based on what you wrote and judging which 
 
 **Reply (Assistant):**
 **Option A is both safer and least surprising:**
+
 - **Why safer:** An offset stream (`eventStoreConsumer` / `type: 'stream'`) has one cursor and literally cannot retry `m2` after committing `m3`. With Option B, returning `PARTIAL` on a transient error surprises users by rolling back `m1` and `m3` anyway, and risks committing partial SQL writes made before `PARTIAL` was returned.
 - **Why least surprising:** TypeScript tells the user up front what actually works — `PARTIAL` is available on `type: 'queue'` (`eachBatch` & `publishAfterCommit`, where each row has its own lease), while offset streams keep Emmett's existing `BatchMessageHandlerResult` (`ACK`/`SKIP`/`STOP` with `lastSuccessfulMessage`, plus Q29's clean rollback-and-isolate dead-lettering on throw).
 
@@ -2677,12 +2789,14 @@ looks reasonable, but how others are doing itt? I'm only unsure if our default s
 
 **Reply (Assistant):**
 You are right — checking our audited tools confirms **none of them silently dead-letter to a separate queue by default**:
+
 - **`pg-boss`:** Only moves failed jobs to a `dead_letter` queue if `deadLetter` is explicitly configured; otherwise they fail in place.
 - **`Wolverine`:** Empty default dead-letter rules (never dead-letters by default; users opt into explicit rules).
 - **`AWS SQS`:** `RedrivePolicy` / DLQ is 100% opt-in.
 - **`PGMQ`:** No automatic DLQ (keeps retrying on `vt` expiry).
 
 Making **dead-lettering opt-in everywhere** (both `eventStoreConsumer` AND `queueConsumer`) is much safer — no messages silently disappearing into an unmonitored `dlq:` queue:
+
 - **Without `deadLetter` configured (default):**
   - `eventStoreConsumer` / `type: 'stream'` → stops the processor on unhandled error (Emmett's existing fail-loudly behavior).
   - `type: 'queue'` → nacks with `nackBackoff` (stays visible in the source queue and keeps retrying).
@@ -2714,12 +2828,14 @@ what would be lock for sqlite processors?
 do we need it?
 
 **Reply (Assistant):**
+
 - **What it is:** The same durable `emt_processors` row lease (`status = 'running'`, `processor_instance_id`, `last_updated`) via single-statement atomic `INSERT ... ON CONFLICT DO UPDATE ... RETURNING` SQL — works on `sqlite3`, `d1`, and `durableObject`.
 - **Do we need it?**
   - **Single-process `sqlite3` / Durable Object actor:** No (only 1 instance runs).
   - **Cloudflare D1 (multiple Workers polling one D1 DB) or multi-process Node.js on one SQLite file:** Yes — without it, 2 Workers process duplicate batches concurrently until one hits checkpoint `MISMATCH`.
 
 **Holding on Q39:**
+
 - **A:** Wire `sqliteProcessorLock` by default on SQLite processors (PG parity).
 - **B:** Ship `sqliteProcessorLock` as **opt-in** on SQLite processors (0 extra writes for single-process `sqlite3`/DO; 1 line to enable on multi-Worker D1).
 - **C:** Defer `sqliteProcessorLock` to a follow-up (just fix the existing SQLite `storeProcessorCheckpoint` `version`/`BigInt` bugs now).
@@ -2743,7 +2859,7 @@ On a `type: 'queue'` `QueueConsumer` running multiple processors via `Promise.al
 - **A — Expose only `context.lease.renew` on `QueueConsumer` handlers** (`{ leaseToken, renew }` in `eachMessage`, `{ renew }` in `eachBatch`), keeping manual `ack`/`nack` strictly on the low-level `MessageQueue` API (`queue.ack`, `queue.nack`). Handlers signal outcomes via return values (`void` / `ACK` / `SKIP` / `STOP` / `PARTIAL`) or throwing — zero multi-processor settlement race.
 - **B — Keep manual `context.lease.ack()` / `nack()` on `eachMessage`**, and disallow/throw if called on a `QueueConsumer` with more than 1 processor registered.
 
-**A** or **B**? *(Once you answer, I'll write `spec.md` Revision 3 — including the cleaner gradual `## Solution`, research links in `Further Notes`, built-in migration `queues` provisioning, full OTel/queue metrics, and all 11 r2 fixes — and run the final two-axis re-review!)*
+**A** or **B**? _(Once you answer, I'll write `spec.md` Revision 3 — including the cleaner gradual `## Solution`, research links in `Further Notes`, built-in migration `queues` provisioning, full OTel/queue metrics, and all 11 r2 fixes — and run the final two-axis re-review!)_
 
 **Clarification Needed from Oskar:**
 I don't understand. we should just return result not doing any modifications
@@ -2765,6 +2881,7 @@ Also did you note my request for fixing the spec solution etc. and also includin
 What's the question behind the question? Why would handler modify anything, do we have such case now in emmett? I don't recall it
 
 **Reply (Assistant):**
+
 1. **Yes — all 4 of your r2 requests are logged in `qa.md` for `spec.md` r3:**
    - Clean, gradual user-facing rewrite of `## Solution` (moving column/option details strictly into `## Implementation Decisions`).
    - Clickable relative links to `qa.md`, `architecture-analysis.md`, and all research `findings.md` files in `## Further Notes`.
@@ -2783,8 +2900,9 @@ any tradeoffs in A1?
 
 **Reply (Assistant):**
 Two honest tradeoffs of **A1**:
+
 1. **Hung-handler risk if `autoRenewLease` is on:** If a handler hangs on a socket with no timeout, an unbounded background timer would keep renewing its lease forever. Fix: keep `autoRenewLease` **opt-in** (`false` by default) with an optional `maxLeaseDurationInMs` cap (and in Lambda, the invocation timeout also bounds it).
-2. **No ad-hoc per-message extension inside a `QueueConsumer` handler:** A handler cannot decide mid-run *"extend just this message by 120s"* — it either uses `leaseTimeoutInMs` / `autoRenewLease` on the consumer, or uses low-level `MessageQueue.claim` + `renewLease` directly.
+2. **No ad-hoc per-message extension inside a `QueueConsumer` handler:** A handler cannot decide mid-run _"extend just this message by 120s"_ — it either uses `leaseTimeoutInMs` / `autoRenewLease` on the consumer, or uses low-level `MessageQueue.claim` + `renewLease` directly.
 
 **Holding on Q40:** Lock in **A1** (handlers return results only; zero lease methods on handler `context`; opt-in `autoRenewLease` with optional `maxLeaseDurationInMs` on `QueueConsumer`; manual `ack`/`nack`/`renewLease` on `MessageQueue`) and write `spec.md` r3?
 
@@ -2793,6 +2911,7 @@ why would it do 2? also why would it extend? I don't understand this why would i
 
 **Reply (Assistant):**
 Concrete example of why lease extension exists:
+
 - Suppose `leaseTimeoutInMs` is `30s` (so if a Lambda crashes, another Lambda takes over within 30s).
 - Now suppose one slow job takes `45s` (e.g., calling a slow external API or processing a large batch).
 - Without extending the lease, at `t = 31s` a second Lambda thinks Worker 1 died and processes the **same message at the same time**.
@@ -2807,6 +2926,7 @@ Are you saying that you want to have visibility timeout like in SQS, not like Ra
 
 **Reply (Assistant):**
 Yes — **because PostgreSQL/SQLite over RDS Proxy, PgBouncer, Lambda, and D1 has no persistent worker TCP socket**:
+
 - **RabbitMQ** keeps a live TCP connection open per consumer; when a consumer crashes, the dropped TCP socket immediately re-queues unacked messages.
 - **PostgreSQL / SQLite / Serverless** cannot hold a DB connection/transaction or session lock open while a Lambda calls SQS or processes a job (that pins RDS Proxy, breaks PgBouncer, locks SQLite WAL, and doesn't exist on D1). So every audited SQL queue (`pgmq` `vt`, `pg-boss` `expire_seconds`/`heartbeat_seconds`, `River` `stuck_horizon`, `Liteque` `expireAt`, `Solid Queue` heartbeat timeout) uses a **time-bounded lease (`visible_at` + `leaseTimeoutInMs`)** to detect crashes automatically.
 
@@ -2846,7 +2966,7 @@ A1 is also strictly safer to ship first: nothing leaks onto handler `context`, t
 Lock in **A1** for **Q40** and proceed to `spec.md` Revision 3 + r3 two-axis review?
 
 **Answer:**
-I'd prefer not to  have such issue
+I'd prefer not to have such issue
 
 ## Q41 (spec r4). Opt-in `sqliteProcessorLock` Option Shape (`Quality-1`)
 
@@ -2864,6 +2984,7 @@ lock?: {
 PostgreSQL builds `postgreSQLProcessorLock` internally so it shares the processor's own `processorId`, `processorInstanceId`, `version`, and `partition`. If a caller constructs `sqliteProcessorLock(...)` externally with a different `processorInstanceId`, fenced checkpoint writes fail with `'TAKEN_OVER'`. Also, passing `lock: sqliteProcessorLock(...)` directly does not match core `ProcessorLockOptions` (`{ lock?, acquisitionPolicy? }`).
 
 Options:
+
 - **A (recommended):** Match PostgreSQL's `lock` shape with opt-in activation on `sqliteReactor` / `sqliteProjector` / `sqliteWorkflowProcessor`:
   `lock?: boolean | { lock?: ProcessorLock<SQLiteProcessorHandlerContext<Driver>>; acquisitionPolicy?: LockAcquisitionPolicy; timeoutSeconds?: number };`
   Omitted or `false` = no lock (zero lock writes). `true` or `{ timeoutSeconds: 30, ... }` = wires `sqliteProcessorLock` internally with the processor's own `processorInstanceId`, `processorId`, `version`, and `partition` (while still accepting a custom `lock: { lock: customLock }`).
@@ -2873,8 +2994,6 @@ Which option do you prefer?
 
 **Answer:**
 A
-
-
 
 ## Q42 (spec r4). Observable Queue Gauges, Span Flow, Conventional `MessagingAttributes`, and `renewLease` Telemetry (`Quality-2` & `Quality-3`)
 
@@ -2894,13 +3013,14 @@ We need to settle two details for `emmett.queue.pending.count`, `emmett.queue.in
      - **2a (recommended):** `now - MIN(visible_at)` (overdue wait time since the oldest ready message became eligible for delivery, so intentionally delayed messages do not spike lag the moment they unlock).
      - **2b:** `now - MIN(created_at)` (total age since enqueue, including any intentional delay or retry backoff).
 
-*(Also for `Quality-3` (`spec`): on `emmett.queue.lease.renew`, record `emmett.queue.lease.renew.message.count` alongside `emmett.queue.lease.renew.result` with explicit values `'renewed' | 'partial' | 'expired'`.)*
+_(Also for `Quality-3` (`spec`): on `emmett.queue.lease.renew`, record `emmett.queue.lease.renew.message.count` alongside `emmett.queue.lease.renew.result` with explicit values `'renewed' | 'partial' | 'expired'`.)_
 
 **Clarification from Oskar:**
 I mean, it should be the same as for the current consumers and poll=>batch=>message, right?
 
 **Confirmation (Assistant):**
 Yes — exact match with current `consumers.ts`:
+
 - Same trace flow: `poll` (`emmett.consumer.poll` / `emmett.queue.claim`) -> `deliver` (`emmett.consumer.deliver`) -> batch (`emmett.processor.handle`) -> message (`emmett.processor.message.handle`), plus `ack`/`nack`/`dead_letter`.
 - Same gauge owner & lifecycle (Option A): `QueueConsumer` registers `emmett.queue.pending.count`, `emmett.queue.in_flight.count`, and `emmett.queue.lag.duration` on `start()` and removes them on `stop()`/`close()`, sharing one `queue.getStats(queueName)` query per collection cycle.
 - Row definitions: `pending.count` = `visible_at IS NOT NULL AND visible_at <= now`; `in_flight.count` = `visible_at > now AND lease_token IS NOT NULL` (excluding delayed/nacked rows); `lag.duration` = `now - MIN(visible_at)` over ready rows (`0` when `pending.count === 0`).
@@ -2908,7 +3028,6 @@ Yes — exact match with current `consumers.ts`:
 
 **Answer:**
 Also we should include other conventional messaging attributes
-
 
 ## Q43 (spec r5). Observable Gauges on `type: 'queue'` vs `type: 'stream'` (`Quality-1`)
 
@@ -2920,30 +3039,32 @@ Confirm: `type: 'queue'` `QueueConsumer` registers the 3 `emmett.queue.*` depth/
 **Answer:**
 Yes, not it make sense, agreed, we should be precise in plan, not say just count but list, metrics, spans etc, are expectations for acceptance criteria, they should be also precise on examples
 
-
 ## Q44 (spec r6 / plan r3). Plan r2 Review Resolutions (`Spec-1`, `Spec-2`, `Steps-4`, Capability Steps, Early Outbox, Gradual OTel)
 
 **Questions & Discussion:**
+
 1. **19-digit vs 20-digit padding (`Steps-4`):** Emmett's existing `bigInt.toNormalizedString` / `bigIntProcessorCheckpoint` pads to 19 digits (`'0000000000000000001'`), not 20. Fix all 20-digit literals in `spec.md` and `plan.md` to 19 digits so sorting matches existing checkpoints.
 2. **Unlocked/custom-locked `processor_instance_id` fencing (`Spec-1`):** Without a DB lock (default SQLite, or custom external lock), restarting generates a new random `processorInstanceId` without updating `emt_processors`, which would falsely fail with `'TAKEN_OVER'`. Fix: only write and check `processor_instance_id` when `postgreSQLProcessorLock` or `sqliteProcessorLock` is active; otherwise pass `unknownTag` and skip instance-ID fencing.
 3. **Cloudflare D1 session + `DB.batch` atomicity (`Spec-2`, `Steps-9`):** D1 wraps a single `execute.batchCommand([...])` in one atomic SQLite transaction (used via D1's session + batch combination for outbox append, `queue.move`, DLQ move, and DLQ enqueue + checkpoint advance), while interactive multi-statement SQL rollback across separate `await`s in user handlers applies only to PostgreSQL, `sqlite3`, and `durableObject` (on D1, `'MISMATCH'`/`'TAKEN_OVER'` still stops without advancing the checkpoint).
 4. **Capability-based 6-step plan (`Steps-7`):** Split by capability instead of by package, move transactional outbox hooks early (Step 4, right after competing queues), and build OpenTelemetry gradually inside each step instead of a final rewrite step.
 
 **Answers:**
+
 - 1: `19 but why did you write 20?` -> `ok`
 - 2: `ok`
 - 3: `Yes, we need to ensure it's correctly using session+batch combination.` -> `ok`
 - 4: `Maybe we should split steps by capabilities not by the package?` / `why transactional outbox hooks come in the end? Plus why otel in the end, they should come together with implementation, can be gradually, but putting it on step 7 will force the rewrite in all files.` -> `lgtm`
 
-
 ## Q45 (spec r7 / plan r4). Plan r3 Review Resolutions (`Spec-1`, `Steps-1`, `Steps-2`, `Steps-3`)
 
 **Decisions confirmed:**
+
 1. **`Steps-1`:** PG `store_processor_checkpoint` includes `"processor_instance_id"` in its `INSERT` statement (and checks owner mismatch in fallback `SELECT`s); SQLite `readProcessorCheckpoint` filters by `version`, `sqliteCheckpointer.read` normalizes the `'0000000000000000000'` lock placeholder to `null`, and SQLite `storeProcessorCheckpoint` replaces placeholder rows on `UniqueConstraintError` (matching PG parity).
 2. **`Spec-1` + `Steps-2` (Option B):** Update SQLite `buildMessageInsertQuery` (`appendToStream.ts`) to `FROM json_each(?)` (1 single bound JSON parameter, zero SQL injection risk, staying under D1's 100-bound-parameter limit even for 30+ event appends) and compute `streamPosition` once without double-adding `expectedStreamVersion`.
 3. **`Steps-3`:** `processors.ts` forwards `{ transaction: context.session?.transaction }` into `deadLetter.queue.enqueue` on transactional stores (PG, `sqlite3`, `durableObject`), and on Cloudflare D1 combines the `json_each(?)` DLQ insert + `emt_processors` checkpoint update into one `execute.batchCommand` call (verified by spying on `execute.batchCommand` in Test 9.7).
 
 **Answer:**
+
 1. ok
 2. Ok, thenlet's go with B
 3. ok
@@ -2952,17 +3073,18 @@ Yes, not it make sense, agreed, we should be precise in plan, not say just count
 
 **Question:**
 Before running `run-plan` on `main`, confirm 4 items:
+
 1. Constructor options, `schema`, and `close()` on `getPostgreSQLMessageQueue` / `getSQLiteMessageQueue` (follow existing `getPostgreSQLEventStore` / `getSQLiteEventStore` conventions, including `emmett-sqlite`'s driver-agnostic pattern and ESLint restrictions banning `node:*` and direct driver imports in `src/queues/`).
 2. Migration version/IDs for Step 1 & Step 5 (`1_1_0` folder and `'1.1.0'` version, keeping PG's existing `1_1_0.migration.ts` aligned without wiring unrelated staged `1.1.0` migrations).
 3. Preserve `SQLiteEventStoreHooks<EventStoreDriver>` generic from `main` commit `cf10ad68` when adding `onAfterCommit` and hook arrays.
 4. Split the 29-AC competing-queue step so `emmett` core lands first (Step 3), followed by `emmett-postgresql` (Step 4) and `emmett-sqlite` (Step 5) which have zero overlapping files and can run in parallel.
 
 **Answer:**
+
 1. We should follow the existing conventions.
 2. yes, 1.1.0
 3. ok
 4. Maybe you could parallelise it?
-
 
 ## Q47 (Step 1 review — `Step-4`). `ProcessorLock.renew` Error Handling, Retry Policy, and Isolation
 
@@ -2970,6 +3092,7 @@ Before running `run-plan` on `main`, confirm 4 items:
 What should happen when `ProcessorLock.renew` throws an error (transient DB/network error vs. non-transient error) during an idle poll or long-running batch, versus when `ProcessorLock.renew` returns `false` (another replica took over)?
 
 **Discussion & Research (`lock-renewal-error-handling/findings.md`):**
+
 - Checked DB-backed queues (River, Oban, `pg-boss`, Graphile Worker) and Emmett's own retry/isolation code (`DefaultMessageHandlerRetryOptions`, `DefaultConsumerReadRetryOptions`, `isTransientError`, and `processors.ts` `handleBatch` L1412–1415 where a failed processor sets `isActive = false` and returns `STOP` without crashing sibling processors on the same consumer).
 - Agreed rule (consistent with Emmett's `handleBatch`, `DefaultConsumerReadRetryOptions` resiliency, and River/Oban):
   - **Takeover (`renew` returns `false`):** Never retry; stop only that processor (`isActive = false`), no error thrown. Sibling processors keep running. (Future leader-election / standby mode can later turn this into standby polling instead of stopping.)
@@ -2977,12 +3100,12 @@ What should happen when `ProcessorLock.renew` throws an error (transient DB/netw
   - **Non-transient error (`shouldRetryError(err) === false`):** Do not retry; log `emmett.processor.lock.renew.exception` at `error` level and stop only that processor (`isActive = false`) so sibling processors on other DBs/targets keep running.
 
 **Answer (verbatim):**
+
 - "Shouldn't we have retry policy retrying transient errors? The other case if someone tookover lease, then shouldn't we stop? for sure we should log as in other places. We should definitely try renewing in the time part of the time. Also how other tools are doing it?"
 - "we should have default policy, we already have retries for transient errors, check our code, and explicit that user can override. Also you did a research on real queues, I was refering to those on top of dbs..."
 - "In general eventually we should have some sort of leader election eventually, so if the other processor took over, then stop work, but try slower if we can take over (e.g. when the other died). Thoughts?"
 - "why would we stop consumer, procesor may be totally different db, target and whatever"
 - "ok, but review it with consistency in our design and code, plus how other tools are doing it"
-
 
 ## Q48 (Step 1 review — `Step-7`). Processor Owns 100% of Lock Renewal (No `MessageProcessor.renewLock?`, No `consumers.ts` Lock Coupling, No `WeakMap`)
 
@@ -2990,24 +3113,163 @@ What should happen when `ProcessorLock.renew` throws an error (transient DB/netw
 Should `renewLock?` be added to the public `MessageProcessor` interface for `consumers.ts` to call on idle polls, or should `processors.ts` own 100% of lock renewal internally via a single `unref`'d timer started on `start()` and cleared on `close()` / takeover / non-transient error?
 
 **Decision:**
+
 - Move lock renewal 100% inside `processors.ts` using one `unref`'d timer firing every `renewIntervalInMs` (covering both idle time and long-running batches, and resetting after successful checkpoint writes so active processors do not issue redundant renewals).
 - Do NOT add `renewLock?` to the public `MessageProcessor` interface.
 - Keep `consumers.ts` blind to locks (remove `renewProcessorLocks` and its swallowed `try/catch`; on empty polls, `consumers.ts` only checks `processors.some((p) => p.isActive) ? 'CONTINUE' : 'STOP'`).
 - Never use `WeakMap` as a workaround to share hidden state across modules (recorded in `AGENTS.md`).
 
 **Answer (verbatim):**
+
 - "why try { await p.renewLock(context); } catch { return; } swallows error?! and why is consumer doing that, this shouldn't be responsibility of consumer imho."
 - "annd no weak maps ever, note it down in rules and agents.md that if you want to use WeakMap that means that you're trying to hack around and you should stop and reconsider"
 - "Dude, consumer should be dumb, it should just poll and pas to consumers, consumers should be "smart", check our implementations we had on main, and readhttps://event-driven.io/en/consumers_processors_in_emmett/, unless this is breaking something then we should follow that"
 - "yes"
 
-
 ## Q49 (Step 1 review — `Standards-2`, `Standards-3`). Migration ID Convention & Lock Renewal Logging Ownership
 
 **Confirmation against existing conventions:**
+
 - **`Standards-2` (migration IDs):** Per Q46 ("follow the existing conventions") and adjacent migrations in `emmett-postgresql` and `emmett-sqlite`, use `semver:kebab-case`: `emt:postgresql:eventstore:1.1.0:processor-lock-fencing`, `emt:sqlite:eventstore:1.1.0:processor-lock-timestamps`, and (Step 7) `emt:postgresql:eventstore:1.1.0:processors-default-partition`.
 - **`Standards-3` (renewal logging):** Per `design/telemetry-naming.md` L173–180, `spec.md` L723, and existing `postgreSQLProcessorLock` (`tryAcquire`/`release` emit 0 logs), `processors.ts` exclusively logs `emmett.processor.lock.renew.exception` (`error`) and `emmett.processor.lock.renew.retry` (`warn` on transient retries); PG/SQLite lock implementations only set span attributes (no `{ ...renewScope }` spy wrapper); `'taken_over'` stays 0 logs (span attribute only).
 
 **Answer:**
+
 - "ok, so review questions in that terms, maybe we had them already explained, right?"
 - "yes"
+
+## Q50 (spec r11 / PR #480 review). Lock Key Schema Scoping Format
+
+**Question:**
+How should `toProcessorLockKey`, `toProjectionLockKey`, `toSQLiteProcessorLockKey`, and PostgreSQL queue advisory locks include `databaseSchemaName` without assuming `'public'` (breaking `search_path`), breaking blue-green deployments for default apps, or creating ambiguous prefixes against colon-containing partitions like `'emt:default'`?
+
+**Answer (verbatim):**
+
+- "also databaseSchemaName && databaseSchemaName !== 'public' ? `${databaseSchemaName}:${partition}:${projectionName}:${version}` : `${partition}:${projectionName}:${version}`; if this is format, then how will you know what format is it?"
+- "I mean, I'd like to have it proper, but I don't want to break existing apps, so I'm not sure how to evolve that and allow blue green deployment"
+- "man, current_schema is even riskier, as processors table may be eventually in different schema, if we use schema it has to be explicit, so either it's provided or some placeholder or none, so my suggestion is to put schema name at the end, then it'll be easily settable and parse'able"
+
+**Decision locked:**
+
+- Put optional `databaseSchemaName` **at the end**, only when explicitly provided (`databaseSchemaName !== undefined`, never checking `!== 'public'` and never using `current_schema()`):
+  - `toProcessorLockKey` / `toSQLiteProcessorLockKey`: `${partition}:${processorId}:${version}` when omitted; `${partition}:${processorId}:${version}:${databaseSchemaName}` when explicit.
+  - `toProjectionLockKey`: `${partition}:${projectionName}:${version}` when omitted; `${partition}:${projectionName}:${version}:${databaseSchemaName}` when explicit.
+  - PostgreSQL queue advisory locks (`exclusive` / `fifo`): `${queueName}` when `databaseSchemaName` is omitted; `${queueName}:${databaseSchemaName}` when explicit.
+
+## Q51 (spec r11 / `Spec Quality-2`). `projector` Processing Scope & Consumer vs. Processor Responsibilities on `type: 'queue'`
+
+**Question:**
+On `type: 'queue'`, how do `QueueConsumer` and its processors (`reactor`, `projector`, `workflowProcessor`) split transaction boundaries and handler contexts while staying faithful to Emmett's dumb-consumer / smart-processor model?
+
+**Decision proposed:**
+
+- **Consumer (`QueueConsumer`):** dumb transport — runs short `queue.claim` (committed before delivery), delivers batches to registered processors, and settles (`ack`/`nack`/dead-letter) from their results; never owns handler transactions.
+- **Processors:** own their own `processingScope` and target DB:
+  - `reactor` on `type: 'queue'`: no checkpoint in `emt_processors`, so its `processingScope` opens **no DB transaction** (safe for SQS/HTTP calls).
+  - `projector` on `postgreSQLQueueConsumer` / `sqliteQueueConsumer` (`type: 'queue'`): uses its own `postgreSQLProcessingScope` / `sqliteProcessingScope` (short DB transaction per batch on its target pool — same pool by default or its own `connectionOptions` — with no checkpointer on `type: 'queue'`, and with checkpointer on `type: 'stream'`).
+
+**Answer (verbatim):**
+
+- "yes, double-check with how others do (other db-queues you researched) and also check if what I wrote doesn't answer next questions"
+- "ok, but I don't understand what's the agreement where claim will happen?"
+- "ok" (after clarifying that `QueueConsumer` / its polling source runs short `queue.claim`, commits before delivering to processors, processors run their own `processingScope` and return results only, and `QueueConsumer` settles `ack`/`nack`/`deadLetterMove` in a separate short tx)
+
+## Q52 (spec r11 / `Spec Quality-4`). `MessageQueue.move` Concurrency & Boundary Rules
+
+**Question:**
+For `queue.move(fromQueue, toQueue, options?)`:
+
+- Skip rows currently held by an active lease (`visible_at > now AND lease_token IS NOT NULL`, using `FOR UPDATE SKIP LOCKED` on PG) so concurrent `move` calls or active workers never double-move or steal an active lease.
+- Default `limit` to `100` when omitted; forbid passing both `positions` and `limit`; treat `fromQueue === toQueue` as a no-op returning `{ movedCount: 0, positions: [] }`.
+- Reject moving into a `type: 'stream'` queue with an `EmmettError`.
+
+**Answer (verbatim):**
+
+- "ok, but ensure that type system don't allow passing wrong value."
+
+**Decision locked:**
+
+- Enforce mutual exclusivity at compile time (`{ positions: string[]; limit?: never; transaction?: Transaction } | { positions?: never; limit?: number; transaction?: Transaction }`), plus runtime guard if called from untyped JS; skip actively leased rows (`FOR UPDATE SKIP LOCKED`); default `limit` to `100`; no-op on `fromQueue === toQueue`; reject moving into a `type: 'stream'` queue with an `EmmettError`.
+
+## Q53 (spec r11 / `Spec Quality-4`). Repeated `ensureQueuePartition` Calls on PostgreSQL
+
+**Question:**
+When `ensureQueuePartition(name, { type, ordering })` is called and a dedicated leaf partition for `name` already exists:
+
+- **A:** Idempotent no-op when matching `{ type, ordering }`; throw `EmmettError` on conflict.
+- **B:** Add missing index on `'standard'` -> `'fifo'`, throw only on `type` conflict.
+- **C:** Always idempotent no-op.
+
+**Answer (verbatim):**
+
+- "I think A for now, we can always add B or C, right? Why would someone want to upgrade from standard to fifo? Does other tools allow that?"
+
+**Decision locked:**
+
+- **Option A:** Idempotent no-op if the existing dedicated partition matches `{ type, ordering }`; throw `EmmettError` if `type` or `ordering` conflicts.
+
+## Q54 (spec r11 / `Spec Quality-5`). Dropping `.drain()` from `QueueConsumer` in Favor of `MessageConsumer` Lifecycle
+
+**Question:**
+Should `QueueConsumer` drop `.drain()` completely (Option 1) so it keeps Emmett's exact `MessageConsumer` lifecycle API (`start()`, `stop()`, `close()`, `whenStarted()`, `isRunning`, `consumerId`, `processors`) using `stopWhen: { noMessagesLeft: true }` + `start()` (and optional `signal?: AbortSignal` on options / `stop()` on SIGTERM), or keep `.drain()` on `type: 'queue'` only (Option 2)?
+
+**Answer (verbatim):**
+
+- "I don't understand, why would we even expose drain on consumer? This should happen internally"
+- "drain can only be on queue imho"
+- "why would consumer api change?"
+- "1"
+
+**Decision locked:**
+
+- **Option 1:** Drop `.drain()` from `QueueConsumer`. Keep the exact `MessageConsumer` lifecycle API (`start()`, `stop()`, `close()`, `whenStarted()`, `isRunning`, `consumerId`, `processors`) with `stopWhen: { noMessagesLeft: true }` (and optional `signal?: AbortSignal` on options for graceful mid-batch abort + `context.signal`). Reverses the earlier `.drain()` method across ACs 4.1, 4.4, 4.6, etc.
+
+## Q55 (spec r11). What Messages `publishAfterCommit` Receives When `forwardToQueue` Uses `map`
+
+**Question:**
+When a user configures `forwardToQueue` with both `map` (transforming internal domain events into integration events) and fast-path `publishAfterCommit` (publishing to an external broker right after commit):
+
+- **A:** `publishAfterCommit` receives the mapped messages (matching what was written to `emt_queue_messages`, carrying `metadata.channel.position` and `metadata.messageId`, and matching `PARTIAL.failedMessages` back via `metadata.channel.position` / `metadata.messageId`).
+- **B:** `publishAfterCommit` receives the original domain events passed to `appendToStream`.
+
+**Answer (verbatim):**
+
+- "sounds to me like A, thoughts?"
+
+**Decision locked:**
+
+- **Option A:** Pass the mapped messages (with `metadata.channel.position` and `metadata.messageId`) to `publishAfterCommit` so the fast path and fallback queue consumer share the exact same message shape and `PARTIAL.failedMessages` maps directly to enqueued positions.
+
+## Q56 (spec r11). Telemetry Counts on Partial `ack`, `nack`, and `renewLease` Batches
+
+**Question:**
+When `queue.ack`, `queue.nack`, or `queue.renewLease` receives `items` and the database only modifies `rowCount < items.length` rows (because some leases expired before the call), what should counters, histograms, and `messaging.batch.message_count` record?
+
+- **A:** Record `rowCount` everywhere (counters, histograms, and `messaging.batch.message_count` all report rows actually affected in the DB — no double-counting on expired leases, and `emmett.*` mirrors `messaging.batch.message_count`).
+- **B:** Record `rowCount` on counters (`emmett.queue.{ack,nack}.messages`), and `items.length` on `messaging.batch.message_count` / `emmett.queue.*.message.count`.
+
+_(Also locking straightforward queue defaults without over-scrutinizing: `peek` `limit` defaults to `100`; `renewLease` `leaseTimeoutInMs` defaults to `30_000`; `delayInMs` and `deliverAt` are mutually exclusive in the TypeScript union and forbidden on `type: 'stream'`.)_
+
+**Answer (verbatim):**
+
+- "A"
+
+**Decision locked:**
+
+- **Option A:** Record `rowCount` across counters, histograms, `emmett.queue.*.message.count`, and `messaging.batch.message_count`.
+
+## Q57 (spec r11 / `Plan Steps-1`). Replacing Q45's Cloudflare D1 `execute.batchCommand` Spy with Observable Miniflare Rollback Tests
+
+**Question:**
+Should D1 single-batch atomicity (outbox append and dead-letter + checkpoint update) be verified via:
+
+- **A:** Observable Miniflare D1 rollback (`ExpectedVersionConflictError` / checkpoint `MISMATCH` / `TAKEN_OVER` leaving 0 orphan rows in `emt_queue_messages`) and 30-event native 100-bound-parameter limit tests (reversing Q45 item 3's `execute.batchCommand` spy to follow `AGENTS.md`).
+- **B:** Keeping the `execute.batchCommand` spy as a documented exception for D1.
+
+**Answer (verbatim):**
+
+- "A, we should be testing on miniflare, plus we can always simulate with event store behaviours even the specific for storages in their packages, right?"
+
+**Decision locked:**
+
+- **Option A:** Reverse Q45 item 3's `execute.batchCommand` spy. Verify D1 single-batch atomicity on real Miniflare D1 via observable rollback/zero-orphan-row assertions, 30-event native 100-bound-parameter tests, and `EventStoreBehaviour` failure injection where needed (no SQL/executor spies anywhere in `plan.md`).
