@@ -1,7 +1,8 @@
 import { describe, it, onTestFinished } from 'vitest';
 import { assertDeepEqual, assertEqual, assertOk } from '../../testing';
 import { asyncAwaiter } from '../promises';
-import { onShutdown } from './gracefulShutdown';
+import { Scheduler } from '../scheduler';
+import { exitOnShutdown, onShutdown } from './gracefulShutdown';
 
 void describe('onGracefulShutdown', () => {
   void it('should register handler for SIGTERM in Node.js', () => {
@@ -35,21 +36,19 @@ void describe('onGracefulShutdown', () => {
     cleanup();
   });
 
-  void it('should handle both SIGTERM and SIGINT', () => {
+  void it('runs the handler once when a second signal arrives while the shutdown runs', () => {
     let count = 0;
     const handler = () => {
       count++;
     };
 
     const cleanup = onShutdown(handler);
+    onTestFinished(cleanup);
 
     process.emit('SIGTERM');
-    assertEqual(1, count);
-
     process.emit('SIGINT');
-    assertEqual(2, count);
 
-    cleanup();
+    assertEqual(1, count);
   });
 
   void it('should cleanup handlers when cleanup function is called', () => {
@@ -101,18 +100,13 @@ void describe('onGracefulShutdown', () => {
       count2++;
     });
 
-    process.emit('SIGTERM');
-
-    assertEqual(1, count1);
-    assertEqual(1, count2);
+    onTestFinished(cleanup2);
 
     cleanup1();
     process.emit('SIGTERM');
 
-    assertEqual(1, count1);
-    assertEqual(2, count2);
-
-    cleanup2();
+    assertEqual(0, count1);
+    assertEqual(1, count2);
   });
 
   void it('should add one process listener per signal for many handlers', () => {
@@ -272,5 +266,150 @@ void describe('onGracefulShutdown', () => {
     await resourcesClosed.wait;
 
     assertDeepEqual(['consumer', 'store'], calls);
+  });
+});
+
+void describe('exitOnShutdown', () => {
+  void it('exits with code 0 after every step has finished', async () => {
+    const calls: string[] = [];
+    const exited = asyncAwaiter();
+
+    const stopExiting = exitOnShutdown({
+      exit: (code) => {
+        calls.push(`exit ${code}`);
+        exited.resolve();
+      },
+    });
+    const stopClosingStore = onShutdown(
+      () => {
+        calls.push('resources');
+      },
+      { stage: 'resources' },
+    );
+    onTestFinished(() => {
+      stopExiting();
+      stopClosingStore();
+    });
+
+    process.emit('SIGTERM');
+    await exited.wait;
+
+    assertDeepEqual(['resources', 'exit 0'], calls);
+  });
+
+  void it('exits with code 1 after every step has finished when a handler failed', async () => {
+    const codes: number[] = [];
+    const exited = asyncAwaiter();
+
+    const stopExiting = exitOnShutdown({
+      exit: (code) => {
+        codes.push(code);
+        exited.resolve();
+      },
+    });
+    const stopClosingConsumer = onShutdown(() =>
+      Promise.reject(new Error('close failed')),
+    );
+    onTestFinished(() => {
+      stopExiting();
+      stopClosingConsumer();
+    });
+
+    process.emit('SIGTERM');
+    await exited.wait;
+
+    assertDeepEqual([1], codes);
+  });
+
+  void it('exits with code 1 when the steps take longer than the timeout', async () => {
+    const codes: number[] = [];
+    const scheduler = Scheduler.fixed();
+    const consumerClosed = asyncAwaiter();
+
+    const stopExiting = exitOnShutdown({
+      timeoutInMs: 10_000,
+      scheduler,
+      exit: (code) => codes.push(code),
+    });
+    const stopClosingConsumer = onShutdown(() => consumerClosed.wait);
+    onTestFinished(() => {
+      stopExiting();
+      stopClosingConsumer();
+      consumerClosed.resolve();
+    });
+
+    process.emit('SIGTERM');
+
+    await scheduler.advanceBy(9_999);
+    assertDeepEqual([], codes);
+
+    await scheduler.advanceBy(1);
+    assertDeepEqual([1], codes);
+  });
+
+  void it('exits only once when the steps finish before the timeout', async () => {
+    const codes: number[] = [];
+    const scheduler = Scheduler.fixed();
+    const exited = asyncAwaiter();
+
+    const stopExiting = exitOnShutdown({
+      timeoutInMs: 10_000,
+      scheduler,
+      exit: (code) => {
+        codes.push(code);
+        exited.resolve();
+      },
+    });
+    const stopClosingConsumer = onShutdown(() => {});
+    onTestFinished(() => {
+      stopExiting();
+      stopClosingConsumer();
+    });
+
+    process.emit('SIGTERM');
+    await exited.wait;
+    await scheduler.advanceBy(10_000);
+
+    assertDeepEqual([0], codes);
+  });
+
+  void it('exits with code 1 on a second signal while the steps run', () => {
+    const codes: number[] = [];
+    const consumerClosed = asyncAwaiter();
+
+    const stopExiting = exitOnShutdown({
+      exit: (code) => codes.push(code),
+    });
+    const stopClosingConsumer = onShutdown(() => consumerClosed.wait);
+    onTestFinished(() => {
+      stopExiting();
+      stopClosingConsumer();
+      consumerClosed.resolve();
+    });
+
+    process.emit('SIGTERM');
+    process.emit('SIGINT');
+
+    assertDeepEqual([1], codes);
+  });
+
+  void it('leaves the process running on a second signal once it is cancelled', () => {
+    const codes: number[] = [];
+    const consumerClosed = asyncAwaiter();
+
+    const stopExiting = exitOnShutdown({
+      exit: (code) => codes.push(code),
+    });
+    const stopClosingConsumer = onShutdown(() => consumerClosed.wait);
+    onTestFinished(() => {
+      stopClosingConsumer();
+      consumerClosed.resolve();
+    });
+
+    stopExiting();
+    process.emit('SIGTERM');
+    process.emit('SIGINT');
+
+    assertDeepEqual([], codes);
   });
 });

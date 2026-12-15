@@ -1,5 +1,9 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { onShutdown } from './gracefulShutdown';
+import {
+  exitOnShutdown,
+  onShutdown,
+  type ShutdownScheduler,
+} from './gracefulShutdown';
 
 describe('onShutdown', () => {
   it.each(['SIGTERM', 'SIGINT'] as const)(
@@ -14,6 +18,17 @@ describe('onShutdown', () => {
       stopListening();
     },
   );
+
+  it('runs the handler once when a second signal arrives while the shutdown runs', () => {
+    const handler = vi.fn();
+    const stopListening = onShutdown(handler);
+    onTestFinished(stopListening);
+
+    process.emit('SIGTERM');
+    process.emit('SIGINT');
+
+    expect(handler).toHaveBeenCalledOnce();
+  });
 
   it('stops listening after unregistering', () => {
     const handler = vi.fn();
@@ -173,5 +188,162 @@ describe('onShutdown', () => {
     ]).toEqual([sigtermListeners + 1, sigintListeners + 1]);
 
     cleanups.forEach((cleanup) => cleanup());
+  });
+});
+
+const pendingTimeouts = () => {
+  const timeouts = new Set<{ task: () => void; delayInMs: number }>();
+  const scheduler: ShutdownScheduler = {
+    schedule: (task, delayInMs) => {
+      const timeout = { task, delayInMs };
+      timeouts.add(timeout);
+      return { cancel: () => timeouts.delete(timeout) };
+    },
+  };
+  return { scheduler, timeouts };
+};
+
+describe('exitOnShutdown', () => {
+  it('exits with code 0 after every step has finished', async () => {
+    const calls: string[] = [];
+    const exited = Promise.withResolvers<void>();
+
+    const stopExiting = exitOnShutdown({
+      exit: (code) => {
+        calls.push(`exit ${code}`);
+        exited.resolve();
+      },
+    });
+    const stopClosingStore = onShutdown(
+      () => {
+        calls.push('resources');
+      },
+      { stage: 'resources' },
+    );
+    onTestFinished(() => {
+      stopExiting();
+      stopClosingStore();
+    });
+
+    process.emit('SIGTERM');
+    await exited.promise;
+
+    expect(calls).toEqual(['resources', 'exit 0']);
+  });
+
+  it('exits with code 1 after every step has finished when a handler failed', async () => {
+    const codes: number[] = [];
+    const exited = Promise.withResolvers<void>();
+
+    const stopExiting = exitOnShutdown({
+      exit: (code) => {
+        codes.push(code);
+        exited.resolve();
+      },
+    });
+    const stopClosingConsumer = onShutdown(() =>
+      Promise.reject(new Error('close failed')),
+    );
+    onTestFinished(() => {
+      stopExiting();
+      stopClosingConsumer();
+    });
+
+    process.emit('SIGTERM');
+    await exited.promise;
+
+    expect(codes).toEqual([1]);
+  });
+
+  it('exits with code 1 when the steps take longer than the timeout', () => {
+    const codes: number[] = [];
+    const { scheduler, timeouts } = pendingTimeouts();
+    const consumerClosed = Promise.withResolvers<void>();
+
+    const stopExiting = exitOnShutdown({
+      timeoutInMs: 10_000,
+      scheduler,
+      exit: (code) => codes.push(code),
+    });
+    const stopClosingConsumer = onShutdown(() => consumerClosed.promise);
+    onTestFinished(() => {
+      stopExiting();
+      stopClosingConsumer();
+      consumerClosed.resolve();
+    });
+
+    process.emit('SIGTERM');
+    const delays = [...timeouts].map(({ delayInMs }) => delayInMs);
+    timeouts.forEach(({ task }) => task());
+
+    expect({ delays, codes }).toEqual({ delays: [10_000], codes: [1] });
+  });
+
+  it('exits only once when the steps finish before the timeout', async () => {
+    const codes: number[] = [];
+    const { scheduler, timeouts } = pendingTimeouts();
+    const exited = Promise.withResolvers<void>();
+
+    const stopExiting = exitOnShutdown({
+      timeoutInMs: 10_000,
+      scheduler,
+      exit: (code) => {
+        codes.push(code);
+        exited.resolve();
+      },
+    });
+    const stopClosingConsumer = onShutdown(() => {});
+    onTestFinished(() => {
+      stopExiting();
+      stopClosingConsumer();
+    });
+
+    process.emit('SIGTERM');
+    await exited.promise;
+
+    expect({ codes, pendingTimeouts: timeouts.size }).toEqual({
+      codes: [0],
+      pendingTimeouts: 0,
+    });
+  });
+
+  it('exits with code 1 on a second signal while the steps run', () => {
+    const codes: number[] = [];
+    const consumerClosed = Promise.withResolvers<void>();
+
+    const stopExiting = exitOnShutdown({
+      exit: (code) => codes.push(code),
+    });
+    const stopClosingConsumer = onShutdown(() => consumerClosed.promise);
+    onTestFinished(() => {
+      stopExiting();
+      stopClosingConsumer();
+      consumerClosed.resolve();
+    });
+
+    process.emit('SIGTERM');
+    process.emit('SIGINT');
+
+    expect(codes).toEqual([1]);
+  });
+
+  it('leaves the process running on a second signal once it is cancelled', () => {
+    const codes: number[] = [];
+    const consumerClosed = Promise.withResolvers<void>();
+
+    const stopExiting = exitOnShutdown({
+      exit: (code) => codes.push(code),
+    });
+    const stopClosingConsumer = onShutdown(() => consumerClosed.promise);
+    onTestFinished(() => {
+      stopClosingConsumer();
+      consumerClosed.resolve();
+    });
+
+    stopExiting();
+    process.emit('SIGTERM');
+    process.emit('SIGINT');
+
+    expect(codes).toEqual([]);
   });
 });
