@@ -1,7 +1,12 @@
 import { v4 as uuid } from 'uuid';
-import { describe, it } from 'vitest';
+import { describe, expectTypeOf, it } from 'vitest';
 import { getInMemoryDatabase } from '../database';
-import { assertDeepEqual, assertEqual } from '../testing';
+import {
+  assertDeepEqual,
+  assertEqual,
+  assertFalse,
+  assertTrue,
+} from '../testing';
 import type { Event, ReadEventMetadata, RecordedMessage } from '../typing';
 import { asyncAwaiter } from '../utils';
 import {
@@ -14,7 +19,6 @@ import {
   defaultProcessingMessageProcessingScope,
   MessageProcessor,
   reactor,
-  type MessageProcessingScope,
 } from './processors';
 
 type TestEvent = Event<'test', { counter: number }>;
@@ -58,14 +62,10 @@ void describe('ProcessorCheckpoint.compare', () => {
 });
 
 void describe('Checkpointer.reset', () => {
-  void it('requires reset on the Checkpointer interface at compile time', () => {
-    // @ts-expect-error reset is required on Checkpointer
-    const incompleteCheckpointer: Checkpointer<TestEvent, TestMetadata> = {
-      read: () => Promise.resolve({ lastCheckpoint: null }),
-      store: () => Promise.resolve({ success: true, newCheckpoint: null }),
-    };
-
-    assertEqual(typeof incompleteCheckpointer.read, 'function');
+  void it('requires reset on a Checkpointer', () => {
+    expectTypeOf<
+      Omit<Checkpointer<TestEvent, TestMetadata>, 'reset'>
+    >().not.toExtend<Checkpointer<TestEvent, TestMetadata>>();
   });
 
   void it('resets a stored checkpoint to an explicit earlier position', async () => {
@@ -151,7 +151,7 @@ void describe('Checkpointer.reset', () => {
     assertDeepEqual(stored, { lastCheckpoint: pos1 });
   });
 
-  void it('isolates checkpoints by partition and version in inMemoryCheckpointer', async () => {
+  void it('keeps the checkpoints of other versions and partitions when resetting one partition', async () => {
     const checkpointer = inMemoryCheckpointer<TestEvent, TestMetadata>({
       database: getInMemoryDatabase(),
     });
@@ -293,7 +293,7 @@ void describe('Checkpointer.reset', () => {
     assertDeepEqual(stored, { lastCheckpoint: null });
   });
 
-  void it('rolls back the batch transaction and stops without retrying on live MISMATCH', async () => {
+  void it('rolls back the in-flight batch and stops without retrying when its checkpoint is reset during handling', async () => {
     const checkpointer = inMemoryCheckpointer<TestEvent, TestMetadata>({
       database: getInMemoryDatabase(),
     });
@@ -302,39 +302,28 @@ void describe('Checkpointer.reset', () => {
     const m3 = recordedEvent(3);
     const m4 = recordedEvent(4);
     const m5 = recordedEvent(5);
-
-    let committedRows: number[] = [];
-    let stagedRows: number[] = [];
-    const processingScope: MessageProcessingScope = async (
-      handler,
-      partialContext,
-    ) => {
-      stagedRows = [...committedRows];
-      const result = await defaultProcessingMessageProcessingScope(
-        handler,
-        partialContext,
-      );
-      if (!MessageProcessor.result.isError(result)) {
-        committedRows = [...stagedRows];
-      }
-      return result;
-    };
-
-    const enteredSecondBatch = asyncAwaiter<void>();
-    const releaseSecondBatch = asyncAwaiter<void>();
-    let secondBatchAttempts = 0;
+    let rolledBack = false;
+    const handlingM5 = asyncAwaiter<void>();
+    const finishM5 = asyncAwaiter<void>();
+    let m4Attempts = 0;
 
     const processor = reactor<TestEvent, TestMetadata>({
       processorId,
       checkpoints: checkpointer,
-      processingScope,
+      processingScope: async (handler, partialContext) => {
+        const result = await defaultProcessingMessageProcessingScope(
+          handler,
+          partialContext,
+        );
+        rolledBack = MessageProcessor.result.isError(result);
+        return result;
+      },
       retry: { retries: 3, minTimeout: 0 },
       eachMessage: async (message) => {
-        stagedRows.push(message.data.counter);
-        if (message.data.counter === 4) secondBatchAttempts++;
+        if (message.data.counter === 4) m4Attempts++;
         if (message.data.counter === 5) {
-          enteredSecondBatch.resolve();
-          await releaseSecondBatch.wait;
+          handlingM5.resolve();
+          await finishM5.wait;
         }
       },
     });
@@ -343,22 +332,20 @@ void describe('Checkpointer.reset', () => {
     await processor.handle([m1, m3], {});
 
     const inFlightBatch = processor.handle([m4, m5], {});
-    await enteredSecondBatch.wait;
-
+    await handlingM5.wait;
     await checkpointer.reset(
       { processorId, toPosition: m1.metadata.checkpoint },
       {},
     );
-    releaseSecondBatch.resolve();
+    finishM5.resolve();
 
-    const batchResult = await inFlightBatch;
-    const stored = await checkpointer.read({ processorId }, {});
-
-    assertDeepEqual(batchResult, { type: 'STOP', reason: 'MISMATCH' });
-    assertEqual(secondBatchAttempts, 1);
-    assertEqual(processor.isActive, false);
-    assertDeepEqual(committedRows, [1, 3]);
-    assertDeepEqual(stored, { lastCheckpoint: m1.metadata.checkpoint });
+    assertDeepEqual(await inFlightBatch, { type: 'STOP', reason: 'MISMATCH' });
+    assertTrue(rolledBack);
+    assertEqual(1, m4Attempts);
+    assertFalse(processor.isActive);
+    assertDeepEqual(await checkpointer.read({ processorId }, {}), {
+      lastCheckpoint: m1.metadata.checkpoint,
+    });
 
     await processor.close({});
   });

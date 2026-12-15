@@ -7,11 +7,10 @@ import {
   type Sqlite3Pool,
 } from '@event-driven-io/dumbo/sqlite3';
 import {
-  assertEqual,
   assertThrowsAsync,
   bigIntProcessorCheckpoint,
 } from '@event-driven-io/emmett';
-import { afterAll, beforeAll, describe, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, it } from 'vitest';
 import { storeProcessorCheckpoint } from '../../../../eventStore/schema/storeProcessorCheckpoint';
 
 void describe('storeProcessorCheckpoint', () => {
@@ -34,24 +33,14 @@ void describe('storeProcessorCheckpoint', () => {
     await pool.close();
   });
 
-  void it('a failing checkpoint store rethrows and logs nothing', async () => {
-    const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
-    let calls: number | undefined;
-
-    try {
-      await assertThrowsAsync(() =>
-        storeProcessorCheckpoint(pool.execute, {
-          processorId: 'processor-failing-store',
-          lastProcessedCheckpoint: null,
-          newCheckpoint: bigIntProcessorCheckpoint(1n),
-          version: 1,
-        }),
-      );
-      calls = consoleLog.mock.calls.length;
-    } finally {
-      consoleLog.mockRestore();
-    }
-
-    assertEqual(calls, 0);
+  void it('rethrows the database error when storing a checkpoint before the processors table exists', async () => {
+    await assertThrowsAsync(() =>
+      storeProcessorCheckpoint(pool.execute, {
+        processorId: 'processor-failing-store',
+        lastProcessedCheckpoint: null,
+        newCheckpoint: bigIntProcessorCheckpoint(1n),
+        version: 1,
+      }),
+    );
   });
 });

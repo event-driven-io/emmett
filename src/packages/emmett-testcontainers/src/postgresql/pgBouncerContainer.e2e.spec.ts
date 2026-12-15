@@ -19,57 +19,25 @@ void describe('PgBouncer container', () => {
     });
 
     try {
-      const txQuery = await container.postgresContainer.exec([
-        'env',
-        'PGPASSWORD=postgres',
-        'psql',
-        '-h',
-        'pgbouncer',
-        '-p',
-        '5432',
-        '-U',
-        'postgres',
-        '-d',
-        'tx_db',
-        '-tAc',
-        'SELECT current_database()',
-      ]);
-      const sessionQuery = await container.postgresContainer.exec([
-        'env',
-        'PGPASSWORD=postgres',
-        'psql',
-        '-h',
-        'pgbouncer',
-        '-p',
-        '5432',
-        '-U',
-        'postgres',
-        '-d',
-        'session_db',
-        '-tAc',
-        'SELECT current_database()',
-      ]);
-      const adminQuery = await container.postgresContainer.exec([
-        'env',
-        'PGPASSWORD=postgres',
-        'psql',
-        '-h',
-        'pgbouncer',
-        '-p',
-        '5432',
-        '-U',
-        'postgres',
-        '-d',
-        'pgbouncer',
-        '-tAc',
-        'SHOW POOLS',
-      ]);
+      const txQuery = await container.postgresContainer.exec(
+        psqlThroughPgBouncer('pgbouncer', 'tx_db', 'SELECT current_database()'),
+      );
+      const sessionQuery = await container.postgresContainer.exec(
+        psqlThroughPgBouncer(
+          'pgbouncer',
+          'session_db',
+          'SELECT current_database()',
+        ),
+      );
+      const adminQuery = await container.postgresContainer.exec(
+        psqlThroughPgBouncer('pgbouncer', 'pgbouncer', 'SHOW POOLS'),
+      );
 
-      assertEqual(txQuery.exitCode, 0);
-      assertEqual(txQuery.output.trim(), 'tx_db');
-      assertEqual(sessionQuery.exitCode, 0);
-      assertEqual(sessionQuery.output.trim(), 'session_db');
-      assertEqual(adminQuery.exitCode, 0);
+      assertEqual(0, txQuery.exitCode);
+      assertEqual('tx_db', txQuery.output.trim());
+      assertEqual(0, sessionQuery.exitCode);
+      assertEqual('session_db', sessionQuery.output.trim());
+      assertEqual(0, adminQuery.exitCode);
       assertTrue(adminQuery.output.includes('tx_db'));
       assertTrue(adminQuery.output.includes('transaction'));
       assertTrue(adminQuery.output.includes('session_db'));
@@ -83,10 +51,10 @@ void describe('PgBouncer container', () => {
       const directUrl = new URL(container.getDirectConnectionString('tx_db'));
       const adminUrl = new URL(container.getAdminConnectionString());
 
-      assertEqual(pooledUrl.pathname, '/tx_db');
-      assertEqual(pooledUrl.searchParams.get('application_name'), 'worker-1');
-      assertEqual(directUrl.pathname, '/tx_db');
-      assertEqual(adminUrl.pathname, '/pgbouncer');
+      assertEqual('/tx_db', pooledUrl.pathname);
+      assertEqual('worker-1', pooledUrl.searchParams.get('application_name'));
+      assertEqual('/tx_db', directUrl.pathname);
+      assertEqual('/pgbouncer', adminUrl.pathname);
       assertTrue(pooledUrl.port !== directUrl.port);
     } finally {
       await container.stop();
@@ -112,61 +80,37 @@ void describe('PgBouncer container', () => {
         '-c',
         'CREATE DATABASE dynamic_test_db',
       ]);
-      assertEqual(createDb.exitCode, 0);
+      assertEqual(0, createDb.exitCode);
 
       // When
-      const sessionQuery = await cluster.postgresContainer.exec([
-        'env',
-        'PGPASSWORD=postgres',
-        'psql',
-        '-h',
-        'pgbouncer-session',
-        '-p',
-        '5432',
-        '-U',
-        'postgres',
-        '-d',
-        'dynamic_test_db',
-        '-tAc',
-        'SELECT current_database()',
-      ]);
-      const txQuery = await cluster.postgresContainer.exec([
-        'env',
-        'PGPASSWORD=postgres',
-        'psql',
-        '-h',
-        'pgbouncer-transaction',
-        '-p',
-        '5432',
-        '-U',
-        'postgres',
-        '-d',
-        'dynamic_test_db',
-        '-tAc',
-        'SELECT current_database()',
-      ]);
-      const txPools = await cluster.postgresContainer.exec([
-        'env',
-        'PGPASSWORD=postgres',
-        'psql',
-        '-h',
-        'pgbouncer-transaction',
-        '-p',
-        '5432',
-        '-U',
-        'postgres',
-        '-d',
-        'pgbouncer',
-        '-tAc',
-        'SHOW POOLS',
-      ]);
+      const sessionQuery = await cluster.postgresContainer.exec(
+        psqlThroughPgBouncer(
+          'pgbouncer-session',
+          'dynamic_test_db',
+          'SELECT current_database()',
+        ),
+      );
+      const txQuery = await cluster.postgresContainer.exec(
+        psqlThroughPgBouncer(
+          'pgbouncer-transaction',
+          'dynamic_test_db',
+          'SELECT current_database()',
+        ),
+      );
+      const txPools = await cluster.postgresContainer.exec(
+        psqlThroughPgBouncer(
+          'pgbouncer-transaction',
+          'pgbouncer',
+          'SHOW POOLS',
+        ),
+      );
 
       // Then
-      assertEqual(sessionQuery.exitCode, 0);
-      assertEqual(sessionQuery.output.trim(), 'dynamic_test_db');
-      assertEqual(txQuery.exitCode, 0);
-      assertEqual(txQuery.output.trim(), 'dynamic_test_db');
-      assertEqual(txPools.exitCode, 0);
+      assertEqual(0, sessionQuery.exitCode);
+      assertEqual('dynamic_test_db', sessionQuery.output.trim());
+      assertEqual(0, txQuery.exitCode);
+      assertEqual('dynamic_test_db', txQuery.output.trim());
+      assertEqual(0, txPools.exitCode);
       assertTrue(txPools.output.includes('dynamic_test_db'));
       assertTrue(txPools.output.includes('transaction'));
     } finally {
@@ -192,3 +136,19 @@ void describe('PgBouncer container', () => {
     );
   });
 });
+
+const psqlThroughPgBouncer = (host: string, database: string, sql: string) => [
+  'env',
+  'PGPASSWORD=postgres',
+  'psql',
+  '-h',
+  host,
+  '-p',
+  '5432',
+  '-U',
+  'postgres',
+  '-d',
+  database,
+  '-tAc',
+  sql,
+];

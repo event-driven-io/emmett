@@ -21,6 +21,7 @@ import {
   assertTrue,
   bigIntProcessorCheckpoint,
   defaultTag,
+  unknownTag,
   type Event,
   type ReadEvent,
 } from '@event-driven-io/emmett';
@@ -211,7 +212,7 @@ void describe('Schema migrations tests', () => {
     await assertProjectionsTableExists(connection.execute);
   });
 
-  void it('upgrades 0.43.0 schema preserving existing emt_processors rows and adding lock timestamp columns', async () => {
+  void it('keeps checkpoints when upgrading from 0.43.0 and lets a processor acquire the lock afterwards', async () => {
     await runSQLMigrations(pool, [
       ...migrations_0_41_0,
       ...migrations_0_42_0,
@@ -221,7 +222,7 @@ void describe('Schema migrations tests', () => {
     const legacyCheckpoint = bigIntProcessorCheckpoint(5n);
     await connection.execute.command(
       SQL`INSERT INTO emt_processors (processor_id, version, partition, status, last_processed_checkpoint, processor_instance_id)
-          VALUES ('legacy', 1, ${defaultTag}, 'stopped', ${legacyCheckpoint}, 'emt:unknown')`,
+          VALUES ('legacy', 1, ${defaultTag}, 'stopped', ${legacyCheckpoint}, ${unknownTag})`,
     );
 
     const { applied, skipped } = await eventStore.schema.migrate();

@@ -2020,14 +2020,12 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         });
 
         // When
-        const runA = consumerA.start();
-        const runB = consumerB.start();
+        void consumerA.start();
+        void consumerB.start();
         await Promise.all([consumerA.whenStarted(), consumerB.whenStarted()]);
         const bothActive = procA.isActive && procB.isActive;
 
         await Promise.all([consumerA.whenCaughtUp(), consumerB.whenCaughtUp()]);
-        await Promise.all([consumerA.stop(), consumerB.stop()]);
-        await Promise.all([runA, runB]);
 
         // Then
         assertTrue(bothActive);

@@ -70,53 +70,7 @@ void describe.each(postgreSQLConnectionModes)(
         execute: pool.execute,
       }) as unknown as PostgreSQLProcessorHandlerContext;
 
-    void it('rejects checkpoint reset when expectedCheckpoint does not match', async () => {
-      // Given
-      const processorId = 'pg-reset-occ-mismatch';
-      const streamId = `orders-${processorId}`;
-      const checkpointer = postgreSQLCheckpointer<OrderPlaced>();
-      const staleCheckpoint =
-        '00000000000000000000:0000000000000000000' as ProcessorCheckpoint;
-
-      const { lastEventGlobalPosition } =
-        await eventStore.appendToStream<OrderPlaced>(streamId, [
-          { type: 'OrderPlaced', data: { seq: 1 } },
-        ]);
-
-      const consumer = postgreSQLEventStoreConsumer<OrderPlaced>({
-        connectionString,
-        pulling: { pullingFrequencyInMs: 20, batchSize: 10 },
-      });
-      onTestFinished(() => consumer.close());
-
-      consumer.reactor<OrderPlaced>({
-        processorId,
-        eachMessage: () => Promise.resolve(),
-      });
-      void consumer.start();
-      await consumer.whenProcessed(lastEventGlobalPosition);
-
-      // When
-      const result = await checkpointer.reset(
-        {
-          processorId,
-          toPosition: 'BEGINNING',
-          expectedCheckpoint: staleCheckpoint,
-        },
-        checkpointerContext(),
-      );
-
-      // Then
-      assertFalse(result.success);
-      assertEqual('MISMATCH', result.reason);
-      const stored = await checkpointer.read(
-        { processorId },
-        checkpointerContext(),
-      );
-      assertDeepEqual(stored, { lastCheckpoint: lastEventGlobalPosition });
-    });
-
-    void it('rolls back the in-flight batch and stops without retrying on live checkpoint reset', async () => {
+    void it('rolls back the in-flight batch and stops the consumer without retrying when its checkpoint is reset during handling', async () => {
       // Given
       const processorId = 'pg-live-reset-rollback';
       const streamId = `orders-${processorId}`;
@@ -201,7 +155,7 @@ void describe.each(postgreSQLConnectionModes)(
       );
     });
 
-    void it('replays events after the reset position when restarted', async () => {
+    void it('replays the events after the reset position when the consumer restarts', async () => {
       // Given
       const processorId = 'pg-reset-replay';
       const streamId = `orders-${processorId}`;

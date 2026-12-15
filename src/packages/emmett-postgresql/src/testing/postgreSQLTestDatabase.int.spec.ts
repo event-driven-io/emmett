@@ -80,9 +80,9 @@ describe('sharedPostgreSQLDatabase', () => {
     });
 
     // Then
-    assertEqual(new Set(warmupPids).size, poolSize);
-    assertEqual(new Set([...warmupPids, ...concurrentPids]).size, poolSize);
-    assertEqual(rotatedPids.size, poolSize);
+    assertEqual(poolSize, new Set(warmupPids).size);
+    assertEqual(poolSize, new Set([...warmupPids, ...concurrentPids]).size);
+    assertEqual(poolSize, rotatedPids.size);
   });
 });
 

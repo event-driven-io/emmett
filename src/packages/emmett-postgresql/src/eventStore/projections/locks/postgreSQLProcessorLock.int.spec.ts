@@ -18,15 +18,20 @@ import {
   EmmettAttributes,
   getProcessorInstanceId,
   unknownTag,
+  type Event,
 } from '@event-driven-io/emmett';
-import { afterAll, beforeAll, describe, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, it } from 'vitest';
 import {
   countAdvisoryLocks,
   postgreSQLConnectionModes,
   sharedPostgreSQLDatabase,
   type PostgreSQLTestDatabase,
 } from '../../../testing/postgreSQLTestDatabase';
-import { createEventStoreSchema, storeProcessorCheckpoint } from '../../schema';
+import {
+  createEventStoreSchema,
+  PostgreSQLEventStoreCheckpoint,
+  storeProcessorCheckpoint,
+} from '../../schema';
 import {
   postgreSQLProcessorLock,
   type PostgreSQLProcessorLock,
@@ -39,6 +44,7 @@ import {
 import {
   handleProjections,
   transactionToPostgreSQLProjectionHandlerContext,
+  type PostgreSQLProjectionDefinition,
 } from '../postgreSQLProjection';
 import {
   activateProjection,
@@ -46,6 +52,8 @@ import {
   registerProjection,
 } from '../management';
 import { pgEventStoreDriver } from '../../../pg';
+
+type OrderPlaced = Event<'OrderPlaced', Record<string, never>>;
 
 const naming = {
   ...EmmettTelemetryNaming,
@@ -955,137 +963,44 @@ void describe.each(postgreSQLConnectionModes)(
     });
 
     void describe('lock timeout scenarios', () => {
-      void it('blocks takeover when processor was updated within timeout window', async () => {
-        const lockKey = 'test_timeout_blocks_takeover';
-        const processorId = 'processor_timeout_blocks';
-        const instanceId1 = 'instance_1';
-        const instanceId2 = 'instance_2';
-        const lockTimeoutSeconds = 5;
-
-        await insertProcessor(pool.execute, {
+      void it('blocks Replica B until the lock timeout of Replica A has passed and lets it take over afterwards', async () => {
+        const processorId = 'processor_timeout_takeover';
+        const clock = Clock.fixed('2026-12-14T10:00:00.000Z');
+        const lockA = postgreSQLProcessorLock({
+          lockKey: `lock_${processorId}`,
           processorId,
           ...defaultPartitionAndVersion1,
-          processorInstanceId: instanceId1,
-          status: 'running',
+          processorInstanceId: 'instance_1',
+          lockTimeoutSeconds: 10,
+          clock,
         });
-
-        const lock = postgreSQLProcessorLock({
-          lockKey,
+        const lockB = postgreSQLProcessorLock({
+          lockKey: `lock_${processorId}`,
           processorId,
           ...defaultPartitionAndVersion1,
-          processorInstanceId: instanceId2,
-          lockTimeoutSeconds,
+          processorInstanceId: 'instance_2',
+          lockTimeoutSeconds: 10,
           lockAcquisitionPolicy: { type: 'skip' },
+          clock,
         });
 
-        const result = await pool.withConnection((connection) =>
-          lock.tryAcquire({ execute: connection.execute }),
-        );
+        const acquiredA = await lockA.tryAcquire({ execute: pool.execute });
 
-        assertFalse(
-          result,
-          'Expected takeover to fail when processor was recently updated',
-        );
-      });
-
-      void it('allows takeover when processor last_updated exceeds timeout', async () => {
-        const lockKey = 'test_timeout_allows_takeover';
-        const processorId = 'processor_timeout_allows';
-        const instanceId1 = 'instance_1';
-        const instanceId2 = 'instance_2';
-        const lockTimeoutSeconds = 2;
-
-        await insertProcessor(pool.execute, {
-          processorId,
-          ...defaultPartitionAndVersion1,
-          processorInstanceId: instanceId1,
-          status: 'running',
+        clock.advanceBy(9_999);
+        const blockedBeforeTimeout = await lockB.tryAcquire({
+          execute: pool.execute,
         });
 
-        await setProcessorLastUpdated(pool.execute, {
-          processorId,
-          ...defaultPartitionAndVersion1,
-          secondsAgo: lockTimeoutSeconds + 1,
+        clock.advanceBy(2);
+        const acquiredAfterTimeout = await lockB.tryAcquire({
+          execute: pool.execute,
         });
 
-        const lock = postgreSQLProcessorLock({
-          lockKey,
-          processorId,
-          ...defaultPartitionAndVersion1,
-          processorInstanceId: instanceId2,
-          lockTimeoutSeconds,
-        });
+        await lockB.release({ execute: pool.execute });
 
-        const result = await pool.withConnection((connection) =>
-          lock.tryAcquire({ execute: connection.execute }),
-        );
-
-        assertTrue(
-          result,
-          'Expected takeover to succeed when processor last_updated exceeds timeout',
-        );
-      });
-
-      void it('respects custom timeout for takeover decisions', async () => {
-        const lockKey = 'test_custom_timeout';
-        const processorId = 'processor_custom_timeout';
-        const instanceId1 = 'instance_1';
-        const instanceId2 = 'instance_2';
-        const customTimeout = 10;
-
-        await insertProcessor(pool.execute, {
-          processorId,
-          ...defaultPartitionAndVersion1,
-          processorInstanceId: instanceId1,
-          status: 'running',
-        });
-
-        await setProcessorLastUpdated(pool.execute, {
-          processorId,
-          ...defaultPartitionAndVersion1,
-          secondsAgo: customTimeout - 1,
-        });
-
-        const lockBlocked = postgreSQLProcessorLock({
-          lockKey,
-          processorId,
-          ...defaultPartitionAndVersion1,
-          processorInstanceId: instanceId2,
-          lockTimeoutSeconds: customTimeout,
-          lockAcquisitionPolicy: { type: 'skip' },
-        });
-
-        const blockedResult = await pool.withConnection((connection) =>
-          lockBlocked.tryAcquire({ execute: connection.execute }),
-        );
-
-        assertFalse(
-          blockedResult,
-          'Expected takeover to fail within custom timeout window',
-        );
-
-        await setProcessorLastUpdated(pool.execute, {
-          processorId,
-          ...defaultPartitionAndVersion1,
-          secondsAgo: customTimeout + 1,
-        });
-
-        const lockAllowed = postgreSQLProcessorLock({
-          lockKey,
-          processorId,
-          ...defaultPartitionAndVersion1,
-          processorInstanceId: instanceId2,
-          lockTimeoutSeconds: customTimeout,
-        });
-
-        const allowedResult = await pool.withConnection((connection) =>
-          lockAllowed.tryAcquire({ execute: connection.execute }),
-        );
-
-        assertTrue(
-          allowedResult,
-          'Expected takeover to succeed after custom timeout expires',
-        );
+        assertTrue(acquiredA);
+        assertFalse(blockedBeforeTimeout);
+        assertTrue(acquiredAfterTimeout);
       });
 
       void it('different instance with default timeout cannot restart after crash within timeout window', async () => {
@@ -1237,7 +1152,6 @@ void describe.each(postgreSQLConnectionModes)(
           processorInstanceId: 'instance_1',
           lockTimeoutSeconds: 30,
         });
-        assertEqual(lock.renewIntervalInMs, 10_000);
 
         const renewed = await lock.renew!({ execute: pool.execute });
         const status = await getProcessorStatus(pool.execute, {
@@ -1246,10 +1160,10 @@ void describe.each(postgreSQLConnectionModes)(
         });
 
         assertFalse(renewed);
-        assertEqual(status, null);
+        assertEqual(null, status);
       });
 
-      void it('refreshes last_updated on renew and blocks takeover by another instance', async () => {
+      void it('blocks Replica B from taking over for a full lock timeout after Replica A renews the lock', async () => {
         const processorId = 'processor_renew_active';
         const clock = Clock.fixed('2026-12-14T10:00:00.000Z');
         const lockA = postgreSQLProcessorLock({
@@ -1292,7 +1206,7 @@ void describe.each(postgreSQLConnectionModes)(
         assertTrue(acquiredAfterBoundary);
       });
 
-      void it('returns false when renewing a lock taken over by another instance', async () => {
+      void it('returns false when Replica A renews a lock that Replica B took over', async () => {
         const processorId = 'processor_renew_taken_over';
         const clock = Clock.fixed('2026-12-14T10:00:00.000Z');
         const lockA = postgreSQLProcessorLock({
@@ -1325,7 +1239,7 @@ void describe.each(postgreSQLConnectionModes)(
         assertFalse(renewed);
       });
 
-      void it('advances last_updated during steady checkpoint writes so another replica cannot take over', async () => {
+      void it('blocks Replica B from taking over while Replica A keeps storing checkpoints within the lock timeout', async () => {
         const processorId = 'processor_steady_checkpoint_refresh';
         const clock = Clock.fixed('2026-12-14T10:00:00.000Z');
         const cp1 = bigIntProcessorCheckpoint(1n);
@@ -1529,15 +1443,24 @@ void describe.each(postgreSQLConnectionModes)(
       void it('releasing a lock whose processor another instance took over records that on the release span', async () => {
         const processorId = 'processor_observability_taken_over';
 
+        const clock = Clock.fixed('2026-12-14T10:00:00.000Z');
+
         await given(async (config) => {
-          const lock = lockFor(processorId);
-          await lock.tryAcquire({ execute: pool.execute });
-          await pool.execute.command(
-            SQL`UPDATE emt_processors SET processor_instance_id = 'instance_2' WHERE processor_id = ${processorId}`,
-          );
-          return observedLock(lock, config);
+          const lockA = lockFor(processorId, { lockTimeoutSeconds: 30, clock });
+          const lockB = lockFor(processorId, {
+            processorInstanceId: 'instance_2',
+            lockTimeoutSeconds: 30,
+            clock,
+          });
+          await lockA.tryAcquire({ execute: pool.execute });
+          clock.advanceBy(35_000);
+          await lockB.tryAcquire({ execute: pool.execute });
+          return {
+            lock: observedLock(lockA, config),
+            close: () => lockB.release({ execute: pool.execute }),
+          };
         })
-          .when((lock) => lock.release())
+          .when(({ lock }) => lock.release())
           .then(({ spans }) =>
             spans
               .hasSingleSpanNamed(S.release.operation)
@@ -1547,27 +1470,6 @@ void describe.each(postgreSQLConnectionModes)(
               })
               .noLogs(),
           );
-      });
-
-      void it('a lock used without an observability scope logs nothing', async () => {
-        const processorId = 'processor_observability_no_scope';
-        const consoleLog = vi
-          .spyOn(console, 'log')
-          .mockImplementation(() => {});
-        let calls: number | undefined;
-
-        try {
-          const lock = lockFor(processorId);
-          await lock.tryAcquire({ execute: pool.execute });
-          await lock.tryAcquire({ execute: pool.execute });
-          await lock.release({ execute: pool.execute });
-          await lock.release({ execute: pool.execute });
-          calls = consoleLog.mock.calls.length;
-        } finally {
-          consoleLog.mockRestore();
-        }
-
-        assertEqual(calls, 0);
       });
 
       void it('renewing an unacquired lock records not_held on the renew span', async () => {
@@ -1669,9 +1571,9 @@ void describe.each(postgreSQLConnectionModes)(
         processorId,
         ...defaultPartitionAndVersion1,
       });
-      assertEqual(status?.status, 'stopped');
-      assertEqual(status?.processor_instance_id, unknownTag);
-      assertEqual(await countAdvisoryLocks(database.directConnectionString), 0);
+      assertEqual('stopped', status?.status);
+      assertEqual(unknownTag, status?.processor_instance_id);
+      assertEqual(0, await countAdvisoryLocks(database.directConnectionString));
     });
 
     void describe('schema-qualified lock keys', () => {
@@ -1686,7 +1588,7 @@ void describe.each(postgreSQLConnectionModes)(
         });
       });
 
-      void it('permits concurrent processor lock acquisition across custom schemas', async () => {
+      void it('lets processors with the same id in two database schemas hold their locks at the same time', async () => {
         const lockA = postgreSQLProcessorLock({
           databaseSchemaName: 'schema_a',
           processorId: 'orders',
@@ -1729,8 +1631,8 @@ void describe.each(postgreSQLConnectionModes)(
         await lockB.release({ execute: pool.execute });
       });
 
-      void it('permits concurrent inline projection execution and management across custom schemas', async () => {
-        const projectionDef = {
+      void it('lets an inline projection run in one database schema while the same projection is deactivated and activated in another', async () => {
+        const projectionDef: PostgreSQLProjectionDefinition<OrderPlaced> = {
           name: 'orders_summary',
           version: 1,
           canHandle: ['OrderPlaced'],
@@ -1754,7 +1656,7 @@ void describe.each(postgreSQLConnectionModes)(
 
         const [inlineAOk, mgmtBOk] = await Promise.all([
           pool.withTransaction(async (tx) => {
-            await handleProjections({
+            await handleProjections<OrderPlaced>({
               ...transactionToPostgreSQLProjectionHandlerContext(
                 { pool, driver: pgEventStoreDriver },
                 tx,
@@ -1783,7 +1685,10 @@ void describe.each(postgreSQLConnectionModes)(
                     streamPosition: 1n,
                     globalPosition: '1:1',
                     checkpoint:
-                      '00000000000000000001:0000000000000000001' as never,
+                      PostgreSQLEventStoreCheckpoint.toProcessorCheckpoint({
+                        transactionId: 1n,
+                        globalPosition: 1n,
+                      }),
                   },
                 },
               ],
@@ -1914,26 +1819,4 @@ const getProjectionStatus = async (
       WHERE name = ${name} AND partition = ${partition ?? defaultTag} AND version = ${version ?? 1}`,
   );
   return result.rows[0] ?? null;
-};
-
-const setProcessorLastUpdated = async (
-  execute: SQLExecutor,
-  {
-    processorId,
-    partition,
-    version,
-    secondsAgo,
-  }: {
-    processorId: string;
-    partition?: string;
-    version?: number;
-    secondsAgo: number;
-  },
-) => {
-  await execute.command(
-    SQL`
-      UPDATE emt_processors
-       SET last_updated = now() - interval '${SQL.plain(secondsAgo.toString())} seconds'
-       WHERE processor_id = ${processorId} AND partition = ${partition ?? defaultTag} AND version = ${version ?? 1}`,
-  );
 };

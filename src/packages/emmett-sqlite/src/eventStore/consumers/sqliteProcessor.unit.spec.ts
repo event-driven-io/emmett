@@ -1,17 +1,21 @@
-import type {
-  AsyncRetryOptions,
-  Event,
-  LockAcquisitionPolicy,
-  ProcessorLock,
+import {
+  assertEqual,
+  defaultTag,
+  type AsyncRetryOptions,
+  type Event,
+  type LockAcquisitionPolicy,
+  type ProcessorLock,
 } from '@event-driven-io/emmett';
 import { describe, expectTypeOf, it } from 'vitest';
 import type { AnySQLiteEventStoreDriver } from '../eventStoreDriver';
-import type {
-  SQLiteProcessorHandlerContext,
-  SQLiteProcessorLockOption,
-  SQLiteProjectorOptions,
-  SQLiteReactorOptions,
-  SQLiteWorkflowProcessorOptions,
+import {
+  sqliteProcessorLock,
+  toSQLiteProcessorLockKey,
+  type SQLiteProcessorHandlerContext,
+  type SQLiteProcessorLockOption,
+  type SQLiteProjectorOptions,
+  type SQLiteReactorOptions,
+  type SQLiteWorkflowProcessorOptions,
 } from './sqliteProcessor';
 
 type OrderPlaced = Event<'OrderPlaced', { orderId: string }>;
@@ -49,5 +53,36 @@ describe('SQLite processor lock option types', () => {
     expectTypeOf<SQLiteProcessorLockOption>().toEqualTypeOf<
       NonNullable<ExpectedLockOption>
     >();
+  });
+});
+
+describe('SQLite processor lock configuration', () => {
+  it('disables renewal when lockTimeoutSeconds is 0', () => {
+    const lock = sqliteProcessorLock({
+      processorId: 'orders',
+      partition: defaultTag,
+      version: 1,
+      processorInstanceId: 'instance',
+      lockTimeoutSeconds: 0,
+    });
+
+    assertEqual(0, lock.renewIntervalInMs);
+  });
+
+  it('keys a processor lock by partition, processor id and version, adding the schema name only when given', () => {
+    const processor = {
+      processorId: 'orders',
+      partition: defaultTag,
+      version: 1,
+    };
+
+    assertEqual(`${defaultTag}:orders:1`, toSQLiteProcessorLockKey(processor));
+    assertEqual(
+      `${defaultTag}:orders:1:tenant_a`,
+      toSQLiteProcessorLockKey({
+        ...processor,
+        databaseSchemaName: 'tenant_a',
+      }),
+    );
   });
 });
