@@ -1,7 +1,7 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { d1EventStoreDriver } from '../..';
 import type {
   DiscountApplied,
@@ -84,6 +84,7 @@ void describe('SQLite handleProjections canHandle filtering', () => {
       script: 'export default { fetch() { return new Response("ok"); } }',
       d1Databases: { DB: 'test-db-id' },
     });
+    onTestFinished(() => mf.dispose());
     database = await mf.getD1Database('DB');
     shoppingCartId = `shoppingCart:${uuid()}`;
 
@@ -92,10 +93,6 @@ void describe('SQLite handleProjections canHandle filtering', () => {
       driver: d1EventStoreDriver,
       database,
     });
-  });
-
-  afterEach(async () => {
-    await mf.dispose();
   });
 
   void it('only applies events whose type is declared in canHandle', () => {

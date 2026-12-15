@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, it, vi } from 'vitest';
+import { describe, it, onTestFinished } from 'vitest';
 import {
   MessageSourceCaughtUp,
   MessageSourceControlMessage,
@@ -80,7 +80,7 @@ void describe('inMemoryMessageSource', () => {
 
     const read = await readMessages(source, 'BEGINNING', 2);
 
-    assertEqual(read.length, 2);
+    assertEqual(2, read.length);
   });
 
   void it('reports the last appended checkpoint', async () => {
@@ -89,15 +89,15 @@ void describe('inMemoryMessageSource', () => {
     });
 
     assertEqual(
-      await source.readLastMessageCheckpoint(),
       ProcessorCheckpoint('7'),
+      await source.readLastMessageCheckpoint(),
     );
   });
 
   void it('reports no checkpoint while empty', async () => {
     const source = inMemoryMessageSource();
 
-    assertEqual(await source.readLastMessageCheckpoint(), null);
+    assertEqual(null, await source.readLastMessageCheckpoint());
   });
 
   void it('skips everything at or before the requested checkpoint', async () => {
@@ -112,8 +112,8 @@ void describe('inMemoryMessageSource', () => {
     );
 
     assertDeepEqual(
-      read.map((m) => m.metadata.checkpoint),
       [ProcessorCheckpoint('2'), ProcessorCheckpoint('3')],
+      read.map((m) => m.metadata.checkpoint),
     );
   });
 
@@ -123,11 +123,14 @@ void describe('inMemoryMessageSource', () => {
     });
     const reader = startReading(source, 'BEGINNING');
 
-    assertDeepEqual(await reader.take(3), [
-      messageAt('1'),
-      messageAt('2'),
-      MessageSourceCaughtUp(ProcessorCheckpoint('2')),
-    ]);
+    assertDeepEqual(
+      [
+        messageAt('1'),
+        messageAt('2'),
+        MessageSourceCaughtUp(ProcessorCheckpoint('2')),
+      ],
+      await reader.take(3),
+    );
 
     reader.abort();
   });
@@ -136,9 +139,10 @@ void describe('inMemoryMessageSource', () => {
     const source = inMemoryMessageSource();
     const reader = startReading(source, 'BEGINNING');
 
-    assertDeepEqual(await reader.take(1), [
-      MessageSourceCaughtUp(ProcessorCheckpoint('0')),
-    ]);
+    assertDeepEqual(
+      [MessageSourceCaughtUp(ProcessorCheckpoint('0'))],
+      await reader.take(1),
+    );
 
     reader.abort();
   });
@@ -149,9 +153,10 @@ void describe('inMemoryMessageSource', () => {
     });
     const reader = startReading(source, 'END');
 
-    assertDeepEqual(await reader.take(1), [
-      MessageSourceCaughtUp(ProcessorCheckpoint('2')),
-    ]);
+    assertDeepEqual(
+      [MessageSourceCaughtUp(ProcessorCheckpoint('2'))],
+      await reader.take(1),
+    );
 
     reader.abort();
   });
@@ -167,8 +172,8 @@ void describe('inMemoryMessageSource', () => {
       messageAt('1'),
       MessageSourceCaughtUp(ProcessorCheckpoint('1')),
     ];
-    assertDeepEqual(await first.take(2), appended);
-    assertDeepEqual(await second.take(2), appended);
+    assertDeepEqual(appended, await first.take(2));
+    assertDeepEqual(appended, await second.take(2));
 
     first.abort();
     second.abort();
@@ -180,15 +185,15 @@ void describe('inMemoryMessageSource', () => {
     });
 
     assertEqual(
+      4,
       source.countMessagesBetween?.(
         ProcessorCheckpoint('2'),
         ProcessorCheckpoint('6'),
       ),
-      4,
     );
     assertEqual(
-      source.countMessagesBetween?.(null, ProcessorCheckpoint('6')),
       6,
+      source.countMessagesBetween?.(null, ProcessorCheckpoint('6')),
     );
   });
 
@@ -210,13 +215,16 @@ void describe('inMemoryMessageSource', () => {
       });
       const reader = startReading(source, 'BEGINNING');
 
-      assertDeepEqual(await reader.take(5), [
-        messageAt('1'),
-        messageAt('2'),
-        MessageSourceCaughtUp(ProcessorCheckpoint('2')),
-        messageAt('3'),
-        MessageSourceCaughtUp(ProcessorCheckpoint('3')),
-      ]);
+      assertDeepEqual(
+        [
+          messageAt('1'),
+          messageAt('2'),
+          MessageSourceCaughtUp(ProcessorCheckpoint('2')),
+          messageAt('3'),
+          MessageSourceCaughtUp(ProcessorCheckpoint('3')),
+        ],
+        await reader.take(5),
+      );
 
       reader.abort();
     });
@@ -233,12 +241,15 @@ void describe('inMemoryMessageSource', () => {
         lastCheckpoint: ProcessorCheckpoint('1'),
       });
 
-      assertDeepEqual(await reader.take(4), [
-        messageAt('2'),
-        MessageSourceCaughtUp(ProcessorCheckpoint('2')),
-        messageAt('3'),
-        MessageSourceCaughtUp(ProcessorCheckpoint('3')),
-      ]);
+      assertDeepEqual(
+        [
+          messageAt('2'),
+          MessageSourceCaughtUp(ProcessorCheckpoint('2')),
+          messageAt('3'),
+          MessageSourceCaughtUp(ProcessorCheckpoint('3')),
+        ],
+        await reader.take(4),
+      );
 
       reader.abort();
     });
@@ -253,11 +264,14 @@ void describe('inMemoryMessageSource', () => {
       });
       const reader = startReading(source, 'END');
 
-      assertDeepEqual(await reader.take(3), [
-        MessageSourceCaughtUp(ProcessorCheckpoint('2')),
-        messageAt('3'),
-        MessageSourceCaughtUp(ProcessorCheckpoint('3')),
-      ]);
+      assertDeepEqual(
+        [
+          MessageSourceCaughtUp(ProcessorCheckpoint('2')),
+          messageAt('3'),
+          MessageSourceCaughtUp(ProcessorCheckpoint('3')),
+        ],
+        await reader.take(3),
+      );
 
       reader.abort();
     });
@@ -269,8 +283,8 @@ void describe('inMemoryMessageSource', () => {
       });
 
       assertEqual(
-        await source.readLastMessageCheckpoint(),
         ProcessorCheckpoint('7'),
+        await source.readLastMessageCheckpoint(),
       );
     });
 
@@ -283,7 +297,7 @@ void describe('inMemoryMessageSource', () => {
 
       await reader.take(2);
 
-      assertDeepEqual(await reader.next(), { done: true, value: undefined });
+      assertDeepEqual({ done: true, value: undefined }, await reader.next());
     });
 
     void it('continues the same batches in the next read after a read stopped', async () => {
@@ -301,10 +315,10 @@ void describe('inMemoryMessageSource', () => {
         lastCheckpoint: ProcessorCheckpoint('1'),
       });
 
-      assertDeepEqual(await second.take(2), [
-        messageAt('2'),
-        MessageSourceCaughtUp(ProcessorCheckpoint('2')),
-      ]);
+      assertDeepEqual(
+        [messageAt('2'), MessageSourceCaughtUp(ProcessorCheckpoint('2'))],
+        await second.take(2),
+      );
 
       second.abort();
     });
@@ -316,18 +330,18 @@ void describe('inMemoryMessageSource', () => {
       });
 
       assertEqual(
+        4,
         source.countMessagesBetween?.(
           ProcessorCheckpoint('0000000000000000002'),
           ProcessorCheckpoint('0000000000000000006'),
         ),
-        4,
       );
       assertEqual(
+        6,
         source.countMessagesBetween?.(
           null,
           ProcessorCheckpoint('0000000000000000006'),
         ),
-        6,
       );
     });
 
@@ -344,31 +358,24 @@ void describe('inMemoryMessageSource', () => {
 
       await source.close();
 
-      assertEqual(closed, true);
+      assertEqual(true, closed);
     });
 
-    void describe('without timers', () => {
-      beforeEach(() => vi.useFakeTimers());
-      afterEach(() => vi.useRealTimers());
-
-      void it('delivers a batch to a reader without any timer', async () => {
-        const appended = boundedMessageQueue<RecordedMessage[]>();
-        const source = inMemoryMessageSource({
-          messages: appended.iterate(new AbortController().signal),
-          readLastMessageCheckpoint: () => null,
-        });
-        const reader = startReading(source, 'BEGINNING');
-
-        await appended.push([messageAt('1')]);
-
-        assertDeepEqual(await reader.take(2), [
-          messageAt('1'),
-          MessageSourceCaughtUp(ProcessorCheckpoint('1')),
-        ]);
-        assertEqual(vi.getTimerCount(), 0);
-
-        reader.abort();
+    void it('delivers a batch appended after the reader started', async () => {
+      const appended = boundedMessageQueue<RecordedMessage[]>();
+      const source = inMemoryMessageSource({
+        messages: appended.iterate(new AbortController().signal),
+        readLastMessageCheckpoint: () => null,
       });
+      const reader = startReading(source, 'BEGINNING');
+      onTestFinished(() => reader.abort());
+
+      await appended.push([messageAt('1')]);
+
+      assertDeepEqual(
+        [messageAt('1'), MessageSourceCaughtUp(ProcessorCheckpoint('1'))],
+        await reader.take(2),
+      );
     });
   });
 });

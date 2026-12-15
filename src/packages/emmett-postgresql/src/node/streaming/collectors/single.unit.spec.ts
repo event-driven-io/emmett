@@ -17,21 +17,21 @@ void describe('Stream Utility Functions', () => {
       const stream = fromArray(['only']);
 
       const result = await singleOrDefault(stream, 'default');
-      assertEqual(result, 'only');
+      assertEqual('only', result);
     });
 
     void it('returns the default value if the stream is empty', async () => {
       const stream = fromArray([]);
 
       const result = await singleOrDefault(stream, 'default');
-      assertEqual(result, 'default');
+      assertEqual('default', result);
     });
 
     void it('returns null if defaultValue is null and the stream is empty', async () => {
       const stream = fromArray([]);
 
       const result = await singleOrDefault(stream, null);
-      assertEqual(result, null);
+      assertEqual(null, result);
     });
 
     void it('throws an error if the stream has more than one item', async () => {
@@ -49,7 +49,7 @@ void describe('Stream Utility Functions', () => {
       const stream = fromArray<string | null>([null]);
 
       const result = await singleOrDefault(stream, 'default');
-      assertEqual(result, 'default');
+      assertEqual('default', result);
     });
 
     void it('should work with complex objects', async () => {
@@ -57,7 +57,7 @@ void describe('Stream Utility Functions', () => {
 
       const defaultObject: ComplexObject = { id: 0, name: 'Default' };
       const result = await singleOrDefault(stream, defaultObject);
-      assertDeepEqual(result, { id: 1, name: 'Test' });
+      assertDeepEqual({ id: 1, name: 'Test' }, result);
     });
 
     void it('returns default complex object if stream is empty', async () => {
@@ -65,14 +65,14 @@ void describe('Stream Utility Functions', () => {
 
       const defaultObject: ComplexObject = { id: 0, name: 'Default' };
       const result = await singleOrDefault(stream, defaultObject);
-      assertDeepEqual(result, defaultObject);
+      assertDeepEqual(defaultObject, result);
     });
 
     void it('handles no default value provided', async () => {
       const stream = fromArray<string | null>([null]);
 
       const result = await singleOrDefault(stream);
-      assertEqual(result, null);
+      assertEqual(null, result);
     });
   });
 
@@ -81,7 +81,7 @@ void describe('Stream Utility Functions', () => {
       const stream = fromArray(['only']);
 
       const result = await single(stream);
-      assertEqual(result, 'only');
+      assertEqual('only', result);
     });
 
     void it('throws an error if the stream is empty', async () => {
@@ -117,7 +117,7 @@ void describe('Stream Utility Functions', () => {
       const stream = fromArray<ComplexObject>([{ id: 1, name: 'Test' }]);
 
       const result = await single(stream);
-      assertDeepEqual(result, { id: 1, name: 'Test' });
+      assertDeepEqual({ id: 1, name: 'Test' }, result);
     });
   });
 });

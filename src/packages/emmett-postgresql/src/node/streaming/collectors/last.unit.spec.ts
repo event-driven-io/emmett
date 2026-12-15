@@ -17,28 +17,28 @@ void describe('Stream Utility Functions', () => {
       const stream = fromArray(['first', 'last']);
 
       const result = await lastOrDefault(stream, 'default');
-      assertEqual(result, 'last');
+      assertEqual('last', result);
     });
 
     void it('returns the default value if the stream is empty', async () => {
       const stream = fromArray<string | null>([]);
 
       const result = await lastOrDefault(stream, 'default');
-      assertEqual(result, 'default');
+      assertEqual('default', result);
     });
 
     void it('handles a stream where the last item is null', async () => {
       const stream = fromArray(['first', null]);
 
       const result = await lastOrDefault(stream, 'default');
-      assertEqual(result, 'default');
+      assertEqual('default', result);
     });
 
     void it('returns null if defaultValue is null and the stream is empty', async () => {
       const stream = fromArray<string | null>([]);
 
       const result = await lastOrDefault(stream, null);
-      assertEqual(result, null);
+      assertEqual(null, result);
     });
 
     void it('should work with complex objects', async () => {
@@ -49,7 +49,7 @@ void describe('Stream Utility Functions', () => {
 
       const defaultObject: ComplexObject = { id: 0, name: 'Default' };
       const result = await lastOrDefault(stream, defaultObject);
-      assertDeepEqual(result, { id: 1, name: 'Last' });
+      assertDeepEqual({ id: 1, name: 'Last' }, result);
     });
 
     void it('returns default complex object if stream is empty', async () => {
@@ -57,14 +57,14 @@ void describe('Stream Utility Functions', () => {
 
       const defaultObject: ComplexObject = { id: 0, name: 'Default' };
       const result = await lastOrDefault(stream, defaultObject);
-      assertDeepEqual(result, defaultObject);
+      assertDeepEqual(defaultObject, result);
     });
 
     void it('handles no default value provided', async () => {
       const stream = fromArray<string | null>([null]);
 
       const result = await lastOrDefault(stream);
-      assertEqual(result, null);
+      assertEqual(null, result);
     });
   });
 
@@ -73,14 +73,14 @@ void describe('Stream Utility Functions', () => {
       const stream = fromArray(['first', 'last']);
 
       const result = await last(stream);
-      assertEqual(result, 'last');
+      assertEqual('last', result);
     });
 
     void it('returns the first item if a single item is in the stream', async () => {
       const stream = fromArray(['last']);
 
       const result = await last(stream);
-      assertEqual(result, 'last');
+      assertEqual('last', result);
     });
 
     void it('throws an error if the stream is empty', async () => {

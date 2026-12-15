@@ -305,8 +305,8 @@ void describe('consumer', () => {
 
     const registered = messageConsumer.reactor(processor);
 
-    assertEqual(registered, processor);
-    assertEqual(messageConsumer.processors[0], processor);
+    assertEqual(processor, registered);
+    assertEqual(processor, messageConsumer.processors[0]);
   });
 
   void it('does not register the same processor instance twice', () => {
@@ -317,7 +317,7 @@ void describe('consumer', () => {
     messageConsumer.reactor(processor);
     messageConsumer.reactor(processor);
 
-    assertEqual(messageConsumer.processors.length, 1);
+    assertEqual(1, messageConsumer.processors.length);
   });
 
   void it('rejects registering a second processor with the same id', () => {
@@ -334,7 +334,7 @@ void describe('consumer', () => {
     }
 
     assertTrue(error instanceof EmmettError);
-    assertEqual(messageConsumer.processors.length, 1);
+    assertEqual(1, messageConsumer.processors.length);
   });
 
   void it('rejects creating a consumer with two processors with the same id', () => {
@@ -363,8 +363,8 @@ void describe('consumer', () => {
 
     const registered = messageConsumer.reactor({ processor });
 
-    assertEqual(registered, processor);
-    assertEqual(messageConsumer.processors[0], processor);
+    assertEqual(processor, registered);
+    assertEqual(processor, messageConsumer.processors[0]);
   });
 
   void it('creates, registers and returns a processor through the projector factory', () => {
@@ -374,8 +374,8 @@ void describe('consumer', () => {
 
     const registered = messageConsumer.projector({ processor });
 
-    assertEqual(registered, processor);
-    assertEqual(messageConsumer.processors[0], processor);
+    assertEqual(processor, registered);
+    assertEqual(processor, messageConsumer.processors[0]);
   });
 
   void it('only accepts event processors through projector registration', () => {
@@ -406,8 +406,8 @@ void describe('consumer', () => {
 
     const registered = messageConsumer.workflowProcessor({ processor });
 
-    assertEqual(registered, processor);
-    assertEqual(messageConsumer.processors[0], processor);
+    assertEqual(processor, registered);
+    assertEqual(processor, messageConsumer.processors[0]);
   });
 
   void it('merges consumer observability into all processor factory options', () => {
@@ -446,10 +446,10 @@ void describe('consumer', () => {
     messageConsumer.projector(processorOptions);
     messageConsumer.workflowProcessor(processorOptions);
 
-    assertEqual(receivedOptions.length, 3);
+    assertEqual(3, receivedOptions.length);
     for (const factoryOptions of receivedOptions) {
-      assertEqual(factoryOptions.observability?.tracer, processorTracer);
-      assertEqual(factoryOptions.observability?.meter, meter);
+      assertEqual(processorTracer, factoryOptions.observability?.tracer);
+      assertEqual(meter, factoryOptions.observability?.meter);
     }
   });
 
@@ -484,11 +484,10 @@ void describe('consumer', () => {
       processor: testProcessor('c').processor,
     });
 
-    assertDeepEqual(receivedClocks, [
-      consumerClock,
-      processorClock,
-      consumerClock,
-    ]);
+    assertDeepEqual(
+      [consumerClock, processorClock, consumerClock],
+      receivedClocks,
+    );
   });
 
   void it('stops retrying reads once maxRetryTime has passed on the consumer clock', async () => {
@@ -525,7 +524,7 @@ void describe('consumer', () => {
     });
 
     await assertRejects(messageConsumer.start(), failure);
-    assertEqual(reads, 3);
+    assertEqual(3, reads);
   });
 
   void describe('processor defaults', () => {
@@ -565,12 +564,12 @@ void describe('consumer', () => {
       });
 
       assertDeepEqual(
-        received.map(({ factory, options }) => [factory, options.retry]),
         [
           ['reactor', defaultRetry],
           ['projector', defaultRetry],
           ['workflow', defaultRetry],
         ],
+        received.map(({ factory, options }) => [factory, options.retry]),
       );
     });
 
@@ -624,8 +623,8 @@ void describe('consumer', () => {
       await paymentForwarded.wait;
 
       // Then
-      assertEqual(brokerCalls, 5);
-      assertEqual(auditCalls, 1);
+      assertEqual(5, brokerCalls);
+      assertEqual(1, auditCalls);
     });
 
     void it('keeps the retry that a processor sets itself', () => {
@@ -637,7 +636,7 @@ void describe('consumer', () => {
         retry: ownRetry,
       });
 
-      assertEqual(received[0]?.options.retry, ownRetry);
+      assertEqual(ownRetry, received[0]?.options.retry);
     });
   });
 
@@ -662,8 +661,8 @@ void describe('consumer', () => {
     const handled = state.handled.flat();
 
     assertDeepEqual(
-      handled.map((m) => m.type),
       ['Tested', 'Tested'],
+      handled.map((m) => m.type),
     );
   });
 
@@ -684,10 +683,10 @@ void describe('consumer', () => {
     await messageConsumer.start();
 
     assertDeepEqual(
-      state.handled.flat().map((m) => m.metadata.checkpoint),
       [ProcessorCheckpoint('1'), ProcessorCheckpoint('2')],
+      state.handled.flat().map((m) => m.metadata.checkpoint),
     );
-    assertEqual(sourceState.teardowns, 1);
+    assertEqual(1, sourceState.teardowns);
     assertFalse(messageConsumer.isRunning);
   });
 
@@ -709,14 +708,14 @@ void describe('consumer', () => {
     await messageConsumer.start();
 
     assertDeepEqual(
-      state.handled.flat().map((m) => m.metadata.checkpoint),
       [
         ProcessorCheckpoint('1'),
         ProcessorCheckpoint('2'),
         ProcessorCheckpoint('3'),
       ],
+      state.handled.flat().map((m) => m.metadata.checkpoint),
     );
-    assertEqual(sourceState.teardowns, 1);
+    assertEqual(1, sourceState.teardowns);
     assertFalse(messageConsumer.isRunning);
   });
 
@@ -733,7 +732,7 @@ void describe('consumer', () => {
 
     await messageConsumer.stop();
 
-    assertEqual(sourceState.teardowns, 1);
+    assertEqual(1, sourceState.teardowns);
     assertFalse(messageConsumer.isRunning);
   });
 
@@ -755,13 +754,13 @@ void describe('consumer', () => {
 
     await scheduler.advanceBy(49);
 
-    assertDeepEqual(state.handled, []);
+    assertDeepEqual([], state.handled);
 
     await scheduler.advanceBy(1);
 
     assertDeepEqual(
-      state.handled.flat().map((m) => m.metadata.checkpoint),
       [ProcessorCheckpoint('1')],
+      state.handled.flat().map((m) => m.metadata.checkpoint),
     );
 
     await messageConsumer.stop();
@@ -791,8 +790,8 @@ void describe('consumer', () => {
 
     await messageConsumer.whenStarted();
 
-    assertEqual(state.starts, 1);
-    assertDeepEqual(state.handled, []);
+    assertEqual(1, state.starts);
+    assertDeepEqual([], state.handled);
     assertTrue(messageConsumer.isRunning);
 
     releaseSource();
@@ -813,8 +812,8 @@ void describe('consumer', () => {
 
     await messageConsumer.start();
 
-    assertEqual(state.handled.length, 1);
-    assertEqual(sourceState.teardowns, 1);
+    assertEqual(1, state.handled.length);
+    assertEqual(1, sourceState.teardowns);
   });
 
   void it('rejects the start when there is no processor registered', async () => {
@@ -842,8 +841,8 @@ void describe('consumer', () => {
     await messageConsumer.stop();
     await messageConsumer.start();
 
-    assertEqual(state.starts, 2);
-    assertEqual(sourceState.teardowns, 2);
+    assertEqual(2, state.starts);
+    assertEqual(2, sourceState.teardowns);
   });
 
   void it('wraps init, start position resolution, fan out and close in the scope', async () => {
@@ -941,7 +940,7 @@ void describe('consumer', () => {
 
     await messageConsumer.start();
 
-    assertEqual(lastCheckpointReads, 0);
+    assertEqual(0, lastCheckpointReads);
   });
 
   void it('closes a processor that failed to initialise exactly once', async () => {
@@ -961,7 +960,7 @@ void describe('consumer', () => {
 
     await assertRejects(messageConsumer.start(), failure);
 
-    assertEqual(state.closes, 1);
+    assertEqual(1, state.closes);
   });
 
   void it('closes the source and runs the close hook', async () => {
@@ -983,8 +982,8 @@ void describe('consumer', () => {
 
     await messageConsumer.close();
 
-    assertEqual(sourceState.closed, 1);
-    assertEqual(closeHookCalls, 1);
+    assertEqual(1, sourceState.closed);
+    assertEqual(1, closeHookCalls);
   });
 
   void it('closes the source and runs the close hook once when closed twice', async () => {
@@ -1036,7 +1035,7 @@ void describe('consumer', () => {
     await messageConsumer.init();
     await messageConsumer.start();
 
-    assertDeepEqual(calls, ['init hook', 'processor init']);
+    assertDeepEqual(['init hook', 'processor init'], calls);
   });
 
   void it('lets the consumer start again after the init hook failed', async () => {
@@ -1066,8 +1065,8 @@ void describe('consumer', () => {
 
     await messageConsumer.start();
 
-    assertEqual(initHookCalls, 2);
-    assertEqual(state.inits, 1);
+    assertEqual(2, initHookCalls);
+    assertEqual(1, state.inits);
   });
 });
 
@@ -1086,13 +1085,13 @@ void describe('consumer reading the source again', () => {
       resilience: { retryOptions: fastRetries },
     }).start();
 
-    assertDeepEqual(reads, [
-      'BEGINNING',
-      { lastCheckpoint: ProcessorCheckpoint('1') },
-    ]);
     assertDeepEqual(
-      state.handled.flat().map(({ metadata }) => metadata.checkpoint),
+      ['BEGINNING', { lastCheckpoint: ProcessorCheckpoint('1') }],
+      reads,
+    );
+    assertDeepEqual(
       [ProcessorCheckpoint('1'), ProcessorCheckpoint('2')],
+      state.handled.flat().map(({ metadata }) => metadata.checkpoint),
     );
   });
 
@@ -1109,7 +1108,7 @@ void describe('consumer reading the source again', () => {
       until: { noMessagesLeft: true },
     }).start();
 
-    assertEqual(reads.length, 2);
+    assertEqual(2, reads.length);
   });
 
   void it('stops with the error of a read that failed with an error that cannot clear', async () => {
@@ -1128,7 +1127,7 @@ void describe('consumer reading the source again', () => {
       failure,
     );
 
-    assertEqual(reads.length, 1);
+    assertEqual(1, reads.length);
   });
 
   void it('starts again after the start failed with a transient error', async () => {
@@ -1147,8 +1146,8 @@ void describe('consumer reading the source again', () => {
       resilience: { retryOptions: fastRetries },
     }).start();
 
-    assertEqual(starts, 2);
-    assertEqual(state.handled.flat().length, 1);
+    assertEqual(2, starts);
+    assertEqual(1, state.handled.flat().length);
   });
 
   void it('fails the start at once on an error that cannot clear', async () => {
@@ -1182,7 +1181,7 @@ void describe('consumer reading the source again', () => {
       resilience: { retryOptions: fastRetries },
     }).start();
 
-    assertEqual(state.closes, 2);
+    assertEqual(2, state.closes);
   });
 
   void it('stops waiting for the next read when stopped', async () => {
@@ -1208,7 +1207,7 @@ void describe('consumer reading the source again', () => {
 
     await consumer.stop();
 
-    assertEqual(reads.length, 1);
+    assertEqual(1, reads.length);
   });
 });
 
@@ -1286,7 +1285,7 @@ void describe('consumer observability', () => {
           .map(({ value }) => value);
       })
       .then(({ result: pollDurations, metrics }) => {
-        assertEqual(pollDurations[0], 0.1);
+        assertEqual(0.1, pollDurations[0]);
         metrics
           .haveHistogramNamed(EmmettMetrics.consumer.poll.duration.name)
           .hasUnit('s');
@@ -1414,9 +1413,10 @@ void describe('consumer observability', () => {
         spans
           .hasSingleSpanNamed(`${S.processor.message.handle.operation} Tested`)
           .hasAttributes(tableAndPartition);
-        assertDeepEqual(handlerContexts, [
-          { name: 'orders.emt_messages', partition: 'tenant-a' },
-        ]);
+        assertDeepEqual(
+          [{ name: 'orders.emt_messages', partition: 'tenant-a' }],
+          handlerContexts,
+        );
       });
   });
 
@@ -1493,9 +1493,10 @@ void describe('consumer observability', () => {
         return meter.gauges.map(({ name, value }) => ({ name, value }));
       })
       .then(({ result }) =>
-        assertDeepEqual(result, [
-          { name: EmmettMetrics.processor.lag.count.name, value: 1 },
-        ]),
+        assertDeepEqual(
+          [{ name: EmmettMetrics.processor.lag.count.name, value: 1 }],
+          result,
+        ),
       );
   });
 
@@ -1542,13 +1543,17 @@ void describe('consumer observability', () => {
           }));
       })
       .then(({ result }) => {
-        assertDeepEqual(result, [
-          { processorId: 'behind-a', value: 1 },
-          { processorId: 'behind-b', value: 1 },
-        ]);
-        assertDeepEqual(countCalls, [
-          [ProcessorCheckpoint('1'), lastCheckpoint],
-        ]);
+        assertDeepEqual(
+          [
+            { processorId: 'behind-a', value: 1 },
+            { processorId: 'behind-b', value: 1 },
+          ],
+          result,
+        );
+        assertDeepEqual(
+          [[ProcessorCheckpoint('1'), lastCheckpoint]],
+          countCalls,
+        );
       });
 
     const caughtUpCalls: [ProcessorCheckpoint | null, ProcessorCheckpoint][] =
@@ -1584,8 +1589,8 @@ void describe('consumer observability', () => {
           .map(({ value }) => value);
       })
       .then(({ result }) => {
-        assertDeepEqual(result, [0]);
-        assertDeepEqual(caughtUpCalls, []);
+        assertDeepEqual([0], result);
+        assertDeepEqual([], caughtUpCalls);
       });
   });
 
@@ -1670,7 +1675,7 @@ void describe('consumer observability', () => {
           .map((span) => typeof span.attributes[A.consumer.poll.wait.duration]);
       })
       .then(({ result: waitTypes, spans }) => {
-        assertDeepEqual(waitTypes, ['number']);
+        assertDeepEqual(['number'], waitTypes);
         spans
           .haveSpansNamed(S.consumer.poll.operation)
           .haveAttribute(A.consumer.poll.wait.duration, undefined);
@@ -1894,7 +1899,7 @@ void describe('consumer observability', () => {
     )
       .when((consumer) => consumer.start().catch((error: unknown) => error))
       .then(({ result: error, spans }) => {
-        assertDeepEqual(error, failure);
+        assertDeepEqual(failure, error);
         spans.loggedCount(1, 'error');
         spans
           .hasSingleSpanNamed(S.consumer.stop.operation)
@@ -1927,7 +1932,7 @@ void describe('consumer observability', () => {
     )
       .when((consumer) => consumer.start().catch((error: unknown) => error))
       .then(({ result: error, spans }) => {
-        assertDeepEqual(error, failure);
+        assertDeepEqual(failure, error);
         spans.loggedCount(1);
         spans
           .hasSingleSpanNamed(S.consumer.start.operation)
@@ -1944,7 +1949,7 @@ void describe('consumer observability', () => {
       });
     const stdoutCalls = stdout.mock.calls.length;
 
-    assertEqual(stdoutCalls, 0);
+    assertEqual(0, stdoutCalls);
   });
 
   void it('a failing cleanup after init failure logs a warning with the processor id', async () => {
@@ -2202,6 +2207,7 @@ void describe('consumer observability', () => {
       .then(({ result: recorded }) => {
         assertTrue(recorded.length > 0);
         assertDeepEqual(
+          [],
           recorded.filter(
             ({ name, attributes }) =>
               name.startsWith('messaging.') ||
@@ -2212,7 +2218,6 @@ void describe('consumer observability', () => {
                   key.endsWith('.status'),
               ),
           ),
-          [],
         );
       });
   });

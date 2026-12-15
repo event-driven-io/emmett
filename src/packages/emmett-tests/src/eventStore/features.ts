@@ -287,29 +287,38 @@ export function testAggregateStream(
         assertOk(resultAt2);
         assertOk(resultAt3);
 
-        assertEqual(resultAt1.currentStreamVersion, options.getInitialIndex());
-        assertDeepEqual(resultAt1.state, {
-          productItems: [productItem],
-          totalAmount: 30,
-        });
+        assertEqual(options.getInitialIndex(), resultAt1.currentStreamVersion);
+        assertDeepEqual(
+          {
+            productItems: [productItem],
+            totalAmount: 30,
+          },
+          resultAt1.state,
+        );
 
         assertEqual(
-          resultAt2.currentStreamVersion,
           options.getInitialIndex() + 1n,
+          resultAt2.currentStreamVersion,
         );
-        assertDeepEqual(resultAt2.state, {
-          productItems: [productItem, productItem],
-          totalAmount: 60,
-        });
+        assertDeepEqual(
+          {
+            productItems: [productItem, productItem],
+            totalAmount: 60,
+          },
+          resultAt2.state,
+        );
 
         assertEqual(
-          resultAt3.currentStreamVersion,
           options.getInitialIndex() + 2n,
+          resultAt3.currentStreamVersion,
         );
-        assertDeepEqual(resultAt3.state, {
-          productItems: [productItem, productItem],
-          totalAmount: 54,
-        });
+        assertDeepEqual(
+          {
+            productItems: [productItem, productItem],
+            totalAmount: 54,
+          },
+          resultAt3.state,
+        );
       });
     }
 
@@ -339,11 +348,14 @@ export function testAggregateStream(
       });
 
       // Then
-      assertEqual(result.currentStreamVersion, options.getInitialIndex() + 1n);
-      assertDeepEqual(result.state, {
-        productItems: [productItem],
-        totalAmount: 30,
-      });
+      assertEqual(options.getInitialIndex() + 1n, result.currentStreamVersion);
+      assertDeepEqual(
+        {
+          productItems: [productItem],
+          totalAmount: 30,
+        },
+        result.state,
+      );
     });
   });
 }
@@ -393,9 +405,9 @@ export function testReadStream(
       });
 
       // Then
-      assertEqual(result.events.length, 1);
-      assertEqual(result.events[0]!.metadata.streamPosition, first + 1n);
-      assertEqual(result.currentStreamVersion, first + 2n);
+      assertEqual(1, result.events.length);
+      assertEqual(first + 1n, result.events[0]!.metadata.streamPosition);
+      assertEqual(first + 2n, result.currentStreamVersion);
       assertTrue(result.streamExists);
     });
 
@@ -411,8 +423,8 @@ export function testReadStream(
       });
 
       // Then
-      assertEqual(result.events[0]!.metadata.streamPosition, first);
-      assertEqual(result.currentStreamVersion, first + 2n);
+      assertEqual(first, result.events[0]!.metadata.streamPosition);
+      assertEqual(first + 2n, result.currentStreamVersion);
     });
 
     it(`Says the stream exists when the part read holds no events`, async () => {
@@ -426,8 +438,8 @@ export function testReadStream(
       });
 
       // Then
-      assertEqual(result.events.length, 0);
-      assertEqual(result.currentStreamVersion, first + 2n);
+      assertEqual(0, result.events.length);
+      assertEqual(first + 2n, result.currentStreamVersion);
       assertTrue(result.streamExists);
     });
 
@@ -436,7 +448,7 @@ export function testReadStream(
       const result = await eventStore.readStream(uuid());
 
       // Then
-      assertEqual(result.events.length, 0);
+      assertEqual(0, result.events.length);
       assertFalse(result.streamExists);
     });
   });
@@ -666,7 +678,7 @@ export function testAppendToStream(
                 before.currentStreamVersion,
                 after.currentStreamVersion,
               );
-              assertDeepEqual(after.events, before.events);
+              assertDeepEqual(before.events, after.events);
               return;
             }
 
@@ -684,13 +696,13 @@ export function testAppendToStream(
             );
             assertEqual(before.events.length + 2, after.events.length);
             assertDeepEqual(
-              after.events
-                .slice(-2)
-                .map((message) => message.metadata.streamPosition),
               [
                 before.currentStreamVersion + 1n,
                 before.currentStreamVersion + 2n,
               ],
+              after.events
+                .slice(-2)
+                .map((message) => message.metadata.streamPosition),
             );
           },
         );
@@ -1655,12 +1667,12 @@ export function testConsumerBehaviours(
 
       // Then
       assertEqual(
+        3,
         deliveries.messages.filter(
           ({ metadata }) => metadata.streamName === streamName,
         ).length,
-        3,
       );
-      assertDeepEqual(handled, ['first', 'second']);
+      assertDeepEqual(['first', 'second'], handled);
     });
 
     it('Waits for a message delivered late before the consumer caught up', async () => {
@@ -1688,7 +1700,7 @@ export function testConsumerBehaviours(
       );
 
       // Then
-      assertDeepEqual(handled, ['first']);
+      assertDeepEqual(['first'], handled);
     });
 
     it('Reads again after a read failed with a transient error', async () => {
@@ -1711,7 +1723,7 @@ export function testConsumerBehaviours(
       );
 
       // Then
-      assertDeepEqual(handled, ['first']);
+      assertDeepEqual(['first'], handled);
     });
 
     it('Stops the consumer on a read that failed with an error that cannot clear', async () => {

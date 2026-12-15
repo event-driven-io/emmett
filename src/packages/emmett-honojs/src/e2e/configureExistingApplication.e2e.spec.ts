@@ -35,21 +35,21 @@ void describe('configureApplication E2E', () => {
 
     const healthResponse = await configuredApplication.request('/health');
 
-    assertEqual(healthResponse.status, 200);
-    assertDeepEqual(await healthResponse.json(), { status: 'ok' });
+    assertEqual(200, healthResponse.status);
+    assertDeepEqual({ status: 'ok' }, await healthResponse.json());
 
     const createCartResponse = await configuredApplication.request(
       `/clients/${clientId}/shopping-carts/`,
       { method: 'POST' },
     );
 
-    assertEqual(createCartResponse.status, 201);
+    assertEqual(201, createCartResponse.status);
 
     const result = await eventStore.readStream<ShoppingCartEvent>(clientId);
 
     assertDeepEqual(
-      result.events.map((event) => event.type),
       ['ShoppingCartOpened'],
+      result.events.map((event) => event.type),
     );
   });
 });

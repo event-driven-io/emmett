@@ -49,12 +49,12 @@ void describe('matchesExpectedVersion', () => {
 
     for (const currentStreamVersion of definedStreamVersion) {
       assertEqual(
+        false,
         matchesExpectedVersion(
           currentStreamVersion,
           STREAM_DOES_NOT_EXIST,
           defaultVersion,
         ),
-        false,
       );
     }
   });
@@ -75,8 +75,8 @@ void describe('matchesExpectedVersion', () => {
 
   void it('When STREAM_EXISTS provided returns `false` for current equals default version', () => {
     assertEqual(
-      matchesExpectedVersion(defaultVersion, STREAM_EXISTS, defaultVersion),
       false,
+      matchesExpectedVersion(defaultVersion, STREAM_EXISTS, defaultVersion),
     );
   });
 
@@ -100,12 +100,12 @@ void describe('matchesExpectedVersion', () => {
 
     for (const streamVersion of definedStreamVersion) {
       assertEqual(
+        false,
         matchesExpectedVersion(
           streamVersion.current,
           streamVersion.expected,
           defaultVersion,
         ),
-        false,
       );
     }
   });
@@ -115,10 +115,10 @@ void describe('ExpectedVersionConflictError', () => {
   void it('keeps its current arguments', () => {
     const error = new ExpectedVersionConflictError(1n, 2n);
 
-    assertEqual(error.status, EmmettError.Codes.ConcurrencyError);
-    assertEqual(error.current, 1n);
-    assertEqual(error.expected, 2n);
-    assertEqual(error.message, 'Expected version 2 does not match current 1');
+    assertEqual(EmmettError.Codes.ConcurrencyError, error.status);
+    assertEqual(1n, error.current);
+    assertEqual<unknown>(2n, error.expected);
+    assertEqual('Expected version 2 does not match current 1', error.message);
     assertTrue(error instanceof ConcurrencyError);
     assertTrue(isExpectedVersionConflictError(error));
   });
@@ -126,14 +126,14 @@ void describe('ExpectedVersionConflictError', () => {
   void it('has a default code', () => {
     const error = new ExpectedVersionConflictError(1n, 2n);
 
-    assertEqual(error.code, 'EMT_ERR_EXPECTED_VERSION_CONFLICT');
+    assertEqual('EMT_ERR_EXPECTED_VERSION_CONFLICT', error.code);
   });
 
   void it('has a default code when options are passed without code', () => {
     const error = new ExpectedVersionConflictError(1n, 2n, 'Booking changed');
 
-    assertEqual(error.message, 'Booking changed');
-    assertEqual(error.code, 'EMT_ERR_EXPECTED_VERSION_CONFLICT');
+    assertEqual('Booking changed', error.message);
+    assertEqual('EMT_ERR_EXPECTED_VERSION_CONFLICT', error.code);
   });
 
   void it('carries code, cause and details', () => {
@@ -147,11 +147,11 @@ void describe('ExpectedVersionConflictError', () => {
       details,
     });
 
-    assertEqual(error.status, EmmettError.Codes.ConcurrencyError);
-    assertEqual(error.message, 'Booking changed');
-    assertEqual(error.code, 'BOOKING_CHANGED');
-    assertEqual(error.cause, cause);
-    assertDeepEqual(error.details, details);
+    assertEqual(EmmettError.Codes.ConcurrencyError, error.status);
+    assertEqual('Booking changed', error.message);
+    assertEqual('BOOKING_CHANGED', error.code);
+    assertEqual(cause, error.cause);
+    assertDeepEqual(details, error.details);
   });
 
   void it('is not transient by default', () => {

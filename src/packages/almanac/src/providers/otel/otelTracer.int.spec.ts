@@ -20,6 +20,9 @@ import {
 } from './otelTesting';
 import { otelTracer } from './otelTracer';
 
+const inMilliseconds = ([seconds, nanoseconds]: [number, number]) =>
+  seconds * 1_000 + nanoseconds / 1_000_000;
+
 describe('otelTracer integration', () => {
   let tracing: InMemoryOtelTracing;
 
@@ -691,6 +694,22 @@ describe('otelTracer integration', () => {
       .hasKind(SpanKind.INTERNAL);
   });
 
+  it("stamps the span start and end with the tracer's clock", async () => {
+    let now = 1_000_000;
+    const scope = ObservabilityScope({
+      tracer: otelTracer('test', { clock: { now: () => now } }),
+    });
+
+    await scope.startScope(spanDefinition('emmett.stream.append'), () => {
+      now += 30;
+      return Promise.resolve();
+    });
+
+    const [span] = tracing.spans();
+    expect(inMilliseconds(span!.startTime)).toBe(1_000_000);
+    expect(inMilliseconds(span!.endTime)).toBe(1_000_030);
+  });
+
   it('exports a child scope with the kind producer as PRODUCER inside its INTERNAL parent', async () => {
     const scope = ObservabilityScope({ tracer: otelTracer() });
 
@@ -802,10 +821,6 @@ describe('otelTracer integration', () => {
   });
 
   describe('with recordIf', () => {
-    const inMilliseconds = ([seconds, nanoseconds]: [number, number]) =>
-      seconds * 1_000 + nanoseconds / 1_000_000;
-    const delay = (ms: number) =>
-      new Promise<void>((resolve) => setTimeout(resolve, ms));
     const hasItems = (result: { items: string[] }) => result.items.length > 0;
 
     it('exports no span when the check fails', async () => {
@@ -823,23 +838,23 @@ describe('otelTracer integration', () => {
     });
 
     it('exports a span that starts when the function started, when the check passes', async () => {
+      let now = 1_000_000;
       const { startScope } = ObservabilityScope({
-        tracer: otelTracer('test'),
+        tracer: otelTracer('test', { clock: { now: () => now } }),
       });
 
       await startScope(
         spanDefinition('test.poll'),
-        async () => {
-          await delay(30);
-          return { items: ['a'] };
+        () => {
+          now += 30;
+          return Promise.resolve({ items: ['a'] });
         },
         { recordIf: hasItems },
       );
 
       const [span] = tracing.spans();
-      expect(
-        inMilliseconds(span!.endTime) - inMilliseconds(span!.startTime),
-      ).toBeGreaterThanOrEqual(25);
+      expect(inMilliseconds(span!.startTime)).toBe(1_000_000);
+      expect(inMilliseconds(span!.endTime)).toBe(1_000_030);
     });
 
     it('exports a failed span when the function throws', async () => {

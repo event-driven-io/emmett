@@ -58,7 +58,7 @@ describe('consumerCollector', () => {
       contextGenerator: defaultObservabilityContextGenerator,
       attributeTarget: 'both',
     }).tracePoll(processors(1), fetched(2));
-    assertDeepEqual(result, { messages: [0, 1] });
+    assertDeepEqual({ messages: [0, 1] }, result);
   });
 
   it('tracePoll does not create a span for an empty fetch when pollTracing=active, and still records the poll duration', async () => {

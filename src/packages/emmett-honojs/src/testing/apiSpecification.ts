@@ -190,9 +190,9 @@ export const expectResponse =
     assertEqual(statusCode, response.statusCode, "Response code doesn't match");
     if (body !== undefined) {
       const responseBody = await response.json();
-      assertMatches(responseBody, body);
+      assertMatches(body, responseBody);
     }
-    if (headers) assertMatches(response.headers, headers);
+    if (headers) assertMatches(headers, response.headers);
   };
 
 export const expectError = (
@@ -328,8 +328,8 @@ function apiSpecificationFor<
               const events = typeof first === 'function' ? rest : verify;
 
               assertMatches(
-                Array.from(eventStore.appendedEvents.values()),
                 events,
+                Array.from(eventStore.appendedEvents.values()),
               );
             }
           },

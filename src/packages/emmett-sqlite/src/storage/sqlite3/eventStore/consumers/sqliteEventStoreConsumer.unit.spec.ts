@@ -104,7 +104,7 @@ void describe('SQLite event store consumer with injected message source', () => 
     onTestFinished(() => consumer.close());
     await consumer.whenCaughtUp();
 
-    assertDeepEqual(result, messages);
+    assertDeepEqual(messages, result);
   });
 
   void it('does NOT close the injected source when consumer is closed', async () => {
@@ -128,7 +128,7 @@ void describe('SQLite event store consumer with injected message source', () => 
     await consumer.whenCaughtUp();
     await consumer.close();
 
-    assertEqual(closes(), 0);
+    assertEqual(0, closes());
   });
 
   void it('registers an existing processor through reactor', async () => {
@@ -149,8 +149,8 @@ void describe('SQLite event store consumer with injected message source', () => 
 
     const registered = consumer.reactor(processor);
 
-    assertEqual(registered, processor);
-    assertEqual(consumer.processors[0], processor);
+    assertEqual(processor, registered);
+    assertEqual(processor, consumer.processors[0]);
     await consumer.close();
   });
 
@@ -162,8 +162,8 @@ void describe('SQLite event store consumer with injected message source', () => 
 
     const consumer: SQLiteEventStoreConsumer = eventStore.consumer();
 
-    assertEqual(typeof consumer.projector, 'function');
-    assertEqual(typeof consumer.reactor, 'function');
-    assertEqual(typeof consumer.workflowProcessor, 'function');
+    assertEqual('function', typeof consumer.projector);
+    assertEqual('function', typeof consumer.reactor);
+    assertEqual('function', typeof consumer.workflowProcessor);
   });
 });

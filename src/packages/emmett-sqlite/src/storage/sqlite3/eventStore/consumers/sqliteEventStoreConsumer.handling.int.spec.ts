@@ -153,7 +153,7 @@ void describe('SQLite event store started consumer', () => {
         // Then
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(projected, stored);
+        assertDeepEqual(stored, projected);
       },
     );
 
@@ -254,8 +254,8 @@ void describe('SQLite event store started consumer', () => {
         // Then
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(firstResult, stored);
-        assertDeepEqual(secondResult, stored);
+        assertDeepEqual(stored, firstResult);
+        assertDeepEqual(stored, secondResult);
 
         // And closing the first one keeps the second one consuming
         await first.close();
@@ -274,7 +274,7 @@ void describe('SQLite event store started consumer', () => {
           await eventStore.readStream<GuestStayEvent>(
             `guestStay-${otherGuestId}`,
           );
-        assertDeepEqual(secondResult, [...stored, ...newStored]);
+        assertDeepEqual([...stored, ...newStored], secondResult);
       },
     );
   });
@@ -410,7 +410,7 @@ void describe('SQLite event store started consumer', () => {
 
         const calls = outputs.reduce((sum, o) => sum + o.mock.calls.length, 0);
 
-        assertEqual(calls, 0);
+        assertEqual(0, calls);
       },
     );
   });
@@ -785,8 +785,8 @@ void describe('SQLite event store started consumer', () => {
 
         const { events } = await eventStore.readStream(outputStream);
         assertDeepEqual(
-          events.map((event) => event.metadata.timestamp),
           [consumerTime],
+          events.map((event) => event.metadata.timestamp),
         );
       },
     );
@@ -830,7 +830,7 @@ void describe('SQLite event store started consumer', () => {
         await consumer.start();
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(result, stored);
+        assertDeepEqual(stored, result);
       },
     );
 
@@ -871,7 +871,7 @@ void describe('SQLite event store started consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(result, stored);
+        assertDeepEqual(stored, result);
       },
     );
 
@@ -923,7 +923,7 @@ void describe('SQLite event store started consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(result, stored.slice(initialEvents.length));
+        assertDeepEqual(stored.slice(initialEvents.length), result);
       },
     );
 
@@ -973,7 +973,7 @@ void describe('SQLite event store started consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(result, stored);
+        assertDeepEqual(stored, result);
       },
     );
 
@@ -1033,8 +1033,8 @@ void describe('SQLite event store started consumer', () => {
           // while the END processor sees only messages appended after start
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(fromBeginning, stored);
-          assertDeepEqual(fromEnd, stored.slice(initialEvents.length));
+          assertDeepEqual(stored, fromBeginning);
+          assertDeepEqual(stored.slice(initialEvents.length), fromEnd);
         },
       );
 
@@ -1096,10 +1096,10 @@ void describe('SQLite event store started consumer', () => {
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(fromResuming, stored.slice(initialEvents.length));
+          assertDeepEqual(stored.slice(initialEvents.length), fromResuming);
           assertDeepEqual(
-            fromEnd,
             stored.slice(initialEvents.length + backlogEvents.length),
+            fromEnd,
           );
         },
       );
@@ -1154,8 +1154,8 @@ void describe('SQLite event store started consumer', () => {
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(firstEnd, stored.slice(-newEvents.length));
-          assertDeepEqual(secondEnd, stored.slice(-newEvents.length));
+          assertDeepEqual(stored.slice(-newEvents.length), firstEnd);
+          assertDeepEqual(stored.slice(-newEvents.length), secondEnd);
         },
       );
     });
@@ -1206,8 +1206,8 @@ void describe('SQLite event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          fromEnd,
           stored.slice(-(firstAppend.length + secondAppend.length)),
+          fromEnd,
         );
       },
     );
@@ -1291,8 +1291,8 @@ void describe('SQLite event store started consumer', () => {
           const expectedSecondRun =
             startFrom === 'BEGINNING' ? stored : stored.slice(firstRunEnd);
 
-          assertDeepEqual(firstRun, expectedFirstRun);
-          assertDeepEqual(secondRun, expectedSecondRun);
+          assertDeepEqual(expectedFirstRun, firstRun);
+          assertDeepEqual(expectedSecondRun, secondRun);
         },
       );
 
@@ -1371,8 +1371,8 @@ void describe('SQLite event store started consumer', () => {
           const expectedSecondRun =
             startFrom === 'BEGINNING' ? stored : stored.slice(firstRunEnd);
 
-          assertDeepEqual(firstRun, expectedFirstRun);
-          assertDeepEqual(secondRun, expectedSecondRun);
+          assertDeepEqual(expectedFirstRun, firstRun);
+          assertDeepEqual(expectedSecondRun, secondRun);
         },
       );
     });
@@ -1429,7 +1429,7 @@ void describe('SQLite event store started consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(result, stored.slice(initialEvents.length));
+        assertDeepEqual(stored.slice(initialEvents.length), result);
       },
     );
 
@@ -1500,7 +1500,7 @@ void describe('SQLite event store started consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(result, stored.slice(initialEvents.length));
+        assertDeepEqual(stored.slice(initialEvents.length), result);
       },
     );
 
@@ -1549,7 +1549,7 @@ void describe('SQLite event store started consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(result, stored.slice(initialEvents.length));
+        assertDeepEqual(stored.slice(initialEvents.length), result);
       },
     );
 
@@ -1591,7 +1591,7 @@ void describe('SQLite event store started consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(result, stored);
+        assertDeepEqual(stored, result);
       },
     );
 
@@ -1657,8 +1657,8 @@ void describe('SQLite event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          result,
           stored.slice(initialEvents.length + firstBatch.length),
+          result,
         );
       },
     );
@@ -1707,8 +1707,8 @@ void describe('SQLite event store started consumer', () => {
         const { events: storedAfterFirstRun } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          result,
           storedAfterFirstRun.slice(initialEvents.length),
+          result,
         );
         await consumer.stop();
 
@@ -1731,8 +1731,8 @@ void describe('SQLite event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          result,
           stored.slice(initialEvents.length + firstBatch.length),
+          result,
         );
       },
     );
@@ -1790,8 +1790,8 @@ void describe('SQLite event store started consumer', () => {
         const { events: storedAfterFirstRun } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          result,
           storedAfterFirstRun.slice(initialEvents.length),
+          result,
         );
 
         await firstConsumer.close();
@@ -1827,8 +1827,8 @@ void describe('SQLite event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          result,
           stored.slice(initialEvents.length + firstBatch.length),
+          result,
         );
       },
     );
@@ -1889,7 +1889,7 @@ void describe('SQLite event store started consumer', () => {
         await consumer2.start();
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(result, stored.slice(1));
+        assertDeepEqual(stored.slice(1), result);
       },
     );
 

@@ -10,14 +10,14 @@ void describe('Stream Utility Functions', () => {
       const stream = fromArray(items);
 
       const result = await collect(stream);
-      assertDeepEqual(result, items);
+      assertDeepEqual(items, result);
     });
 
     void it('handles an empty stream', async () => {
       const stream = fromArray([]);
 
       const result = await collect(stream);
-      assertDeepEqual(result, []);
+      assertDeepEqual([], result);
     });
   });
 });

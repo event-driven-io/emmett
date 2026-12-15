@@ -105,7 +105,7 @@ void describe('appendEvent', () => {
       },
     }));
 
-    assertMatches(result.events, expected);
+    assertMatches(expected, result.events);
   });
 
   void it('returns false for non-existent stream', async () => {
@@ -141,8 +141,8 @@ void describe('appendEvent', () => {
     });
 
     assertDeepEqual(
-      result.events.map((e) => e.schemaVersion),
       [2],
+      result.events.map((e) => e.schemaVersion),
     );
   });
 
@@ -158,9 +158,9 @@ void describe('appendEvent', () => {
       serializer,
     });
 
-    assertDeepEqual(
-      result.events.map((e) => e.kind),
+    assertDeepEqual<unknown[]>(
       ['Command'],
+      result.events.map((e) => e.kind),
     );
   });
 
@@ -173,8 +173,8 @@ void describe('appendEvent', () => {
     });
 
     assertDeepEqual(
-      result.events.map((e) => e.schemaVersion),
       [1, 1],
+      result.events.map((e) => e.schemaVersion),
     );
   });
 
@@ -238,8 +238,8 @@ void describe('appendEvent', () => {
     );
 
     assertDeepEqual(
-      result.events.map((e) => e.data),
       [{ productItem }, { productItem }],
+      result.events.map((e) => e.data),
     );
   });
 });

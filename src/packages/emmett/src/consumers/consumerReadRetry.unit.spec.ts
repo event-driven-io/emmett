@@ -85,11 +85,11 @@ void describe('readWithRetry', () => {
       }),
     );
 
-    assertDeepEqual(froms, [
-      'BEGINNING',
-      { lastCheckpoint: ProcessorCheckpoint('1') },
-    ]);
-    assertDeepEqual(received, [messageAt('1'), messageAt('2')]);
+    assertDeepEqual(
+      ['BEGINNING', { lastCheckpoint: ProcessorCheckpoint('1') }],
+      froms,
+    );
+    assertDeepEqual([messageAt('1'), messageAt('2')], received);
   });
 
   void it('does not move the position on a caught up message', async () => {
@@ -112,7 +112,7 @@ void describe('readWithRetry', () => {
       }),
     );
 
-    assertDeepEqual(froms[1], { lastCheckpoint: ProcessorCheckpoint('1') });
+    assertDeepEqual({ lastCheckpoint: ProcessorCheckpoint('1') }, froms[1]);
   });
 
   void it('fails with the error of a read that failed with an error that cannot clear', async () => {
@@ -130,7 +130,7 @@ void describe('readWithRetry', () => {
       failure,
     );
 
-    assertEqual(froms.length, 1);
+    assertEqual(1, froms.length);
   });
 
   void it('fails with the error of the last read once the configured retries run out', async () => {
@@ -148,7 +148,7 @@ void describe('readWithRetry', () => {
       failure,
     );
 
-    assertEqual(froms.length, 3);
+    assertEqual(3, froms.length);
   });
 
   void it('counts the retries again from zero once a read delivers a message', async () => {
@@ -171,7 +171,7 @@ void describe('readWithRetry', () => {
       failure,
     );
 
-    assertEqual(froms.length, 4);
+    assertEqual(4, froms.length);
   });
 
   void it('tells about each retry with its attempt number', async () => {
@@ -192,10 +192,13 @@ void describe('readWithRetry', () => {
       }),
     );
 
-    assertDeepEqual(retries, [
-      [failure, 1],
-      [failure, 2],
-    ]);
+    assertDeepEqual(
+      [
+        [failure, 1],
+        [failure, 2],
+      ],
+      retries,
+    );
   });
 
   void it('tells where each read started, how it ended and what it delivered', async () => {
@@ -220,15 +223,18 @@ void describe('readWithRetry', () => {
       }),
     );
 
-    assertDeepEqual(ended, [
-      { from: 'BEGINNING', end: 'failed', messages: 1, error: failure },
-      {
-        from: { lastCheckpoint: ProcessorCheckpoint('1') },
-        end: 'completed',
-        messages: 1,
-        error: undefined,
-      },
-    ]);
+    assertDeepEqual(
+      [
+        { from: 'BEGINNING', end: 'failed', messages: 1, error: failure },
+        {
+          from: { lastCheckpoint: ProcessorCheckpoint('1') },
+          end: 'completed',
+          messages: 1,
+          error: undefined,
+        },
+      ],
+      ended,
+    );
   });
 
   void it('tells where each read starts before it delivers its first message', async () => {
@@ -248,14 +254,17 @@ void describe('readWithRetry', () => {
     }))
       events.push({ delivered: (message as { type: string }).type });
 
-    assertDeepEqual(events, [
-      { started: 'BEGINNING' },
-      { delivered: messageAt('1').type },
-      { ended: 'failed' },
-      { started: { lastCheckpoint: ProcessorCheckpoint('1') } },
-      { delivered: MessageSourceCaughtUp(ProcessorCheckpoint('1')).type },
-      { ended: 'completed' },
-    ]);
+    assertDeepEqual(
+      [
+        { started: 'BEGINNING' },
+        { delivered: messageAt('1').type },
+        { ended: 'failed' },
+        { started: { lastCheckpoint: ProcessorCheckpoint('1') } },
+        { delivered: MessageSourceCaughtUp(ProcessorCheckpoint('1')).type },
+        { ended: 'completed' },
+      ],
+      events,
+    );
   });
 
   void it('tells that a read was stopped when aborted', async () => {
@@ -273,7 +282,7 @@ void describe('readWithRetry', () => {
     }))
       controller.abort();
 
-    assertDeepEqual(ended, ['stopped']);
+    assertDeepEqual(['stopped'], ended);
   });
 
   void it('waits the configured time before each next read', async () => {
@@ -304,7 +313,7 @@ void describe('readWithRetry', () => {
     await scheduler.advanceBy(1_000);
     await reading;
 
-    assertDeepEqual(readAt, [0, 10, 30]);
+    assertDeepEqual([0, 10, 30], readAt);
   });
 
   void it('stops waiting for the next read when aborted', async () => {
@@ -325,8 +334,8 @@ void describe('readWithRetry', () => {
       }),
     );
 
-    assertDeepEqual(received, []);
-    assertEqual(froms.length, 1);
+    assertDeepEqual([], received);
+    assertEqual(1, froms.length);
   });
 
   void it('stops retrying once maxRetryTime has passed on the injected clock', async () => {
@@ -352,7 +361,7 @@ void describe('readWithRetry', () => {
       failure,
     );
 
-    assertEqual(froms.length, 3);
+    assertEqual(3, froms.length);
   });
 });
 
@@ -379,8 +388,8 @@ void describe('withRetry', () => {
       retryOptions: fastRetries,
     });
 
-    assertEqual(result, 'done');
-    assertEqual(calls(), 3);
+    assertEqual('done', result);
+    assertEqual(3, calls());
   });
 
   void it('fails at once with an error that cannot clear', async () => {
@@ -395,7 +404,7 @@ void describe('withRetry', () => {
       failure,
     );
 
-    assertEqual(calls(), 1);
+    assertEqual(1, calls());
   });
 
   void it('fails with the error of the last attempt when aborted', async () => {
@@ -415,7 +424,7 @@ void describe('withRetry', () => {
       failure,
     );
 
-    assertEqual(calls(), 2);
+    assertEqual(2, calls());
   });
 
   void it('stops retrying once maxRetryTime has passed on the injected clock', async () => {
@@ -443,55 +452,55 @@ void describe('withRetry', () => {
       failure,
     );
 
-    assertEqual(calls(), 3);
+    assertEqual(3, calls());
   });
 });
 
 void describe('consumer read retry defaults', () => {
   void it('retries only errors with status 503', () => {
     assertEqual(
-      DefaultConsumerReadRetryOptions.shouldRetryError?.(new TransientError()),
       true,
+      DefaultConsumerReadRetryOptions.shouldRetryError?.(new TransientError()),
     );
     assertEqual(
-      DefaultConsumerReadRetryOptions.shouldRetryError?.(new ValidationError()),
       false,
+      DefaultConsumerReadRetryOptions.shouldRetryError?.(new ValidationError()),
     );
   });
 
   void it('waits 100 ms to 200 ms before the first retry', () => {
     assertEqual(
-      consumerReadRetryDelay(DefaultConsumerReadRetryOptions, 1, () => 0),
       100,
+      consumerReadRetryDelay(DefaultConsumerReadRetryOptions, 1, () => 0),
     );
     assertEqual(
-      consumerReadRetryDelay(DefaultConsumerReadRetryOptions, 1, () => 1),
       200,
+      consumerReadRetryDelay(DefaultConsumerReadRetryOptions, 1, () => 1),
     );
   });
 
   void it('waits half as long again after each further retry', () => {
     assertEqual(
-      consumerReadRetryDelay(DefaultConsumerReadRetryOptions, 3, () => 0),
       225,
+      consumerReadRetryDelay(DefaultConsumerReadRetryOptions, 3, () => 0),
     );
   });
 
   void it('never waits longer than 10 s', () => {
     assertEqual(
-      consumerReadRetryDelay(DefaultConsumerReadRetryOptions, 50, () => 1),
       10_000,
+      consumerReadRetryDelay(DefaultConsumerReadRetryOptions, 50, () => 1),
     );
   });
 
   void it('reads the options as async-retry does', () => {
     assertEqual(
+      40,
       consumerReadRetryDelay(
         { minTimeout: 10, factor: 2, maxTimeout: 50, randomize: false },
         3,
       ),
-      40,
     );
-    assertEqual(consumerReadRetryDelay({ randomize: false }, 1), 1_000);
+    assertEqual(1_000, consumerReadRetryDelay({ randomize: false }, 1));
   });
 });

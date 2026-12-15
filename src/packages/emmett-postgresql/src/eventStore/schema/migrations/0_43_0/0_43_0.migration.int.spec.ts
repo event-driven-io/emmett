@@ -121,13 +121,9 @@ void describe('Schema migrations tests', () => {
     });
 
     onTestFinished(async () => {
-      try {
-        await eventStore?.close();
-        await pool?.close();
-        await database?.close();
-      } catch (error) {
-        console.log(error);
-      }
+      await eventStore?.close();
+      await pool?.close();
+      await database?.close();
     });
   });
 
@@ -255,12 +251,12 @@ void describe('Schema migrations tests', () => {
       });
       assertEqual(2, stored.events.length);
       assertDeepEqual(
-        stored.events.map(({ type, data }) => ({ type, data })),
         [event, event],
+        stored.events.map(({ type, data }) => ({ type, data })),
       );
       assertDeepEqual(
-        stored.events.map(({ metadata }) => metadata.streamPosition),
         [1n, 2n],
+        stored.events.map(({ metadata }) => metadata.streamPosition),
       );
       const missingStream = await readStream(pool.execute, 'account-missing', {
         databaseSchemaName,
@@ -291,7 +287,7 @@ void describe('Schema migrations tests', () => {
     );
 
     // Then
-    assertDeepEqual(applied, migrations_0_43_0);
+    assertDeepEqual(migrations_0_43_0, applied);
     assertThatArray(skipped).isEmpty();
 
     // Then
@@ -376,7 +372,7 @@ void describe('Schema migrations tests', () => {
     const { applied } = await runSQLMigrations(pool, migrations_0_43_0);
 
     // Then
-    assertDeepEqual(applied, migrations_0_43_0);
+    assertDeepEqual(migrations_0_43_0, applied);
     assertFalse(await tableExists(pool.execute, 'emt_messages', 'public'));
     assertFalse(await tableExists(pool.execute, 'emt_processors', 'public'));
     assertFalse(
@@ -412,7 +408,7 @@ void describe('Schema migrations tests', () => {
 
     // Then
     assertThatArray(applied).isEmpty();
-    assertDeepEqual(skipped, migrations_0_43_0);
+    assertDeepEqual(migrations_0_43_0, skipped);
   });
 
   void it('0.43.0-rc.2 reads the metadata schema version of the event it appended to a 0.43.0-rc.2 store', async () => {
@@ -457,21 +453,24 @@ void describe('Schema migrations tests', () => {
     const { events } = await readStream_0_43_0_rc_2(pool.execute, streamId);
 
     // Then
-    assertDeepEqual(events, [
-      {
-        type: 'ProductItemAdded',
-        kind: 'Event',
-        data: event.data,
-        metadata: {
-          schemaVersion: '2',
-          messageId,
-          streamName: streamId,
-          streamPosition: 1n,
-          globalPosition,
-          checkpoint: globalPosition,
+    assertDeepEqual(
+      [
+        {
+          type: 'ProductItemAdded',
+          kind: 'Event',
+          data: event.data,
+          metadata: {
+            schemaVersion: '2',
+            messageId,
+            streamName: streamId,
+            streamPosition: 1n,
+            globalPosition,
+            checkpoint: globalPosition,
+          },
         },
-      },
-    ]);
+      ],
+      events,
+    );
   });
 
   const readStoredMessage = async (streamId: string) =>
@@ -576,22 +575,25 @@ void describe('Schema migrations tests', () => {
 
     // Then
     assertEqual('text', await readSchemaVersionColumnType());
-    assertDeepEqual(events, [
-      {
-        type: 'ProductItemAdded',
-        kind: 'Event',
-        data: event.data,
-        schemaVersion: 1,
-        metadata: {
-          messageId: stored.message_id,
-          streamName: streamId,
-          streamPosition: 1n,
-          globalPosition,
-          checkpoint: globalPosition,
-          timestamp: new Date(stored.created),
+    assertDeepEqual(
+      [
+        {
+          type: 'ProductItemAdded',
+          kind: 'Event',
+          data: event.data,
+          schemaVersion: 1,
+          metadata: {
+            messageId: stored.message_id,
+            streamName: streamId,
+            streamPosition: 1n,
+            globalPosition,
+            checkpoint: globalPosition,
+            timestamp: new Date(stored.created),
+          },
         },
-      },
-    ]);
+      ],
+      events,
+    );
   });
 
   void it("0.43.0 reads schema version 2 without metadata schemaVersion for an event 0.43.0-rc.2 appended with metadata schemaVersion '2', after migrating from 0.43.0-rc.2", async () => {
@@ -610,22 +612,25 @@ void describe('Schema migrations tests', () => {
     const { events } = await readStream(pool.execute, streamId);
 
     // Then
-    assertDeepEqual(events, [
-      {
-        type: 'ProductItemAdded',
-        kind: 'Event',
-        data: event.data,
-        schemaVersion: 2,
-        metadata: {
-          messageId,
-          streamName: streamId,
-          streamPosition: 1n,
-          globalPosition,
-          checkpoint: globalPosition,
-          timestamp: new Date(stored.created),
+    assertDeepEqual(
+      [
+        {
+          type: 'ProductItemAdded',
+          kind: 'Event',
+          data: event.data,
+          schemaVersion: 2,
+          metadata: {
+            messageId,
+            streamName: streamId,
+            streamPosition: 1n,
+            globalPosition,
+            checkpoint: globalPosition,
+            timestamp: new Date(stored.created),
+          },
         },
-      },
-    ]);
+      ],
+      events,
+    );
   });
 
   void it('0.43.0 consumers read the same schema versions as readStream for events 0.42.0 and 0.43.0-rc.2 appended, after migrating from them', async () => {
@@ -662,15 +667,15 @@ void describe('Schema migrations tests', () => {
 
     // Then
     assertEqual('text', await readSchemaVersionColumnType());
-    assertDeepEqual(messages, [
-      ...events_0_42_0.events,
-      ...events_0_43_0_rc_2.events,
-    ]);
     assertDeepEqual(
+      [...events_0_42_0.events, ...events_0_43_0_rc_2.events],
+      messages,
+    );
+    assertDeepEqual(
+      [1, 2],
       [...events_0_42_0.events, ...events_0_43_0_rc_2.events].map(
         ({ schemaVersion }) => schemaVersion,
       ),
-      [1, 2],
     );
   });
 
@@ -860,7 +865,7 @@ void describe('Schema migrations tests', () => {
 
       await appendWithTimestamp(streamId, timestamp);
 
-      assertDeepEqual(await readTimestamps(streamId), [timestamp]);
+      assertDeepEqual([timestamp], await readTimestamps(streamId));
     });
 
     void it('0.43.0 append stores the passed timestamp as the created time, after migrating a store whose 0.43.0 append takes no timestamps', async () => {
@@ -878,7 +883,7 @@ void describe('Schema migrations tests', () => {
 
       await appendWithTimestamp(streamId, timestamp);
 
-      assertDeepEqual(await readTimestamps(streamId), [timestamp]);
+      assertDeepEqual([timestamp], await readTimestamps(streamId));
     });
 
     void it('0.43.0 append fails for version -1, after migrating from 0.43.0-rc.2', async () => {
@@ -895,7 +900,7 @@ void describe('Schema migrations tests', () => {
         (error) => error instanceof ValidationError,
       );
 
-      assertDeepEqual(await readStoredRows(streamId), []);
+      assertDeepEqual([], await readStoredRows(streamId));
     });
 
     void it('0.43.0-rc.2 reads metadata schema versions of events 0.43.0 appended, after migrating from 0.43.0-rc.2', async () => {
@@ -910,8 +915,7 @@ void describe('Schema migrations tests', () => {
 
       const { events } = await readStream_0_43_0_rc_2(pool.execute, streamId);
 
-      assertDeepEqual(
-        events,
+      assertDeepEqual<unknown[]>(
         ['2', '1'].map((schemaVersion, index) => ({
           type: 'ProductItemAdded',
           kind: 'Event',
@@ -926,6 +930,7 @@ void describe('Schema migrations tests', () => {
             ),
           },
         })),
+        events,
       );
     });
 
@@ -942,7 +947,6 @@ void describe('Schema migrations tests', () => {
       const timestamps = await readTimestamps(streamId);
 
       assertDeepEqual(
-        events,
         [2, 1].map((schemaVersion, index) =>
           recordedEvent(
             streamId,
@@ -953,6 +957,7 @@ void describe('Schema migrations tests', () => {
             timestamps[index]!,
           ),
         ),
+        events,
       );
     });
 
@@ -985,7 +990,6 @@ void describe('Schema migrations tests', () => {
       const { events } = await readStream(pool.execute, streamId);
       const timestamps = await readTimestamps(streamId);
       assertDeepEqual(
-        events,
         [2, 3, 1, 1].map((schemaVersion, index) =>
           recordedEvent(
             streamId,
@@ -996,6 +1000,7 @@ void describe('Schema migrations tests', () => {
             timestamps[index]!,
           ),
         ),
+        events,
       );
     });
 
@@ -1005,12 +1010,15 @@ void describe('Schema migrations tests', () => {
 
       await append_0_43_0_rc_2(streamId, '2');
 
-      assertDeepEqual(await readStoredRows(streamId), [
-        {
-          message_schema_version: '2',
-          message_metadata: { schemaVersion: '2' },
-        },
-      ]);
+      assertDeepEqual(
+        [
+          {
+            message_schema_version: '2',
+            message_metadata: { schemaVersion: '2' },
+          },
+        ],
+        await readStoredRows(streamId),
+      );
     });
 
     for (const { criterion, schemaVersion } of [
@@ -1045,17 +1053,20 @@ void describe('Schema migrations tests', () => {
         );
 
         const { events } = await readStream_0_43_0_rc_2(pool.execute, streamId);
-        assertDeepEqual(events, [
-          {
-            type: 'ProductItemAdded',
-            kind: 'Event',
-            data: productItemData(streamId),
-            metadata: {
-              schemaVersion: '2',
-              ...recordedMetadata(streamId, messageId, 1n, globalPosition),
+        assertDeepEqual(
+          [
+            {
+              type: 'ProductItemAdded',
+              kind: 'Event',
+              data: productItemData(streamId),
+              metadata: {
+                schemaVersion: '2',
+                ...recordedMetadata(streamId, messageId, 1n, globalPosition),
+              },
             },
-          },
-        ]);
+          ],
+          events,
+        );
       });
     }
 
@@ -1074,16 +1085,19 @@ void describe('Schema migrations tests', () => {
       );
 
       const { events } = await readStream(pool.execute, streamId);
-      assertDeepEqual(events, [
-        recordedEvent(
-          streamId,
-          2,
-          messageId,
-          1n,
-          globalPosition!,
-          (await readTimestamps(streamId))[0]!,
-        ),
-      ]);
+      assertDeepEqual(
+        [
+          recordedEvent(
+            streamId,
+            2,
+            messageId,
+            1n,
+            globalPosition!,
+            (await readTimestamps(streamId))[0]!,
+          ),
+        ],
+        events,
+      );
     });
 
     void it('0.43.0 appends when an emt_append_to_stream_v_0_43_0 with text[] versions also exists, after migrating from 0.43.0-rc.2', async () => {
@@ -1101,16 +1115,19 @@ void describe('Schema migrations tests', () => {
       );
 
       const { events } = await readStream(pool.execute, streamId);
-      assertDeepEqual(events, [
-        recordedEvent(
-          streamId,
-          2,
-          messageId,
-          1n,
-          globalPosition!,
-          (await readTimestamps(streamId))[0]!,
-        ),
-      ]);
+      assertDeepEqual(
+        [
+          recordedEvent(
+            streamId,
+            2,
+            messageId,
+            1n,
+            globalPosition!,
+            (await readTimestamps(streamId))[0]!,
+          ),
+        ],
+        events,
+      );
     });
 
     void it('0.43.0 stores version 3 in the TEXT column and in metadata, after migrating from 0.43.0-rc.2', async () => {
@@ -1125,22 +1142,28 @@ void describe('Schema migrations tests', () => {
       );
 
       const { events } = await readStream(pool.execute, streamId);
-      assertDeepEqual(await readStoredRows(streamId), [
-        {
-          message_schema_version: '3',
-          message_metadata: { schemaVersion: '3' },
-        },
-      ]);
-      assertDeepEqual(events, [
-        recordedEvent(
-          streamId,
-          3,
-          messageId,
-          1n,
-          globalPosition!,
-          (await readTimestamps(streamId))[0]!,
-        ),
-      ]);
+      assertDeepEqual(
+        [
+          {
+            message_schema_version: '3',
+            message_metadata: { schemaVersion: '3' },
+          },
+        ],
+        await readStoredRows(streamId),
+      );
+      assertDeepEqual(
+        [
+          recordedEvent(
+            streamId,
+            3,
+            messageId,
+            1n,
+            globalPosition!,
+            (await readTimestamps(streamId))[0]!,
+          ),
+        ],
+        events,
+      );
     });
 
     void it('a fresh 0.43.0 store gets an INT schema version column after created and before is_archived', async () => {
@@ -1156,12 +1179,12 @@ void describe('Schema migrations tests', () => {
         (row) => row.column_name === 'message_schema_version',
       );
       assertDeepEqual(
+        { dataType: 'integer', after: 'created', before: 'is_archived' },
         {
           dataType: rows[index]?.data_type,
           after: rows[index - 1]?.column_name,
           before: rows[index + 1]?.column_name,
         },
-        { dataType: 'integer', after: 'created', before: 'is_archived' },
       );
     });
 
@@ -1191,12 +1214,15 @@ void describe('Schema migrations tests', () => {
       await assertThrowsAsync(() => append_0_43_0_rc_2(streamId, 'v2'));
 
       assertEqual('integer', await readSchemaVersionColumnType());
-      assertDeepEqual(await readStoredRows(streamId), [
-        {
-          message_schema_version: 2,
-          message_metadata: { schemaVersion: '2' },
-        },
-      ]);
+      assertDeepEqual(
+        [
+          {
+            message_schema_version: 2,
+            message_metadata: { schemaVersion: '2' },
+          },
+        ],
+        await readStoredRows(streamId),
+      );
     });
 
     void it("0.43.0-rc.2 append fails for metadata schemaVersion '0' on a store 0.43.0 created", async () => {
@@ -1205,7 +1231,7 @@ void describe('Schema migrations tests', () => {
 
       await assertThrowsAsync(() => append_0_43_0_rc_2(streamId, '0'));
 
-      assertDeepEqual(await readStoredRows(streamId), []);
+      assertDeepEqual([], await readStoredRows(streamId));
     });
 
     void it('running the 0.43.0 automatic migrations twice after migrating from 0.43.0-rc.2 applies nothing and keeps both append functions', async () => {
@@ -1321,26 +1347,34 @@ void describe('Schema migrations tests', () => {
           databaseSchemaName,
         },
       );
-      assertDeepEqual(events_0_42_0.events, [
-        recordedEvent(
-          streamId_0_42_0,
-          1,
-          position_0_42_0.messageId,
-          1n,
-          position_0_42_0.globalPosition,
-          (await readTimestamps(streamId_0_42_0, databaseSchemaName))[0]!,
-        ),
-      ]);
-      assertDeepEqual(events_0_43_0_rc_2.events, [
-        recordedEvent(
-          streamId_0_43_0_rc_2,
-          2,
-          messageId_0_43_0_rc_2,
-          1n,
-          position_0_43_0_rc_2.globalPosition,
-          (await readTimestamps(streamId_0_43_0_rc_2, databaseSchemaName))[0]!,
-        ),
-      ]);
+      assertDeepEqual(
+        [
+          recordedEvent(
+            streamId_0_42_0,
+            1,
+            position_0_42_0.messageId,
+            1n,
+            position_0_42_0.globalPosition,
+            (await readTimestamps(streamId_0_42_0, databaseSchemaName))[0]!,
+          ),
+        ],
+        events_0_42_0.events,
+      );
+      assertDeepEqual(
+        [
+          recordedEvent(
+            streamId_0_43_0_rc_2,
+            2,
+            messageId_0_43_0_rc_2,
+            1n,
+            position_0_43_0_rc_2.globalPosition,
+            (
+              await readTimestamps(streamId_0_43_0_rc_2, databaseSchemaName)
+            )[0]!,
+          ),
+        ],
+        events_0_43_0_rc_2.events,
+      );
 
       const currentStreamId = `shopping_cart-${crypto.randomUUID()}`;
       const currentMessageIds = [crypto.randomUUID(), crypto.randomUUID()];
@@ -1361,7 +1395,6 @@ void describe('Schema migrations tests', () => {
         databaseSchemaName,
       );
       assertDeepEqual(
-        current.events,
         [2, 3].map((schemaVersion, index) =>
           recordedEvent(
             currentStreamId,
@@ -1372,9 +1405,9 @@ void describe('Schema migrations tests', () => {
             currentTimestamps[index]!,
           ),
         ),
+        current.events,
       );
       assertDeepEqual(
-        await readStoredRows(currentStreamId, databaseSchemaName),
         [
           {
             message_schema_version: '2',
@@ -1385,6 +1418,7 @@ void describe('Schema migrations tests', () => {
             message_metadata: { schemaVersion: '3' },
           },
         ],
+        await readStoredRows(currentStreamId, databaseSchemaName),
       );
 
       const appended_0_43_0_rc_2 = await single(
@@ -1406,7 +1440,6 @@ void describe('Schema migrations tests', () => {
       );
       assertTrue(appended_0_43_0_rc_2.success);
       assertDeepEqual(
-        await readStoredRows(streamId_0_43_0_rc_2, databaseSchemaName),
         [
           {
             message_schema_version: '2',
@@ -1417,6 +1450,7 @@ void describe('Schema migrations tests', () => {
             message_metadata: { schemaVersion: '2' },
           },
         ],
+        await readStoredRows(streamId_0_43_0_rc_2, databaseSchemaName),
       );
     });
   });
@@ -1489,10 +1523,10 @@ void describe('Schema migrations tests', () => {
     );
 
     assertTrue(readShoppingCartResult.streamExists);
-    assertDeepEqual(readShoppingCartResult.currentStreamVersion, 2n);
-    assertDeepEqual(readShoppingCartResult.events.length, 2);
-    assertMatches(readShoppingCartResult.events[0], itemAdded);
-    assertMatches(readShoppingCartResult.events[1], shoppingCartConfirmed);
+    assertDeepEqual(2n, readShoppingCartResult.currentStreamVersion);
+    assertDeepEqual(2, readShoppingCartResult.events.length);
+    assertMatches(itemAdded, readShoppingCartResult.events[0]);
+    assertMatches(shoppingCartConfirmed, readShoppingCartResult.events[1]);
 
     const orderId = `order-${shoppingCartId}`;
 
@@ -1514,9 +1548,9 @@ void describe('Schema migrations tests', () => {
     });
 
     assertTrue(readOrderResult.streamExists);
-    assertDeepEqual(readOrderResult.currentStreamVersion, 1n);
-    assertDeepEqual(readOrderResult.events.length, 1);
-    assertMatches(readOrderResult.events[0], orderInitiated);
+    assertDeepEqual(1n, readOrderResult.currentStreamVersion);
+    assertDeepEqual(1, readOrderResult.events.length);
+    assertMatches(orderInitiated, readOrderResult.events[0]);
 
     const shoppingCartLastGlobalPosition =
       shoppingCartAppend.globalPositions[
@@ -1566,7 +1600,7 @@ void describe('Schema migrations tests', () => {
     });
 
     assertTrue(storeResult.success);
-    assertDeepEqual(storeResult.newCheckpoint, bigIntProcessorCheckpoint(1n));
+    assertDeepEqual(bigIntProcessorCheckpoint(1n), storeResult.newCheckpoint);
 
     storeResult = await storeProcessorCheckpoint(pool.execute, {
       processorId: shoppingCartProcessorId,
@@ -1578,7 +1612,7 @@ void describe('Schema migrations tests', () => {
     });
 
     assertTrue(storeResult.success);
-    assertDeepEqual(storeResult.newCheckpoint, shoppingCart.lastCheckpoint);
+    assertDeepEqual(shoppingCart.lastCheckpoint, storeResult.newCheckpoint);
 
     const shoppingCartCheckpoint = await readProcessorCheckpoint(pool.execute, {
       processorId: shoppingCartProcessorId,
@@ -1586,8 +1620,8 @@ void describe('Schema migrations tests', () => {
     });
 
     assertDeepEqual(
-      shoppingCartCheckpoint.lastProcessedCheckpoint,
       shoppingCart.lastCheckpoint,
+      shoppingCartCheckpoint.lastProcessedCheckpoint,
     );
 
     const orderProcessorId = `processor-order-${order.streamId}`;
@@ -1597,7 +1631,7 @@ void describe('Schema migrations tests', () => {
       partition: undefined,
     });
 
-    assertDeepEqual(orderCheckpoint, { lastProcessedCheckpoint: null });
+    assertDeepEqual({ lastProcessedCheckpoint: null }, orderCheckpoint);
 
     storeResult = await storeProcessorCheckpoint(pool.execute, {
       processorId: orderProcessorId,
@@ -1609,7 +1643,7 @@ void describe('Schema migrations tests', () => {
     });
 
     assertTrue(storeResult.success);
-    assertDeepEqual(storeResult.newCheckpoint, order.lastCheckpoint);
+    assertDeepEqual(order.lastCheckpoint, storeResult.newCheckpoint);
 
     orderCheckpoint = await readProcessorCheckpoint(pool.execute, {
       processorId: orderProcessorId,
@@ -1617,8 +1651,8 @@ void describe('Schema migrations tests', () => {
     });
 
     assertDeepEqual(
-      orderCheckpoint.lastProcessedCheckpoint,
       order.lastCheckpoint,
+      orderCheckpoint.lastProcessedCheckpoint,
     );
   };
 
@@ -1649,7 +1683,7 @@ void describe('Schema migrations tests', () => {
     );
 
     // Then
-    assertDeepEqual(
+    assertDeepEqual<unknown>(
       lastProcessedCheckpoint,
       result.shoppingCart.lastCheckpoint,
     );
@@ -1685,7 +1719,10 @@ void describe('Schema migrations tests', () => {
 
     // Then
     assertTrue(storeResult.success);
-    assertDeepEqual(storeResult.newCheckpoint, result.order.lastCheckpoint);
+    assertDeepEqual<unknown>(
+      storeResult.newCheckpoint,
+      result.order.lastCheckpoint,
+    );
   });
 
   void it('stores the first checkpoint over the processor lock placeholder after migrating from 0.42.0 schema', async () => {
@@ -1720,16 +1757,19 @@ void describe('Schema migrations tests', () => {
     });
 
     // Then
-    assertDeepEqual(storeResult, {
-      success: true,
-      newCheckpoint: result.shoppingCart.lastCheckpoint,
-    });
+    assertDeepEqual(
+      {
+        success: true,
+        newCheckpoint: result.shoppingCart.lastCheckpoint,
+      },
+      storeResult,
+    );
 
     const { lastProcessedCheckpoint } = await readProcessorCheckpoint(
       pool.execute,
       { processorId, partition: undefined },
     );
-    assertDeepEqual(
+    assertDeepEqual<unknown>(
       lastProcessedCheckpoint,
       result.shoppingCart.lastCheckpoint,
     );
@@ -1827,8 +1867,8 @@ void describe('Schema migrations tests', () => {
       });
 
     assertDeepEqual(
-      afterAdvance,
       bigIntProcessorCheckpoint(result.order.lastGlobalPosition),
+      afterAdvance,
     );
 
     // And: the round-trip keeps working on subsequent cycles
@@ -1857,7 +1897,7 @@ void describe('Schema migrations tests', () => {
         partition: undefined,
       });
 
-    assertDeepEqual(final, bigIntProcessorCheckpoint(nextGlobalPosition));
+    assertDeepEqual(bigIntProcessorCheckpoint(nextGlobalPosition), final);
   });
 
   void it('legacy reader returns new-format checkpoint verbatim without throwing', async () => {
@@ -1883,7 +1923,7 @@ void describe('Schema migrations tests', () => {
     );
 
     // Then
-    assertDeepEqual(
+    assertDeepEqual<unknown>(
       lastProcessedCheckpoint,
       result.shoppingCart.lastCheckpoint,
     );

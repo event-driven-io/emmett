@@ -41,15 +41,15 @@ void describe('mongoDBEventStoreStorage', () => {
     // Then
     assertNotEqual(collection.collectionName, otherCollection.collectionName);
     assertEqual(
-      collection.collectionName,
       toStreamCollectionName(testStreamTypeName),
+      collection.collectionName,
     );
     assertEqual(
-      otherCollection.collectionName,
       toStreamCollectionName(otherStreamTypeName),
+      otherCollection.collectionName,
     );
-    assertEqual(collection.dbName, defaultDBName);
-    assertEqual(collection.dbName, defaultDBName);
+    assertEqual(defaultDBName, collection.dbName);
+    assertEqual(defaultDBName, collection.dbName);
   });
 
   void it('resolves the same instance of collection for multiple calls for the same stream type resolution', async () => {
@@ -81,15 +81,15 @@ void describe('mongoDBEventStoreStorage', () => {
       // Then
       assertEqual(collection.collectionName, otherCollection.collectionName);
       assertEqual(
-        collection.collectionName,
         DefaultMongoDBEventStoreCollectionName,
+        collection.collectionName,
       );
       assertEqual(
-        otherCollection.collectionName,
         DefaultMongoDBEventStoreCollectionName,
+        otherCollection.collectionName,
       );
-      assertEqual(collection.dbName, defaultDBName);
-      assertEqual(collection.dbName, defaultDBName);
+      assertEqual(defaultDBName, collection.dbName);
+      assertEqual(defaultDBName, collection.dbName);
     });
 
     void it('handles SINGLE_COLLECTION passed as object with default collection name and no db', async () => {
@@ -106,15 +106,15 @@ void describe('mongoDBEventStoreStorage', () => {
       // Then
       assertEqual(collection.collectionName, otherCollection.collectionName);
       assertEqual(
-        collection.collectionName,
         DefaultMongoDBEventStoreCollectionName,
+        collection.collectionName,
       );
       assertEqual(
-        otherCollection.collectionName,
         DefaultMongoDBEventStoreCollectionName,
+        otherCollection.collectionName,
       );
-      assertEqual(collection.dbName, defaultDBName);
-      assertEqual(collection.dbName, defaultDBName);
+      assertEqual(defaultDBName, collection.dbName);
+      assertEqual(defaultDBName, collection.dbName);
     });
 
     void it('handles SINGLE_COLLECTION passed as object with custom collection name and no db', async () => {
@@ -134,10 +134,10 @@ void describe('mongoDBEventStoreStorage', () => {
 
       // Then
       assertEqual(collection.collectionName, otherCollection.collectionName);
-      assertEqual(collection.collectionName, customCollectionName);
-      assertEqual(otherCollection.collectionName, customCollectionName);
-      assertEqual(collection.dbName, defaultDBName);
-      assertEqual(collection.dbName, defaultDBName);
+      assertEqual(customCollectionName, collection.collectionName);
+      assertEqual(customCollectionName, otherCollection.collectionName);
+      assertEqual(defaultDBName, collection.dbName);
+      assertEqual(defaultDBName, collection.dbName);
     });
 
     void it('handles SINGLE_COLLECTION passed as object with no collection name and custom db', async () => {
@@ -158,15 +158,15 @@ void describe('mongoDBEventStoreStorage', () => {
       // Then
       assertEqual(collection.collectionName, otherCollection.collectionName);
       assertEqual(
-        collection.collectionName,
         DefaultMongoDBEventStoreCollectionName,
+        collection.collectionName,
       );
       assertEqual(
-        otherCollection.collectionName,
         DefaultMongoDBEventStoreCollectionName,
+        otherCollection.collectionName,
       );
-      assertEqual(collection.dbName, customDatabaseName);
-      assertEqual(collection.dbName, customDatabaseName);
+      assertEqual(customDatabaseName, collection.dbName);
+      assertEqual(customDatabaseName, collection.dbName);
     });
 
     void it('handles SINGLE_COLLECTION passed as object with custom collection name and custom db', async () => {
@@ -188,10 +188,10 @@ void describe('mongoDBEventStoreStorage', () => {
 
       // Then
       assertEqual(collection.collectionName, otherCollection.collectionName);
-      assertEqual(collection.collectionName, customCollectionName);
-      assertEqual(otherCollection.collectionName, customCollectionName);
-      assertEqual(collection.dbName, customDatabaseName);
-      assertEqual(collection.dbName, customDatabaseName);
+      assertEqual(customCollectionName, collection.collectionName);
+      assertEqual(customCollectionName, otherCollection.collectionName);
+      assertEqual(customDatabaseName, collection.dbName);
+      assertEqual(customDatabaseName, collection.dbName);
     });
   });
 
@@ -210,15 +210,15 @@ void describe('mongoDBEventStoreStorage', () => {
       // Then
       assertNotEqual(collection.collectionName, otherCollection.collectionName);
       assertEqual(
-        collection.collectionName,
         toStreamCollectionName(testStreamTypeName),
+        collection.collectionName,
       );
       assertEqual(
-        otherCollection.collectionName,
         toStreamCollectionName(otherStreamTypeName),
+        otherCollection.collectionName,
       );
-      assertEqual(collection.dbName, defaultDBName);
-      assertEqual(collection.dbName, defaultDBName);
+      assertEqual(defaultDBName, collection.dbName);
+      assertEqual(defaultDBName, collection.dbName);
     });
 
     void it('handles COLLECTION_PER_STREAM_TYPE passed as object with no db', async () => {
@@ -235,15 +235,15 @@ void describe('mongoDBEventStoreStorage', () => {
       // Then
       assertNotEqual(collection.collectionName, otherCollection.collectionName);
       assertEqual(
-        collection.collectionName,
         toStreamCollectionName(testStreamTypeName),
+        collection.collectionName,
       );
       assertEqual(
-        otherCollection.collectionName,
         toStreamCollectionName(otherStreamTypeName),
+        otherCollection.collectionName,
       );
-      assertEqual(collection.dbName, defaultDBName);
-      assertEqual(collection.dbName, defaultDBName);
+      assertEqual(defaultDBName, collection.dbName);
+      assertEqual(defaultDBName, collection.dbName);
     });
 
     void it('handles COLLECTION_PER_STREAM_TYPE passed as object and custom db', async () => {
@@ -264,15 +264,15 @@ void describe('mongoDBEventStoreStorage', () => {
       // Then
       assertNotEqual(collection.collectionName, otherCollection.collectionName);
       assertEqual(
-        collection.collectionName,
         toStreamCollectionName(testStreamTypeName),
+        collection.collectionName,
       );
       assertEqual(
-        otherCollection.collectionName,
         toStreamCollectionName(otherStreamTypeName),
+        otherCollection.collectionName,
       );
-      assertEqual(collection.dbName, customDatabaseName);
-      assertEqual(collection.dbName, customDatabaseName);
+      assertEqual(customDatabaseName, collection.dbName);
+      assertEqual(customDatabaseName, collection.dbName);
     });
   });
 
@@ -295,15 +295,15 @@ void describe('mongoDBEventStoreStorage', () => {
       // Then
       assertNotEqual(collection.collectionName, otherCollection.collectionName);
       assertEqual(
-        collection.collectionName,
         `${testStreamTypeName}:${customSuffix}`,
+        collection.collectionName,
       );
       assertEqual(
-        otherCollection.collectionName,
         `${otherStreamTypeName}:${customSuffix}`,
+        otherCollection.collectionName,
       );
-      assertEqual(collection.dbName, defaultDBName);
-      assertEqual(collection.dbName, defaultDBName);
+      assertEqual(defaultDBName, collection.dbName);
+      assertEqual(defaultDBName, collection.dbName);
     });
 
     void it('handles CUSTOM with collectionFor returning object with collection name and no db', async () => {
@@ -329,15 +329,15 @@ void describe('mongoDBEventStoreStorage', () => {
       // Then
       assertNotEqual(collection.collectionName, otherCollection.collectionName);
       assertEqual(
-        collection.collectionName,
         `${testStreamTypeName}:${customSuffix}`,
+        collection.collectionName,
       );
       assertEqual(
-        otherCollection.collectionName,
         `${otherStreamTypeName}:${customSuffix}`,
+        otherCollection.collectionName,
       );
-      assertEqual(collection.dbName, defaultDBName);
-      assertEqual(collection.dbName, defaultDBName);
+      assertEqual(defaultDBName, collection.dbName);
+      assertEqual(defaultDBName, collection.dbName);
     });
 
     void it('handles CUSTOM with collectionFor returning string and using custom db from options', async () => {
@@ -359,15 +359,15 @@ void describe('mongoDBEventStoreStorage', () => {
       // Then
       assertNotEqual(collection.collectionName, otherCollection.collectionName);
       assertEqual(
-        collection.collectionName,
         `${testStreamTypeName}:${customSuffix}`,
+        collection.collectionName,
       );
       assertEqual(
-        otherCollection.collectionName,
         `${otherStreamTypeName}:${customSuffix}`,
+        otherCollection.collectionName,
       );
-      assertEqual(collection.dbName, customDatabaseName);
-      assertEqual(collection.dbName, customDatabaseName);
+      assertEqual(customDatabaseName, collection.dbName);
+      assertEqual(customDatabaseName, collection.dbName);
     });
 
     void it('handles CUSTOM with collectionFor returning object with collection name and using custom db from options', async () => {
@@ -395,15 +395,15 @@ void describe('mongoDBEventStoreStorage', () => {
       // Then
       assertNotEqual(collection.collectionName, otherCollection.collectionName);
       assertEqual(
-        collection.collectionName,
         `${testStreamTypeName}:${customSuffix}`,
+        collection.collectionName,
       );
       assertEqual(
-        otherCollection.collectionName,
         `${otherStreamTypeName}:${customSuffix}`,
+        otherCollection.collectionName,
       );
-      assertEqual(collection.dbName, customDefaultDatabaseName);
-      assertEqual(collection.dbName, customDefaultDatabaseName);
+      assertEqual(customDefaultDatabaseName, collection.dbName);
+      assertEqual(customDefaultDatabaseName, collection.dbName);
     });
 
     void it('handles CUSTOM with collectionFor returning string and custom db', async () => {
@@ -433,53 +433,53 @@ void describe('mongoDBEventStoreStorage', () => {
       // Then
       assertNotEqual(collection.collectionName, otherCollection.collectionName);
       assertEqual(
-        collection.collectionName,
         `${testStreamTypeName}:${customSuffix}`,
+        collection.collectionName,
       );
       assertEqual(
-        otherCollection.collectionName,
         `${otherStreamTypeName}:${customSuffix}`,
+        otherCollection.collectionName,
       );
-      assertEqual(collection.dbName, customDatabaseName);
-      assertEqual(collection.dbName, customDatabaseName);
+      assertEqual(customDatabaseName, collection.dbName);
+      assertEqual(customDatabaseName, collection.dbName);
     });
   });
 
   void describe('singleCollectionName', () => {
     void it('names the default collection for SINGLE_COLLECTION passed as string', () => {
       assertEqual(
-        singleCollectionName('SINGLE_COLLECTION'),
         DefaultMongoDBEventStoreCollectionName,
+        singleCollectionName('SINGLE_COLLECTION'),
       );
     });
 
     void it('names the default collection for SINGLE_COLLECTION passed as object with no collection name', () => {
       assertEqual(
-        singleCollectionName({ type: 'SINGLE_COLLECTION' }),
         DefaultMongoDBEventStoreCollectionName,
+        singleCollectionName({ type: 'SINGLE_COLLECTION' }),
       );
     });
 
     void it('names the custom collection for SINGLE_COLLECTION passed as object with a collection name', () => {
       assertEqual(
+        'guest_stays',
         singleCollectionName({
           type: 'SINGLE_COLLECTION',
           collectionName: 'guest_stays',
         }),
-        'guest_stays',
       );
     });
 
     void it('names no collection for COLLECTION_PER_STREAM_TYPE or no storage option', () => {
       assertEqual(
-        singleCollectionName('COLLECTION_PER_STREAM_TYPE'),
         undefined,
+        singleCollectionName('COLLECTION_PER_STREAM_TYPE'),
       );
       assertEqual(
-        singleCollectionName({ type: 'COLLECTION_PER_STREAM_TYPE' }),
         undefined,
+        singleCollectionName({ type: 'COLLECTION_PER_STREAM_TYPE' }),
       );
-      assertEqual(singleCollectionName(undefined), undefined);
+      assertEqual(undefined, singleCollectionName(undefined));
     });
   });
 });

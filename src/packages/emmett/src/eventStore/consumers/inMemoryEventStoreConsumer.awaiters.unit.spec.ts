@@ -55,7 +55,7 @@ void describe('waiting for an in-memory consumer to catch up in a test', () => {
       const { events: stored } = await eventStore.readStream<GuestStayEvent>(
         `guestStay-${guestId}`,
       );
-      assertDeepEqual(processed, stored);
+      assertDeepEqual(stored, processed);
     },
   );
 
@@ -95,7 +95,7 @@ void describe('waiting for an in-memory consumer to catch up in a test', () => {
       const { events: stored } = await eventStore.readStream<GuestStayEvent>(
         `guestStay-${guestId}`,
       );
-      assertDeepEqual(processed, stored);
+      assertDeepEqual(stored, processed);
     },
   );
 

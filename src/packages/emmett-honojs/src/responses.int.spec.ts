@@ -89,33 +89,36 @@ describe('ResponseFromEvents Hono integration', () => {
   it('returns a success response', async () => {
     const response = await application.request('/success');
 
-    assertEqual(response.status, 204);
-    assertEqual(response.headers.get('etag'), 'W/"4"');
+    assertEqual(204, response.status);
+    assertEqual('W/"4"', response.headers.get('etag'));
   });
 
   it('maps a failure that is not the last produced event', async () => {
     const response = await application.request('/failure');
 
-    assertEqual(response.status, 409);
-    assertMatches(await response.json(), {
-      status: 409,
-      detail: 'Only 2 items are available',
-    });
+    assertEqual(409, response.status);
+    assertMatches(
+      {
+        status: 409,
+        detail: 'Only 2 items are available',
+      },
+      await response.json(),
+    );
   });
 
   it('accepts a numeric success status', async () => {
-    assertEqual((await application.request('/numeric')).status, 202);
+    assertEqual(202, (await application.request('/numeric')).status);
   });
 
   it('defaults the success response to no content', async () => {
-    assertEqual((await application.request('/default')).status, 204);
+    assertEqual(204, (await application.request('/default')).status);
   });
 
   it('accepts a numeric failure status', async () => {
-    assertEqual((await application.request('/numeric-failure')).status, 409);
+    assertEqual(409, (await application.request('/numeric-failure')).status);
   });
 
   it('supports the imperative send path', async () => {
-    assertEqual((await application.request('/send')).status, 204);
+    assertEqual(204, (await application.request('/send')).status);
   });
 });

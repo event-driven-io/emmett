@@ -11,7 +11,7 @@ void describe('TakeTransformStream', () => {
 
     const result = await collect(sourceStream.pipeThrough(take(takeLimit)));
 
-    assertDeepEqual(result, [1, 2, 3, 4, 5]);
+    assertDeepEqual([1, 2, 3, 4, 5], result);
   });
 
   void it('takes all items from the stream when items count is smaller than take limit', async () => {
@@ -20,7 +20,7 @@ void describe('TakeTransformStream', () => {
 
     const result = await collect(sourceStream.pipeThrough(take(takeLimit)));
 
-    assertDeepEqual(result, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assertDeepEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], result);
   });
 
   void it('takes all items from the stream when items count is equal to take limit', async () => {
@@ -29,7 +29,7 @@ void describe('TakeTransformStream', () => {
 
     const result = await collect(sourceStream.pipeThrough(take(takeLimit)));
 
-    assertDeepEqual(result, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assertDeepEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], result);
   });
 
   void it('handles an empty stream for take', async () => {
@@ -38,6 +38,6 @@ void describe('TakeTransformStream', () => {
 
     const result = await collect(sourceStream.pipeThrough(take(takeLimit)));
 
-    assertDeepEqual(result, []);
+    assertDeepEqual([], result);
   });
 });

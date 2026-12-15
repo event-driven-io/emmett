@@ -103,12 +103,8 @@ void describe('Numeric message schema version migrations', () => {
     });
 
     onTestFinished(async () => {
-      try {
-        await pool?.close();
-        await database?.close();
-      } catch (error) {
-        console.log(error);
-      }
+      await pool?.close();
+      await database?.close();
     });
   });
 
@@ -411,7 +407,7 @@ void describe('Numeric message schema version migrations', () => {
         await run();
 
         assertEqual('integer', await readColumnType());
-        assertDeepEqual(await readVersions(), [1, 1, 2, 3]);
+        assertDeepEqual([1, 1, 2, 3], await readVersions());
       });
 
       void it('a user CASE maps a non-numeric version', async () => {
@@ -445,7 +441,7 @@ void describe('Numeric message schema version migrations', () => {
           messageSchemaVersionMapping: SQL`CASE WHEN message_type = 'X' THEN 5 END`,
         });
 
-        assertDeepEqual(await readVersions(), [1, 1, 2, 3]);
+        assertDeepEqual([1, 1, 2, 3], await readVersions());
       });
 
       void it('a user CASE can read the message type and the metadata', async () => {
@@ -484,7 +480,7 @@ void describe('Numeric message schema version migrations', () => {
           SQL`SELECT DISTINCT c.data_type FROM information_schema.columns c
               WHERE c.table_name LIKE 'emt_messages%' AND c.column_name = 'message_schema_version'`,
         );
-        assertDeepEqual(partitionColumnTypes.rows, [{ data_type: 'integer' }]);
+        assertDeepEqual([{ data_type: 'integer' }], partitionColumnTypes.rows);
       });
 
       void it('keeps the column position', async () => {
@@ -503,7 +499,7 @@ void describe('Numeric message schema version migrations', () => {
         await run();
 
         assertEqual('integer', await readColumnType());
-        assertDeepEqual(await readVersions(), [1, 1, 2, 3]);
+        assertDeepEqual([1, 1, 2, 3], await readVersions());
       });
 
       void it('converts an empty store', async () => {
@@ -574,12 +570,12 @@ void describe('Numeric message schema version migrations', () => {
 
         assertEqual(2, await versionOf(streamId));
         assertDeepEqual(
-          (await readStream(pool.execute, streamId)).events,
           await expectedEvents(streamId, [2]),
+          (await readStream(pool.execute, streamId)).events,
         );
         assertDeepEqual(
-          (await frozenRead(streamId)).events,
           await expectedEventsOfFrozenRead(streamId, [2]),
+          (await frozenRead(streamId)).events,
         );
       });
 
@@ -601,7 +597,7 @@ void describe('Numeric message schema version migrations', () => {
         await run(customSchemaOptions);
 
         assertEqual('integer', await readColumnType(databaseSchemaName));
-        assertDeepEqual(await readVersions(databaseSchemaName), [1, 1, 2, 3]);
+        assertDeepEqual([1, 1, 2, 3], await readVersions(databaseSchemaName));
         const streamId = newStreamId();
         await pool.withConnection((connection) =>
           appendToStream_0_43_0_rc_2(
@@ -614,8 +610,8 @@ void describe('Numeric message schema version migrations', () => {
         );
         assertEqual(2, await versionOf(streamId, databaseSchemaName));
         assertDeepEqual(
-          (await frozenRead(streamId, databaseSchemaName)).events,
           await expectedEventsOfFrozenRead(streamId, [2], databaseSchemaName),
+          (await frozenRead(streamId, databaseSchemaName)).events,
         );
       });
     });
@@ -646,10 +642,10 @@ void describe('Numeric message schema version migrations', () => {
       await migrate();
 
       const after = await readAll();
-      assertDeepEqual(after, before);
+      assertDeepEqual(before, after);
       assertDeepEqual(
-        after.map(({ schemaVersion }) => schemaVersion),
         [1, 1, 2, 3],
+        after.map(({ schemaVersion }) => schemaVersion),
       );
       const consumed = await asyncRetry(
         () =>
@@ -664,13 +660,13 @@ void describe('Numeric message schema version migrations', () => {
           shouldRetryResult: (result) => result.messages.length < 4,
         },
       );
-      assertDeepEqual(consumed.messages, after);
+      assertDeepEqual(after, consumed.messages);
       const streamId = newStreamId();
       await appendCurrent(streamId, 4);
       const appended = await readStream(pool.execute, streamId);
       assertDeepEqual(
-        appended.events.map(({ schemaVersion }) => schemaVersion),
         [4],
+        appended.events.map(({ schemaVersion }) => schemaVersion),
       );
     });
 
@@ -683,8 +679,8 @@ void describe('Numeric message schema version migrations', () => {
       await migrate();
 
       assertDeepEqual(
-        (await frozenRead(streamId)).events,
         await expectedEventsOfFrozenRead(streamId, [1, 2]),
+        (await frozenRead(streamId)).events,
       );
     });
 
@@ -697,7 +693,7 @@ void describe('Numeric message schema version migrations', () => {
       });
 
       assertEqual('integer', await readColumnType());
-      assertDeepEqual(await readVersions(), [1, 1, 2, 3]);
+      assertDeepEqual([1, 1, 2, 3], await readVersions());
     });
 
     void it('a diff dry run reports the migration and changes nothing', async () => {
@@ -707,7 +703,7 @@ void describe('Numeric message schema version migrations', () => {
 
       assertEqual(1, applied.length);
       assertEqual('text', await readColumnType());
-      assertDeepEqual(await readVersions(), ['1', '1', '2', '3']);
+      assertDeepEqual(['1', '1', '2', '3'], await readVersions());
     });
 
     void it('a dry run changes nothing', async () => {
@@ -716,7 +712,7 @@ void describe('Numeric message schema version migrations', () => {
       await migrate({ dryRun: 'transactional' });
 
       assertEqual('text', await readColumnType());
-      assertDeepEqual(await readVersions(), ['1', '1', '2', '3']);
+      assertDeepEqual(['1', '1', '2', '3'], await readVersions());
     });
 
     void it('fails on the timeout while another transaction holds a lock', async () => {
@@ -742,7 +738,7 @@ void describe('Numeric message schema version migrations', () => {
       });
 
       assertEqual('text', await readColumnType());
-      assertDeepEqual(await readVersions(), ['1', '1', '2', '3']);
+      assertDeepEqual(['1', '1', '2', '3'], await readVersions());
     });
 
     void it('fails on the lock timeout while another transaction holds a lock', async () => {
@@ -768,7 +764,7 @@ void describe('Numeric message schema version migrations', () => {
       });
 
       assertEqual('text', await readColumnType());
-      assertDeepEqual(await readVersions(), ['1', '1', '2', '3']);
+      assertDeepEqual(['1', '1', '2', '3'], await readVersions());
     });
 
     void it('fails on a metadata version too large for INT and succeeds once a user CASE maps it', async () => {
@@ -812,8 +808,8 @@ void describe('Numeric message schema version migrations', () => {
 
       assertEqual('integer', await readColumnType());
       assertDeepEqual(
-        (await readStream(pool.execute, streamId)).events,
         await expectedEvents(streamId, [2, 2]),
+        (await readStream(pool.execute, streamId)).events,
       );
       assertEqual(2, await versionOf(streamId));
     });
@@ -852,7 +848,7 @@ void describe('Numeric message schema version migrations', () => {
         ),
       );
       assertEqual('integer', await readColumnType());
-      assertDeepEqual(await readVersions(), [1, 1, 2, 3]);
+      assertDeepEqual([1, 1, 2, 3], await readVersions());
     });
   });
 });

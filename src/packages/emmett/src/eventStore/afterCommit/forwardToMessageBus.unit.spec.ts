@@ -75,7 +75,7 @@ void describe('InMemoryEventStore onAfterCommit', () => {
 
     // Then
     assertEqual(2, appendedEvents.length);
-    assertDeepEqual(appendedEvents, events);
+    assertDeepEqual(events, appendedEvents);
   });
 
   void it('calls onAfterCommit hook exactly once for each events append', async () => {
@@ -159,7 +159,7 @@ void describe('InMemoryEventStore onAfterCommit', () => {
 
     // Then
     assertEqual(4, appendedEvents.length);
-    assertDeepEqual(appendedEvents, [...events, ...nextEvents]);
+    assertDeepEqual([...events, ...nextEvents], appendedEvents);
   });
 
   void it('silently fails when onAfterCommit hook failed but still keeps events', async () => {
@@ -215,6 +215,6 @@ void describe('InMemoryEventStore onAfterCommit', () => {
 
     // Then
     assertEqual(2, appendedEvents.length);
-    assertDeepEqual(appendedEvents, events);
+    assertDeepEqual(events, appendedEvents);
   });
 });

@@ -128,16 +128,16 @@ void describe('Durable Object event store schema migration', () => {
     const [event] = events;
     assertDeepEqual(
       {
-        type: event!.type,
-        data: event!.data,
-        streamName: event!.metadata.streamName,
-        streamPosition: event!.metadata.streamPosition,
-      },
-      {
         type: 'ProductItemAdded',
         data: { productItem },
         streamName: shoppingCartId,
         streamPosition: 1n,
+      },
+      {
+        type: event!.type,
+        data: event!.data,
+        streamName: event!.metadata.streamName,
+        streamPosition: event!.metadata.streamPosition,
       },
     );
   };

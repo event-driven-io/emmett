@@ -39,13 +39,7 @@ void describe('Postgres Projections', () => {
     streamName = `shoppingCart:${shoppingCartId}`;
   });
 
-  afterAll(async () => {
-    try {
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
-  });
+  afterAll(() => database?.close());
 
   void it('uses custom document id instead of stream name assigned in projection evolve', () =>
     given([])

@@ -37,13 +37,16 @@ describe('Downcasting schema version', () => {
 
     const result = downcastRecordedMessage(version2, { downcast });
 
-    assertDeepEqual(result, {
-      type: 'ProductItemAdded',
-      data: { productId: 'shoes' },
-      kind: 'Event',
-      schemaVersion: 1,
-      metadata,
-    });
+    assertDeepEqual(
+      {
+        type: 'ProductItemAdded',
+        data: { productId: 'shoes' },
+        kind: 'Event',
+        schemaVersion: 1,
+        metadata,
+      },
+      result,
+    );
   });
 
   it('sets version 1 when the downcaster returns only type and data', () => {
@@ -54,13 +57,16 @@ describe('Downcasting schema version', () => {
 
     const result = downcastRecordedMessage(version2, { downcast });
 
-    assertDeepEqual(result, {
-      type: 'ProductItemAdded',
-      data: { productId: 'shoes' },
-      kind: 'Event',
-      schemaVersion: 1,
-      metadata,
-    });
+    assertDeepEqual(
+      {
+        type: 'ProductItemAdded',
+        data: { productId: 'shoes' },
+        kind: 'Event',
+        schemaVersion: 1,
+        metadata,
+      },
+      result,
+    );
   });
 
   it('keeps the version when the downcaster returns the message unchanged', () => {
@@ -68,6 +74,6 @@ describe('Downcasting schema version', () => {
 
     const result = downcastRecordedMessage(version2, { downcast });
 
-    assertDeepEqual(result, version2);
+    assertDeepEqual(version2, result);
   });
 });

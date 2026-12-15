@@ -5,7 +5,7 @@ import {
   type SQLite3Connection,
   type SQLitePool,
 } from '@event-driven-io/dumbo/sqlite3';
-import { afterEach, beforeEach, describe } from 'vitest';
+import { beforeEach, describe, onTestFinished } from 'vitest';
 import {
   getSQLiteEventStore,
   type SQLiteEventStore,
@@ -29,6 +29,7 @@ void describe('SQLite3 checkpoint reset and live MISMATCH rollback', () => {
         allowNestedTransactions: true,
       },
     });
+    onTestFinished(() => pool.close());
     await createEventStoreSchema({ pool });
     eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
@@ -36,11 +37,7 @@ void describe('SQLite3 checkpoint reset and live MISMATCH rollback', () => {
       pool,
       schema: { autoMigration: 'None' },
     });
-  });
-
-  afterEach(async () => {
-    await eventStore.close();
-    await pool.close();
+    onTestFinished(() => eventStore.close());
   });
 
   registerSQLiteCheckpointResetTests<SQLite3EventStoreDriver>({

@@ -33,13 +33,7 @@ void describe('PostgreSQL event store driver resolution', () => {
     database = await sharedPostgreSQLDatabase();
   });
 
-  afterAll(async () => {
-    try {
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
-  });
+  afterAll(() => database?.close());
 
   const withEventStore = async <Result>(
     handle: (eventStore: PostgresEventStore) => Promise<Result>,

@@ -22,7 +22,7 @@ import {
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { v4 as uuid } from 'uuid';
-import { afterEach, beforeEach, describe, it, onTestFinished } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { getSQLiteEventStore } from '../../../eventStore/SQLiteEventStore';
 import { pongoSingleStreamProjection } from '../../../eventStore/projections';
 import { sqlite3EventStoreDriver } from '../../../sqlite3';
@@ -38,12 +38,9 @@ void describe('SQLite event store schema changes after the user migrated the sch
   let pool: SQLitePool<SQLite3Connection>;
 
   beforeEach(() => {
+    onTestFinished(() => deleteSQLiteDatabaseFiles(fileName));
     pool = sqlite3Pool({ fileName });
-  });
-
-  afterEach(async () => {
-    await pool.close();
-    deleteSQLiteDatabaseFiles(fileName);
+    onTestFinished(() => pool.close());
   });
 
   void it(

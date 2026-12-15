@@ -65,7 +65,7 @@ const noRestrictedSyntaxOptionsFor = async (
 
   const rule = config.rules?.['no-restricted-syntax'];
   assertTrue(Array.isArray(rule), 'Expected no-restricted-syntax rule');
-  assertEqual((rule as unknown[])[0], 'error');
+  assertEqual('error', (rule as unknown[])[0]);
 
   return (rule as unknown[]).slice(1) as RestrictedSyntaxOption[];
 };
@@ -165,7 +165,7 @@ const restrictedImportPathsFor = async (
     Array.isArray(rule),
     'Expected @typescript-eslint/no-restricted-imports rule',
   );
-  assertEqual((rule as unknown[])[0], 'error');
+  assertEqual('error', (rule as unknown[])[0]);
 
   return {
     paths: ((rule as unknown[])[1] as { paths: RestrictedImportPath[] }).paths,
@@ -260,8 +260,8 @@ void describe('Emmett ESLint PostgreSQL Node built-in restrictions', () => {
       const violations = await nodeBuiltinViolationsIn(file);
 
       assertEqual(
-        violations.length,
         1,
+        violations.length,
         `Expected a Node built-in violation. Got: ${JSON.stringify(violations)}`,
       );
     });
@@ -278,8 +278,8 @@ void describe('Emmett ESLint PostgreSQL Node built-in restrictions', () => {
       const violations = await nodeBuiltinViolationsIn(file);
 
       assertEqual(
-        violations.length,
         0,
+        violations.length,
         `Expected no Node built-in violation. Got: ${JSON.stringify(violations)}`,
       );
     });

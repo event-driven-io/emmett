@@ -17,7 +17,7 @@ import {
   type Event,
   type ReadEvent,
 } from '@event-driven-io/emmett';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import {
   migration_1_0_0_processorLockFencing,
   migration_1_0_0_processorLockFencingFor,
@@ -83,6 +83,7 @@ void describe('Schema migrations tests', () => {
 
   beforeEach(async () => {
     database = await sharedPostgreSQLDatabase();
+    onTestFinished(() => database.close());
     connectionString = database.connectionString;
 
     pool = dumbo({
@@ -92,6 +93,7 @@ void describe('Schema migrations tests', () => {
         allowNestedTransactions: true,
       },
     });
+    onTestFinished(() => pool.close());
 
     // TODO: Change setup to schemas, when they're supported in Emmett instead of using separate containers
     eventStore = getPostgreSQLEventStore({
@@ -100,16 +102,7 @@ void describe('Schema migrations tests', () => {
       pool: pool,
       schema: { autoMigration: 'None' },
     });
-  });
-
-  afterEach(async () => {
-    try {
-      await eventStore?.close();
-      await pool?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    onTestFinished(() => eventStore.close());
   });
 
   void it('migrates from fresh schema', async () => {
@@ -119,13 +112,16 @@ void describe('Schema migrations tests', () => {
     const { applied, skipped } = await eventStore.schema.migrate();
 
     // Then
-    assertDeepEqual(applied, [
-      ...migrations_0_38_7,
-      ...migrations_0_42_0,
-      ...migrations_0_43_0,
-      migration_1_0_0_processorLockFencing,
-      schemaMigration,
-    ]);
+    assertDeepEqual(
+      [
+        ...migrations_0_38_7,
+        ...migrations_0_42_0,
+        ...migrations_0_43_0,
+        migration_1_0_0_processorLockFencing,
+        schemaMigration,
+      ],
+      applied,
+    );
     assertThatArray(skipped).isEmpty();
 
     const result = await assertCanAppendAndRead(eventStore);
@@ -156,13 +152,16 @@ void describe('Schema migrations tests', () => {
     const { applied, skipped } = await eventStore.schema.migrate();
 
     // Then
-    assertDeepEqual(applied, [
-      migration_0_43_0_enforceStreamExistenceFor(schemaOptions),
-      migration_0_43_0_addNumericSchemaVersionAppendFor(schemaOptions),
-      migration_0_43_0_addMessageTimestampsAppendFor(schemaOptions),
-      migration_1_0_0_processorLockFencingFor(schemaOptions),
-      schemaMigrationFor(schemaOptions),
-    ]);
+    assertDeepEqual(
+      [
+        migration_0_43_0_enforceStreamExistenceFor(schemaOptions),
+        migration_0_43_0_addNumericSchemaVersionAppendFor(schemaOptions),
+        migration_0_43_0_addMessageTimestampsAppendFor(schemaOptions),
+        migration_1_0_0_processorLockFencingFor(schemaOptions),
+        schemaMigrationFor(schemaOptions),
+      ],
+      applied,
+    );
     assertThatArray(skipped).isEmpty();
     assertTrue(await schemaExists(pool.execute, 'events'));
     assertTrue(await schemaExists(pool.execute, 'infrastructure'));
@@ -217,13 +216,16 @@ void describe('Schema migrations tests', () => {
     const { applied, skipped } = await eventStore.schema.migrate();
 
     // Then
-    assertDeepEqual(applied, [
-      ...migrations_0_38_7,
-      ...migrations_0_42_0,
-      ...migrations_0_43_0,
-      migration_1_0_0_processorLockFencing,
-      schemaMigration,
-    ]);
+    assertDeepEqual(
+      [
+        ...migrations_0_38_7,
+        ...migrations_0_42_0,
+        ...migrations_0_43_0,
+        migration_1_0_0_processorLockFencing,
+        schemaMigration,
+      ],
+      applied,
+    );
     assertThatArray(skipped).isEmpty();
 
     const result = await assertCanAppendAndRead(eventStore);
@@ -238,13 +240,16 @@ void describe('Schema migrations tests', () => {
     const { applied, skipped } = await eventStore.schema.migrate();
 
     // Then
-    assertDeepEqual(applied, [
-      ...migrations_0_42_0,
-      ...migrations_0_43_0,
-      migration_1_0_0_processorLockFencing,
-      schemaMigration,
-    ]);
-    assertDeepEqual(skipped, [...migrations_0_38_7]);
+    assertDeepEqual(
+      [
+        ...migrations_0_42_0,
+        ...migrations_0_43_0,
+        migration_1_0_0_processorLockFencing,
+        schemaMigration,
+      ],
+      applied,
+    );
+    assertDeepEqual([...migrations_0_38_7], skipped);
 
     const result = await assertCanAppendAndRead(eventStore);
     await assertCanStoreAndReadCheckpoints(pool, result);
@@ -262,12 +267,15 @@ void describe('Schema migrations tests', () => {
     const { applied, skipped } = await eventStore.schema.migrate();
 
     // Then
-    assertDeepEqual(applied, [
-      ...migrations_0_43_0,
-      migration_1_0_0_processorLockFencing,
-      schemaMigration,
-    ]);
-    assertDeepEqual(skipped, [...migrations_0_38_7, ...migrations_0_42_0]);
+    assertDeepEqual(
+      [
+        ...migrations_0_43_0,
+        migration_1_0_0_processorLockFencing,
+        schemaMigration,
+      ],
+      applied,
+    );
+    assertDeepEqual([...migrations_0_38_7, ...migrations_0_42_0], skipped);
 
     const result = await assertCanAppendAndRead(eventStore);
     await assertCanStoreAndReadCheckpoints(pool, result);
@@ -286,15 +294,14 @@ void describe('Schema migrations tests', () => {
     const { applied, skipped } = await eventStore.schema.migrate();
 
     // Then
-    assertDeepEqual(applied, [
-      migration_1_0_0_processorLockFencing,
-      schemaMigration,
-    ]);
-    assertDeepEqual(skipped, [
-      ...migrations_0_38_7,
-      ...migrations_0_42_0,
-      ...migrations_0_43_0,
-    ]);
+    assertDeepEqual(
+      [migration_1_0_0_processorLockFencing, schemaMigration],
+      applied,
+    );
+    assertDeepEqual(
+      [...migrations_0_38_7, ...migrations_0_42_0, ...migrations_0_43_0],
+      skipped,
+    );
 
     const result = await assertCanAppendAndRead(eventStore);
     await assertCanStoreAndReadCheckpoints(pool, result);
@@ -323,9 +330,12 @@ void describe('Schema migrations tests', () => {
       processorId: 'legacy',
       version: 1,
     });
-    assertDeepEqual(readAfterUpgrade, {
-      lastProcessedCheckpoint: legacyCheckpoint,
-    });
+    assertDeepEqual(
+      {
+        lastProcessedCheckpoint: legacyCheckpoint,
+      },
+      readAfterUpgrade,
+    );
 
     const v1Exists = await functionExists(
       pool.execute,
@@ -352,10 +362,13 @@ void describe('Schema migrations tests', () => {
       lastProcessedCheckpoint: legacyCheckpoint,
       processorInstanceId: 'inst-a',
     });
-    assertDeepEqual(fencedResult, {
-      success: false,
-      reason: 'TAKEN_OVER',
-    });
+    assertDeepEqual(
+      {
+        success: false,
+        reason: 'TAKEN_OVER',
+      },
+      fencedResult,
+    );
   });
 
   void it('migrates from latest schema', async () => {
@@ -367,13 +380,16 @@ void describe('Schema migrations tests', () => {
 
     // Then
     assertThatArray(applied).isEmpty();
-    assertDeepEqual(skipped, [
-      ...migrations_0_38_7,
-      ...migrations_0_42_0,
-      ...migrations_0_43_0,
-      migration_1_0_0_processorLockFencing,
-      schemaMigration,
-    ]);
+    assertDeepEqual(
+      [
+        ...migrations_0_38_7,
+        ...migrations_0_42_0,
+        ...migrations_0_43_0,
+        migration_1_0_0_processorLockFencing,
+        schemaMigration,
+      ],
+      skipped,
+    );
   });
 
   void it('skips the current schema migration when its SQL changed but the user already applied it', async () => {
@@ -392,7 +408,7 @@ void describe('Schema migrations tests', () => {
 
     // Then
     assertThatArray(applied).isEmpty();
-    assertDeepEqual(skipped, [sameMigrationChangedSQL]);
+    assertDeepEqual([sameMigrationChangedSQL], skipped);
   });
 
   // The 0.42.3 backport also indexes global_position alone, which this version's row
@@ -451,10 +467,10 @@ void describe('Schema migrations tests', () => {
       await eventStore.readStream<ShoppingCartEvent>(shoppingCartId);
 
     assertTrue(readShoppingCartResult.streamExists);
-    assertDeepEqual(readShoppingCartResult.currentStreamVersion, 2n);
-    assertDeepEqual(readShoppingCartResult.events.length, 2);
-    assertMatches(readShoppingCartResult.events[0], itemAdded);
-    assertMatches(readShoppingCartResult.events[1], shoppingCartConfirmed);
+    assertDeepEqual(2n, readShoppingCartResult.currentStreamVersion);
+    assertDeepEqual(2, readShoppingCartResult.events.length);
+    assertMatches(itemAdded, readShoppingCartResult.events[0]);
+    assertMatches(shoppingCartConfirmed, readShoppingCartResult.events[1]);
 
     const orderId = `order-${shoppingCartId}`;
 
@@ -471,9 +487,9 @@ void describe('Schema migrations tests', () => {
       await eventStore.readStream<OrderInitiated>(orderId);
 
     assertTrue(readOrderResult.streamExists);
-    assertDeepEqual(readOrderResult.currentStreamVersion, 1n);
-    assertDeepEqual(readOrderResult.events.length, 1);
-    assertMatches(readOrderResult.events[0], orderInitiated);
+    assertDeepEqual(1n, readOrderResult.currentStreamVersion);
+    assertDeepEqual(1, readOrderResult.events.length);
+    assertMatches(orderInitiated, readOrderResult.events[0]);
 
     return {
       shoppingCart: {
@@ -517,7 +533,7 @@ void describe('Schema migrations tests', () => {
     });
 
     assertTrue(storeResult.success);
-    assertDeepEqual(storeResult.newCheckpoint, bigIntProcessorCheckpoint(1n));
+    assertDeepEqual(bigIntProcessorCheckpoint(1n), storeResult.newCheckpoint);
 
     storeResult = await storeProcessorCheckpoint(pool.execute, {
       processorId: shoppingCartProcessorId,
@@ -531,8 +547,8 @@ void describe('Schema migrations tests', () => {
 
     assertTrue(storeResult.success);
     assertDeepEqual(
-      storeResult.newCheckpoint,
       shoppingCart.lastEvent.metadata.checkpoint!,
+      storeResult.newCheckpoint,
     );
 
     const shoppingCartCheckpoint = await readProcessorCheckpoint(pool.execute, {
@@ -542,8 +558,8 @@ void describe('Schema migrations tests', () => {
     });
 
     assertDeepEqual(
-      shoppingCartCheckpoint.lastProcessedCheckpoint,
       shoppingCart.lastEvent.metadata.checkpoint!,
+      shoppingCartCheckpoint.lastProcessedCheckpoint,
     );
 
     const orderProcessorId = `processor-order-${order.streamId}`;
@@ -554,7 +570,7 @@ void describe('Schema migrations tests', () => {
       databaseSchemaName,
     });
 
-    assertDeepEqual(orderCheckpoint, { lastProcessedCheckpoint: null });
+    assertDeepEqual({ lastProcessedCheckpoint: null }, orderCheckpoint);
 
     storeResult = await storeProcessorCheckpoint(pool.execute, {
       processorId: orderProcessorId,
@@ -568,8 +584,8 @@ void describe('Schema migrations tests', () => {
 
     assertTrue(storeResult.success);
     assertDeepEqual(
-      storeResult.newCheckpoint,
       order.lastEvent.metadata.checkpoint!,
+      storeResult.newCheckpoint,
     );
 
     orderCheckpoint = await readProcessorCheckpoint(pool.execute, {
@@ -579,8 +595,8 @@ void describe('Schema migrations tests', () => {
     });
 
     assertDeepEqual(
-      orderCheckpoint.lastProcessedCheckpoint,
       order.lastEvent.metadata.checkpoint!,
+      orderCheckpoint.lastProcessedCheckpoint,
     );
   };
 });

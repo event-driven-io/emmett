@@ -221,10 +221,10 @@ void describe.each(postgreSQLConnectionModes)(
         SQL`SELECT order_id FROM projected_orders WHERE order_id = ${orderId}`,
       );
       assertFalse(processorA.isActive);
-      assertDeepEqual(projected.rows, []);
+      assertDeepEqual([], projected.rows);
       assertDeepEqual(
-        await readProcessorCheckpoint(pool.execute, { processorId }),
         { lastProcessedCheckpoint: lastEventGlobalPosition },
+        await readProcessorCheckpoint(pool.execute, { processorId }),
       );
     });
 

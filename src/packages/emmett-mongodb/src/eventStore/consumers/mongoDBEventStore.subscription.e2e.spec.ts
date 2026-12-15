@@ -193,7 +193,7 @@ void describe('MongoDBEventStore subscription', () => {
     const position = await processor.start({ session: { client } });
 
     assertOk(position);
-    assertNotEqual(typeof position, 'string');
+    assertNotEqual('string', typeof position);
     assertOk(typeof position !== 'string');
     if (typeof position === 'string') {
       assertFails('Position should not be a string');

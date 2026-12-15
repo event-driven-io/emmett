@@ -101,11 +101,14 @@ void describe('EventStoreDBContainer', () => {
         )
         .map(({ name, value }) => ({ name, value }));
 
-      assertDeepEqual(timeouts, [
-        { name: 'PrepareTimeoutMs', value: '10000' },
-        { name: 'CommitTimeoutMs', value: '10000' },
-        { name: 'WriteTimeoutMs', value: '10000' },
-      ]);
+      assertDeepEqual(
+        [
+          { name: 'PrepareTimeoutMs', value: '10000' },
+          { name: 'CommitTimeoutMs', value: '10000' },
+          { name: 'WriteTimeoutMs', value: '10000' },
+        ],
+        timeouts,
+      );
     });
 
     void it('should connect to multiple shared EventStoreDB and append new event', async () => {

@@ -161,8 +161,8 @@ describe('ResponseFromEvents Express integration', () => {
   it('returns a success response through on', async () => {
     const response = await request(application).get('/success');
 
-    assertEqual(response.statusCode, 204);
-    assertEqual(response.headers.etag, 'W/"4"');
+    assertEqual(204, response.statusCode);
+    assertEqual('W/"4"', response.headers.etag);
   });
 
   it('maps a failure that is not the last produced event', async () => {
@@ -170,29 +170,32 @@ describe('ResponseFromEvents Express integration', () => {
       .post('/shopping-carts/cart-1/product-items')
       .send({ productId: 'product-1', quantity: 3 });
 
-    assertEqual(response.statusCode, 409);
-    assertMatches(response.body, {
-      status: 409,
-      detail: 'Only 2 items are available',
-    });
+    assertEqual(409, response.statusCode);
+    assertMatches(
+      {
+        status: 409,
+        detail: 'Only 2 items are available',
+      },
+      response.body,
+    );
   });
 
   it('accepts a numeric success status', async () => {
-    assertEqual((await request(application).get('/numeric')).statusCode, 202);
+    assertEqual(202, (await request(application).get('/numeric')).statusCode);
   });
 
   it('defaults the success response to no content', async () => {
-    assertEqual((await request(application).get('/default')).statusCode, 204);
+    assertEqual(204, (await request(application).get('/default')).statusCode);
   });
 
   it('accepts a numeric failure status', async () => {
     assertEqual(
-      (await request(application).get('/numeric-failure')).statusCode,
       409,
+      (await request(application).get('/numeric-failure')).statusCode,
     );
   });
 
   it('supports the imperative send path', async () => {
-    assertEqual((await request(application).get('/send')).statusCode, 204);
+    assertEqual(204, (await request(application).get('/send')).statusCode);
   });
 });

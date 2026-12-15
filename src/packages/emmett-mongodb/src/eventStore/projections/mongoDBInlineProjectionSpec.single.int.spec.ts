@@ -48,12 +48,8 @@ void describe('MongoDB Projections', () => {
   );
 
   afterAll(async () => {
-    try {
-      await client.close();
-      await database.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await client.close();
+    await database.close();
   });
 
   void it('with empty given', () =>

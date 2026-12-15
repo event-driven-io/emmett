@@ -58,13 +58,9 @@ void describe('Postgres Projections', () => {
   });
 
   afterAll(async () => {
-    try {
-      await eventStore?.close();
-      await pongo?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await eventStore?.close();
+    await pongo?.close();
+    await database?.close();
   });
 
   void it('should handle command correctly', async () => {
@@ -107,7 +103,6 @@ void describe('Postgres Projections', () => {
     });
     assertIsNotNull(document);
     assertDeepEqual(
-      { ...document, _id: shoppingCartId },
       {
         _id: shoppingCartId,
         productItemsCount: 20,
@@ -115,6 +110,7 @@ void describe('Postgres Projections', () => {
         appliedDiscounts: [couponId],
         _version: 3n,
       },
+      { ...document, _id: shoppingCartId },
     );
   });
 });

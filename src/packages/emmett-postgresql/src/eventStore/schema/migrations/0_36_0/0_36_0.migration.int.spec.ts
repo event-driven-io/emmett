@@ -5,7 +5,7 @@ import {
   assertThatArray,
   type Event,
 } from '@event-driven-io/emmett';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { migrations_0_36_0 } from '.';
 import {
   sharedPostgreSQLDatabase,
@@ -45,6 +45,7 @@ void describe('Schema migrations tests', () => {
 
   beforeEach(async () => {
     database = await sharedPostgreSQLDatabase();
+    onTestFinished(() => database.close());
     connectionString = database.connectionString;
 
     pool = dumbo({
@@ -54,6 +55,7 @@ void describe('Schema migrations tests', () => {
         allowNestedTransactions: true,
       },
     });
+    onTestFinished(() => pool.close());
 
     // TODO: Change setup to schemas, when they're supported in Emmett instead of using separate containers
     eventStore = getPostgreSQLEventStore({
@@ -62,16 +64,7 @@ void describe('Schema migrations tests', () => {
       pool: pool,
       schema: { autoMigration: 'None' },
     });
-  });
-
-  afterEach(async () => {
-    try {
-      await eventStore?.close();
-      await pool?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    onTestFinished(() => eventStore.close());
   });
 
   void it('migrates from fresh schema', async () => {
@@ -84,7 +77,7 @@ void describe('Schema migrations tests', () => {
     );
 
     // Then
-    assertDeepEqual(applied, migrations_0_36_0);
+    assertDeepEqual(migrations_0_36_0, applied);
     assertThatArray(skipped).isEmpty();
   });
 
@@ -100,6 +93,6 @@ void describe('Schema migrations tests', () => {
 
     // Then
     assertThatArray(applied).isEmpty();
-    assertDeepEqual(skipped, migrations_0_36_0);
+    assertDeepEqual(migrations_0_36_0, skipped);
   });
 });

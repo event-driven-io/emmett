@@ -43,13 +43,7 @@ void describe('Postgres Projections', () => {
 
   beforeEach(() => (shoppingCartId = `shoppingCart:${uuid()}:${uuid()}`));
 
-  afterAll(async () => {
-    try {
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
-  });
+  afterAll(() => database?.close());
 
   void it('with empty given and raw when', () =>
     given([])

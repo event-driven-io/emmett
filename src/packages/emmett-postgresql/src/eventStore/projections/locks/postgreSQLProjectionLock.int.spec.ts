@@ -39,12 +39,8 @@ void describe('tryAcquireProjectionLock', () => {
   });
 
   afterAll(async () => {
-    try {
-      await pool?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await pool?.close();
+    await database?.close();
   });
 
   void describe('concurrent shared locks', () => {

@@ -79,10 +79,13 @@ void describe('MongoDBEventStore', () => {
       })
       .then(({ spans }) => {
         // Then
-        assertDeepEqual(handled, [
-          ['ItemAdded', 'CartOpened'],
-          ['ItemAdded', 'CartOpened'],
-        ]);
+        assertDeepEqual(
+          [
+            ['ItemAdded', 'CartOpened'],
+            ['ItemAdded', 'CartOpened'],
+          ],
+          handled,
+        );
         for (const index of [0, 1]) {
           spans
             .hasSingleSpanNamed('emmett.stream.append')
@@ -124,12 +127,8 @@ void describe('MongoDBEventStore', () => {
   });
 
   afterAll(async () => {
-    try {
-      await client.close();
-      await database.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await client.close();
+    await database.close();
   });
 
   void it('should create a new stream with metadata with appendToStream', async () => {
@@ -301,7 +300,6 @@ void describe('MongoDBEventStore', () => {
           result.events[0]!.metadata;
 
         assertDeepEqual(
-          { messageId, correlationId, causationId, traceId, spanId },
           {
             messageId: 'appended-message',
             correlationId: 'generated-correlation',
@@ -310,6 +308,7 @@ void describe('MongoDBEventStore', () => {
             traceId: 'append-trace',
             spanId: 'append-span',
           },
+          { messageId, correlationId, causationId, traceId, spanId },
         );
       });
   });
@@ -351,11 +350,11 @@ void describe('MongoDBEventStore', () => {
         const { correlationId, causationId } = result.events[0]!.metadata;
 
         assertDeepEqual(
-          { correlationId, causationId },
           {
             correlationId: 'seeded-correlation',
             causationId: 'triggering-message',
           },
+          { correlationId, causationId },
         );
       });
   });
@@ -552,8 +551,8 @@ void describe('MongoDBEventStore', () => {
 
     const { events } = await wrapped.readStream<ShoppingCartEvent>(streamName);
     assertDeepEqual(
-      events.map(({ type, data }) => ({ type, data })),
       [{ type: 'ProductItemAdded', data: { productItem } }],
+      events.map(({ type, data }) => ({ type, data })),
     );
     assertTrue(await wrapped.streamExists(streamName));
   });
@@ -673,10 +672,13 @@ void describe('MongoDBEventStore', () => {
             spans.find(
               (span) => span.name === `emmett.stream.message.append ${type}`,
             )!.ownContext;
-          assertDeepEqual(traceContextsOf(events), [
-            createSpanOf('ProductItemAdded'),
-            createSpanOf('ProductItemRemoved'),
-          ]);
+          assertDeepEqual(
+            [
+              createSpanOf('ProductItemAdded'),
+              createSpanOf('ProductItemRemoved'),
+            ],
+            traceContextsOf(events),
+          );
         });
     });
 
@@ -704,9 +706,10 @@ void describe('MongoDBEventStore', () => {
           spans
             .haveSpansNamed('emmett.stream.message.append ProductItemAdded')
             .hasCount(0);
-          assertDeepEqual(traceContextsOf(events), [
-            { traceId: 'user-trace', spanId: 'user-span' },
-          ]);
+          assertDeepEqual(
+            [{ traceId: 'user-trace', spanId: 'user-span' }],
+            traceContextsOf(events),
+          );
         });
     });
 
@@ -730,7 +733,7 @@ void describe('MongoDBEventStore', () => {
           const append = result.spans.find(
             (span) => span.name === 'emmett.stream.append',
           )!.ownContext;
-          assertDeepEqual(traceContextsOf(result.events), [append, append]);
+          assertDeepEqual([append, append], traceContextsOf(result.events));
         });
     });
 
@@ -802,13 +805,8 @@ void describe('MongoDBEventStore', () => {
           return store.readStream<ProductAdded>(streamName);
         })
         .then(({ spans, result: { events } }) => {
-          assertEqual(calls, 1);
+          assertEqual(1, calls);
           assertDeepEqual(
-            events.map((event) => ({
-              productId: event.data.productId,
-              messageId: event.metadata.messageId,
-              timestamp: event.metadata.timestamp,
-            })),
             [
               {
                 productId: 'stored-p-1',
@@ -816,6 +814,11 @@ void describe('MongoDBEventStore', () => {
                 timestamp: downcastTimestamp,
               },
             ],
+            events.map((event) => ({
+              productId: event.data.productId,
+              messageId: event.metadata.messageId,
+              timestamp: event.metadata.timestamp,
+            })),
           );
           spans
             .hasSingleSpanNamed('emmett.stream.message.append ProductItemAdded')
@@ -856,26 +859,27 @@ void describe('MongoDBEventStore', () => {
     };
 
     void it('stores the store clock time in the message metadata', async () => {
-      assertDeepEqual(await appendAndRead(undefined), [appendedAt]);
+      assertDeepEqual([appendedAt], await appendAndRead(undefined));
     });
 
     void it('keeps the timestamp passed in the message metadata', async () => {
       const passedIn = new Date('2026-12-01T08:00:00Z');
 
-      assertDeepEqual(await appendAndRead({ timestamp: passedIn }), [passedIn]);
+      assertDeepEqual([passedIn], await appendAndRead({ timestamp: passedIn }));
     });
 
     void it('stores an ISO 8601 string timestamp passed in the message metadata as a date', async () => {
       assertDeepEqual(
-        await appendAndRead({ timestamp: '2026-12-01T08:00:00.000Z' }),
         [new Date('2026-12-01T08:00:00Z')],
+        await appendAndRead({ timestamp: '2026-12-01T08:00:00.000Z' }),
       );
     });
 
     void it('stores the store clock time when the timestamp passed in the message metadata is not a date', async () => {
-      assertDeepEqual(await appendAndRead({ timestamp: 'not a date' }), [
-        appendedAt,
-      ]);
+      assertDeepEqual(
+        [appendedAt],
+        await appendAndRead({ timestamp: 'not a date' }),
+      );
     });
   });
 
@@ -991,10 +995,10 @@ void describe('MongoDBEventStore', () => {
         read: { schema: { versioning: { upcast } } },
       });
 
-      assertEqual(currentStreamVersion, 2n);
-      assertDeepEqual(state.openedAt, new Date(openedAtString));
-      assertEqual(state.loyaltyPoints, BigInt(loyaltyPointsString));
-      assertEqual(state.totalAmount, productItem.price * productItem.quantity);
+      assertEqual(2n, currentStreamVersion);
+      assertDeepEqual(new Date(openedAtString), state.openedAt);
+      assertEqual(BigInt(loyaltyPointsString), state.loyaltyPoints);
+      assertEqual(productItem.price * productItem.quantity, state.totalAmount);
     });
   });
 });

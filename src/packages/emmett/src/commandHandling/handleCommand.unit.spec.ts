@@ -243,12 +243,15 @@ void describe('Command Handler', () => {
     // Then
     assertTrue(createdNewStream);
     assertThatArray(newEvents).hasSize(1);
-    assertDeepEqual(newState, {
-      productItems: [productItem],
-      totalAmount: productItem.price * productItem.quantity,
-      status: 'Opened',
-    });
-    assertEqual(nextExpectedStreamVersion, 1n);
+    assertDeepEqual(
+      {
+        productItems: [productItem],
+        totalAmount: productItem.price * productItem.quantity,
+        status: 'Opened',
+      },
+      newState,
+    );
+    assertEqual(1n, nextExpectedStreamVersion);
   });
 
   void it('When called with STREAM_DOES_NOT_EXIST returns new state for a single returned event', async () => {
@@ -279,12 +282,15 @@ void describe('Command Handler', () => {
     // Then
     assertTrue(createdNewStream);
     assertThatArray(newEvents).hasSize(1);
-    assertDeepEqual(newState, {
-      productItems: [productItem],
-      totalAmount: productItem.price * productItem.quantity,
-      status: 'Opened',
-    });
-    assertEqual(nextExpectedStreamVersion, 1n);
+    assertDeepEqual(
+      {
+        productItems: [productItem],
+        totalAmount: productItem.price * productItem.quantity,
+        status: 'Opened',
+      },
+      newState,
+    );
+    assertEqual(1n, nextExpectedStreamVersion);
   });
 
   void it('Returns initial state when no events are returned from the handler', async () => {
@@ -299,8 +305,8 @@ void describe('Command Handler', () => {
 
     // Then
     assertThatArray(newEvents).isEmpty();
-    assertDeepEqual(newState, initialState());
-    assertEqual(nextExpectedStreamVersion, 0n);
+    assertDeepEqual(initialState(), newState);
+    assertEqual(0n, nextExpectedStreamVersion);
     assertFalse(createdNewStream);
   });
 
@@ -402,12 +408,15 @@ void describe('Command Handler', () => {
     // #endregion automatic-version
 
     // Then
-    assertDeepEqual(state1, {
-      productItems: [productItem],
-      totalAmount: productItem.price * productItem.quantity,
-      status: 'Opened',
-    });
-    assertEqual(nextExpectedStreamVersion, 1n);
+    assertDeepEqual(
+      {
+        productItems: [productItem],
+        totalAmount: productItem.price * productItem.quantity,
+        status: 'Opened',
+      },
+      state1,
+    );
+    assertEqual(1n, nextExpectedStreamVersion);
 
     // When
     // #region explicit-version
@@ -420,7 +429,7 @@ void describe('Command Handler', () => {
     // #endregion explicit-version
 
     // Then
-    assertEqual(version2, 2n);
+    assertEqual(2n, version2);
   });
 
   void it('runs several decisions in order and appends their events together', async () => {
@@ -452,12 +461,15 @@ void describe('Command Handler', () => {
 
     // Then
     assertThatArray(newEvents).hasSize(2);
-    assertDeepEqual(newState, {
-      productItems: [productItem],
-      totalAmount: productItem.price * productItem.quantity,
-      status: 'Confirmed',
-    });
-    assertEqual(nextExpectedStreamVersion, 2n);
+    assertDeepEqual(
+      {
+        productItems: [productItem],
+        totalAmount: productItem.price * productItem.quantity,
+        status: 'Confirmed',
+      },
+      newState,
+    );
+    assertEqual(2n, nextExpectedStreamVersion);
   });
 
   void it('runs the decision once per command, in order, and appends their events together', async () => {
@@ -495,16 +507,22 @@ void describe('Command Handler', () => {
     );
 
     // Then
-    assertDeepEqual(newEvents, [
-      { type: 'ProductItemAdded', data: { productItem } },
-      { type: 'ShoppingCartConfirmed', data: { confirmedAt: now } },
-    ]);
-    assertDeepEqual(newState, {
-      productItems: [productItem],
-      totalAmount: productItem.price * productItem.quantity,
-      status: 'Confirmed',
-    });
-    assertEqual(nextExpectedStreamVersion, 2n);
+    assertDeepEqual(
+      [
+        { type: 'ProductItemAdded', data: { productItem } },
+        { type: 'ShoppingCartConfirmed', data: { confirmedAt: now } },
+      ],
+      newEvents,
+    );
+    assertDeepEqual(
+      {
+        productItems: [productItem],
+        totalAmount: productItem.price * productItem.quantity,
+        status: 'Confirmed',
+      },
+      newState,
+    );
+    assertEqual(2n, nextExpectedStreamVersion);
   });
 
   void it('decides on the state left by the previous command', async () => {
@@ -538,7 +556,7 @@ void describe('Command Handler', () => {
     );
 
     // Then
-    assertDeepEqual(seenItemCounts, [0, 1]);
+    assertDeepEqual([0, 1], seenItemCounts);
   });
 
   void it('Does not create a new stream if no events are produced on first command', async () => {
@@ -552,7 +570,7 @@ void describe('Command Handler', () => {
     // Then
     assertFalse(createdNewStream);
     assertThatArray(newEvents).isEmpty();
-    assertEqual(nextExpectedStreamVersion, 0n);
+    assertEqual(0n, nextExpectedStreamVersion);
   });
 
   void it('maps the business id to a custom stream name', async () => {
@@ -621,7 +639,7 @@ void describe('Command Handler', () => {
 
     // Then
     assertThatArray(newEvents).hasSize(1);
-    assertEqual(newState.totalAmount, 30);
+    assertEqual(30, newState.totalAmount);
   });
 
   void it('absorbs more conflicts than the default when the handler raises the retries', async () => {
@@ -648,9 +666,10 @@ void describe('Command Handler', () => {
     );
 
     // Then
-    assertDeepEqual(newEvents, [
-      { type: 'ProductItemAdded', data: command.data },
-    ]);
+    assertDeepEqual(
+      [{ type: 'ProductItemAdded', data: command.data }],
+      newEvents,
+    );
   });
 
   void it('does not retry a store outage when shouldRetryError narrows the default to conflicts', async () => {
@@ -864,12 +883,15 @@ void describe('Command Handler', () => {
       assertEqual(2, tried);
       assertFalse(createdNewStream);
       assertThatArray(newEvents).hasSize(1);
-      assertDeepEqual(newState, {
-        productItems: [productItem, productItem],
-        totalAmount: productItem.price * productItem.quantity * 2,
-        status: 'Opened',
-      });
-      assertEqual(nextExpectedStreamVersion, 2n);
+      assertDeepEqual(
+        {
+          productItems: [productItem, productItem],
+          totalAmount: productItem.price * productItem.quantity * 2,
+          status: 'Opened',
+        },
+        newState,
+      );
+      assertEqual(2n, nextExpectedStreamVersion);
     });
 
     void it('does NOT retry handling for wrong explicit version', async () => {
@@ -940,7 +962,7 @@ void describe('Command Handler', () => {
         );
 
         // Then
-        assertDeepEqual(newEvents, [productItemAdded]);
+        assertDeepEqual([productItemAdded], newEvents);
       });
 
       void it('retries a TransientError that the decision throws', async () => {
@@ -960,7 +982,7 @@ void describe('Command Handler', () => {
 
         // Then
         assertEqual(2, tried);
-        assertDeepEqual(newEvents, [productItemAdded]);
+        assertDeepEqual([productItemAdded], newEvents);
       });
 
       void it('does not retry a conflict on an explicit expectedStreamVersion', async () => {
@@ -1019,13 +1041,16 @@ void describe('Command Handler', () => {
       // Then
       assertTrue(createdNewStream);
       assertThatArray(newEvents).hasSize(2);
-      assertDeepEqual(newState, {
-        productItems: [productItem],
-        totalAmount:
-          productItem.price * productItem.quantity * (1 - defaultDiscount),
-        status: 'Opened',
-      });
-      assertEqual(nextExpectedStreamVersion, 2n);
+      assertDeepEqual(
+        {
+          productItems: [productItem],
+          totalAmount:
+            productItem.price * productItem.quantity * (1 - defaultDiscount),
+          status: 'Opened',
+        },
+        newState,
+      );
+      assertEqual(2n, nextExpectedStreamVersion);
     });
 
     void it('When returning an empty array of events returns the same state', async () => {
@@ -1056,9 +1081,9 @@ void describe('Command Handler', () => {
 
       // Then
       assertFalse(createdNewStream);
-      assertEqual(nextExpectedStreamVersion, 0n);
-      assertDeepEqual(newEvents, []);
-      assertDeepEqual(newState, initialState());
+      assertEqual(0n, nextExpectedStreamVersion);
+      assertDeepEqual([], newEvents);
+      assertDeepEqual(initialState(), newState);
     });
 
     void it('Fails after retrying multiple times due to version conflicts', async () => {
@@ -1150,11 +1175,14 @@ void describe('Command Handler', () => {
       // Then
       assertEqual(4, tried);
       assertThatArray(newEvents).hasSize(1);
-      assertDeepEqual(newState, {
-        productItems: [productItem, productItem],
-        totalAmount: productItem.price * productItem.quantity * 2,
-        status: 'Opened',
-      });
+      assertDeepEqual(
+        {
+          productItems: [productItem, productItem],
+          totalAmount: productItem.price * productItem.quantity * 2,
+          status: 'Opened',
+        },
+        newState,
+      );
     });
 
     void it('Does not retry if version conflict error is not thrown', async () => {
@@ -1186,11 +1214,14 @@ void describe('Command Handler', () => {
       // Then
       assertEqual(1, tried);
       assertThatArray(newEvents).hasSize(1);
-      assertDeepEqual(newState, {
-        productItems: [productItem],
-        totalAmount: productItem.price * productItem.quantity,
-        status: 'Opened',
-      });
+      assertDeepEqual(
+        {
+          productItems: [productItem],
+          totalAmount: productItem.price * productItem.quantity,
+          status: 'Opened',
+        },
+        newState,
+      );
     });
 
     void it('Correctly handles no retries on version conflict when retry is disabled', async () => {
@@ -1310,12 +1341,15 @@ void describe('Command Handler', () => {
         await handleCommandWithUpcast(eventStore, shoppingCartId, () => []);
 
       // Then
-      assertEqual(nextExpectedStreamVersion, 1n);
-      assertDeepEqual(newState, {
-        productItems: [{ productId: '123', quantity: 10, price: 3 }],
-        totalAmount: 30,
-        status: 'Opened',
-      });
+      assertEqual(1n, nextExpectedStreamVersion);
+      assertDeepEqual(
+        {
+          productItems: [{ productId: '123', quantity: 10, price: 3 }],
+          totalAmount: 30,
+          status: 'Opened',
+        },
+        newState,
+      );
     });
   });
 
@@ -1431,10 +1465,10 @@ void describe('Command Handler', () => {
         await handleCommandWithUpcast(eventStore, shoppingCartId, () => []);
 
       // Then
-      assertEqual(nextExpectedStreamVersion, 2n);
-      assertDeepEqual(newState.openedAt, new Date(openedAtString));
-      assertEqual(newState.loyaltyPoints, BigInt(loyaltyPointsString));
-      assertEqual(newState.totalAmount, 20);
+      assertEqual(2n, nextExpectedStreamVersion);
+      assertDeepEqual(new Date(openedAtString), newState.openedAt);
+      assertEqual(BigInt(loyaltyPointsString), newState.loyaltyPoints);
+      assertEqual(20, newState.totalAmount);
     });
   });
 
@@ -1498,21 +1532,21 @@ void describe('Command Handler', () => {
         });
 
       // Then
-      assertEqual(currentStreamVersion, 2n);
+      assertEqual(2n, currentStreamVersion);
       assertThatArray(events).hasSize(2);
 
       const firstEvent = events[0]!;
-      assertEqual(firstEvent.type, 'ProductItemAdded');
+      assertEqual('ProductItemAdded', firstEvent.type);
       if (firstEvent.type === 'ProductItemAdded') {
-        assertEqual(firstEvent.data.productItem.quantity, 10);
-        assertEqual(firstEvent.data.productItem.price, 3);
+        assertEqual(10, firstEvent.data.productItem.quantity);
+        assertEqual(3, firstEvent.data.productItem.price);
       }
 
       const secondEvent = events[1]!;
-      assertEqual(secondEvent.type, 'ProductItemAdded');
+      assertEqual('ProductItemAdded', secondEvent.type);
       if (secondEvent.type === 'ProductItemAdded') {
-        assertEqual(secondEvent.data.productItem.quantity, 5);
-        assertEqual(secondEvent.data.productItem.price, 2);
+        assertEqual(5, secondEvent.data.productItem.quantity);
+        assertEqual(2, secondEvent.data.productItem.price);
       }
     });
 
@@ -1568,13 +1602,13 @@ void describe('Command Handler', () => {
         });
 
       // Then
-      assertEqual(currentStreamVersion, 1n);
+      assertEqual(1n, currentStreamVersion);
       assertThatArray(events).hasSize(1);
 
       const event = events[0]!;
-      assertEqual(event.type, 'ShoppingCartOpened');
-      assertDeepEqual(event.data.openedAt, new Date(openedAtString));
-      assertEqual(event.data.loyaltyPoints, BigInt(loyaltyPointsString));
+      assertEqual('ShoppingCartOpened', event.type);
+      assertDeepEqual(new Date(openedAtString), event.data.openedAt);
+      assertEqual(BigInt(loyaltyPointsString), event.data.loyaltyPoints);
     });
   });
 });

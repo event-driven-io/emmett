@@ -71,12 +71,8 @@ void describe('appendEvent', () => {
   });
 
   afterAll(async () => {
-    try {
-      await pool?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await pool?.close();
+    await database?.close();
   });
 
   const events: ShoppingCartEvent[] = [
@@ -133,7 +129,7 @@ void describe('appendEvent', () => {
       const after = await pool.execute.query(
         SQL`SELECT last_value, is_called FROM emt_global_message_position`,
       );
-      assertDeepEqual(after.rows, before.rows);
+      assertDeepEqual(before.rows, after.rows);
     });
   }
 
@@ -158,8 +154,8 @@ void describe('appendEvent', () => {
       SQL`SELECT stream_position FROM emt_messages WHERE stream_id = ${streamId} ORDER BY stream_position`,
     );
     assertDeepEqual(
-      stored.rows.map((row) => BigInt(row.stream_position)),
       Array.from({ length: 18 }, (_, index) => BigInt(index + 1)),
+      stored.rows.map((row) => BigInt(row.stream_position)),
     );
   });
 
@@ -197,7 +193,7 @@ void describe('appendEvent', () => {
     );
 
     assertTrue(result.success);
-    assertEqual(result.nextStreamPosition, 2n);
+    assertEqual(2n, result.nextStreamPosition);
     assertIsNotNull(result.checkpoints);
     assertThatArray(result.checkpoints).isNotEmpty();
     assertThatArray(result.checkpoints).hasSize(events.length);
@@ -213,7 +209,7 @@ void describe('appendEvent', () => {
     );
 
     assertTrue(result.success);
-    assertEqual(result.nextStreamPosition, 2n);
+    assertEqual(2n, result.nextStreamPosition);
     assertIsNotNull(result.checkpoints);
     assertThatArray(result.checkpoints).isNotEmpty();
     assertThatArray(result.checkpoints).hasSize(events.length);
@@ -231,7 +227,7 @@ void describe('appendEvent', () => {
     );
 
     assertTrue(result.success);
-    assertEqual(result.nextStreamPosition, 2n);
+    assertEqual(2n, result.nextStreamPosition);
 
     result = await pool.withConnection(async (connection) =>
       appendToStream(connection, streamId, 'shopping_cart', events, {}),
@@ -256,7 +252,7 @@ void describe('appendEvent', () => {
     );
 
     assertTrue(result.success);
-    assertEqual(result.nextStreamPosition, 2n);
+    assertEqual(2n, result.nextStreamPosition);
 
     const nextExpectedStreamVersion = result.nextStreamPosition;
 
@@ -303,7 +299,7 @@ void describe('appendEvent', () => {
     );
 
     assertTrue(result.success);
-    assertEqual(result.nextStreamPosition, 2n);
+    assertEqual(2n, result.nextStreamPosition);
 
     result = await pool.withConnection(async (connection) =>
       appendToStream(connection, streamId, 'shopping_cart', events, {
@@ -344,7 +340,7 @@ void describe('appendEvent', () => {
     );
 
     assertTrue(result.success);
-    assertEqual(result.nextStreamPosition, 2n);
+    assertEqual(2n, result.nextStreamPosition);
 
     const nextExpectedStreamVersion = result.nextStreamPosition;
 
@@ -490,8 +486,8 @@ void describe('appendEvent', () => {
     const { rows } = await readStoredVersions(streamId);
 
     assertDeepEqual(
-      rows.map((row) => row.message_schema_version),
       [2],
+      rows.map((row) => row.message_schema_version),
     );
   });
 
@@ -505,8 +501,8 @@ void describe('appendEvent', () => {
     const { rows } = await readStoredVersions(streamId);
 
     assertDeepEqual(
-      rows.map((row) => row.message_schema_version),
       [1, 1],
+      rows.map((row) => row.message_schema_version),
     );
   });
 
@@ -531,8 +527,8 @@ void describe('appendEvent', () => {
     const { rows } = await readStoredVersions(streamId);
 
     assertDeepEqual(
-      rows.map((row) => row.message_metadata),
       [{ meta: 'data1', schemaVersion: '2' }],
+      rows.map((row) => row.message_metadata),
     );
   });
 
@@ -570,29 +566,35 @@ void describe('appendEvent', () => {
       )
     ).rows as [{ created: Date }];
 
-    assertDeepEqual(rows, [
-      {
-        message_schema_version: 3,
-        message_metadata: { meta: 'data1', schemaVersion: '3' },
-      },
-    ]);
-    assertDeepEqual<unknown[]>(read, [
-      {
-        type: 'ProductItemAdded',
-        kind: 'Event',
-        data: event.data,
-        schemaVersion: 3,
-        metadata: {
-          meta: 'data1',
-          messageId,
-          streamName: streamId,
-          streamPosition: 1n,
-          globalPosition,
-          checkpoint: globalPosition,
-          timestamp: new Date(created),
+    assertDeepEqual(
+      [
+        {
+          message_schema_version: 3,
+          message_metadata: { meta: 'data1', schemaVersion: '3' },
         },
-      },
-    ]);
+      ],
+      rows,
+    );
+    assertDeepEqual<unknown[]>(
+      [
+        {
+          type: 'ProductItemAdded',
+          kind: 'Event',
+          data: event.data,
+          schemaVersion: 3,
+          metadata: {
+            meta: 'data1',
+            messageId,
+            streamName: streamId,
+            streamPosition: 1n,
+            globalPosition,
+            checkpoint: globalPosition,
+            timestamp: new Date(created),
+          },
+        },
+      ],
+      read,
+    );
   });
 
   void it('the before-commit hook receives the top-level version', async () => {
@@ -648,7 +650,6 @@ void describe('appendEvent', () => {
       PostgreSQLEventStoreCheckpoint.toProcessorCheckpoint(checkpoint),
     );
     assertDeepEqual<unknown[]>(
-      messagesFromHook,
       [
         { meta: 'data1', schemaVersion: 2 },
         { meta: 'data2', schemaVersion: 1 },
@@ -670,6 +671,7 @@ void describe('appendEvent', () => {
           globalPosition: globalPositions[index],
         },
       })),
+      messagesFromHook,
     );
   });
 });

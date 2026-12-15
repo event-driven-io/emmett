@@ -70,13 +70,9 @@ void describe.each(postgreSQLConnectionModes)(
     });
 
     afterAll(async () => {
-      try {
-        await observerPool?.close();
-        await eventStore?.close();
-        await database?.close();
-      } catch (error) {
-        console.log(error);
-      }
+      await observerPool?.close();
+      await eventStore?.close();
+      await database?.close();
     });
 
     void it(
@@ -284,8 +280,8 @@ void describe.each(postgreSQLConnectionModes)(
         const { events } = await eventStore.readStream(reactionStream);
         assertEqual(2, attempts);
         assertDeepEqual(
-          events.map(({ data }) => data),
           [{ guestId }],
+          events.map(({ data }) => data),
         );
       },
     );
@@ -337,8 +333,8 @@ void describe.each(postgreSQLConnectionModes)(
         const { events } = await eventStore.readStream(reactionStream);
         assertEqual(2, attempts);
         assertDeepEqual(
-          events.map(({ data }) => data),
           [{ guestId }],
+          events.map(({ data }) => data),
         );
       },
     );
@@ -385,7 +381,7 @@ void describe.each(postgreSQLConnectionModes)(
           attempt: number;
         }>(SQL`SELECT guest_id, attempt FROM ${SQL.identifier(tableName)}`);
         assertEqual(2, attempts);
-        assertDeepEqual(rows.rows, [{ guest_id: guestId, attempt: 2 }]);
+        assertDeepEqual([{ guest_id: guestId, attempt: 2 }], rows.rows);
       },
     );
 
@@ -432,8 +428,8 @@ void describe.each(postgreSQLConnectionModes)(
         // Then
         const { events } = await eventStore.readStream(reactionStream);
         assertDeepEqual(
-          events.map(({ data }) => data),
           [{ guestId }, { guestId: otherGuestId }],
+          events.map(({ data }) => data),
         );
       },
     );

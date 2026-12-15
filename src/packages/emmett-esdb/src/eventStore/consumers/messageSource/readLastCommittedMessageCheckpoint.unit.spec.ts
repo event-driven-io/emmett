@@ -30,7 +30,7 @@ void describe('readLastCommittedMessageCheckpoint', () => {
       stream: streamName,
     });
 
-    assertEqual(checkpoint, expectedCheckpoint);
+    assertEqual(expectedCheckpoint, checkpoint);
   });
 
   const projectionStreams = [
@@ -79,7 +79,7 @@ void describe('readLastCommittedMessageCheckpoint', () => {
         options: { resolveLinkTos: true },
       });
 
-      assertEqual(checkpoint, expectedCheckpoint);
+      assertEqual(expectedCheckpoint, checkpoint);
       assertEqual(1, releasedReads);
     },
   );

@@ -75,7 +75,7 @@ void describe('In-memory event store async projections', () => {
     const summary = await eventStore.database
       .collection<GuestSummary>('asyncSummaries')
       .findOne((d) => d._id === streamName);
-    assertEqual(summary, null);
+    assertEqual(null, summary);
   });
 
   void it(
@@ -99,12 +99,15 @@ void describe('In-memory event store async projections', () => {
       const summary = await eventStore.database
         .collection<GuestSummary>('asyncSummaries')
         .findOne((d) => d._id === streamName);
-      assertDeepEqual(summary, {
-        _id: streamName,
-        _version: 2n,
-        checkIns: 1,
-        checkOuts: 1,
-      });
+      assertDeepEqual(
+        {
+          _id: streamName,
+          _version: 2n,
+          checkIns: 1,
+          checkOuts: 1,
+        },
+        summary,
+      );
     },
   );
 
@@ -131,8 +134,8 @@ void describe('In-memory event store async projections', () => {
     const consumer = eventStore.consumer({ includeAsyncProjections: true });
 
     assertDeepEqual(
-      consumer.processors.map(({ id }) => id),
       [getProjectorId({ projectionName: 'asyncSummaries' })],
+      consumer.processors.map(({ id }) => id),
     );
   });
 
@@ -156,13 +159,16 @@ void describe('In-memory event store async projections', () => {
       const async = await eventStore.database
         .collection<GuestSummary>('asyncSummaries')
         .findOne((d) => d._id === streamName);
-      assertDeepEqual(inline, {
-        _id: streamName,
-        _version: 2n,
-        checkIns: 1,
-        checkOuts: 1,
-      });
-      assertEqual(async, null);
+      assertDeepEqual(
+        {
+          _id: streamName,
+          _version: 2n,
+          checkIns: 1,
+          checkOuts: 1,
+        },
+        inline,
+      );
+      assertEqual(null, async);
     },
   );
 
@@ -217,7 +223,7 @@ void describe('In-memory event store async projections', () => {
 
           assertThatArray(seen).isNotEmpty();
           for (const context of seen)
-            assertEqual(context.database, eventStore.database);
+            assertEqual(eventStore.database, context.database);
         },
       );
 
@@ -269,11 +275,14 @@ void describe('In-memory event store async projections', () => {
       const checkpoint = await eventStore.database
         .collection<CheckpointDocument>('emt_processor_checkpoints')
         .findOne((d) => d._id === processorId);
-      assertDeepEqual(checkpoint, {
-        _id: processorId,
-        lastCheckpoint: lastEventGlobalPosition,
-        _version: 1n,
-      });
+      assertDeepEqual(
+        {
+          _id: processorId,
+          lastCheckpoint: lastEventGlobalPosition,
+          _version: 1n,
+        },
+        checkpoint,
+      );
     },
   );
 });

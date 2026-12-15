@@ -13,7 +13,7 @@ void describe('filter transformation', () => {
       sourceStream.pipeThrough(filter((i) => i % 2 == 0)),
     );
 
-    assertDeepEqual(result, [2, 4, 6, 8, 10]);
+    assertDeepEqual([2, 4, 6, 8, 10], result);
   });
 
   void it('leaves all if all are matching', async () => {
@@ -21,7 +21,7 @@ void describe('filter transformation', () => {
 
     const result = await collect(sourceStream.pipeThrough(filter(() => true)));
 
-    assertDeepEqual(result, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assertDeepEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], result);
   });
 
   void it('leaves nothing if none are matching', async () => {
@@ -29,7 +29,7 @@ void describe('filter transformation', () => {
 
     const result = await collect(sourceStream.pipeThrough(filter(() => false)));
 
-    assertDeepEqual(result, []);
+    assertDeepEqual([], result);
   });
 
   void it('handles an empty stream', async () => {
@@ -37,6 +37,6 @@ void describe('filter transformation', () => {
 
     const result = await collect(sourceStream.pipeThrough(filter(() => true)));
 
-    assertDeepEqual(result, []);
+    assertDeepEqual([], result);
   });
 });

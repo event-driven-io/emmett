@@ -10,11 +10,16 @@ import { EmmettAttributes, EmmettSpans } from '../observability';
 import { ProcessorCheckpoint, reactor } from '../processors';
 import { assertEqual, assertTrue } from '../testing';
 import type { AnyReadEventMetadata, Message, RecordedMessage } from '../typing';
+import { Clock, type FixedClock } from '../utils/clock';
+import { Scheduler, type FixedScheduler } from '../utils/scheduler';
 import { consumer, type MessageConsumerUntilCondition } from './consumers';
 import type { MessageSource } from './messageSources/messageSource';
 import { pollingMessageSource } from './messageSources/pollingMessageSource';
 
 type ReadableSpan = ReturnType<InMemoryOtelTracing['spans']>[number];
+
+let clock: FixedClock;
+let scheduler: FixedScheduler;
 
 const A = EmmettAttributes;
 const S = EmmettSpans;
@@ -49,16 +54,12 @@ const pollingSource = (
     },
     readLastMessageCheckpoint: () => null,
     pullingFrequencyInMs: options?.pullingFrequencyInMs ?? 1,
+    scheduler,
   });
 };
 
-const delay = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
-
 const inMilliseconds = ([seconds, nanoseconds]: [number, number]) =>
   seconds * 1_000 + nanoseconds / 1_000_000;
-
-const spanStartPrecisionInMs = 1;
 
 const startOf = (span: ReadableSpan) => inMilliseconds(span.startTime);
 const endOf = (span: ReadableSpan) => inMilliseconds(span.endTime);
@@ -71,9 +72,10 @@ const finishingSource = (
   options: { waitInMs: number },
 ): MessageSource<Message, AnyReadEventMetadata> => ({
   read: async function* () {
-    await delay(options.waitInMs);
+    clock.advanceBy(options.waitInMs);
+    await Promise.resolve();
     yield* messages;
-    await delay(options.waitInMs);
+    clock.advanceBy(options.waitInMs);
   },
   readLastMessageCheckpoint: () => Promise.resolve(null),
   close: () => Promise.resolve(),
@@ -86,17 +88,21 @@ const consumeWith = async (options: {
   handlingTimeInMs?: number;
   pollTracing?: 'active' | 'verbose';
 }) => {
-  const tracer = otelTracer('emmett-consumer-test');
+  const tracer = otelTracer('emmett-consumer-test', { clock });
   const messageConsumer = consumer({
     source: options.source,
     processors: [
       reactor<Message>({
         processorId: 'cart-summary',
-        eachMessage: () => delay(options.handlingTimeInMs ?? 0),
+        eachMessage: () => {
+          clock.advanceBy(options.handlingTimeInMs ?? 0);
+        },
         observability: { tracer },
       }),
     ],
     until: options.until,
+    clock,
+    scheduler,
     observability: { tracer, pollTracing: options.pollTracing ?? 'verbose' },
     reactorFactory: () => {
       throw new Error('Not used');
@@ -110,7 +116,11 @@ const consumeWith = async (options: {
   });
 
   const start = () => messageConsumer.start();
-  await (options.startedInside ? options.startedInside(start) : start());
+  const consuming = options.startedInside
+    ? options.startedInside(start)
+    : start();
+  await scheduler.advanceBy(1_000);
+  await consuming;
 };
 
 describe('consumer with OTel', () => {
@@ -120,7 +130,11 @@ describe('consumer with OTel', () => {
     tracing = inMemoryOtelTracing();
   });
 
-  beforeEach(() => tracing.reset());
+  beforeEach(() => {
+    tracing.reset();
+    clock = Clock.fixed(1_000_000);
+    scheduler = Scheduler.fixed(clock);
+  });
 
   afterAll(() => tracing.shutdown());
 
@@ -140,7 +154,7 @@ describe('consumer with OTel', () => {
         [A.consumer.read.end]: 'completed',
         'emmett.consumer.read.duration': undefined,
       });
-    assertTrue(endOf(read) - startOf(read) >= 45);
+    assertEqual(50, endOf(read) - startOf(read));
   });
 
   it('ends the poll span when the fetch returns, before the batch is handled, and keeps the deliver span out of it', async () => {
@@ -157,9 +171,9 @@ describe('consumer with OTel', () => {
       `${S.consumer.deliver.operation} cart-summary`,
     )[0]!;
 
-    assertEqual(poll.attributes[A.consumer.poll.message.count], 3);
-    assertTrue(endOf(poll) <= startOf(deliver) + spanStartPrecisionInMs);
-    assertTrue(endOf(poll) - startOf(poll) < 50);
+    assertEqual(3, poll.attributes[A.consumer.poll.message.count]);
+    assertTrue(endOf(poll) <= startOf(deliver));
+    assertEqual(0, endOf(poll) - startOf(poll));
     otelAssertions
       .spans(spans)
       .hasSingleSpanNamed(`${S.consumer.deliver.operation} cart-summary`)
@@ -179,7 +193,7 @@ describe('consumer with OTel', () => {
       S.consumer.poll.operation,
     );
 
-    assertTrue(startOf(secondPoll!) - endOf(firstPoll!) >= 90);
+    assertEqual(100, startOf(secondPoll!) - endOf(firstPoll!));
   });
 
   it('keeps the poll and deliver spans out of the trace of the caller that started the consumer', async () => {
@@ -207,8 +221,8 @@ describe('consumer with OTel', () => {
     const polls = named(spans, S.consumer.poll.operation);
     assertTrue(polls.length > 0);
     assertEqual(
-      polls.filter((poll) => poll.parentSpanContext !== undefined).length,
       0,
+      polls.filter((poll) => poll.parentSpanContext !== undefined).length,
     );
   });
 
@@ -216,7 +230,7 @@ describe('consumer with OTel', () => {
     let fetches = 0;
     await consumeWith({
       source: pollingMessageSource({
-        readBatch: async () => {
+        readBatch: () => {
           fetches++;
           if (fetches > 1)
             return {
@@ -224,7 +238,7 @@ describe('consumer with OTel', () => {
               currentCheckpoint: null,
               areMessagesLeft: false,
             };
-          await delay(30);
+          clock.advanceBy(30);
           return {
             messages: [messageAt('1')],
             currentCheckpoint: null,
@@ -233,12 +247,13 @@ describe('consumer with OTel', () => {
         },
         readLastMessageCheckpoint: () => null,
         pullingFrequencyInMs: 1,
+        scheduler,
       }),
       until: { noMessagesLeft: true },
       pollTracing: 'active',
     });
 
     const [poll] = named(tracing.spans(), S.consumer.poll.operation);
-    assertTrue(endOf(poll!) - startOf(poll!) >= 25);
+    assertEqual(30, endOf(poll!) - startOf(poll!));
   });
 });

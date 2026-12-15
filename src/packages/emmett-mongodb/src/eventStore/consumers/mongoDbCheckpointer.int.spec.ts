@@ -61,10 +61,13 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 1,
     });
 
-    assertDeepEqual(result, {
-      success: true,
-      newCheckpoint: resumeToken1,
-    });
+    assertDeepEqual(
+      {
+        success: true,
+        newCheckpoint: resumeToken1,
+      },
+      result,
+    );
   });
 
   void it('should store successfully a new checkpoint expecting the previous token', async () => {
@@ -75,10 +78,13 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 2,
     });
 
-    assertDeepEqual(result, {
-      success: true,
-      newCheckpoint: resumeToken2,
-    });
+    assertDeepEqual(
+      {
+        success: true,
+        newCheckpoint: resumeToken2,
+      },
+      result,
+    );
   });
 
   void it('it returns IGNORED when the newCheckpoint is the same or earlier than the lastProcessedPosition', async () => {
@@ -89,10 +95,13 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 3,
     });
 
-    assertDeepEqual(result, {
-      success: false,
-      reason: 'IGNORED',
-    });
+    assertDeepEqual(
+      {
+        success: false,
+        reason: 'IGNORED',
+      },
+      result,
+    );
   });
 
   void it('it returns MISMATCH when the lastProcessedPosition is not the one that is currently stored', async () => {
@@ -103,10 +112,13 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 3,
     });
 
-    assertDeepEqual(result, {
-      success: false,
-      reason: 'MISMATCH',
-    });
+    assertDeepEqual(
+      {
+        success: false,
+        reason: 'MISMATCH',
+      },
+      result,
+    );
   });
 
   void it('it can save a checkpoint with a specific partition', async () => {
@@ -118,10 +130,13 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 1,
     });
 
-    assertDeepEqual(result, {
-      success: true,
-      newCheckpoint: resumeToken1,
-    });
+    assertDeepEqual(
+      {
+        success: true,
+        newCheckpoint: resumeToken1,
+      },
+      result,
+    );
   });
 
   void it('it can read a position of a processor with the default partition', async () => {
@@ -129,7 +144,7 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       processorId,
     });
 
-    assertDeepEqual(result, { lastCheckpoint: resumeToken2 });
+    assertDeepEqual({ lastCheckpoint: resumeToken2 }, result);
   });
 
   void it('it can read a position of a processor with a defined partition', async () => {
@@ -138,7 +153,7 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       partition: 'partition-2',
     });
 
-    assertDeepEqual(result, { lastCheckpoint: resumeToken1 });
+    assertDeepEqual({ lastCheckpoint: resumeToken1 }, result);
   });
 
   void describe('mongoDBCheckpointer.reset', () => {
@@ -168,11 +183,14 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
         context(),
       );
 
-      assertDeepEqual(resetResult, {
-        success: true,
-        newCheckpoint: resumeToken1,
-      });
-      assertDeepEqual(afterReset, { lastCheckpoint: resumeToken1 });
+      assertDeepEqual(
+        {
+          success: true,
+          newCheckpoint: resumeToken1,
+        },
+        resetResult,
+      );
+      assertDeepEqual({ lastCheckpoint: resumeToken1 }, afterReset);
     });
 
     void it.each([
@@ -200,8 +218,8 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
           context(),
         );
 
-        assertDeepEqual(resetResult, { success: true, newCheckpoint: null });
-        assertDeepEqual(afterReset, { lastCheckpoint: null });
+        assertDeepEqual({ success: true, newCheckpoint: null }, resetResult);
+        assertDeepEqual({ lastCheckpoint: null }, afterReset);
       },
     );
 
@@ -212,8 +230,8 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       const resetResult = await checkpointer.reset({ processorId }, context());
       const afterReset = await checkpointer.read({ processorId }, context());
 
-      assertDeepEqual(resetResult, { success: true, newCheckpoint: null });
-      assertDeepEqual(afterReset, { lastCheckpoint: null });
+      assertDeepEqual({ success: true, newCheckpoint: null }, resetResult);
+      assertDeepEqual({ lastCheckpoint: null }, afterReset);
     });
 
     void it('sets an explicit position when no checkpoint exists yet', async () => {
@@ -226,11 +244,14 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       );
       const afterReset = await checkpointer.read({ processorId }, context());
 
-      assertDeepEqual(resetResult, {
-        success: true,
-        newCheckpoint: resumeToken1,
-      });
-      assertDeepEqual(afterReset, { lastCheckpoint: resumeToken1 });
+      assertDeepEqual(
+        {
+          success: true,
+          newCheckpoint: resumeToken1,
+        },
+        resetResult,
+      );
+      assertDeepEqual({ lastCheckpoint: resumeToken1 }, afterReset);
     });
 
     void it.each([
@@ -262,8 +283,8 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
           context(),
         );
 
-        assertDeepEqual(resetResult, { success: false, reason: 'MISMATCH' });
-        assertDeepEqual(afterReset, { lastCheckpoint: resumeToken3 });
+        assertDeepEqual({ success: false, reason: 'MISMATCH' }, resetResult);
+        assertDeepEqual({ lastCheckpoint: resumeToken3 }, afterReset);
       },
     );
 
@@ -291,11 +312,14 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
         context(),
       );
 
-      assertDeepEqual(resetResult, {
-        success: true,
-        newCheckpoint: resumeToken1,
-      });
-      assertDeepEqual(afterReset, { lastCheckpoint: resumeToken1 });
+      assertDeepEqual(
+        {
+          success: true,
+          newCheckpoint: resumeToken1,
+        },
+        resetResult,
+      );
+      assertDeepEqual({ lastCheckpoint: resumeToken1 }, afterReset);
     });
 
     void it('causes a subsequent store using the pre-reset checkpoint to return MISMATCH', async () => {
@@ -324,8 +348,8 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
         context(),
       );
 
-      assertDeepEqual(staleStore, { success: false, reason: 'MISMATCH' });
-      assertDeepEqual(storedAfter, { lastCheckpoint: resumeToken1 });
+      assertDeepEqual({ success: false, reason: 'MISMATCH' }, staleStore);
+      assertDeepEqual({ lastCheckpoint: resumeToken1 }, storedAfter);
     });
 
     void it('returns MISMATCH when storing with non-null lastStoredCheckpoint for a missing document', async () => {
@@ -336,7 +360,7 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
         version: 1,
       });
 
-      assertDeepEqual(result, { success: false, reason: 'MISMATCH' });
+      assertDeepEqual({ success: false, reason: 'MISMATCH' }, result);
     });
   });
 });

@@ -243,9 +243,9 @@ export const registerSQLiteProcessorLockTests = <
     await lockB.release({ execute: pool.execute });
 
     assertTrue(acquiredA);
-    assertDeepEqual(store1, { success: true, newCheckpoint: cp1 });
+    assertDeepEqual({ success: true, newCheckpoint: cp1 }, store1);
     assertFalse(blockedAfterCp1);
-    assertDeepEqual(store2, { success: true, newCheckpoint: cp2 });
+    assertDeepEqual({ success: true, newCheckpoint: cp2 }, store2);
     assertFalse(blockedAfterCp2);
     assertTrue(acquiredAfterExpiry);
   });
@@ -316,10 +316,13 @@ export const registerSQLiteProcessorLockTests = <
 
     await lockB.release({ execute: pool.execute });
 
-    assertDeepEqual(staleStore, { success: false, reason: 'TAKEN_OVER' });
-    assertDeepEqual(storedAfter, {
-      lastProcessedCheckpoint: bigIntProcessorCheckpoint(0n),
-    });
+    assertDeepEqual({ success: false, reason: 'TAKEN_OVER' }, staleStore);
+    assertDeepEqual(
+      {
+        lastProcessedCheckpoint: bigIntProcessorCheckpoint(0n),
+      },
+      storedAfter,
+    );
   });
 
   void it('rejects a checkpoint of Replica A with TAKEN_OVER after Replica B took over and stored its own checkpoint', async () => {
@@ -375,8 +378,8 @@ export const registerSQLiteProcessorLockTests = <
 
     await lockB.release({ execute: pool.execute });
 
-    assertDeepEqual(staleStore, { success: false, reason: 'TAKEN_OVER' });
-    assertDeepEqual(storedAfter, { lastProcessedCheckpoint: cp1 });
+    assertDeepEqual({ success: false, reason: 'TAKEN_OVER' }, staleStore);
+    assertDeepEqual({ lastProcessedCheckpoint: cp1 }, storedAfter);
   });
 
   void it('rolls back the batch of Replica A and stops it without retrying when Replica B took over its lock', async () => {
@@ -442,14 +445,14 @@ export const registerSQLiteProcessorLockTests = <
     assertEqual(1, handlerCalls);
     assertFalse(processorA.isActive);
     assertDeepEqual(
-      await readProcessorCheckpoint(pool.execute, { processorId, version: 1 }),
       { lastProcessedCheckpoint: replicaBCheckpoint },
+      await readProcessorCheckpoint(pool.execute, { processorId, version: 1 }),
     );
     if (fixture.supportsTransactionRollback) {
       const projectionRows = await pool.execute.query<{ id: string }>(
         SQL`SELECT id FROM test_fencing_projections`,
       );
-      assertDeepEqual(projectionRows.rows, []);
+      assertDeepEqual([], projectionRows.rows);
     }
 
     await replicaB.release({ execute: pool.execute });
@@ -501,13 +504,13 @@ export const registerSQLiteProcessorLockTests = <
       version: 2,
     });
 
-    assertDeepEqual(v1Store, { success: true, newCheckpoint: cp1 });
-    assertDeepEqual(v2InitialStore, { success: true, newCheckpoint: cp1 });
-    assertDeepEqual(v2AdvanceStore, { success: true, newCheckpoint: cp3 });
-    assertDeepEqual(v2DuplicateFromNull, { success: false, reason: 'IGNORED' });
-    assertDeepEqual(v2DuplicateFromCp2, { success: false, reason: 'IGNORED' });
-    assertDeepEqual(v1Read, { lastProcessedCheckpoint: cp1 });
-    assertDeepEqual(v2Read, { lastProcessedCheckpoint: cp3 });
+    assertDeepEqual({ success: true, newCheckpoint: cp1 }, v1Store);
+    assertDeepEqual({ success: true, newCheckpoint: cp1 }, v2InitialStore);
+    assertDeepEqual({ success: true, newCheckpoint: cp3 }, v2AdvanceStore);
+    assertDeepEqual({ success: false, reason: 'IGNORED' }, v2DuplicateFromNull);
+    assertDeepEqual({ success: false, reason: 'IGNORED' }, v2DuplicateFromCp2);
+    assertDeepEqual({ lastProcessedCheckpoint: cp1 }, v1Read);
+    assertDeepEqual({ lastProcessedCheckpoint: cp3 }, v2Read);
   });
 
   void it('leaves unlocked processors without lock ownership and restarts cleanly', async () => {
@@ -544,7 +547,7 @@ export const registerSQLiteProcessorLockTests = <
     });
     await consumer1.start();
 
-    assertDeepEqual(observedDuringRun1, [null]);
+    assertDeepEqual([null], observedDuringRun1);
     const row = await pool.execute.query<{ processor_instance_id: string }>(
       SQL`SELECT processor_instance_id FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
     );
@@ -583,8 +586,8 @@ export const registerSQLiteProcessorLockTests = <
     });
     await consumer2.start();
 
-    assertDeepEqual(handled, ['o2']);
-    assertDeepEqual(observedDuringRun2, [unknownTag]);
+    assertDeepEqual(['o2'], handled);
+    assertDeepEqual([unknownTag], observedDuringRun2);
   });
 
   void it('acquires and holds internal locks while active across reactor, projector, and workflow processor when lock is enabled', async () => {
@@ -655,21 +658,30 @@ export const registerSQLiteProcessorLockTests = <
     );
 
     const activeById = new Map(activeRows.rows.map((r) => [r.processor_id, r]));
-    assertDeepEqual(activeById.get(reactorId), {
-      processor_id: reactorId,
-      processor_instance_id: lockedReactor.instanceId,
-      status: 'running',
-    });
-    assertDeepEqual(activeById.get(projectorId), {
-      processor_id: projectorId,
-      processor_instance_id: lockedProjector.instanceId,
-      status: 'running',
-    });
-    assertDeepEqual(activeById.get(workflowId), {
-      processor_id: workflowId,
-      processor_instance_id: lockedWorkflow.instanceId,
-      status: 'running',
-    });
+    assertDeepEqual(
+      {
+        processor_id: reactorId,
+        processor_instance_id: lockedReactor.instanceId,
+        status: 'running',
+      },
+      activeById.get(reactorId),
+    );
+    assertDeepEqual(
+      {
+        processor_id: projectorId,
+        processor_instance_id: lockedProjector.instanceId,
+        status: 'running',
+      },
+      activeById.get(projectorId),
+    );
+    assertDeepEqual(
+      {
+        processor_id: workflowId,
+        processor_instance_id: lockedWorkflow.instanceId,
+        status: 'running',
+      },
+      activeById.get(workflowId),
+    );
 
     for (const id of [reactorId, projectorId, workflowId]) {
       const competitor = sqliteProcessorLock({

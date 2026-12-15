@@ -114,14 +114,14 @@ export const assertRejects = async <T, TError extends Error = Error>(
   } catch (error) {
     if (!errorCheck) return;
 
-    if (errorCheck instanceof Error) assertDeepEqual(error, errorCheck);
+    if (errorCheck instanceof Error) assertDeepEqual(errorCheck, error);
     else assertTrue(errorCheck(error as TError));
   }
 };
 
 export const assertMatches = (
-  actual: unknown,
   expected: unknown,
+  actual: unknown,
   message?: string,
 ) => {
   if (!isSubset(actual, expected))
@@ -132,8 +132,8 @@ export const assertMatches = (
 };
 
 export const assertDeepEqual = <T = unknown>(
+  expected: NoInfer<T>,
   actual: T,
-  expected: T,
   message?: string,
 ) => {
   if (!deepEquals(actual, expected))
@@ -144,8 +144,8 @@ export const assertDeepEqual = <T = unknown>(
 };
 
 export const assertNotDeepEqual = <T = unknown>(
+  expected: NoInfer<T>,
   actual: T,
-  expected: T,
   message?: string,
 ) => {
   if (deepEquals(actual, expected))
@@ -217,27 +217,27 @@ export function assertEqual<T>(
 }
 
 export function assertNotEqual<T>(
-  obj: T | null | undefined,
-  other: T | null | undefined,
+  expected: T | null | undefined,
+  actual: T | null | undefined,
   message?: string,
 ): void {
-  if (obj === other)
+  if (expected === actual)
     throw new AssertionError(
-      message ?? `Objects are equal: ${JSONSerializer.serialize(obj)}`,
+      message ?? `Objects are equal: ${JSONSerializer.serialize(actual)}`,
     );
 }
 
 export function assertIsNotNull<
   T extends object | string | bigint | boolean | number,
 >(result: T | null): asserts result is T {
-  assertNotEqual(result, null);
+  assertNotEqual(null, result);
   assertOk(result);
 }
 
 export function assertIsNull<
   T extends object | string | bigint | boolean | number,
 >(result: T | null): asserts result is null {
-  assertEqual(result, null);
+  assertEqual(null, result);
 }
 
 type Call = {
@@ -265,10 +265,10 @@ export type MockedFunction = Function & { mock?: { calls: Call[] } };
 export function verifyThat(fn: MockedFunction) {
   return {
     calledTimes: (times: number) => {
-      assertEqual(fn.mock?.calls?.length, times);
+      assertEqual(times, fn.mock?.calls?.length);
     },
     notCalled: () => {
-      assertEqual(fn?.mock?.calls?.length, 0);
+      assertEqual(0, fn?.mock?.calls?.length);
     },
     called: () => {
       assertTrue(
@@ -322,12 +322,12 @@ export const assertThatArray = <T>(array: T[]) => {
   return {
     isEmpty: () =>
       assertEqual(
-        array.length,
         0,
+        array.length,
         `Array is not empty ${JSONSerializer.serialize(array)}`,
       ),
-    isNotEmpty: () => assertNotEqual(array.length, 0, `Array is empty`),
-    hasSize: (length: number) => assertEqual(array.length, length),
+    isNotEmpty: () => assertNotEqual(0, array.length, `Array is empty`),
+    hasSize: (length: number) => assertEqual(length, array.length),
     containsElements: (other: T[]) => {
       assertTrue(other.every((ts) => array.some((o) => deepEquals(ts, o))));
     },
@@ -335,25 +335,25 @@ export const assertThatArray = <T>(array: T[]) => {
       assertTrue(other.every((ts) => array.some((o) => isSubset(o, ts))));
     },
     containsOnlyElementsMatching: (other: T[]) => {
-      assertEqual(array.length, other.length, `Arrays lengths don't match`);
+      assertEqual(other.length, array.length, `Arrays lengths don't match`);
       assertTrue(other.every((ts) => array.some((o) => isSubset(o, ts))));
     },
     containsExactlyInAnyOrder: (other: T[]) => {
-      assertEqual(array.length, other.length);
+      assertEqual(other.length, array.length);
       assertTrue(array.every((ts) => other.some((o) => deepEquals(ts, o))));
     },
     containsExactlyInAnyOrderElementsOf: (other: T[]) => {
-      assertEqual(array.length, other.length);
+      assertEqual(other.length, array.length);
       assertTrue(array.every((ts) => other.some((o) => deepEquals(ts, o))));
     },
     containsExactlyElementsOf: (other: T[]) => {
-      assertEqual(array.length, other.length);
+      assertEqual(other.length, array.length);
       for (let i = 0; i < array.length; i++) {
         assertTrue(deepEquals(array[i], other[i]));
       }
     },
     containsExactly: (elem: T) => {
-      assertEqual(array.length, 1);
+      assertEqual(1, array.length);
       assertTrue(deepEquals(array[0], elem));
     },
     contains: (elem: T) => {

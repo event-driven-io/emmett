@@ -38,18 +38,6 @@ void describe('In-memory event store consumer message store', () => {
       await eventStore.readStream<GuestWelcomed>(welcomeStreamName);
     assertOk(handled);
     assertDeepEqual(
-      events.map(({ type, kind, schemaVersion, data, metadata }) => ({
-        type,
-        kind,
-        schemaVersion,
-        data,
-        streamName: metadata.streamName,
-        streamPosition: metadata.streamPosition,
-        globalPosition: metadata.globalPosition,
-        checkpoint: metadata.checkpoint,
-        correlationId: metadata.correlationId,
-        causationId: metadata.causationId,
-      })),
       [
         {
           type: 'GuestWelcomed',
@@ -64,6 +52,18 @@ void describe('In-memory event store consumer message store', () => {
           causationId: handled.metadata.messageId,
         },
       ],
+      events.map(({ type, kind, schemaVersion, data, metadata }) => ({
+        type,
+        kind,
+        schemaVersion,
+        data,
+        streamName: metadata.streamName,
+        streamPosition: metadata.streamPosition,
+        globalPosition: metadata.globalPosition,
+        checkpoint: metadata.checkpoint,
+        correlationId: metadata.correlationId,
+        causationId: metadata.causationId,
+      })),
     );
   };
 
@@ -141,12 +141,12 @@ void describe('In-memory event store consumer message store', () => {
       assertNotEqual(appended.metadata.messageId, handled.metadata.messageId);
       assertDeepEqual(
         {
-          correlationId: appended.metadata.correlationId,
-          causationId: appended.metadata.causationId,
-        },
-        {
           correlationId: handled.metadata.correlationId,
           causationId: handled.metadata.messageId,
+        },
+        {
+          correlationId: appended.metadata.correlationId,
+          causationId: appended.metadata.causationId,
         },
       );
     },

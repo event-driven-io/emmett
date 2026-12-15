@@ -64,14 +64,10 @@ void describe('PostgreSQL processor pool', () => {
   });
 
   afterAll(async () => {
-    try {
-      await eventStore?.close();
-      await otherEventStore?.close();
-      await consumerDatabase?.close();
-      await otherDatabase?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await eventStore?.close();
+    await otherEventStore?.close();
+    await consumerDatabase?.close();
+    await otherDatabase?.close();
   });
 
   const poolSeenBy = async (
@@ -211,10 +207,10 @@ void describe('PostgreSQL processor pool', () => {
       const { events } =
         await otherEventStore.readStream<GuestCheckedOut>(orderStreamName);
       assertDeepEqual(
-        events.map(({ type, data }) => ({ type, data })),
         [{ type: 'GuestCheckedOut', data: { guestId } }],
+        events.map(({ type, data }) => ({ type, data })),
       );
-      assertDeepEqual(committedInConsumerStore, []);
+      assertDeepEqual([], committedInConsumerStore);
     },
   );
 
@@ -243,7 +239,7 @@ void describe('PostgreSQL processor pool', () => {
         });
 
       assertTrue(seenPool === consumerPool);
-      assertDeepEqual(committedInConsumerStore, [orderStreamName]);
+      assertDeepEqual([orderStreamName], committedInConsumerStore);
     },
   );
 
@@ -265,7 +261,7 @@ void describe('PostgreSQL processor pool', () => {
           },
         });
 
-      assertDeepEqual(committedInConsumerStore, [orderStreamName]);
+      assertDeepEqual([orderStreamName], committedInConsumerStore);
     },
   );
 

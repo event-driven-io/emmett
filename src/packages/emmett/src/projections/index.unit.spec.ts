@@ -54,7 +54,7 @@ void describe('filterProjections', () => {
     const names = result.map((r) => r.name);
 
     names.sort();
-    assertDeepEqual(names, ['projA', 'projC']);
+    assertDeepEqual(['projA', 'projC'], names);
   });
 
   void it('should throw an EmmettError if it detects duplicate names', () => {
@@ -105,8 +105,8 @@ void describe('filterProjections', () => {
     assertDoesNotThrow(() => {
       const result = filterProjections('inline', registrations);
       // Only one inline => no duplicates
-      assertEqual(result.length, 1, 'Expected exactly 1 projection');
-      assertEqual(result[0]!.name, '', 'Expected the name to be empty string');
+      assertEqual(1, result.length, 'Expected exactly 1 projection');
+      assertEqual('', result[0]!.name, 'Expected the name to be empty string');
     });
   });
 
@@ -118,10 +118,10 @@ void describe('filterProjections', () => {
 
     assertDoesNotThrow(() => {
       const result = filterProjections('inline', registrations);
-      assertEqual(result.length, 1, 'Expected only 1 "inline" projection');
+      assertEqual(1, result.length, 'Expected only 1 "inline" projection');
       assertEqual(
-        result[0]!.name,
         undefined,
+        result[0]!.name,
         'Expected the name to be undefined',
       );
     });
@@ -158,14 +158,16 @@ void describe('projections', () => {
   };
 
   void it('registers inline projections as inline', () => {
-    assertDeepEqual(projections.inline([projection]), [
-      { type: 'inline', projection },
-    ]);
+    assertDeepEqual(
+      [{ type: 'inline', projection }],
+      projections.inline([projection]),
+    );
   });
 
   void it('registers async projections as async', () => {
-    assertDeepEqual(projections.async([projection]), [
-      { type: 'async', projection },
-    ]);
+    assertDeepEqual(
+      [{ type: 'async', projection }],
+      projections.async([projection]),
+    );
   });
 });

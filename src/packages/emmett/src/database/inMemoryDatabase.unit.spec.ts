@@ -31,7 +31,7 @@ void describe('inMemoryDatabase', () => {
       _id: result.insertedId!,
     });
 
-    assertEqual(result2.successful, false);
+    assertEqual(false, result2.successful);
   });
 
   void it('return first record found when using findOne without parameters', async () => {
@@ -44,7 +44,7 @@ void describe('inMemoryDatabase', () => {
 
     const result = await collection.findOne();
 
-    assertEqual(result?.name, 'test');
+    assertEqual('test', result?.name);
   });
 
   void it('should return the correct one found', async () => {
@@ -57,7 +57,7 @@ void describe('inMemoryDatabase', () => {
 
     const result = await collection.findOne((c) => c.age === 15);
 
-    assertEqual(result?.name, 'test2');
+    assertEqual('test2', result?.name);
   });
 
   void it('should return null when not found', async () => {
@@ -70,7 +70,7 @@ void describe('inMemoryDatabase', () => {
 
     const result = await collection.findOne((c) => c.age === 20);
 
-    assertEqual(result, null);
+    assertEqual(null, result);
   });
 
   void it('should return empty array when find no results matching found', async () => {
@@ -83,7 +83,7 @@ void describe('inMemoryDatabase', () => {
 
     const result = await collection.find((c) => c.age === 20);
 
-    assertEqual(result.length, 0);
+    assertEqual(0, result.length);
   });
 
   void it('should return all results matching found', async () => {
@@ -97,10 +97,13 @@ void describe('inMemoryDatabase', () => {
 
     const result = await collection.find((c) => c.age > 10);
 
-    assertDeepEqual(result, [
-      { _id: 'test2', _version: 1n, age: 15, name: 'test2' } as TestUser,
-      { _id: 'test3', _version: 1n, age: 20, name: 'test3' } as TestUser,
-    ]);
+    assertDeepEqual(
+      [
+        { _id: 'test2', _version: 1n, age: 15, name: 'test2' } as TestUser,
+        { _id: 'test3', _version: 1n, age: 20, name: 'test3' } as TestUser,
+      ],
+      result,
+    );
   });
 
   void it('should correctly delete one', async () => {
@@ -114,8 +117,8 @@ void describe('inMemoryDatabase', () => {
     const deleteResult = await collection.deleteOne((c) => c.age === 15);
     const found = await collection.findOne((c) => c.age === 15);
 
-    assertEqual(deleteResult.deletedCount, 1);
-    assertEqual(found, null);
+    assertEqual(1, deleteResult.deletedCount);
+    assertEqual(null, found);
   });
 
   void it('should delete first one when no parameter passed to deleteOne', async () => {
@@ -129,7 +132,7 @@ void describe('inMemoryDatabase', () => {
     const deleteResult = await collection.deleteOne();
     const found = await collection.findOne((c) => c.age === 10);
 
-    assertEqual(deleteResult.deletedCount, 1);
-    assertEqual(found, null);
+    assertEqual(1, deleteResult.deletedCount);
+    assertEqual(null, found);
   });
 });

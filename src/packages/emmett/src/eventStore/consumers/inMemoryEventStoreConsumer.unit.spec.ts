@@ -105,9 +105,9 @@ void describe('In-memory event store consumer', () => {
     const consumer = eventStore.consumer();
 
     assertFalse(consumer.isRunning);
-    assertEqual(typeof consumer.reactor, 'function');
-    assertEqual(typeof consumer.projector, 'function');
-    assertEqual(typeof consumer.workflowProcessor, 'function');
+    assertEqual('function', typeof consumer.reactor);
+    assertEqual('function', typeof consumer.projector);
+    assertEqual('function', typeof consumer.workflowProcessor);
     assertThatArray([...consumer.processors]).isEmpty();
   });
 
@@ -230,7 +230,7 @@ void describe('In-memory event store consumer', () => {
 
       const { events: stored } =
         await eventStore.readStream<GuestStayEvent>(streamName);
-      assertDeepEqual(runningReceived, stored);
+      assertDeepEqual(stored, runningReceived);
       assertThatArray(stoppedReceived).isEmpty();
     },
   );
@@ -253,7 +253,7 @@ void describe('In-memory event store consumer', () => {
 
       const { events: stored } =
         await eventStore.readStream<GuestStayEvent>(streamName);
-      assertDeepEqual(received, stored);
+      assertDeepEqual(stored, received);
       assertFalse(consumer.isRunning);
     },
   );
@@ -298,7 +298,7 @@ void describe('In-memory event store consumer', () => {
           await eventStore.readStream<GuestStayEvent>(first.streamName);
         const { events: secondStored } =
           await eventStore.readStream<GuestStayEvent>(second.streamName);
-        assertDeepEqual(received, [...firstStored, ...secondStored]);
+        assertDeepEqual([...firstStored, ...secondStored], received);
       },
     );
 
@@ -339,7 +339,7 @@ void describe('In-memory event store consumer', () => {
           await eventStore.readStream<GuestStayEvent>(first.streamName);
         const { events: secondStored } =
           await eventStore.readStream<GuestStayEvent>(second.streamName);
-        assertDeepEqual(received, [...firstStored, ...secondStored]);
+        assertDeepEqual([...firstStored, ...secondStored], received);
       },
     );
 
@@ -378,7 +378,7 @@ void describe('In-memory event store consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(received, stored);
+        assertDeepEqual(stored, received);
       },
     );
 
@@ -405,7 +405,7 @@ void describe('In-memory event store consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(runningReceived, stored);
+        assertDeepEqual(stored, runningReceived);
       },
     );
   });
@@ -426,17 +426,20 @@ void describe('In-memory event store consumer', () => {
 
         const result = await eventStore.appendToStream(streamName, events);
 
-        assertDeepEqual(result, {
-          nextExpectedStreamVersion: 2n,
-          lastEventGlobalPosition: bigIntProcessorCheckpoint(2n),
-          createdNewStream: true,
-        });
+        assertDeepEqual(
+          {
+            nextExpectedStreamVersion: 2n,
+            lastEventGlobalPosition: bigIntProcessorCheckpoint(2n),
+            createdNewStream: true,
+          },
+          result,
+        );
 
         await consumer.whenProcessed(result.lastEventGlobalPosition);
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(received, stored);
+        assertDeepEqual(stored, received);
       },
     );
 
@@ -507,10 +510,10 @@ void describe('In-memory event store consumer', () => {
       }
 
       assertDeepEqual(
-        positions,
         Array.from({ length: 10 }, (_, i) =>
           bigIntProcessorCheckpoint(BigInt(i + 1)),
         ),
+        positions,
       );
     });
 
@@ -538,23 +541,23 @@ void describe('In-memory event store consumer', () => {
       );
       assertDeepEqual(
         [
-          firstResult.lastEventGlobalPosition,
-          secondResult.lastEventGlobalPosition,
-          thirdResult.lastEventGlobalPosition,
-        ],
-        [
           bigIntProcessorCheckpoint(2n),
           bigIntProcessorCheckpoint(4n),
           bigIntProcessorCheckpoint(5n),
         ],
+        [
+          firstResult.lastEventGlobalPosition,
+          secondResult.lastEventGlobalPosition,
+          thirdResult.lastEventGlobalPosition,
+        ],
       );
       assertDeepEqual(
-        firstStored.map((event) => event.metadata.globalPosition),
         [1n, 2n, 5n].map(bigIntProcessorCheckpoint),
+        firstStored.map((event) => event.metadata.globalPosition),
       );
       assertDeepEqual(
-        secondStored.map((event) => event.metadata.globalPosition),
         [3n, 4n].map(bigIntProcessorCheckpoint),
+        secondStored.map((event) => event.metadata.globalPosition),
       );
     });
   });
@@ -609,27 +612,42 @@ void describe('In-memory event store consumer', () => {
           },
         });
 
-        assertDeepEqual(received, [
-          expected(firstStored[0]!, first.events[0]!, first.streamName, 1n, 1n),
-          expected(
-            secondStored[0]!,
-            second.events[0]!,
-            second.streamName,
-            1n,
-            2n,
-          ),
-          expected(
-            secondStored[1]!,
-            second.events[1]!,
-            second.streamName,
-            2n,
-            3n,
-          ),
-          expected(firstStored[1]!, first.events[1]!, first.streamName, 2n, 4n),
-        ]);
+        assertDeepEqual(
+          [
+            expected(
+              firstStored[0]!,
+              first.events[0]!,
+              first.streamName,
+              1n,
+              1n,
+            ),
+            expected(
+              secondStored[0]!,
+              second.events[0]!,
+              second.streamName,
+              1n,
+              2n,
+            ),
+            expected(
+              secondStored[1]!,
+              second.events[1]!,
+              second.streamName,
+              2n,
+              3n,
+            ),
+            expected(
+              firstStored[1]!,
+              first.events[1]!,
+              first.streamName,
+              2n,
+              4n,
+            ),
+          ],
+          received,
+        );
         assertEqual(
-          new Set(received.map((event) => event.metadata.messageId)).size,
           4,
+          new Set(received.map((event) => event.metadata.messageId)).size,
         );
       },
     );
@@ -673,8 +691,8 @@ void describe('In-memory event store consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(received, stored);
-        assertDeepEqual(received[0]!.data, { guestId });
+        assertDeepEqual(stored, received);
+        assertDeepEqual({ guestId }, received[0]!.data);
       },
     );
 
@@ -709,7 +727,7 @@ void describe('In-memory event store consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(received, stored);
+        assertDeepEqual(stored, received);
       },
     );
 
@@ -739,7 +757,7 @@ void describe('In-memory event store consumer', () => {
 
         const { events: afterHandling } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(afterHandling, beforeHandling);
+        assertDeepEqual(beforeHandling, afterHandling);
       },
     );
 
@@ -779,7 +797,7 @@ void describe('In-memory event store consumer', () => {
         const { events: stored } =
           await failingStore.readStream<GuestStayEvent>(streamName);
         assertThatArray(stored).hasSize(2);
-        assertDeepEqual(received, stored);
+        assertDeepEqual(stored, received);
       },
     );
 
@@ -809,7 +827,7 @@ void describe('In-memory event store consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertThatArray(stored).hasSize(1);
-        assertDeepEqual(received, stored);
+        assertDeepEqual(stored, received);
       },
     );
 
@@ -833,11 +851,14 @@ void describe('In-memory event store consumer', () => {
           .collection<CheckpointDocument>('emt_processor_checkpoints')
           .findOne((d) => d._id === processorId);
 
-        assertDeepEqual(checkpoint, {
-          _id: processorId,
-          lastCheckpoint: result.lastEventGlobalPosition,
-          _version: 1n,
-        });
+        assertDeepEqual(
+          {
+            _id: processorId,
+            lastCheckpoint: result.lastEventGlobalPosition,
+            _version: 1n,
+          },
+          checkpoint,
+        );
       },
     );
   });
@@ -868,7 +889,7 @@ void describe('In-memory event store consumer', () => {
       const { events: stored } =
         await eventStore.readStream<GuestStayEvent>(streamName);
       assertTrue(batches.every((batch) => batch.length <= 2));
-      assertDeepEqual(batches.flat(), stored);
+      assertDeepEqual(stored, batches.flat());
     });
 
     void it(
@@ -905,7 +926,7 @@ void describe('In-memory event store consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(batches, [stored]);
+        assertDeepEqual([stored], batches);
       },
     );
   });
@@ -928,14 +949,14 @@ void describe('In-memory event store consumer', () => {
 
         const { events: firstStored } =
           await eventStore.readStream<GuestStayEvent>(first.streamName);
-        assertDeepEqual(received, firstStored);
+        assertDeepEqual(firstStored, received);
 
         await eventStore.appendToStream(second.streamName, second.events);
         await consumer.whenCaughtUp();
 
         const { events: secondStored } =
           await eventStore.readStream<GuestStayEvent>(second.streamName);
-        assertDeepEqual(received, [...firstStored, ...secondStored]);
+        assertDeepEqual([...firstStored, ...secondStored], received);
       },
     );
   });
@@ -982,12 +1003,15 @@ void describe('In-memory event store consumer', () => {
           .collection<GuestSummary>('guestSummaries')
           .findOne((d) => d._id === streamName);
 
-        assertDeepEqual(summary, {
-          _id: streamName,
-          _version: 2n,
-          checkIns: 1,
-          checkOuts: 1,
-        });
+        assertDeepEqual(
+          {
+            _id: streamName,
+            _version: 2n,
+            checkIns: 1,
+            checkOuts: 1,
+          },
+          summary,
+        );
       },
     );
 
@@ -1017,13 +1041,16 @@ void describe('In-memory event store consumer', () => {
           .collection<GuestSummary>('guestSummaries')
           .findOne((d) => d._id === streamName);
 
-        assertDeepEqual(own, {
-          _id: streamName,
-          _version: 2n,
-          checkIns: 1,
-          checkOuts: 1,
-        });
-        assertEqual(inStore, null);
+        assertDeepEqual(
+          {
+            _id: streamName,
+            _version: 2n,
+            checkIns: 1,
+            checkOuts: 1,
+          },
+          own,
+        );
+        assertEqual(null, inStore);
       },
     );
   });
@@ -1140,54 +1167,57 @@ void describe('In-memory event store consumer', () => {
           };
         };
 
-        assertDeepEqual<unknown>(output, [
-          stored(
-            0,
-            'GroupCheckoutWorkflow:InitiateGroupCheckout',
-            'Command',
-            {
-              groupCheckoutId,
-              clerkId: 'clerk-1',
-              guestStayAccountIds: [guestId],
-              now,
-            },
-            {
-              originalMessageId: inputMessageId,
-              input: true,
-              action: 'InitiatedBy',
-              causationId: inputMessageId,
-              ...handlerTrace,
-            },
-          ),
-          stored(
-            1,
-            'GroupCheckoutInitiated',
-            'Event',
-            {
-              groupCheckoutId,
-              guestStayAccountIds: [guestId],
-              initiatedAt: now,
-              clerkId: 'clerk-1',
-            },
-            {
-              action: 'Published',
-              causationId: storedInputMessageId,
-              ...processorTrace,
-            },
-          ),
-          stored(
-            2,
-            'CheckOut',
-            'Command',
-            { guestStayAccountId: guestId, groupCheckoutId },
-            {
-              now,
-              action: 'Sent',
-              causationId: storedInputMessageId,
-              ...processorTrace,
-            },
-          ),
-        ]);
+        assertDeepEqual<unknown>(
+          [
+            stored(
+              0,
+              'GroupCheckoutWorkflow:InitiateGroupCheckout',
+              'Command',
+              {
+                groupCheckoutId,
+                clerkId: 'clerk-1',
+                guestStayAccountIds: [guestId],
+                now,
+              },
+              {
+                originalMessageId: inputMessageId,
+                input: true,
+                action: 'InitiatedBy',
+                causationId: inputMessageId,
+                ...handlerTrace,
+              },
+            ),
+            stored(
+              1,
+              'GroupCheckoutInitiated',
+              'Event',
+              {
+                groupCheckoutId,
+                guestStayAccountIds: [guestId],
+                initiatedAt: now,
+                clerkId: 'clerk-1',
+              },
+              {
+                action: 'Published',
+                causationId: storedInputMessageId,
+                ...processorTrace,
+              },
+            ),
+            stored(
+              2,
+              'CheckOut',
+              'Command',
+              { guestStayAccountId: guestId, groupCheckoutId },
+              {
+                now,
+                action: 'Sent',
+                causationId: storedInputMessageId,
+                ...processorTrace,
+              },
+            ),
+          ],
+          output,
+        );
       },
     );
 
@@ -1221,11 +1251,14 @@ void describe('In-memory event store consumer', () => {
           .collection<CheckpointDocument>('emt_processor_checkpoints')
           .findOne((d) => d._id === processorId);
 
-        assertDeepEqual(checkpoint, {
-          _id: processorId,
-          lastCheckpoint: bigIntProcessorCheckpoint(1n),
-          _version: 1n,
-        });
+        assertDeepEqual(
+          {
+            _id: processorId,
+            lastCheckpoint: bigIntProcessorCheckpoint(1n),
+            _version: 1n,
+          },
+          checkpoint,
+        );
       },
     );
 
@@ -1260,7 +1293,7 @@ void describe('In-memory event store consumer', () => {
           .collection<CheckpointDocument>('emt_processor_checkpoints')
           .findOne((d) => d._id === processorId);
 
-        assertEqual(checkpoint, null);
+        assertEqual(null, checkpoint);
       },
     );
   });

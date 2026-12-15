@@ -61,6 +61,6 @@ void describe('CommandHandler with ETag optimistic concurrency', () => {
 
     const result =
       await eventStore.readStream<ShoppingCartEvent>(shoppingCartId);
-    assertEqual(result.events.length, Number(nextRevision));
+    assertEqual(Number(nextRevision), result.events.length);
   });
 });

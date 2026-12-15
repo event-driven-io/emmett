@@ -315,13 +315,6 @@ void describe('InMemory projection coping with drift', () => {
       ])
       .then(() => {
         assertDeepEqual(
-          handled.map(({ kind, type, data, schemaVersion, metadata }) => ({
-            kind,
-            type,
-            data,
-            schemaVersion,
-            streamName: metadata.streamName,
-          })),
           [
             {
               kind: 'Event',
@@ -338,6 +331,13 @@ void describe('InMemory projection coping with drift', () => {
               streamName,
             },
           ],
+          handled.map(({ kind, type, data, schemaVersion, metadata }) => ({
+            kind,
+            type,
+            data,
+            schemaVersion,
+            streamName: metadata.streamName,
+          })),
         );
         return Promise.resolve();
       });

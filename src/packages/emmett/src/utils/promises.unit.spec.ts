@@ -39,7 +39,7 @@ void describe('orAborted', () => {
   void it('resolves with the promise result when the signal does not abort', async () => {
     const controller = new AbortController();
 
-    assertEqual(await orAborted(Promise.resolve(1), controller.signal), 1);
+    assertEqual(1, await orAborted(Promise.resolve(1), controller.signal));
   });
 
   void it('resolves Aborted when the signal aborts while the promise is pending', async () => {
@@ -48,7 +48,7 @@ void describe('orAborted', () => {
 
     controller.abort();
 
-    assertEqual(await result, Aborted);
+    assertEqual(Aborted, await result);
   });
 
   void it('resolves Aborted when the signal is already aborted', async () => {
@@ -56,8 +56,8 @@ void describe('orAborted', () => {
     controller.abort();
 
     assertEqual(
-      await orAborted(Promise.resolve(1), controller.signal),
       Aborted,
+      await orAborted(Promise.resolve(1), controller.signal),
     );
   });
 
@@ -75,6 +75,6 @@ void describe('orAborted', () => {
 
     await orAborted(Promise.resolve(1), controller.signal);
 
-    assertEqual(getEventListeners(controller.signal, 'abort').length, 0);
+    assertEqual(0, getEventListeners(controller.signal, 'abort').length);
   });
 });

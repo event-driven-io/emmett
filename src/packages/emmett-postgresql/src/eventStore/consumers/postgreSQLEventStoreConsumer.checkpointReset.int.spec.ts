@@ -56,13 +56,9 @@ void describe.each(postgreSQLConnectionModes)(
     });
 
     afterAll(async () => {
-      try {
-        await eventStore?.close();
-        await pool?.close();
-        await database?.close();
-      } catch (error) {
-        console.log(error);
-      }
+      await eventStore?.close();
+      await pool?.close();
+      await database?.close();
     });
 
     const checkpointerContext = () =>
@@ -148,10 +144,10 @@ void describe.each(postgreSQLConnectionModes)(
 
       assertEqual(1, secondBatchAttempts);
       assertFalse(processor.isActive);
-      assertDeepEqual(stored, { lastCheckpoint: checkpoint1 });
+      assertDeepEqual({ lastCheckpoint: checkpoint1 }, stored);
       assertDeepEqual(
-        rows.rows.map((r) => r.seq),
         [1, 2, 3],
+        rows.rows.map((r) => r.seq),
       );
     });
 
@@ -218,10 +214,13 @@ void describe.each(postgreSQLConnectionModes)(
         checkpointerContext(),
       );
 
-      assertDeepEqual(replayed, [2, 3, 4]);
-      assertDeepEqual(stored, {
-        lastCheckpoint: appended.lastEventGlobalPosition,
-      });
+      assertDeepEqual([2, 3, 4], replayed);
+      assertDeepEqual(
+        {
+          lastCheckpoint: appended.lastEventGlobalPosition,
+        },
+        stored,
+      );
     });
   },
 );

@@ -48,7 +48,7 @@ const restrictedImportsFor = async (
     Array.isArray(rule),
     'Expected @typescript-eslint/no-restricted-imports rule',
   );
-  assertEqual((rule as unknown[])[0], 'error');
+  assertEqual('error', (rule as unknown[])[0]);
 
   return {
     paths: ((rule as unknown[])[1] as { paths: RestrictedImportPath[] }).paths,
@@ -159,8 +159,8 @@ void describe('Emmett ESLint SQLite Node built-in restrictions', () => {
       const violations = await nodeBuiltinViolationsIn(file);
 
       assertEqual(
-        violations.length,
         1,
+        violations.length,
         `Expected a Node built-in violation. Got: ${JSON.stringify(violations)}`,
       );
     });
@@ -176,8 +176,8 @@ void describe('Emmett ESLint SQLite Node built-in restrictions', () => {
       const violations = await nodeBuiltinViolationsIn(file);
 
       assertEqual(
-        violations.length,
         0,
+        violations.length,
         `Expected no Node built-in violation. Got: ${JSON.stringify(violations)}`,
       );
     });

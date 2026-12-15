@@ -5,7 +5,7 @@ import {
   type D1ConnectionPool,
 } from '@event-driven-io/dumbo/cloudflare';
 import { Miniflare } from 'miniflare';
-import { afterEach, beforeEach, describe } from 'vitest';
+import { beforeEach, describe, onTestFinished } from 'vitest';
 import {
   getSQLiteEventStore,
   type SQLiteEventStore,
@@ -26,6 +26,7 @@ void describe('Cloudflare D1 checkpoint reset and live MISMATCH handling', () =>
       script: 'export default { fetch() { return new Response("ok"); } }',
       d1Databases: { DB: 'test-db-id' },
     });
+    onTestFinished(() => mf.dispose());
     database = await mf.getD1Database('DB');
     pool = d1Pool({
       database,
@@ -35,6 +36,7 @@ void describe('Cloudflare D1 checkpoint reset and live MISMATCH handling', () =>
         mode: 'session_based',
       },
     });
+    onTestFinished(() => pool.close());
     await createEventStoreSchema({ pool });
     eventStore = getSQLiteEventStore({
       driver: d1EventStoreDriver,
@@ -42,12 +44,7 @@ void describe('Cloudflare D1 checkpoint reset and live MISMATCH handling', () =>
       pool,
       schema: { autoMigration: 'None' },
     });
-  });
-
-  afterEach(async () => {
-    await eventStore.close();
-    await pool.close();
-    await mf.dispose();
+    onTestFinished(() => eventStore.close());
   });
 
   registerSQLiteCheckpointResetTests<D1EventStoreDriver>({

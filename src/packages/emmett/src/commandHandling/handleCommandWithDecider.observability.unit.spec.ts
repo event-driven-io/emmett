@@ -443,8 +443,8 @@ describe('DeciderCommandHandler observability', () => {
       )
       .then(({ spans, result }) => {
         assertDeepEqual(
-          result.appendedEvents.map((event) => event.type),
           ['ProductItemAdded'],
+          result.appendedEvents.map((event) => event.type),
         );
         spans
           .hasSingleSpanNamed('emmett.command.decide AddProductItem')

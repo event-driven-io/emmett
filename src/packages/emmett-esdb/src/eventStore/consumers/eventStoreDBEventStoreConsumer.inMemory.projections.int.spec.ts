@@ -85,13 +85,16 @@ void describe('EventStoreDB event store started consumer', () => {
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          // TODO: ensure that _version and _id works like in Pongo
-          //_version: 2n,
-          productItemsCount: productItem.quantity,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            // TODO: ensure that _version and _id works like in Pongo
+            //_version: 2n,
+            productItemsCount: productItem.quantity,
+          },
+          summary,
+        );
       },
     );
 
@@ -137,12 +140,15 @@ void describe('EventStoreDB event store started consumer', () => {
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          //_version: 2n,
-          productItemsCount: productItem.quantity,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            //_version: 2n,
+            productItemsCount: productItem.quantity,
+          },
+          summary,
+        );
       },
     );
 
@@ -194,12 +200,15 @@ void describe('EventStoreDB event store started consumer', () => {
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          _version: 2n,
-          productItemsCount: productItem.quantity,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            _version: 2n,
+            productItemsCount: productItem.quantity,
+          },
+          summary,
+        );
       },
     );
 
@@ -249,12 +258,15 @@ void describe('EventStoreDB event store started consumer', () => {
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          // _version: 4n,
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            // _version: 4n,
+            productItemsCount: productItem.quantity * 3,
+          },
+          summary,
+        );
       },
     );
 
@@ -313,12 +325,15 @@ void describe('EventStoreDB event store started consumer', () => {
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          //_version: 4n,
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            //_version: 4n,
+            productItemsCount: productItem.quantity * 3,
+          },
+          summary,
+        );
       },
     );
 
@@ -379,12 +394,15 @@ void describe('EventStoreDB event store started consumer', () => {
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          //_version: 4n,
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            //_version: 4n,
+            productItemsCount: productItem.quantity * 3,
+          },
+          summary,
+        );
       },
     );
   });
@@ -435,20 +453,6 @@ void describe('EventStoreDB event store started consumer', () => {
         await eventStore.readStream<ProductItemAdded>(orderStreamName);
       assertOk(handled);
       assertDeepEqual(
-        events.map(({ type, kind, schemaVersion, data, metadata }) => ({
-          type,
-          kind,
-          schemaVersion,
-          data,
-          streamName: metadata.streamName,
-          streamPosition: metadata.streamPosition,
-          isAfterHandled:
-            metadata.globalPosition > handled.metadata.globalPosition,
-          isCheckpointAtGlobalPosition:
-            metadata.checkpoint === metadata.globalPosition,
-          correlationId: metadata.correlationId,
-          causationId: metadata.causationId,
-        })),
         [
           {
             type: 'ProductItemAdded',
@@ -463,6 +467,20 @@ void describe('EventStoreDB event store started consumer', () => {
             causationId: handled.metadata.messageId,
           },
         ],
+        events.map(({ type, kind, schemaVersion, data, metadata }) => ({
+          type,
+          kind,
+          schemaVersion,
+          data,
+          streamName: metadata.streamName,
+          streamPosition: metadata.streamPosition,
+          isAfterHandled:
+            metadata.globalPosition > handled.metadata.globalPosition,
+          isCheckpointAtGlobalPosition:
+            metadata.checkpoint === metadata.globalPosition,
+          correlationId: metadata.correlationId,
+          causationId: metadata.causationId,
+        })),
       );
     },
   );

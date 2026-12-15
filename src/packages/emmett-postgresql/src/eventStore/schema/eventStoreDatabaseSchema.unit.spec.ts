@@ -39,8 +39,8 @@ void describe('PostgreSQL event store database schemas', () => {
 
     onTestFinished(() => eventStore.close());
 
-    assertEqual(eventStore.schema.migrations.at(-1), migration);
-    assertEqual(eventStore.schema.component.migrations().at(-1), migration);
+    assertEqual(migration, eventStore.schema.migrations.at(-1));
+    assertEqual(migration, eventStore.schema.component.migrations().at(-1));
     assertTrue(
       eventStore.schema.sql().endsWith(describePostgreSQL(migration.sqls)),
     );
@@ -77,8 +77,8 @@ void describe('PostgreSQL event store database schemas', () => {
       eventStore.schema.migrations.slice(-3).map(({ name }) => name),
     );
     assertDeepEqual(
-      eventStore.schema.migrations,
       eventStore.schema.component.migrations(),
+      eventStore.schema.migrations,
     );
     assertTrue(
       eventStore.schema
@@ -153,11 +153,14 @@ void describe('PostgreSQL event store database schemas', () => {
   void it('uses unqualified objects when the user does not configure database schemas', () => {
     const databaseSchema = eventStoreDatabaseSchema();
 
-    assertDeepEqual(databaseSchema, {
-      databaseSchemaName: undefined,
-      projectionsDatabaseSchemaName: undefined,
-      migrationTable: undefined,
-    });
+    assertDeepEqual(
+      {
+        databaseSchemaName: undefined,
+        projectionsDatabaseSchemaName: undefined,
+        migrationTable: undefined,
+      },
+      databaseSchema,
+    );
   });
 
   void it('uses the event schema for projections and migrations when the user only sets one schema', () => {
@@ -165,11 +168,14 @@ void describe('PostgreSQL event store database schemas', () => {
       databaseSchemaName: 'events',
     });
 
-    assertDeepEqual(databaseSchema, {
-      databaseSchemaName: 'events',
-      projectionsDatabaseSchemaName: 'events',
-      migrationTable: { schemaName: 'events' },
-    });
+    assertDeepEqual(
+      {
+        databaseSchemaName: 'events',
+        projectionsDatabaseSchemaName: 'events',
+        migrationTable: { schemaName: 'events' },
+      },
+      databaseSchema,
+    );
   });
 
   void it('uses separate projection and migration schemas when the user configures them', () => {
@@ -182,14 +188,17 @@ void describe('PostgreSQL event store database schemas', () => {
       },
     });
 
-    assertDeepEqual(databaseSchema, {
-      databaseSchemaName: 'events',
-      projectionsDatabaseSchemaName: 'read_models',
-      migrationTable: {
-        schemaName: 'infrastructure',
-        tableName: 'emmett_migrations',
+    assertDeepEqual(
+      {
+        databaseSchemaName: 'events',
+        projectionsDatabaseSchemaName: 'read_models',
+        migrationTable: {
+          schemaName: 'infrastructure',
+          tableName: 'emmett_migrations',
+        },
       },
-    });
+      databaseSchema,
+    );
   });
 
   void it('uses a custom migration table name in the event schema when the user configures it', () => {
@@ -198,14 +207,17 @@ void describe('PostgreSQL event store database schemas', () => {
       migrationTable: { tableName: 'emmett_migrations' },
     });
 
-    assertDeepEqual(databaseSchema, {
-      databaseSchemaName: 'events',
-      projectionsDatabaseSchemaName: 'events',
-      migrationTable: {
-        schemaName: 'events',
-        tableName: 'emmett_migrations',
+    assertDeepEqual(
+      {
+        databaseSchemaName: 'events',
+        projectionsDatabaseSchemaName: 'events',
+        migrationTable: {
+          schemaName: 'events',
+          tableName: 'emmett_migrations',
+        },
       },
-    });
+      databaseSchema,
+    );
   });
 
   void it('uses a custom migration table name in the default schema when the user only configures the table name', () => {
@@ -213,11 +225,14 @@ void describe('PostgreSQL event store database schemas', () => {
       migrationTable: { tableName: 'emmett_migrations' },
     });
 
-    assertDeepEqual(databaseSchema, {
-      databaseSchemaName: undefined,
-      projectionsDatabaseSchemaName: undefined,
-      migrationTable: { tableName: 'emmett_migrations' },
-    });
+    assertDeepEqual(
+      {
+        databaseSchemaName: undefined,
+        projectionsDatabaseSchemaName: undefined,
+        migrationTable: { tableName: 'emmett_migrations' },
+      },
+      databaseSchema,
+    );
   });
 
   void it('keeps event objects unqualified when the user only configures the projection schema', () => {
@@ -225,11 +240,14 @@ void describe('PostgreSQL event store database schemas', () => {
       projectionsDatabaseSchemaName: 'read_models',
     });
 
-    assertDeepEqual(databaseSchema, {
-      databaseSchemaName: undefined,
-      projectionsDatabaseSchemaName: 'read_models',
-      migrationTable: undefined,
-    });
+    assertDeepEqual(
+      {
+        databaseSchemaName: undefined,
+        projectionsDatabaseSchemaName: 'read_models',
+        migrationTable: undefined,
+      },
+      databaseSchema,
+    );
   });
 
   void it('keeps event objects unqualified when the user only configures the migration table schema', () => {
@@ -237,11 +255,14 @@ void describe('PostgreSQL event store database schemas', () => {
       migrationTable: { schemaName: 'infrastructure' },
     });
 
-    assertDeepEqual(databaseSchema, {
-      databaseSchemaName: undefined,
-      projectionsDatabaseSchemaName: undefined,
-      migrationTable: { schemaName: 'infrastructure' },
-    });
+    assertDeepEqual(
+      {
+        databaseSchemaName: undefined,
+        projectionsDatabaseSchemaName: undefined,
+        migrationTable: { schemaName: 'infrastructure' },
+      },
+      databaseSchema,
+    );
   });
 
   void it('treats public as explicit when the user configures it', () => {
@@ -249,19 +270,22 @@ void describe('PostgreSQL event store database schemas', () => {
       databaseSchemaName: 'public',
     });
 
-    assertDeepEqual(databaseSchema, {
-      databaseSchemaName: 'public',
-      projectionsDatabaseSchemaName: 'public',
-      migrationTable: { schemaName: 'public' },
-    });
+    assertDeepEqual(
+      {
+        databaseSchemaName: 'public',
+        projectionsDatabaseSchemaName: 'public',
+        migrationTable: { schemaName: 'public' },
+      },
+      databaseSchema,
+    );
   });
 
   void it('does not turn omitted schemas into public', () => {
     const databaseSchema = eventStoreDatabaseSchema({});
 
-    assertEqual(databaseSchema.databaseSchemaName, undefined);
-    assertEqual(databaseSchema.projectionsDatabaseSchemaName, undefined);
-    assertEqual(databaseSchema.migrationTable, undefined);
+    assertEqual(undefined, databaseSchema.databaseSchemaName);
+    assertEqual(undefined, databaseSchema.projectionsDatabaseSchemaName);
+    assertEqual(undefined, databaseSchema.migrationTable);
   });
 
   void it('uses default-schema mode only when the user omits the event schema', () => {
@@ -270,8 +294,8 @@ void describe('PostgreSQL event store database schemas', () => {
     });
     const omitted = eventStoreDatabaseSchema({});
 
-    assertEqual(explicitPublic.databaseSchemaName, 'public');
-    assertEqual(omitted.databaseSchemaName, undefined);
+    assertEqual('public', explicitPublic.databaseSchemaName);
+    assertEqual(undefined, omitted.databaseSchemaName);
   });
 
   void it('renders the same default schema SQL used by migrations', () => {
@@ -347,8 +371,8 @@ void describe('PostgreSQL event store database schemas', () => {
     onTestFinished(() => void eventStore.close());
 
     assertEqual(
-      eventStore.schema.sql(),
       describePostgreSQL(eventStoreSchemaSQL({ databaseSchemaName: 'events' })),
+      eventStore.schema.sql(),
     );
   });
 });
@@ -364,13 +388,16 @@ void describe('EventStoreDatabaseSchemaOptions type', () => {
       },
     };
 
-    assertDeepEqual(options, {
-      databaseSchemaName: 'events',
-      projectionsDatabaseSchemaName: 'read_models',
-      migrationTable: {
-        schemaName: 'infrastructure',
-        tableName: 'emmett_migrations',
+    assertDeepEqual(
+      {
+        databaseSchemaName: 'events',
+        projectionsDatabaseSchemaName: 'read_models',
+        migrationTable: {
+          schemaName: 'infrastructure',
+          tableName: 'emmett_migrations',
+        },
       },
-    });
+      options,
+    );
   });
 });

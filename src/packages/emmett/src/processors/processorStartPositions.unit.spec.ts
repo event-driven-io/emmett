@@ -34,7 +34,7 @@ void describe('processorStartPositions', () => {
         lastCheckpoint: bigIntProcessorCheckpoint(9n),
       });
 
-      assertDeepEqual(startPositions.zip(), earliest);
+      assertDeepEqual(earliest, startPositions.zip());
     });
 
     void it('folds to END only when every processor starts from END', () => {
@@ -43,7 +43,7 @@ void describe('processorStartPositions', () => {
       startPositions.set('a', 'END');
       startPositions.set('b', 'END');
 
-      assertDeepEqual(startPositions.zip(), 'END');
+      assertDeepEqual('END', startPositions.zip());
     });
 
     void it('folds to BEGINNING when any processor starts from BEGINNING', () => {
@@ -54,13 +54,13 @@ void describe('processorStartPositions', () => {
         lastCheckpoint: bigIntProcessorCheckpoint(9n),
       });
 
-      assertDeepEqual(startPositions.zip(), 'BEGINNING');
+      assertDeepEqual('BEGINNING', startPositions.zip());
     });
 
     void it('folds to BEGINNING when there are no processors', () => {
       const startPositions = ProcessorStartPositions();
 
-      assertDeepEqual(startPositions.zip(), 'BEGINNING');
+      assertDeepEqual('BEGINNING', startPositions.zip());
     });
   });
 
@@ -86,16 +86,19 @@ void describe('processorStartPositions', () => {
         readLastMessageCheckpoint: () => Promise.resolve(lastCheckpoint),
       });
 
-      assertDeepEqual(startPositions.earliestPosition, {
-        lastCheckpoint,
-      });
       assertDeepEqual(
+        {
+          lastCheckpoint,
+        },
+        startPositions.earliestPosition,
+      );
+      assertDeepEqual(
+        [messageAt(6n)],
         startPositions.afterStartPosition('a', [
           messageAt(4n),
           messageAt(5n),
           messageAt(6n),
         ]),
-        [messageAt(6n)],
       );
     });
 
@@ -109,12 +112,12 @@ void describe('processorStartPositions', () => {
         readLastMessageCheckpoint: () => Promise.resolve(null),
       });
 
-      assertDeepEqual(startPositions.earliestPosition, 'BEGINNING');
+      assertDeepEqual('BEGINNING', startPositions.earliestPosition);
 
       const messages = [messageAt(1n), messageAt(2n)];
       assertDeepEqual(
-        startPositions.afterStartPosition('a', messages),
         messages,
+        startPositions.afterStartPosition('a', messages),
       );
     });
 
@@ -137,8 +140,8 @@ void describe('processorStartPositions', () => {
         },
       });
 
-      assertDeepEqual(calls, 0);
-      assertDeepEqual(startPositions.earliestPosition, 'BEGINNING');
+      assertDeepEqual(0, calls);
+      assertDeepEqual('BEGINNING', startPositions.earliestPosition);
     });
 
     void it('calls the resolver exactly once and maps every END entry', async () => {
@@ -157,10 +160,13 @@ void describe('processorStartPositions', () => {
         },
       });
 
-      assertDeepEqual(calls, 1);
-      assertDeepEqual(startPositions.earliestPosition, {
-        lastCheckpoint,
-      });
+      assertDeepEqual(1, calls);
+      assertDeepEqual(
+        {
+          lastCheckpoint,
+        },
+        startPositions.earliestPosition,
+      );
     });
   });
 
@@ -173,9 +179,10 @@ void describe('processorStartPositions', () => {
 
       const messages = [messageAt(4n), messageAt(5n), messageAt(6n)];
 
-      assertDeepEqual(startPositions.afterStartPosition('a', messages), [
-        messageAt(6n),
-      ]);
+      assertDeepEqual(
+        [messageAt(6n)],
+        startPositions.afterStartPosition('a', messages),
+      );
     });
 
     void it('keeps every message for a BEGINNING processor', () => {
@@ -185,8 +192,8 @@ void describe('processorStartPositions', () => {
       const messages = [messageAt(1n), messageAt(2n)];
 
       assertDeepEqual(
-        startPositions.afterStartPosition('a', messages),
         messages,
+        startPositions.afterStartPosition('a', messages),
       );
     });
 
@@ -197,8 +204,8 @@ void describe('processorStartPositions', () => {
       const messages = [messageAt(1n), messageAt(2n)];
 
       assertDeepEqual(
-        startPositions.afterStartPosition('a', messages),
         messages,
+        startPositions.afterStartPosition('a', messages),
       );
     });
 
@@ -208,8 +215,8 @@ void describe('processorStartPositions', () => {
       const messages = [messageAt(1n), messageAt(2n)];
 
       assertDeepEqual(
-        startPositions.afterStartPosition('a', messages),
         messages,
+        startPositions.afterStartPosition('a', messages),
       );
     });
   });

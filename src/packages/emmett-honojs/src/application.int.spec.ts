@@ -97,7 +97,7 @@ void describe('registerWebApi', () => {
     assertOk(registered === application);
 
     const response = await application.request('/orders');
-    assertEqual(response.status, 204);
+    assertEqual(204, response.status);
   });
 
   void it('runs an API setup using response helpers', async () => {
@@ -106,17 +106,20 @@ void describe('registerWebApi', () => {
     registerWebApi(application, [productApi]);
 
     const response = await application.request('/products/product-1');
-    assertEqual(response.status, 200);
-    assertDeepEqual(await response.json(), {
-      productId: 'product-1',
-      available: true,
-    });
+    assertEqual(200, response.status);
+    assertDeepEqual(
+      {
+        productId: 'product-1',
+        available: true,
+      },
+      await response.json(),
+    );
 
     const missingResponse = await application.request('/products/missing');
-    assertEqual(missingResponse.status, 404);
+    assertEqual(404, missingResponse.status);
     assertEqual(
-      ((await missingResponse.json()) as ProblemDocument).detail,
       'Product missing was not found',
+      ((await missingResponse.json()) as ProblemDocument).detail,
     );
   });
 
@@ -126,17 +129,20 @@ void describe('registerWebApi', () => {
     registerWebApi(application, [shoppingCartDetailsApi]);
 
     const response = await application.request('/shopping-carts/cart-1');
-    assertEqual(response.status, 200);
-    assertDeepEqual(await response.json(), {
-      shoppingCartId: 'cart-1',
-      status: 'Opened',
-      productItemsCount: 2,
-    });
+    assertEqual(200, response.status);
+    assertDeepEqual(
+      {
+        shoppingCartId: 'cart-1',
+        status: 'Opened',
+        productItemsCount: 2,
+      },
+      await response.json(),
+    );
 
     const missingResponse = await application.request(
       '/shopping-carts/missing',
     );
-    assertEqual(missingResponse.status, 404);
+    assertEqual(404, missingResponse.status);
   });
 
   void it('composes caller-owned infrastructure and middleware around API routes', async () => {
@@ -165,14 +171,14 @@ void describe('registerWebApi', () => {
     // #endregion route-only-registration
 
     const healthResponse = await application.request('/health');
-    assertEqual(healthResponse.status, 200);
+    assertEqual(200, healthResponse.status);
 
     const unauthorizedResponse = await application.request('/echo', {
       method: 'POST',
       body: JSON.stringify({ productId: 'shoes' }),
       headers: { 'Content-Type': 'application/json' },
     });
-    assertEqual(unauthorizedResponse.status, 401);
+    assertEqual(401, unauthorizedResponse.status);
 
     const bodyResponse = await application.request('/echo', {
       method: 'POST',
@@ -182,17 +188,23 @@ void describe('registerWebApi', () => {
         'Content-Type': 'application/json',
       },
     });
-    assertDeepEqual(((await bodyResponse.json()) as { body: unknown }).body, {
-      productId: 'shoes',
-    });
+    assertDeepEqual(
+      {
+        productId: 'shoes',
+      },
+      ((await bodyResponse.json()) as { body: unknown }).body,
+    );
 
     const errorResponse = await application.request('/async-error', {
       headers: { Authorization: 'Bearer valid-token' },
     });
-    assertEqual(errorResponse.status, 500);
-    assertDeepEqual(await errorResponse.json(), {
-      detail: 'Application failed',
-    });
+    assertEqual(500, errorResponse.status);
+    assertDeepEqual(
+      {
+        detail: 'Application failed',
+      },
+      await errorResponse.json(),
+    );
   });
 
   void it('does not add generated ETags', async () => {
@@ -203,7 +215,7 @@ void describe('registerWebApi', () => {
 
     const response = await application.request('/body');
 
-    assertEqual(response.headers.get('etag'), null);
+    assertEqual(null, response.headers.get('etag'));
   });
 });
 
@@ -220,16 +232,19 @@ void describe('configureApplication', () => {
     });
 
     assertOk(configured === application);
-    assertEqual((await application.request('/health')).status, 200);
+    assertEqual(200, (await application.request('/health')).status);
     const response = await application.request('/echo', {
       method: 'POST',
       body: JSON.stringify({ productId: 'shoes' }),
       headers: { 'Content-Type': 'application/json' },
     });
 
-    assertDeepEqual(((await response.json()) as { body: unknown }).body, {
-      productId: 'shoes',
-    });
+    assertDeepEqual(
+      {
+        productId: 'shoes',
+      },
+      ((await response.json()) as { body: unknown }).body,
+    );
   });
 
   void it('uses caller-provided error handling when the default is disabled', async () => {
@@ -248,8 +263,8 @@ void describe('configureApplication', () => {
     // #endregion configure-custom-error-handler
 
     const response = await application.request('/async-error');
-    assertEqual(response.status, 422);
-    assertDeepEqual(await response.json(), { detail: 'Application failed' });
+    assertEqual(422, response.status);
+    assertDeepEqual({ detail: 'Application failed' }, await response.json());
   });
 
   void it('adds generated ETags by default', async () => {
@@ -287,9 +302,12 @@ void describe('getApplication', () => {
       headers: { 'Content-Type': 'application/json' },
     });
 
-    assertDeepEqual(((await response.json()) as { body: unknown }).body, {
-      productId: 'shoes',
-    });
+    assertDeepEqual(
+      {
+        productId: 'shoes',
+      },
+      ((await response.json()) as { body: unknown }).body,
+    );
   });
 
   void it('installs Problem Details error handling by default', async () => {
@@ -297,14 +315,14 @@ void describe('getApplication', () => {
 
     const response = await application.request('/async-error');
 
-    assertEqual(response.status, 500);
+    assertEqual(500, response.status);
     assertEqual(
-      response.headers.get('content-type'),
       'application/problem+json',
+      response.headers.get('content-type'),
     );
     assertEqual(
-      ((await response.json()) as ProblemDocument).detail,
       'Application failed',
+      ((await response.json()) as ProblemDocument).detail,
     );
   });
 });
@@ -338,7 +356,7 @@ void describe('observability', () => {
 
     const response = await withActiveSpan(() => application.request('/trace'));
 
-    assertEqual(response.headers.get('x-trace-id'), traceId);
+    assertEqual(traceId, response.headers.get('x-trace-id'));
   });
 
   void it('adds x-trace-id when observability is passed to the application', async () => {
@@ -349,7 +367,7 @@ void describe('observability', () => {
 
     const response = await withActiveSpan(() => application.request('/trace'));
 
-    assertEqual(response.headers.get('x-trace-id'), traceId);
+    assertEqual(traceId, response.headers.get('x-trace-id'));
   });
 
   void it('does not add x-trace-id when disableTraceIdHeader is true', async () => {
@@ -362,7 +380,7 @@ void describe('observability', () => {
 
     const response = await withActiveSpan(() => application.request('/trace'));
 
-    assertEqual(response.headers.get('x-trace-id'), null);
+    assertEqual(null, response.headers.get('x-trace-id'));
   });
 
   void it('does not add x-trace-id when no observability is registered', async () => {
@@ -370,7 +388,7 @@ void describe('observability', () => {
 
     const response = await withActiveSpan(() => application.request('/trace'));
 
-    assertEqual(response.headers.get('x-trace-id'), null);
+    assertEqual(null, response.headers.get('x-trace-id'));
   });
 
   void it('startAPI logs Server listening with the port to the configured logger', async () => {
@@ -393,11 +411,6 @@ void describe('observability', () => {
     const { port } = server.address() as AddressInfo;
 
     assertDeepEqual(
-      records.map(({ name, data, metadata: { level } }) => ({
-        name,
-        data,
-        level,
-      })),
       [
         {
           name: 'emmett.server.listening',
@@ -408,6 +421,11 @@ void describe('observability', () => {
           level: 'info',
         },
       ],
+      records.map(({ name, data, metadata: { level } }) => ({
+        name,
+        data,
+        level,
+      })),
     );
   });
 
@@ -426,8 +444,8 @@ void describe('observability', () => {
     await once(server, 'listening');
 
     assertDeepEqual(
-      records.map(({ name }) => name),
       ['emmett.server.listening'],
+      records.map(({ name }) => name),
     );
   });
 
@@ -441,7 +459,7 @@ void describe('observability', () => {
 
     await once(server, 'listening');
 
-    assertEqual((server.address() as AddressInfo).port, 3000);
+    assertEqual(3000, (server.address() as AddressInfo).port);
   });
 
   void it('startAPI prints nothing when nothing is configured', async () => {
@@ -461,8 +479,8 @@ void describe('observability', () => {
     await once(server, 'listening');
 
     assertDeepEqual(
-      [...consoleSpies, stdout, stderr].map((spy) => spy.mock.calls.length),
       [0, 0, 0, 0, 0, 0, 0],
+      [...consoleSpies, stdout, stderr].map((spy) => spy.mock.calls.length),
     );
   });
 });

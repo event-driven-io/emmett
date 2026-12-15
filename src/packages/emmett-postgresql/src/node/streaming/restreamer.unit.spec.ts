@@ -94,9 +94,9 @@ void describe('restreamer', () => {
 
     const results = await collect(restreamer);
 
-    assertEqual(results.length, 2);
-    assertEqual(results[0]!.transformed, true);
-    assertEqual(results[1]!.transformed, true);
+    assertEqual(2, results.length);
+    assertEqual(true, results[0]!.transformed);
+    assertEqual(true, results[1]!.transformed);
   });
 
   void it('basic transformation with binary stream', async () => {
@@ -113,9 +113,9 @@ void describe('restreamer', () => {
 
     const results = await collect(restreamer);
 
-    assertEqual(results.length, 2);
-    assertEqual(results[0]!.transformed, true);
-    assertEqual(results[1]!.transformed, true);
+    assertEqual(2, results.length);
+    assertEqual(true, results[0]!.transformed);
+    assertEqual(true, results[1]!.transformed);
   });
 
   void it('basic transformation with object mode stream', async () => {
@@ -131,9 +131,9 @@ void describe('restreamer', () => {
     );
     const results = await collect(restreamer);
 
-    assertEqual(results.length, 2);
-    assertEqual(results[0]!.transformed, true);
-    assertEqual(results[1]!.transformed, true);
+    assertEqual(2, results.length);
+    assertEqual(true, results[0]!.transformed);
+    assertEqual(true, results[1]!.transformed);
   });
 
   void it('handles empty stream', async () => {
@@ -146,7 +146,7 @@ void describe('restreamer', () => {
     );
     const results = await collect(restreamer);
 
-    assertEqual(results.length, 0);
+    assertEqual(0, results.length);
   });
 
   void it('handles error in the source stream', async () => {
@@ -182,7 +182,7 @@ void describe('restreamer', () => {
       await collect(restreamer);
       assertFails('Expected an error during stream processing');
     } catch (error) {
-      assertEqual((error as Error).message, 'Source stream error');
+      assertEqual('Source stream error', (error as Error).message);
     }
   });
 
@@ -218,9 +218,9 @@ void describe('restreamer', () => {
     const results = await collect(restreamer);
 
     // Should only have 2 transformed objects
-    assertEqual(results.length, 2);
-    assertEqual(results[0]!.transformed, true);
-    assertEqual(results[1]!.transformed, true);
+    assertEqual(2, results.length);
+    assertEqual(true, results[0]!.transformed);
+    assertEqual(true, results[1]!.transformed);
   });
 
   void it('recovers from transient error in source stream', async () => {
@@ -259,9 +259,9 @@ void describe('restreamer', () => {
     const results = await collect(restreamer);
 
     // Should successfully recover and process all objects after retries
-    assertEqual(results.length, 2);
-    assertEqual(results[0]!.transformed, true);
-    assertEqual(results[1]!.transformed, true);
+    assertEqual(2, results.length);
+    assertEqual(true, results[0]!.transformed);
+    assertEqual(true, results[1]!.transformed);
   });
 
   void it('transforms items that arrive one by one after the reading started', async () => {
@@ -292,9 +292,9 @@ void describe('restreamer', () => {
     for (const arrival of arrivals) arrival.resolve();
     const results = await collecting;
 
-    assertEqual(results.length, 2);
-    assertEqual(results[0]!.transformed, true);
-    assertEqual(results[1]!.transformed, true);
+    assertEqual(2, results.length);
+    assertEqual(true, results[0]!.transformed);
+    assertEqual(true, results[1]!.transformed);
   });
 
   void it('handles rapid stream closure after enqueuing', async () => {
@@ -324,9 +324,9 @@ void describe('restreamer', () => {
     const results = await collect(restreamer);
 
     // Should handle rapid closure correctly
-    assertEqual(results.length, 2);
-    assertEqual(results[0]!.transformed, true);
-    assertEqual(results[1]!.transformed, true);
+    assertEqual(2, results.length);
+    assertEqual(true, results[0]!.transformed);
+    assertEqual(true, results[1]!.transformed);
   });
 
   void describe('additional edge cases', () => {
@@ -344,9 +344,9 @@ void describe('restreamer', () => {
       );
       const results = await collect(restreamer);
 
-      assertEqual(results.length, 1);
-      assertEqual(results[0]!.transformed, true);
-      assertEqual(results[0]!.data, 'G'.repeat(5000));
+      assertEqual(1, results.length);
+      assertEqual(true, results[0]!.transformed);
+      assertEqual('G'.repeat(5000), results[0]!.data);
     });
 
     void it('handles incomplete final chunk', async () => {
@@ -425,11 +425,11 @@ void describe('restreamer', () => {
       const results = await collect(restreamer);
 
       // Ensure that the mixed data types are processed correctly
-      assertEqual(results.length, 4);
-      assertEqual(results[0]!.transformed, true);
-      assertEqual(results[1]!.transformed, true);
-      assertEqual(results[2]!.transformed, true);
-      assertEqual(results[3]!.transformed, true);
+      assertEqual(4, results.length);
+      assertEqual(true, results[0]!.transformed);
+      assertEqual(true, results[1]!.transformed);
+      assertEqual(true, results[2]!.transformed);
+      assertEqual(true, results[3]!.transformed);
     });
 
     void it('handles frequent transient errors in source stream', async () => {
@@ -467,9 +467,9 @@ void describe('restreamer', () => {
       );
       const results = await collect(restreamer);
 
-      assertEqual(results.length, 2);
-      assertEqual(results[0]!.transformed, true);
-      assertEqual(results[1]!.transformed, true);
+      assertEqual(2, results.length);
+      assertEqual(true, results[0]!.transformed);
+      assertEqual(true, results[1]!.transformed);
     });
 
     void it('handles unrecoverable errors in source stream', async () => {
@@ -496,7 +496,7 @@ void describe('restreamer', () => {
         await collect(restreamer);
         assertFails('Expected an unrecoverable error');
       } catch (error) {
-        assertEqual((error as Error).message, 'Unrecoverable stream error');
+        assertEqual('Unrecoverable stream error', (error as Error).message);
       }
     });
 
@@ -516,7 +516,7 @@ void describe('restreamer', () => {
       );
       const results = await collect(restreamer);
 
-      assertEqual(results.length, 10000);
+      assertEqual(10000, results.length);
       assertTrue(results.every((item) => item.transformed === true));
     });
 
@@ -534,10 +534,10 @@ void describe('restreamer', () => {
       );
       const results = await collect(restreamer);
 
-      assertEqual(results.length, 3);
-      assertEqual(results[0]!.transformed, true);
-      assertEqual(results[1]!.transformed, true);
-      assertEqual(results[2]!.transformed, true);
+      assertEqual(3, results.length);
+      assertEqual(true, results[0]!.transformed);
+      assertEqual(true, results[1]!.transformed);
+      assertEqual(true, results[2]!.transformed);
     });
 
     void it('handles very large single objects', async () => {
@@ -553,8 +553,8 @@ void describe('restreamer', () => {
       );
       const results = await collect(restreamer);
 
-      assertEqual(results.length, 1);
-      assertEqual(results[0]!.transformed, true);
+      assertEqual(1, results.length);
+      assertEqual(true, results[0]!.transformed);
     });
     void it('handles sparse data', async () => {
       const objects: (DefaultRecord | null)[] = [
@@ -584,9 +584,9 @@ void describe('restreamer', () => {
       );
       const results = await collect(restreamer);
 
-      assertEqual(results.length, 2); // Only two valid objects
-      assertEqual(results[0]!.transformed, true);
-      assertEqual(results[1]!.transformed, true);
+      assertEqual(2, results.length); // Only two valid objects
+      assertEqual(true, results[0]!.transformed);
+      assertEqual(true, results[1]!.transformed);
     });
     void it('handles rapid successive chunks', async () => {
       const objects: DefaultRecord[] = [
@@ -614,9 +614,9 @@ void describe('restreamer', () => {
       );
       const results = await collect(restreamer);
 
-      assertEqual(results.length, 2);
-      assertEqual(results[0]!.transformed, true);
-      assertEqual(results[1]!.transformed, true);
+      assertEqual(2, results.length);
+      assertEqual(true, results[0]!.transformed);
+      assertEqual(true, results[1]!.transformed);
     });
   });
 });

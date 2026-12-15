@@ -87,8 +87,9 @@ Testing conventions:
 
 - Keep each test focused on one behavior or cohesive scenario. Split unrelated scenarios into separate tests, without duplicating identical setups just to separate tightly related assertions.
 - Prefer adding tests to existing test suites unless they are too long or unfitting.
-- Avoid real wall-clock timeouts and sleeps (`delay`, `setTimeout`) in tests. Prefer an injected `clock` and deterministic signals (`asyncAwaiter`). Use a real timeout only when wall-clock scheduling itself cannot be avoided, and keep it as short as possible. Never use `vi.useFakeTimers()` against real databases or external I/O.
+- Do not sleep or wait on real time in tests (`delay`, `setTimeout`, `vi.useFakeTimers()`). Pass `Clock.fixed` and `Scheduler.fixed` to the code under test and wait on hooks (`whenStarted`, `whenProcessed`, `whenCaughtUp`) or `asyncAwaiter`. ESLint rejects timers and wall-clock reads in specs and in the code that takes a clock or a scheduler.
 - Do not use mocks, spies, or wrapper pools to inspect internal calls or raw SQL strings. Test observable behavior and follow the structure and harness of existing tests in the same package.
+- Follow [Testing patterns](design/testing-patterns.md) for waiting, moving time, cleanup with `onTestFinished`, expected-first assertions and test names.
 
 ## Verification
 

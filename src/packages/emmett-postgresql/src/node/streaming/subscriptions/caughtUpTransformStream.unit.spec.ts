@@ -45,10 +45,10 @@ void describe('CaughtUpTransformStream', () => {
 
     const results = await collect(stream);
 
-    assertDeepEqual(results, [
-      ...initialEvents,
-      MessageSourceCaughtUp(bigIntProcessorCheckpoint(3n)),
-    ]);
+    assertDeepEqual(
+      [...initialEvents, MessageSourceCaughtUp(bigIntProcessorCheckpoint(3n))],
+      results,
+    );
   });
 
   void it('should process new events and emit caught up event when highest position is reached', async () => {
@@ -62,12 +62,15 @@ void describe('CaughtUpTransformStream', () => {
       collect(stream.readable),
     ]);
 
-    assertDeepEqual(results, [
-      ...initialEvents,
-      MessageSourceCaughtUp(bigIntProcessorCheckpoint(2n)),
-      newEvent,
-      MessageSourceCaughtUp(bigIntProcessorCheckpoint(3n)),
-    ]);
+    assertDeepEqual(
+      [
+        ...initialEvents,
+        MessageSourceCaughtUp(bigIntProcessorCheckpoint(2n)),
+        newEvent,
+        MessageSourceCaughtUp(bigIntProcessorCheckpoint(3n)),
+      ],
+      results,
+    );
   });
 
   void it('should handle no initial events and emit caught up event', async () => {
@@ -76,9 +79,10 @@ void describe('CaughtUpTransformStream', () => {
 
     const results = await collect(stream.readable);
 
-    assertDeepEqual(results, [
-      MessageSourceCaughtUp(bigIntProcessorCheckpoint(0n)),
-    ]);
+    assertDeepEqual(
+      [MessageSourceCaughtUp(bigIntProcessorCheckpoint(0n))],
+      results,
+    );
   });
 
   void it('should not emit caught up event if current position is lower than highest position', async () => {
@@ -92,11 +96,14 @@ void describe('CaughtUpTransformStream', () => {
       collect(stream.readable),
     ]);
 
-    assertDeepEqual(results, [
-      ...initialEvents,
-      MessageSourceCaughtUp(bigIntProcessorCheckpoint(5n)),
-      newEvent,
-    ]);
+    assertDeepEqual(
+      [
+        ...initialEvents,
+        MessageSourceCaughtUp(bigIntProcessorCheckpoint(5n)),
+        newEvent,
+      ],
+      results,
+    );
   });
 
   void it('should handle an event with the same global position as the highest position', async () => {
@@ -110,11 +117,14 @@ void describe('CaughtUpTransformStream', () => {
       collect(stream.readable),
     ]);
 
-    assertDeepEqual(results, [
-      ...initialEvents,
-      MessageSourceCaughtUp(bigIntProcessorCheckpoint(5n)),
-      newEvent,
-      MessageSourceCaughtUp(bigIntProcessorCheckpoint(10n)),
-    ]);
+    assertDeepEqual(
+      [
+        ...initialEvents,
+        MessageSourceCaughtUp(bigIntProcessorCheckpoint(5n)),
+        newEvent,
+        MessageSourceCaughtUp(bigIntProcessorCheckpoint(10n)),
+      ],
+      results,
+    );
   });
 });

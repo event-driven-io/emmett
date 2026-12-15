@@ -124,60 +124,66 @@ void describe('Application logic with optimistic concurrency', () => {
       .delete(`/clients/${clientId}/shopping-carts/${shoppingCartId}`)
       .set(HeaderNames.IF_MATCH, toWeakETag(currentRevision))
       .expect((response) => {
-        assertEqual(response.statusCode, 403);
-        assertMatches(response.body, {
-          detail: ShoppingCartErrors.CART_IS_ALREADY_CLOSED,
-        });
+        assertEqual(403, response.statusCode);
+        assertMatches(
+          {
+            detail: ShoppingCartErrors.CART_IS_ALREADY_CLOSED,
+          },
+          response.body,
+        );
       });
 
     const result =
       await eventStore.readStream<ShoppingCartEvent>(shoppingCartId);
 
     assertOk(result);
-    assertEqual(result.events.length, Number(currentRevision));
+    assertEqual(Number(currentRevision), result.events.length);
 
-    assertMatches(result?.events, [
-      {
-        type: 'ShoppingCartOpened',
-        data: {
-          shoppingCartId,
-          clientId,
-          //openedAt,
+    assertMatches(
+      [
+        {
+          type: 'ShoppingCartOpened',
+          data: {
+            shoppingCartId,
+            clientId,
+            //openedAt,
+          },
         },
-      },
-      {
-        type: 'ProductItemAddedToShoppingCart',
-        data: {
-          shoppingCartId,
-          productItem: twoPairsOfShoes,
+        {
+          type: 'ProductItemAddedToShoppingCart',
+          data: {
+            shoppingCartId,
+            productItem: twoPairsOfShoes,
+          },
         },
-      },
-      {
-        type: 'ProductItemAddedToShoppingCart',
-        data: {
-          shoppingCartId,
-          productItem: tShirt,
+        {
+          type: 'ProductItemAddedToShoppingCart',
+          data: {
+            shoppingCartId,
+            productItem: tShirt,
+          },
         },
-      },
-      {
-        type: 'ProductItemRemovedFromShoppingCart',
-        data: { shoppingCartId, productItem: pairOfShoes },
-      },
-      {
-        type: 'ShoppingCartConfirmed',
-        data: {
-          shoppingCartId,
-          //confirmedAt,
+        {
+          type: 'ProductItemRemovedFromShoppingCart',
+          data: { shoppingCartId, productItem: pairOfShoes },
         },
-      },
-      // This should fail
-      // {
-      //   type: 'ShoppingCartCanceled',
-      //   data: {
-      //     shoppingCartId,
-      //     canceledAt,
-      //   },
-      // },
-    ]);
+        {
+          type: 'ShoppingCartConfirmed',
+          data: {
+            shoppingCartId,
+            //confirmedAt,
+          },
+        },
+        // This should fail
+        // {
+        //   type: 'ShoppingCartCanceled',
+        //   data: {
+        //     shoppingCartId,
+        //     canceledAt,
+        //   },
+        // },
+      ],
+      result?.events,
+    );
   });
 });

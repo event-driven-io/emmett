@@ -29,21 +29,24 @@ void describe('EmmettError', () => {
       details: { propertyId: 'property-1', eventId: 'event-1' },
     });
 
-    assertEqual(error.status, 409);
-    assertEqual(error.message, 'Room is already booked');
-    assertEqual(error.code, 'ROOM_ALREADY_BOOKED');
-    assertDeepEqual(error.details, {
-      propertyId: 'property-1',
-      eventId: 'event-1',
-    });
+    assertEqual(409, error.status);
+    assertEqual('Room is already booked', error.message);
+    assertEqual('ROOM_ALREADY_BOOKED', error.code);
+    assertDeepEqual(
+      {
+        propertyId: 'property-1',
+        eventId: 'event-1',
+      },
+      error.details,
+    );
   });
 
   void it('uses a default message with the status when message is not provided', () => {
     const error = new EmmettError({ status: 409 });
 
     assertEqual(
-      error.message,
       `Error with status code '409' ocurred during Emmett processing`,
+      error.message,
     );
     assertUndefined(error.details);
   });
@@ -53,75 +56,75 @@ void describe('EmmettError', () => {
 
     const error = new EmmettError({ status: 503, cause });
 
-    assertEqual(error.cause, cause);
+    assertEqual(cause, error.cause);
     assertTrue(Object.prototype.hasOwnProperty.call(error, 'cause'));
   });
 
   void it('returns status from the deprecated errorCode', () => {
     const error = new EmmettError({ status: 404 });
 
-    assertEqual(error.errorCode, 404);
+    assertEqual(404, error.errorCode);
   });
 
   void it('keeps the deprecated errorCode when the error is copied', () => {
     const error = new EmmettError({ status: 404 });
 
-    assertEqual({ ...error }.errorCode, 404);
+    assertEqual(404, { ...error }.errorCode);
   });
 
   void it('still accepts errorCode in options', () => {
     const error = new EmmettError({ errorCode: 402, message: 'Pay first' });
 
-    assertEqual(error.status, 402);
-    assertEqual(error.message, 'Pay first');
+    assertEqual(402, error.status);
+    assertEqual('Pay first', error.message);
   });
 
   void it('still accepts a number as status', () => {
     const error = new EmmettError(404);
 
-    assertEqual(error.status, 404);
+    assertEqual(404, error.status);
     assertEqual(
-      error.message,
       `Error with status code '404' ocurred during Emmett processing`,
+      error.message,
     );
   });
 
   void it('still accepts a string as message', () => {
     const error = new EmmettError('Something failed');
 
-    assertEqual(error.status, 500);
-    assertEqual(error.message, 'Something failed');
+    assertEqual(500, error.status);
+    assertEqual('Something failed', error.message);
   });
 
   void it('uses internal server error status without options', () => {
     const error = new EmmettError();
 
-    assertEqual(error.status, 500);
+    assertEqual(500, error.status);
   });
 
   void it('uses a default code from the status when code is not provided', () => {
-    assertEqual(new EmmettError({ status: 400 }).code, 'EMT_ERR_VALIDATION');
-    assertEqual(new EmmettError({ status: 403 }).code, 'EMT_ERR_ILLEGAL_STATE');
-    assertEqual(new EmmettError({ status: 404 }).code, 'EMT_ERR_NOT_FOUND');
-    assertEqual(new EmmettError({ status: 412 }).code, 'EMT_ERR_CONCURRENCY');
-    assertEqual(new EmmettError({ status: 409 }).code, 'EMT_ERR_INTERNAL');
-    assertEqual(new EmmettError({ status: 500 }).code, 'EMT_ERR_INTERNAL');
+    assertEqual('EMT_ERR_VALIDATION', new EmmettError({ status: 400 }).code);
+    assertEqual('EMT_ERR_ILLEGAL_STATE', new EmmettError({ status: 403 }).code);
+    assertEqual('EMT_ERR_NOT_FOUND', new EmmettError({ status: 404 }).code);
+    assertEqual('EMT_ERR_CONCURRENCY', new EmmettError({ status: 412 }).code);
+    assertEqual('EMT_ERR_INTERNAL', new EmmettError({ status: 409 }).code);
+    assertEqual('EMT_ERR_INTERNAL', new EmmettError({ status: 500 }).code);
   });
 
   void it('uses a default code from the status for every constructor form', () => {
     assertEqual(
-      new EmmettError({ errorCode: 404, message: 'Missing' }).code,
       'EMT_ERR_NOT_FOUND',
+      new EmmettError({ errorCode: 404, message: 'Missing' }).code,
     );
-    assertEqual(new EmmettError(412).code, 'EMT_ERR_CONCURRENCY');
-    assertEqual(new EmmettError('Something failed').code, 'EMT_ERR_INTERNAL');
-    assertEqual(new EmmettError().code, 'EMT_ERR_INTERNAL');
+    assertEqual('EMT_ERR_CONCURRENCY', new EmmettError(412).code);
+    assertEqual('EMT_ERR_INTERNAL', new EmmettError('Something failed').code);
+    assertEqual('EMT_ERR_INTERNAL', new EmmettError().code);
   });
 
   void it('keeps the code passed in options instead of the default one', () => {
     const error = new EmmettError({ status: 404, code: 'ROOM_NOT_FOUND' });
 
-    assertEqual(error.code, 'ROOM_NOT_FOUND');
+    assertEqual('ROOM_NOT_FOUND', error.code);
   });
 
   void it('always has a code', () => {
@@ -173,11 +176,11 @@ void describe('built-in Emmett errors', () => {
       details,
     });
 
-    assertEqual(error.status, EmmettError.Codes.ValidationError);
-    assertEqual(error.message, 'Invalid dates');
-    assertEqual(error.code, 'INVALID_DATES');
-    assertEqual(error.cause, cause);
-    assertDeepEqual(error.details, details);
+    assertEqual(EmmettError.Codes.ValidationError, error.status);
+    assertEqual('Invalid dates', error.message);
+    assertEqual('INVALID_DATES', error.code);
+    assertEqual(cause, error.cause);
+    assertDeepEqual(details, error.details);
     assertTrue(error instanceof ValidationError);
   });
 
@@ -189,11 +192,11 @@ void describe('built-in Emmett errors', () => {
       details,
     });
 
-    assertEqual(error.status, EmmettError.Codes.IllegalStateError);
-    assertEqual(error.message, 'Room is already booked');
-    assertEqual(error.code, 'ROOM_ALREADY_BOOKED');
-    assertEqual(error.cause, cause);
-    assertDeepEqual(error.details, details);
+    assertEqual(EmmettError.Codes.IllegalStateError, error.status);
+    assertEqual('Room is already booked', error.message);
+    assertEqual('ROOM_ALREADY_BOOKED', error.code);
+    assertEqual(cause, error.cause);
+    assertDeepEqual(details, error.details);
     assertTrue(error instanceof IllegalStateError);
   });
 
@@ -205,16 +208,16 @@ void describe('built-in Emmett errors', () => {
       details,
     });
 
-    assertEqual(error.status, EmmettError.Codes.ServiceUnavailable);
-    assertEqual(error.message, 'Connection lost');
-    assertEqual(error.code, 'CONNECTION_LOST');
-    assertEqual(error.cause, cause);
-    assertDeepEqual(error.details, details);
+    assertEqual(EmmettError.Codes.ServiceUnavailable, error.status);
+    assertEqual('Connection lost', error.message);
+    assertEqual('CONNECTION_LOST', error.code);
+    assertEqual(cause, error.cause);
+    assertDeepEqual(details, error.details);
     assertTrue(error instanceof TransientError);
   });
 
   void it('TransientError has a default code', () => {
-    assertEqual(new TransientError().code, 'EMT_ERR_TRANSIENT');
+    assertEqual('EMT_ERR_TRANSIENT', new TransientError().code);
   });
 
   void it('NotFoundError carries code, cause and details', () => {
@@ -226,14 +229,14 @@ void describe('built-in Emmett errors', () => {
       details,
     });
 
-    assertEqual(error.status, EmmettError.Codes.NotFoundError);
+    assertEqual(EmmettError.Codes.NotFoundError, error.status);
     assertEqual(
-      error.message,
       'Property with property-1 was not found during Emmett processing',
+      error.message,
     );
-    assertEqual(error.code, 'PROPERTY_NOT_FOUND');
-    assertEqual(error.cause, cause);
-    assertDeepEqual(error.details, details);
+    assertEqual('PROPERTY_NOT_FOUND', error.code);
+    assertEqual(cause, error.cause);
+    assertDeepEqual(details, error.details);
     assertTrue(error instanceof NotFoundError);
   });
 
@@ -244,11 +247,11 @@ void describe('built-in Emmett errors', () => {
       details,
     });
 
-    assertEqual(error.status, EmmettError.Codes.ConcurrencyError);
-    assertEqual(error.message, 'Expected version 2 does not match current 1');
-    assertEqual(error.code, 'BOOKING_CHANGED');
-    assertEqual(error.cause, cause);
-    assertDeepEqual(error.details, details);
+    assertEqual(EmmettError.Codes.ConcurrencyError, error.status);
+    assertEqual('Expected version 2 does not match current 1', error.message);
+    assertEqual('BOOKING_CHANGED', error.code);
+    assertEqual(cause, error.cause);
+    assertDeepEqual(details, error.details);
     assertTrue(error instanceof ConcurrencyError);
   });
 
@@ -260,23 +263,23 @@ void describe('built-in Emmett errors', () => {
       details,
     });
 
-    assertEqual(error.status, EmmettError.Codes.ConcurrencyError);
-    assertEqual(error.message, 'Document changed');
-    assertEqual(error.code, 'DOCUMENT_CHANGED');
-    assertEqual(error.cause, cause);
-    assertDeepEqual(error.details, details);
+    assertEqual(EmmettError.Codes.ConcurrencyError, error.status);
+    assertEqual('Document changed', error.message);
+    assertEqual('DOCUMENT_CHANGED', error.code);
+    assertEqual(cause, error.cause);
+    assertDeepEqual(details, error.details);
     assertTrue(error instanceof ConcurrencyInMemoryDatabaseError);
     assertTrue(error instanceof EmmettError);
   });
 
   void it('have default codes', () => {
-    assertEqual(new ValidationError().code, 'EMT_ERR_VALIDATION');
-    assertEqual(new IllegalStateError().code, 'EMT_ERR_ILLEGAL_STATE');
-    assertEqual(new NotFoundError().code, 'EMT_ERR_NOT_FOUND');
-    assertEqual(new ConcurrencyError('1', '2').code, 'EMT_ERR_CONCURRENCY');
+    assertEqual('EMT_ERR_VALIDATION', new ValidationError().code);
+    assertEqual('EMT_ERR_ILLEGAL_STATE', new IllegalStateError().code);
+    assertEqual('EMT_ERR_NOT_FOUND', new NotFoundError().code);
+    assertEqual('EMT_ERR_CONCURRENCY', new ConcurrencyError('1', '2').code);
     assertEqual(
-      new ConcurrencyInMemoryDatabaseError().code,
       'EMT_ERR_IN_MEMORY_DATABASE_CONCURRENCY',
+      new ConcurrencyInMemoryDatabaseError().code,
     );
   });
 
@@ -292,24 +295,24 @@ void describe('built-in Emmett errors', () => {
 
   void it('have default codes when options are passed without code', () => {
     assertEqual(
-      new ValidationError('Invalid dates').code,
       'EMT_ERR_VALIDATION',
+      new ValidationError('Invalid dates').code,
     );
     assertEqual(
-      new IllegalStateError({ message: 'Already booked' }).code,
       'EMT_ERR_ILLEGAL_STATE',
+      new IllegalStateError({ message: 'Already booked' }).code,
     );
     assertEqual(
-      new NotFoundError({ id: 'property-1', type: 'Property' }).code,
       'EMT_ERR_NOT_FOUND',
+      new NotFoundError({ id: 'property-1', type: 'Property' }).code,
     );
     assertEqual(
-      new ConcurrencyError('1', '2', 'Booking changed').code,
       'EMT_ERR_CONCURRENCY',
+      new ConcurrencyError('1', '2', 'Booking changed').code,
     );
     assertEqual(
-      new ConcurrencyInMemoryDatabaseError('Document changed').code,
       'EMT_ERR_IN_MEMORY_DATABASE_CONCURRENCY',
+      new ConcurrencyInMemoryDatabaseError('Document changed').code,
     );
   });
 
@@ -319,22 +322,22 @@ void describe('built-in Emmett errors', () => {
     const notFound = new NotFoundError({ id: 'property-1', type: 'Property' });
     const concurrency = new ConcurrencyError('1', '2', 'Booking changed');
 
-    assertEqual(validation.status, 400);
-    assertEqual(validation.message, 'Invalid dates');
-    assertEqual(illegalState.status, 403);
-    assertEqual(illegalState.message, 'Already booked');
-    assertEqual(notFound.status, 404);
+    assertEqual(400, validation.status);
+    assertEqual('Invalid dates', validation.message);
+    assertEqual(403, illegalState.status);
+    assertEqual('Already booked', illegalState.message);
+    assertEqual(404, notFound.status);
     assertEqual(
-      notFound.message,
       'Property with property-1 was not found during Emmett processing',
+      notFound.message,
     );
-    assertEqual(concurrency.status, 412);
-    assertEqual(concurrency.current, '1');
-    assertEqual(concurrency.expected, '2');
-    assertEqual(concurrency.message, 'Booking changed');
+    assertEqual(412, concurrency.status);
+    assertEqual('1', concurrency.current);
+    assertEqual('2', concurrency.expected);
+    assertEqual('Booking changed', concurrency.message);
     assertEqual(
-      new ConcurrencyInMemoryDatabaseError('Document changed').message,
       'Document changed',
+      new ConcurrencyInMemoryDatabaseError('Document changed').message,
     );
   });
 
@@ -350,20 +353,20 @@ void describe('built-in Emmett errors', () => {
 
   void it('keep their default messages', () => {
     assertEqual(
-      new ValidationError().message,
       'Validation Error ocurred during Emmett processing',
+      new ValidationError().message,
     );
     assertEqual(
-      new IllegalStateError().message,
       'Illegal State ocurred during Emmett processing',
+      new IllegalStateError().message,
     );
     assertEqual(
-      new NotFoundError().message,
       'State was not found during Emmett processing',
+      new NotFoundError().message,
     );
     assertEqual(
-      new ConcurrencyInMemoryDatabaseError().message,
       'Expected document state does not match current one!',
+      new ConcurrencyInMemoryDatabaseError().message,
     );
   });
 
@@ -404,16 +407,16 @@ void describe('EmmettError.mapFrom', () => {
     const error = EmmettError.mapFrom({ status: 409, message: 'Conflict' });
 
     assertTrue(error instanceof EmmettError);
-    assertEqual(error.status, 409);
-    assertEqual(error.message, 'Conflict');
+    assertEqual(409, error.status);
+    assertEqual('Conflict', error.message);
   });
 
   void it('maps an error with a numeric errorCode to an Emmett error with that status', () => {
     const error = EmmettError.mapFrom({ errorCode: 402, message: 'Pay' });
 
     assertTrue(error instanceof EmmettError);
-    assertEqual(error.status, 402);
-    assertEqual(error.message, 'Pay');
+    assertEqual(402, error.status);
+    assertEqual('Pay', error.message);
   });
 
   void it('maps a copied Emmett error to an Emmett error with the same status', () => {
@@ -422,7 +425,7 @@ void describe('EmmettError.mapFrom', () => {
     const error = EmmettError.mapFrom({ ...original });
 
     assertTrue(error instanceof EmmettError);
-    assertEqual(error.status, 404);
+    assertEqual(404, error.status);
   });
 
   void it('keeps the stack trace of the mapped error', () => {
@@ -443,21 +446,21 @@ void describe('EmmettError.mapFrom', () => {
     const error = EmmettError.mapFrom(original);
 
     assertTrue(error instanceof EmmettError);
-    assertEqual(error.status, 500);
-    assertEqual(error.message, 'Upstream failed');
-    assertEqual(error.code, 'UPSTREAM_FAILED');
-    assertEqual(error.cause, cause);
-    assertDeepEqual(error.details, { service: 'payments' });
+    assertEqual(500, error.status);
+    assertEqual('Upstream failed', error.message);
+    assertEqual('UPSTREAM_FAILED', error.code);
+    assertEqual(cause, error.cause);
+    assertDeepEqual({ service: 'payments' }, error.details);
   });
 
   void it('maps an error without code to an Emmett error with the default code for its status', () => {
     assertEqual(
-      EmmettError.mapFrom({ status: 404, message: 'Missing' }).code,
       'EMT_ERR_NOT_FOUND',
+      EmmettError.mapFrom({ status: 404, message: 'Missing' }).code,
     );
     assertEqual(
-      EmmettError.mapFrom(new Error('Upstream failed')).code,
       'EMT_ERR_INTERNAL',
+      EmmettError.mapFrom(new Error('Upstream failed')).code,
     );
   });
 
@@ -466,14 +469,14 @@ void describe('EmmettError.mapFrom', () => {
       Object.assign(new Error('Bad input'), { status: 400, code: 42 }),
     );
 
-    assertEqual(error.code, 'EMT_ERR_VALIDATION');
+    assertEqual('EMT_ERR_VALIDATION', error.code);
   });
 
   void it('uses a default message when the source has none', () => {
     const error = EmmettError.mapFrom({});
 
-    assertEqual(error.status, 500);
-    assertEqual(error.message, 'An unknown error occurred');
+    assertEqual(500, error.status);
+    assertEqual('An unknown error occurred', error.message);
   });
 });
 

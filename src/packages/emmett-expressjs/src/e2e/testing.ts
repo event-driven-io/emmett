@@ -20,7 +20,7 @@ export const expectNextRevisionInResponseEtag = <RequestBody>(
 ) => {
   const eTagValue = response.headers['etag'];
   assertOk(eTagValue);
-  assertMatches(eTagValue, /W\/"\d+.*"/);
+  assertMatches(/W\/"\d+.*"/, eTagValue);
 
   const eTag = getWeakETagValue(eTagValue as ETag);
 

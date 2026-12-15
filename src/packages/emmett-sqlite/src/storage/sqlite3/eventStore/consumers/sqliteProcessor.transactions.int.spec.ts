@@ -329,10 +329,10 @@ void describe('SQLite processor transaction handling', () => {
       // Then
       assertEqual(2, attempts);
       assertDeepEqual(
+        [{ id }],
         (await eventStore.readStream(sideEffectStream)).events.map(
           ({ data }) => data,
         ),
-        [{ id }],
       );
     },
   );
@@ -384,10 +384,10 @@ void describe('SQLite processor transaction handling', () => {
       // Then
       assertEqual(2, attempts);
       assertDeepEqual(
+        [{ id }],
         (await eventStore.readStream(sideEffectStream)).events.map(
           ({ data }) => data,
         ),
-        [{ id }],
       );
     },
   );
@@ -438,8 +438,8 @@ void describe('SQLite processor transaction handling', () => {
       // Then
       const { events } = await eventStore.readStream(reactionsStream);
       assertDeepEqual(
-        events.map(({ data }) => data),
         [{ fail: false }, { fail: true }],
+        events.map(({ data }) => data),
       );
     },
   );
@@ -500,10 +500,10 @@ void describe('SQLite processor transaction handling', () => {
       assertEqual(1, attemptsWhenConcurrentAppendFinished);
       assertEqual(2, attempts);
       assertDeepEqual(
+        [{ attempt: 2 }],
         (await eventStore.readStream(sideEffectStream)).events.map(
           ({ data }) => data,
         ),
-        [{ attempt: 2 }],
       );
     },
   );

@@ -148,8 +148,8 @@ void describe('appendEvent', () => {
       );
 
       assertDeepEqual(
-        rows.map((row) => row.stream_position),
         Array.from({ length: expectedCount }, (_, index) => String(index + 1)),
+        rows.map((row) => row.stream_position),
       );
 
       const { rows: streams } = await execute.query<{
@@ -159,8 +159,8 @@ void describe('appendEvent', () => {
       );
 
       assertDeepEqual(
-        streams,
         expectedCount > 0 ? [{ stream_position: String(expectedCount) }] : [],
+        streams,
       );
 
       if (succeeds) {
@@ -182,7 +182,7 @@ void describe('appendEvent', () => {
     );
 
     assertTrue(result.success);
-    assertEqual(result.nextStreamPosition, 2n);
+    assertEqual(2n, result.nextStreamPosition);
     assertIsNotNull(result.lastGlobalPosition);
     assertTrue(result.lastGlobalPosition > 0n);
   });
@@ -197,7 +197,7 @@ void describe('appendEvent', () => {
     );
 
     assertTrue(result.success);
-    assertEqual(result.nextStreamPosition, 2n);
+    assertEqual(2n, result.nextStreamPosition);
     assertIsNotNull(result.lastGlobalPosition);
     assertTrue(result.lastGlobalPosition > 0n);
   });
@@ -439,8 +439,8 @@ void describe('appendEvent', () => {
     const { rows } = await readStoredVersions(streamId);
 
     assertDeepEqual(
-      rows.map((row) => row.message_schema_version),
       [2],
+      rows.map((row) => row.message_schema_version),
     );
   });
 
@@ -452,8 +452,8 @@ void describe('appendEvent', () => {
     const { rows } = await readStoredVersions(streamId);
 
     assertDeepEqual(
-      rows.map((row) => row.message_schema_version),
       [1, 1],
+      rows.map((row) => row.message_schema_version),
     );
   });
 
@@ -479,7 +479,6 @@ void describe('appendEvent', () => {
     const { rows } = await readStoredVersions(streamId);
 
     assertDeepEqual(
-      rows.map((row) => JSON.parse(row.message_metadata) as unknown),
       [
         {
           streamName: streamId,
@@ -488,6 +487,7 @@ void describe('appendEvent', () => {
           meta: 'data1',
         },
       ],
+      rows.map((row) => JSON.parse(row.message_metadata) as unknown),
     );
   });
 
@@ -508,8 +508,8 @@ void describe('appendEvent', () => {
     const { rows } = await readStoredVersions(streamId);
 
     assertDeepEqual(
-      rows.map((row) => row.message_schema_version),
       [2],
+      rows.map((row) => row.message_schema_version),
     );
   });
 
@@ -559,7 +559,6 @@ void describe('appendEvent', () => {
     );
 
     assertDeepEqual<unknown[]>(
-      messagesFromHook,
       [
         { meta: 'data1', schemaVersion: 2 },
         { meta: 'data2', schemaVersion: 1 },
@@ -580,6 +579,7 @@ void describe('appendEvent', () => {
           streamPosition: BigInt(index + 1),
         },
       })),
+      messagesFromHook,
     );
   });
 

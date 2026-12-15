@@ -94,12 +94,12 @@ void describe('EventStoreDB checkpoint mapping', () => {
       });
 
       assertEqual(
-        mapped.metadata.checkpoint,
         appendResult.lastEventGlobalPosition,
+        mapped.metadata.checkpoint,
       );
       assertEqual(
-        mapped.metadata.globalPosition,
         appendResult.lastEventGlobalPosition,
+        mapped.metadata.globalPosition,
       );
     },
   );
@@ -126,14 +126,14 @@ void describe('EventStoreDB checkpoint mapping', () => {
       });
 
       assertEqual(
-        mapped.metadata.checkpoint,
         bigIntProcessorCheckpoint(resolvedEvent.link!.revision),
+        mapped.metadata.checkpoint,
       );
       assertEqual(
-        mapped.metadata.globalPosition,
         bigIntProcessorCheckpoint(resolvedEvent.event!.position!.commit),
+        mapped.metadata.globalPosition,
       );
-      assertEqual(mapped.metadata.streamName, streamName);
+      assertEqual(streamName, mapped.metadata.streamName);
     },
   );
 
@@ -159,15 +159,15 @@ void describe('EventStoreDB checkpoint mapping', () => {
       });
 
       assertEqual(
-        mapped.metadata.checkpoint,
         bigIntProcessorCheckpoint(resolvedEvent.link!.revision),
+        mapped.metadata.checkpoint,
       );
       assertEqual(
-        mapped.metadata.globalPosition,
         bigIntProcessorCheckpoint(resolvedEvent.event!.position!.commit),
+        mapped.metadata.globalPosition,
       );
-      assertEqual(mapped.metadata.streamName, streamName);
-      assertEqual(mapped.type, 'GuestCheckedOut');
+      assertEqual(streamName, mapped.metadata.streamName);
+      assertEqual('GuestCheckedOut', mapped.type);
     },
   );
 
@@ -197,16 +197,16 @@ void describe('EventStoreDB checkpoint mapping', () => {
         });
 
         assertEqual(
-          mapped.metadata.checkpoint,
           bigIntProcessorCheckpoint(appendResult.nextExpectedStreamVersion),
+          mapped.metadata.checkpoint,
         );
         assertEqual(
-          mapped.metadata.globalPosition,
           appendResult.lastEventGlobalPosition,
+          mapped.metadata.globalPosition,
         );
         assertEqual(
-          mapped.metadata.streamPosition,
           appendResult.nextExpectedStreamVersion,
+          mapped.metadata.streamPosition,
         );
         return;
       }

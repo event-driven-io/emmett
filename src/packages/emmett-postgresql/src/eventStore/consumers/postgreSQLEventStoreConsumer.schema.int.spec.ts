@@ -102,12 +102,8 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
   });
 
   afterAll(async () => {
-    try {
-      await pool?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await pool?.close();
+    await database?.close();
   });
 
   void it(
@@ -1028,7 +1024,7 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
       assertTrue(
         await tableExists(pool.execute, collectionName, eventSchemaName),
       );
-      assertDeepEqual((await store.schema.migrate()).applied, []);
+      assertDeepEqual([], (await store.schema.migrate()).applied);
     },
   );
 
@@ -1171,7 +1167,7 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
       assertTrue(
         await tableExists(pool.execute, collectionName, eventSchemaName),
       );
-      assertDeepEqual((await store.schema.migrate()).applied, []);
+      assertDeepEqual([], (await store.schema.migrate()).applied);
     },
   );
 
@@ -1231,20 +1227,6 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         await store.readStream<ProductItemAdded>(orderStreamName);
       assertOk(handled);
       assertDeepEqual(
-        events.map(({ type, kind, schemaVersion, data, metadata }) => ({
-          type,
-          kind,
-          schemaVersion,
-          data,
-          streamName: metadata.streamName,
-          streamPosition: metadata.streamPosition,
-          isAfterHandled:
-            metadata.globalPosition > handled.metadata.globalPosition,
-          isCheckpointAtGlobalPosition:
-            metadata.checkpoint === metadata.globalPosition,
-          correlationId: metadata.correlationId,
-          causationId: metadata.causationId,
-        })),
         [
           {
             type: 'ProductItemAdded',
@@ -1259,6 +1241,20 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
             causationId: handled.metadata.messageId,
           },
         ],
+        events.map(({ type, kind, schemaVersion, data, metadata }) => ({
+          type,
+          kind,
+          schemaVersion,
+          data,
+          streamName: metadata.streamName,
+          streamPosition: metadata.streamPosition,
+          isAfterHandled:
+            metadata.globalPosition > handled.metadata.globalPosition,
+          isCheckpointAtGlobalPosition:
+            metadata.checkpoint === metadata.globalPosition,
+          correlationId: metadata.correlationId,
+          causationId: metadata.causationId,
+        })),
       );
     },
   );
@@ -1912,8 +1908,8 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
 
         // Then
         assertTrue(bothActive);
-        assertDeepEqual(seenA, ['from-schema-a']);
-        assertDeepEqual(seenB, ['from-schema-b']);
+        assertDeepEqual(['from-schema-a'], seenA);
+        assertDeepEqual(['from-schema-b'], seenB);
       },
     );
   });

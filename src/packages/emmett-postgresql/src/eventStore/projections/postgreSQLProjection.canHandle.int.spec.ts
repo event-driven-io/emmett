@@ -91,13 +91,7 @@ void describe('PostgreSQL handleProjections canHandle filtering', () => {
     shoppingCartId = `shoppingCart:${uuid()}`;
   });
 
-  afterAll(async () => {
-    try {
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
-  });
+  afterAll(() => database?.close());
 
   void it('only applies events whose type is declared in canHandle', () => {
     const couponId = uuid();

@@ -113,7 +113,7 @@ void describe('appendEvent', () => {
       },
     }));
 
-    assertMatches(result.events, expected);
+    assertMatches(expected, result.events);
   });
 
   void it('returns false for non-existent stream', async () => {

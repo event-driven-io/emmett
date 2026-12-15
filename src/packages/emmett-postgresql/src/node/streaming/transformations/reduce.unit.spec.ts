@@ -14,7 +14,7 @@ void describe('ReduceTransformStream', () => {
     const reader = sourceStream.pipeThrough(reduceStream).getReader();
     const { value } = await reader.read();
 
-    assertEqual(value, 15);
+    assertEqual(15, value);
   });
 
   void it('handles string concatenation', async () => {
@@ -27,7 +27,7 @@ void describe('ReduceTransformStream', () => {
     const reader = sourceStream.pipeThrough(reduceStream).getReader();
     const { value } = await reader.read();
 
-    assertEqual(value, 'abcd');
+    assertEqual('abcd', value);
   });
 
   void it('works with complex objects', async () => {
@@ -43,7 +43,7 @@ void describe('ReduceTransformStream', () => {
     const reader = sourceStream.pipeThrough(reduceStream).getReader();
     const { value } = await reader.read();
 
-    assertDeepEqual(value, { count: 6 });
+    assertDeepEqual({ count: 6 }, value);
   });
 
   void it('handles an empty stream', async () => {
@@ -56,7 +56,7 @@ void describe('ReduceTransformStream', () => {
     const reader = sourceStream.pipeThrough(reduceStream).getReader();
     const { value } = await reader.read();
 
-    assertEqual(value, 12);
+    assertEqual(12, value);
   });
 
   void it('handles a stream with a single chunk', async () => {
@@ -70,6 +70,6 @@ void describe('ReduceTransformStream', () => {
     const reader = sourceStream.pipeThrough(reduceStream).getReader();
     const { value } = await reader.read();
 
-    assertEqual(value, 54);
+    assertEqual(54, value);
   });
 });

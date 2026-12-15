@@ -13,7 +13,7 @@ void describe('SkipTransformStream', () => {
 
     const result = await collect(sourceStream.pipeThrough(skip(skipCount)));
 
-    assertDeepEqual(result, [6, 7, 8, 9, 10]);
+    assertDeepEqual([6, 7, 8, 9, 10], result);
   });
 
   void it('skips all items if skip is bigger than items count', async () => {
@@ -22,7 +22,7 @@ void describe('SkipTransformStream', () => {
 
     const result = await collect(sourceStream.pipeThrough(skip(skipCount)));
 
-    assertDeepEqual(result, []);
+    assertDeepEqual([], result);
   });
 
   void it('skips all items if skip is equal to items count', async () => {
@@ -31,7 +31,7 @@ void describe('SkipTransformStream', () => {
 
     const result = await collect(sourceStream.pipeThrough(skip(skipCount)));
 
-    assertDeepEqual(result, []);
+    assertDeepEqual([], result);
   });
 
   void it('handles an empty stream for skip', async () => {
@@ -40,6 +40,6 @@ void describe('SkipTransformStream', () => {
 
     const result = await collect(sourceStream.pipeThrough(skip(skipCount)));
 
-    assertDeepEqual(result, []); // Should be empty for an empty stream
+    assertDeepEqual([], result); // Should be empty for an empty stream
   });
 });

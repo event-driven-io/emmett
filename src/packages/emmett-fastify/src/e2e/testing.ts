@@ -14,7 +14,7 @@ export const expectNextRevisionInResponseEtag = <RequestBody>(
 ) => {
   const eTagValue = response.headers['etag'];
   assertOk(eTagValue);
-  assertMatches(eTagValue, /W\/"\d+.*"/);
+  assertMatches(/W\/"\d+.*"/, eTagValue);
 };
 
 export const runTwice = (test: () => Promise<Response>) => {

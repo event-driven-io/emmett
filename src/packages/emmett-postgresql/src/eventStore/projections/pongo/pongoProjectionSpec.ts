@@ -126,11 +126,11 @@ const assertDocumentsEqual = <
 
   return assertDeepEqual(
     options?.normalizeDates
-      ? normalizeDateValues(actualDocument)
-      : actualDocument,
-    options?.normalizeDates
       ? normalizeDateValues(expectedDocument)
       : expectedDocument,
+    options?.normalizeDates
+      ? normalizeDateValues(actualDocument)
+      : actualDocument,
   );
 };
 

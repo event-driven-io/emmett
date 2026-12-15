@@ -24,11 +24,11 @@ import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
 import {
   afterAll,
-  afterEach,
   beforeAll,
   beforeEach,
   describe,
   it,
+  onTestFinished,
 } from 'vitest';
 import { d1EventStoreDriver } from '../..';
 import type { ProductItemAdded } from '../../../../testing/shoppingCart.domain';
@@ -92,6 +92,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
       script: 'export default { fetch() { return new Response("ok"); } }',
       d1Databases: { DB: 'test-db-id' },
     });
+    onTestFinished(() => mf.dispose());
     database = await mf.getD1Database('DB');
     pool = d1Pool({
       database,
@@ -100,11 +101,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
         mode: 'session_based',
       },
     });
-  });
-
-  afterEach(async () => {
-    await pool.close();
-    await mf.dispose();
+    onTestFinished(() => pool.close());
   });
 
   void it('creates the event store objects in the schema configured by the user', async () => {
@@ -156,15 +153,15 @@ void describe('createEventStoreSchema with configured database schemas', () => {
     });
 
     assertDeepEqual(
-      await migrationNames({
-        databaseSchemaName: 'events',
-        tableName: 'dmb_migrations',
-      }),
       [
         migration_0_43_0_numericMessageSchemaVersionFor(schemaOptions).name,
         migration_1_0_0_processorLockTimestampsFor(schemaOptions).name,
         schemaMigrationFor(schemaOptions).name,
       ],
+      await migrationNames({
+        databaseSchemaName: 'events',
+        tableName: 'dmb_migrations',
+      }),
     );
   });
 
@@ -188,11 +185,14 @@ void describe('createEventStoreSchema with configured database schemas', () => {
 
     const dryRun = await eventStore.schema.migrate({ dryRun: 'diff' });
 
-    assertDeepEqual(dryRun.applied, [
-      migration_0_43_0_numericMessageSchemaVersionFor(schemaOptions),
-      migration_1_0_0_processorLockTimestampsFor(schemaOptions),
-      schemaMigrationFor(schemaOptions),
-    ]);
+    assertDeepEqual(
+      [
+        migration_0_43_0_numericMessageSchemaVersionFor(schemaOptions),
+        migration_1_0_0_processorLockTimestampsFor(schemaOptions),
+        schemaMigrationFor(schemaOptions),
+      ],
+      dryRun.applied,
+    );
     assertFalse(await configuredTableExists('events', 'emt_streams'));
     assertFalse(
       await configuredTableExists('infrastructure', 'emmett_migrations'),
@@ -200,22 +200,25 @@ void describe('createEventStoreSchema with configured database schemas', () => {
 
     const { applied } = await eventStore.schema.migrate();
 
-    assertDeepEqual(applied, [
-      migration_0_43_0_numericMessageSchemaVersionFor(schemaOptions),
-      migration_1_0_0_processorLockTimestampsFor(schemaOptions),
-      schemaMigrationFor(schemaOptions),
-    ]);
+    assertDeepEqual(
+      [
+        migration_0_43_0_numericMessageSchemaVersionFor(schemaOptions),
+        migration_1_0_0_processorLockTimestampsFor(schemaOptions),
+        schemaMigrationFor(schemaOptions),
+      ],
+      applied,
+    );
     assertTrue(await configuredTableExists('events', 'emt_streams'));
     assertDeepEqual(
-      await migrationNames({
-        databaseSchemaName: 'infrastructure',
-        tableName: 'emmett_migrations',
-      }),
       [
         migration_0_43_0_numericMessageSchemaVersionFor(schemaOptions).name,
         migration_1_0_0_processorLockTimestampsFor(schemaOptions).name,
         schemaMigrationFor(schemaOptions).name,
       ],
+      await migrationNames({
+        databaseSchemaName: 'infrastructure',
+        tableName: 'emmett_migrations',
+      }),
     );
   });
 
@@ -269,7 +272,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
     const readResult =
       await eventStore.readStream<ProductItemAdded>(streamName);
 
-    assertEqual(readResult.events.length, 1);
+    assertEqual(1, readResult.events.length);
   });
 
   void it('passes the configured schema names to schema creation hooks', async () => {
@@ -300,10 +303,10 @@ void describe('createEventStoreSchema with configured database schemas', () => {
       },
     });
 
-    assertEqual(beforeMigrationTableSchemaName, 'events');
-    assertEqual(beforeProjectionsDatabaseSchemaName, 'events');
-    assertEqual(afterMigrationTableSchemaName, 'events');
-    assertEqual(afterProjectionsDatabaseSchemaName, 'events');
+    assertEqual('events', beforeMigrationTableSchemaName);
+    assertEqual('events', beforeProjectionsDatabaseSchemaName);
+    assertEqual('events', afterMigrationTableSchemaName);
+    assertEqual('events', afterProjectionsDatabaseSchemaName);
   });
 
   void it('stores and reads events from the schema configured by the user', async () => {
@@ -328,12 +331,12 @@ void describe('createEventStoreSchema with configured database schemas', () => {
     const readResult =
       await eventStore.readStream<ProductItemAdded>(streamName);
 
-    assertEqual(appendResult.nextExpectedStreamVersion, 1n);
+    assertEqual(1n, appendResult.nextExpectedStreamVersion);
     assertTrue(readResult.streamExists);
-    assertEqual(readResult.events.length, 1);
-    assertEqual(readResult.events[0]?.data.productItem.productId, 'sku-1');
+    assertEqual(1, readResult.events.length);
+    assertEqual('sku-1', readResult.events[0]?.data.productItem.productId);
     assertTrue(await eventStore.streamExists(streamName));
-    assertEqual(await messagesCountIn('events'), 1);
+    assertEqual(1, await messagesCountIn('events'));
     assertFalse(await tableExists(pool.execute, 'emt_messages'));
   });
 
@@ -374,12 +377,12 @@ void describe('createEventStoreSchema with configured database schemas', () => {
     const secondRead =
       await secondEventStore.readStream<ProductItemAdded>(streamName);
 
-    assertEqual(firstRead.events.length, 1);
-    assertEqual(secondRead.events.length, 1);
-    assertEqual(firstRead.events[0]?.data.productItem.productId, 'sku-first');
-    assertEqual(secondRead.events[0]?.data.productItem.productId, 'sku-second');
-    assertEqual(await messagesCountIn('first'), 1);
-    assertEqual(await messagesCountIn('second'), 1);
+    assertEqual(1, firstRead.events.length);
+    assertEqual(1, secondRead.events.length);
+    assertEqual('sku-first', firstRead.events[0]?.data.productItem.productId);
+    assertEqual('sku-second', secondRead.events[0]?.data.productItem.productId);
+    assertEqual(1, await messagesCountIn('first'));
+    assertEqual(1, await messagesCountIn('second'));
     assertFalse(await tableExists(pool.execute, 'emt_messages'));
   });
 
@@ -409,8 +412,8 @@ void describe('createEventStoreSchema with configured database schemas', () => {
       await eventStore.readStream<ProductItemAdded>(streamName);
 
     assertTrue(readResult.streamExists);
-    assertEqual(readResult.events.length, 1);
-    assertEqual(await messagesCountIn('events'), 1);
+    assertEqual(1, readResult.events.length);
+    assertEqual(1, await messagesCountIn('events'));
     assertFalse(await tableExists(pool.execute, 'emt_messages'));
   });
 

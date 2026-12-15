@@ -69,12 +69,8 @@ void describe('MongoDBEventStore', () => {
   });
 
   afterAll(async () => {
-    try {
-      await client.close();
-      await database.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await client.close();
+    await database.close();
   });
 
   beforeEach(async () => {
@@ -118,16 +114,19 @@ void describe('MongoDBEventStore', () => {
           : ([await findOne(), await find(), await count()] as const);
 
       assertIsNotNull(projection);
-      assertEqual(projection.productItemsCount, 10);
-      assertEqual(projection.totalAmount, 30);
-      assertDeepEqual(found, [projection]);
-      assertEqual(total, 1);
-      assertDeepEqual(filter, {
-        $and: [
-          { productItemsCount: { $in: [10] } },
-          { totalAmount: { $gte: 30 } },
-        ],
-      });
+      assertEqual(10, projection.productItemsCount);
+      assertEqual(30, projection.totalAmount);
+      assertDeepEqual([projection], found);
+      assertEqual(1, total);
+      assertDeepEqual(
+        {
+          $and: [
+            { productItemsCount: { $in: [10] } },
+            { totalAmount: { $gte: 30 } },
+          ],
+        },
+        filter,
+      );
     },
   );
 
@@ -155,10 +154,10 @@ void describe('MongoDBEventStore', () => {
         );
 
       assertDeepEqual(
-        found.map((projection) => projection.totalAmount),
         [60, 30],
+        found.map((projection) => projection.totalAmount),
       );
-      assertDeepEqual(queryOptions, { sort: { totalAmount: -1 } });
+      assertDeepEqual({ sort: { totalAmount: -1 } }, queryOptions);
     }
   });
 
@@ -202,25 +201,25 @@ void describe('MongoDBEventStore', () => {
 
         assertIsNotNull(result);
         assertEqual(
-          result.referenceId.toHexString(),
           referenceId.toHexString(),
+          result.referenceId.toHexString(),
         );
       } else if (operation === 'find') {
         const results = await store.projections.inline.find<{
           referenceId: ObjectId;
         }>({ streamNames: [streamName] }, filter);
 
-        assertEqual(results.length, 1);
+        assertEqual(1, results.length);
         assertEqual(
-          results[0]!.referenceId.toHexString(),
           referenceId.toHexString(),
+          results[0]!.referenceId.toHexString(),
         );
       } else {
         const count = await store.projections.inline.count<{
           referenceId: ObjectId;
         }>({ streamNames: [streamName] }, filter);
 
-        assertEqual(count, 1);
+        assertEqual(1, count);
       }
     },
   );
@@ -247,16 +246,19 @@ void describe('MongoDBEventStore', () => {
       { useBigInt64: true },
     );
     assertIsNotNull(stream);
-    assertDeepEqual(stream.projections._default, {
-      productItemsCount: 20,
-      totalAmount: 54,
-      _metadata: {
-        streamId: shoppingCartId,
-        name: '_default',
-        streamPosition: 3n,
-        schemaVersion: 1,
+    assertDeepEqual(
+      {
+        productItemsCount: 20,
+        totalAmount: 54,
+        _metadata: {
+          streamId: shoppingCartId,
+          name: '_default',
+          streamPosition: 3n,
+          schemaVersion: 1,
+        },
       },
-    });
+      stream.projections._default,
+    );
   });
 
   void it('should find the projection using projections.inline.findOne with just streamType', async () => {
@@ -288,16 +290,19 @@ void describe('MongoDBEventStore', () => {
       );
 
     assertIsNotNull(projection);
-    assertDeepEqual(projection, {
-      productItemsCount: 20,
-      totalAmount: 54,
-      _metadata: {
-        streamId: shoppingCartId,
-        name: '_default',
-        streamPosition: 3n,
-        schemaVersion: 1,
+    assertDeepEqual(
+      {
+        productItemsCount: 20,
+        totalAmount: 54,
+        _metadata: {
+          streamId: shoppingCartId,
+          name: '_default',
+          streamPosition: 3n,
+          schemaVersion: 1,
+        },
       },
-    });
+      projection,
+    );
   });
 
   void it('should find the projection using projections.inline.findOne with streamType and streamId', async () => {
@@ -328,16 +333,19 @@ void describe('MongoDBEventStore', () => {
       );
 
     assertIsNotNull(projection);
-    assertDeepEqual(projection, {
-      productItemsCount: 20,
-      totalAmount: 54,
-      _metadata: {
-        streamId: shoppingCartId,
-        name: '_default',
-        streamPosition: 3n,
-        schemaVersion: 1,
+    assertDeepEqual(
+      {
+        productItemsCount: 20,
+        totalAmount: 54,
+        _metadata: {
+          streamId: shoppingCartId,
+          name: '_default',
+          streamPosition: 3n,
+          schemaVersion: 1,
+        },
       },
-    });
+      projection,
+    );
   });
 
   void it('should find the projection using projections.inline.findOne with streamName', async () => {
@@ -363,16 +371,19 @@ void describe('MongoDBEventStore', () => {
       });
 
     assertIsNotNull(projection);
-    assertDeepEqual(projection, {
-      productItemsCount: 20,
-      totalAmount: 54,
-      _metadata: {
-        streamId: shoppingCartId,
-        name: '_default',
-        streamPosition: 3n,
-        schemaVersion: 1,
+    assertDeepEqual(
+      {
+        productItemsCount: 20,
+        totalAmount: 54,
+        _metadata: {
+          streamId: shoppingCartId,
+          name: '_default',
+          streamPosition: 3n,
+          schemaVersion: 1,
+        },
       },
-    });
+      projection,
+    );
   });
 
   void it('should find the projection using projections.inline.findOne with streamName and projection query', async () => {
@@ -403,16 +414,19 @@ void describe('MongoDBEventStore', () => {
       );
 
     assertIsNotNull(projection);
-    assertDeepEqual(projection, {
-      productItemsCount: 20,
-      totalAmount: 54,
-      _metadata: {
-        streamId: shoppingCartId,
-        name: '_default',
-        streamPosition: 3n,
-        schemaVersion: 1,
+    assertDeepEqual(
+      {
+        productItemsCount: 20,
+        totalAmount: 54,
+        _metadata: {
+          streamId: shoppingCartId,
+          name: '_default',
+          streamPosition: 3n,
+          schemaVersion: 1,
+        },
       },
-    });
+      projection,
+    );
   });
 
   void it('should find the projections using projections.inline.find with just streamType', async () => {
@@ -446,17 +460,20 @@ void describe('MongoDBEventStore', () => {
 
     for (const id of shoppingCartIds) {
       const projection = projections.find((p) => p._metadata.streamId === id);
-      assertNotEqual(projection, undefined);
-      assertDeepEqual(projection, {
-        productItemsCount: 20,
-        totalAmount: 54,
-        _metadata: {
-          streamId: id,
-          name: '_default',
-          streamPosition: 3n,
-          schemaVersion: 1,
+      assertNotEqual(undefined, projection);
+      assertDeepEqual(
+        {
+          productItemsCount: 20,
+          totalAmount: 54,
+          _metadata: {
+            streamId: id,
+            name: '_default',
+            streamPosition: 3n,
+            schemaVersion: 1,
+          },
         },
-      });
+        projection,
+      );
     }
   });
 
@@ -489,20 +506,23 @@ void describe('MongoDBEventStore', () => {
         },
       );
 
-    assertEqual(projections.length, shoppingCartIds.length);
+    assertEqual(shoppingCartIds.length, projections.length);
     for (const id of shoppingCartIds) {
       const projection = projections.find((p) => p._metadata.streamId === id);
-      assertNotEqual(projection, undefined);
-      assertDeepEqual(projection, {
-        productItemsCount: 20,
-        totalAmount: 54,
-        _metadata: {
-          streamId: id,
-          name: '_default',
-          streamPosition: 3n,
-          schemaVersion: 1,
+      assertNotEqual(undefined, projection);
+      assertDeepEqual(
+        {
+          productItemsCount: 20,
+          totalAmount: 54,
+          _metadata: {
+            streamId: id,
+            name: '_default',
+            streamPosition: 3n,
+            schemaVersion: 1,
+          },
         },
-      });
+        projection,
+      );
     }
   });
 
@@ -537,20 +557,23 @@ void describe('MongoDBEventStore', () => {
         },
       );
 
-    assertEqual(projections.length, shoppingCartIds.length);
+    assertEqual(shoppingCartIds.length, projections.length);
     for (const id of shoppingCartIds) {
       const projection = projections.find((p) => p._metadata.streamId === id);
-      assertNotEqual(projection, undefined);
-      assertDeepEqual(projection, {
-        productItemsCount: 20,
-        totalAmount: 54,
-        _metadata: {
-          streamId: id,
-          name: '_default',
-          streamPosition: 3n,
-          schemaVersion: 1,
+      assertNotEqual(undefined, projection);
+      assertDeepEqual(
+        {
+          productItemsCount: 20,
+          totalAmount: 54,
+          _metadata: {
+            streamId: id,
+            name: '_default',
+            streamPosition: 3n,
+            schemaVersion: 1,
+          },
         },
-      });
+        projection,
+      );
     }
   });
 
@@ -585,7 +608,7 @@ void describe('MongoDBEventStore', () => {
         },
       );
 
-    assertEqual(projections.length, 0);
+    assertEqual(0, projections.length);
   });
 
   void it('should paginate and sort the projections using projections.inline.find', async () => {
@@ -626,7 +649,7 @@ void describe('MongoDBEventStore', () => {
         },
       );
 
-    assertEqual(projections.length, 10);
+    assertEqual(10, projections.length);
     //TODO: Check why did it start failing on GHA after bumping MongoDB Container version
     //
     // for (const id of shoppingCartIds.slice(50, 60)) {
@@ -679,7 +702,7 @@ void describe('MongoDBEventStore', () => {
         },
       );
 
-    assertEqual(projectionsCount, numberOfProjections);
+    assertEqual(numberOfProjections, projectionsCount);
   });
 
   void it('should return the total count of projections and ignore any null, default projections using projections.inline.count', async () => {

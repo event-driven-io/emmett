@@ -10,7 +10,7 @@ void describe('map transform', () => {
 
     const result = await collect(sourceStream.pipeThrough(map((x) => x * x)));
 
-    assertDeepEqual(result, [1, 4, 9, 16]);
+    assertDeepEqual([1, 4, 9, 16], result);
   });
 
   void it('transforms strings', async () => {
@@ -20,7 +20,7 @@ void describe('map transform', () => {
       sourceStream.pipeThrough(map((str) => str.toUpperCase())),
     );
 
-    assertDeepEqual(result, ['A', 'B', 'C']);
+    assertDeepEqual(['A', 'B', 'C'], result);
   });
 
   void it('transforms objects', async () => {
@@ -32,11 +32,14 @@ void describe('map transform', () => {
       ),
     );
 
-    assertDeepEqual(result, [
-      { x: 2, str: '1' },
-      { x: 4, str: '2' },
-      { x: 6, str: '3' },
-    ]);
+    assertDeepEqual(
+      [
+        { x: 2, str: '1' },
+        { x: 4, str: '2' },
+        { x: 6, str: '3' },
+      ],
+      result,
+    );
   });
 
   void it('handles an empty input stream', async () => {
@@ -48,7 +51,7 @@ void describe('map transform', () => {
       ),
     );
 
-    assertDeepEqual(result, []);
+    assertDeepEqual([], result);
   });
 
   void it('handle a single element input stream', async () => {
@@ -56,6 +59,6 @@ void describe('map transform', () => {
 
     const result = await collect(sourceStream.pipeThrough(map((x) => x * x)));
 
-    assertDeepEqual(result, [25]);
+    assertDeepEqual([25], result);
   });
 });

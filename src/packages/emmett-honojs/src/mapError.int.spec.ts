@@ -189,12 +189,15 @@ void describe('custom error with code and details', () => {
     });
 
     assertEqual(409, response.status);
-    assertDeepEqual(await response.json(), {
-      detail: 'Room room-1 is already booked',
-      status: 409,
-      title: 'Conflict',
-      type: 'about:blank',
-    });
+    assertDeepEqual(
+      {
+        detail: 'Room room-1 is already booked',
+        status: 409,
+        title: 'Conflict',
+        type: 'about:blank',
+      },
+      await response.json(),
+    );
   });
 
   void it('mapError adds code and details to the response', async () => {
@@ -217,14 +220,17 @@ void describe('custom error with code and details', () => {
     });
 
     assertEqual(409, response.status);
-    assertDeepEqual(await response.json(), {
-      detail: 'Room room-1 is already booked',
-      status: 409,
-      title: 'Conflict',
-      type: 'about:blank',
-      code: 'ROOM_ALREADY_BOOKED',
-      details: { roomId: 'room-1' },
-    });
+    assertDeepEqual(
+      {
+        detail: 'Room room-1 is already booked',
+        status: 409,
+        title: 'Conflict',
+        type: 'about:blank',
+        code: 'ROOM_ALREADY_BOOKED',
+        details: { roomId: 'room-1' },
+      },
+      await response.json(),
+    );
   });
 });
 

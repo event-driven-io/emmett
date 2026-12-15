@@ -45,12 +45,8 @@ void describe('projectionRegistration', () => {
   });
 
   afterAll(async () => {
-    try {
-      await pool?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await pool?.close();
+    await database?.close();
   });
 
   void describe('registerProjection', () => {
@@ -100,18 +96,21 @@ void describe('projectionRegistration', () => {
           assertIsNotNull(info);
           assertIsNotNull(info.createdAt);
           assertIsNotNull(info.lastUpdated);
-          assertMatches(info, {
-            partition: defaultTag,
-            status,
-            registration: {
-              type: registration.type,
-              projection: {
-                name: registration.projection.name!,
-                version: registration.projection.version ?? 1,
-                kind: registration.projection.kind ?? registration.type,
+          assertMatches(
+            {
+              partition: defaultTag,
+              status,
+              registration: {
+                type: registration.type,
+                projection: {
+                  name: registration.projection.name!,
+                  version: registration.projection.version ?? 1,
+                  kind: registration.projection.kind ?? registration.type,
+                },
               },
             },
-          });
+            info,
+          );
         });
       }
     }
@@ -166,8 +165,8 @@ void describe('projectionRegistration', () => {
       });
 
       assertIsNotNull(info);
-      assertEqual(info.registration.projection.name, projectionName);
-      assertEqual(info.registration.projection.canHandle.length, 2);
+      assertEqual(projectionName, info.registration.projection.name);
+      assertEqual(2, info.registration.projection.canHandle.length);
     });
 
     void it('stores the registered projection version 2 as the integer 2', async () => {
@@ -196,14 +195,17 @@ void describe('projectionRegistration', () => {
         SQL`SELECT name, version, partition, status FROM emt_projections WHERE name = ${projectionName}`,
       );
 
-      assertDeepEqual(rows, [
-        {
-          name: projectionName,
-          version: 2,
-          partition: defaultTag,
-          status: 'active',
-        },
-      ]);
+      assertDeepEqual(
+        [
+          {
+            name: projectionName,
+            version: 2,
+            partition: defaultTag,
+            status: 'active',
+          },
+        ],
+        rows,
+      );
     });
 
     void it('does NOT update existing projection when registering new version', async () => {
@@ -264,9 +266,9 @@ void describe('projectionRegistration', () => {
       });
 
       assertIsNotNull(infoV2);
-      assertEqual(infoV2.registration.projection.name, projectionName);
-      assertEqual(infoV1.registration.projection.canHandle.length, 1);
-      assertEqual(infoV2.registration.projection.canHandle.length, 2);
+      assertEqual(projectionName, infoV2.registration.projection.name);
+      assertEqual(1, infoV1.registration.projection.canHandle.length);
+      assertEqual(2, infoV2.registration.projection.canHandle.length);
     });
   });
 
@@ -312,12 +314,12 @@ void describe('projectionRegistration', () => {
       });
 
       assertIsNotNull(info);
-      assertEqual(info.status, 'active');
+      assertEqual('active', info.status);
 
       const updatedTimestamp = new Date(info.lastUpdated).getTime();
       const originalTimestamp = new Date(createdAt).getTime();
 
-      assertEqual(updatedTimestamp > originalTimestamp, true);
+      assertEqual(true, updatedTimestamp > originalTimestamp);
     });
 
     void it('does not update NOT existing projection', async () => {
@@ -371,9 +373,9 @@ void describe('projectionRegistration', () => {
       });
 
       assertIsNotNull(infoV1);
-      assertEqual(infoV1.status, 'inactive');
+      assertEqual('inactive', infoV1.status);
       assertIsNotNull(infoV2);
-      assertEqual(infoV2.status, 'active');
+      assertEqual('active', infoV2.status);
     });
   });
 
@@ -585,13 +587,13 @@ void describe('projectionRegistration', () => {
       });
 
       assertIsNotNull(info);
-      assertEqual(info.status, 'inactive');
+      assertEqual('inactive', info.status);
 
       assertIsNotNull(info);
 
       assertEqual(
-        new Date(info.lastUpdated).getTime() > createdAt.getTime(),
         true,
+        new Date(info.lastUpdated).getTime() > createdAt.getTime(),
       );
     });
 
@@ -646,9 +648,9 @@ void describe('projectionRegistration', () => {
       });
 
       assertIsNotNull(infoV1);
-      assertEqual(infoV1.status, 'active');
+      assertEqual('active', infoV1.status);
       assertIsNotNull(infoV2);
-      assertEqual(infoV2.status, 'inactive');
+      assertEqual('inactive', infoV2.status);
     });
   });
 
@@ -847,7 +849,7 @@ void describe('projectionRegistration', () => {
       });
 
       assertIsNotNull(info);
-      assertEqual(info.registration.projection.version ?? 1, 1);
+      assertEqual(1, info.registration.projection.version ?? 1);
     });
 
     void it('should return null when projection not found', async () => {
@@ -857,7 +859,7 @@ void describe('projectionRegistration', () => {
         version: 1,
       });
 
-      assertEqual(info, null);
+      assertEqual(null, info);
     });
   });
 

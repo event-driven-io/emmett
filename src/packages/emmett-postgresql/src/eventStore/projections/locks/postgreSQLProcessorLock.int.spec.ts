@@ -82,12 +82,8 @@ void describe.each(postgreSQLConnectionModes)(
     });
 
     afterAll(async () => {
-      try {
-        await pool?.close();
-        await database?.close();
-      } catch (error) {
-        console.log(error);
-      }
+      await pool?.close();
+      await database?.close();
     });
 
     void describe('multiple async processors (exclusive locks)', () => {
@@ -137,8 +133,8 @@ void describe.each(postgreSQLConnectionModes)(
           ...defaultPartitionAndVersion1,
         });
         assertDeepEqual(
-          checkpoint,
           '0000000000000000000',
+          checkpoint,
           'Expected initial checkpoint to be 0000000000000000000',
         );
         assertFalse(
@@ -339,8 +335,8 @@ void describe.each(postgreSQLConnectionModes)(
           ...defaultPartitionAndVersion1,
         });
         assertDeepEqual(
-          status?.status,
           'stopped',
+          status?.status,
           'Expected processor status to be stopped',
         );
 
@@ -422,8 +418,8 @@ void describe.each(postgreSQLConnectionModes)(
         });
 
         assertDeepEqual(
-          status?.status,
           'async_processing',
+          status?.status,
           'Expected projection status to be async_processing',
         );
       });
@@ -461,8 +457,8 @@ void describe.each(postgreSQLConnectionModes)(
         });
 
         assertDeepEqual(
-          status?.status,
           'active',
+          status?.status,
           'Expected projection status to be active after release',
         );
       });
@@ -478,8 +474,8 @@ void describe.each(postgreSQLConnectionModes)(
         });
 
         assertDeepEqual(
-          statusBefore,
           null,
+          statusBefore,
           'Expected projection to not exist initially',
         );
 
@@ -508,8 +504,8 @@ void describe.each(postgreSQLConnectionModes)(
         });
 
         assertDeepEqual(
-          statusAfter?.status,
           'async_processing',
+          statusAfter?.status,
           'Expected new projection to be created with async_processing status',
         );
       });
@@ -549,8 +545,8 @@ void describe.each(postgreSQLConnectionModes)(
         });
 
         assertDeepEqual(
-          status?.status,
           'async_processing',
+          status?.status,
           'Expected active projection to change to async_processing',
         );
       });
@@ -613,8 +609,8 @@ void describe.each(postgreSQLConnectionModes)(
         });
 
         assertDeepEqual(
-          status,
           null,
+          status,
           'Expected projection to not be created when lock fails',
         );
       });
@@ -721,13 +717,13 @@ void describe.each(postgreSQLConnectionModes)(
         });
 
         assertDeepEqual(
-          status?.status,
           'running',
+          status?.status,
           'Expected processor status to remain running after crash',
         );
         assertDeepEqual(
-          status?.processor_instance_id,
           instanceId,
+          status?.processor_instance_id,
           'Expected processor_instance_id to remain set',
         );
       });
@@ -756,8 +752,8 @@ void describe.each(postgreSQLConnectionModes)(
           ...defaultPartitionAndVersion1,
         });
         assertDeepEqual(
-          statusAfterCrash?.status,
           'running',
+          statusAfterCrash?.status,
           'Expected status to remain running after crash',
         );
 
@@ -801,8 +797,8 @@ void describe.each(postgreSQLConnectionModes)(
           ...defaultPartitionAndVersion1,
         });
         assertDeepEqual(
-          checkpoint,
           '0000000000000000000',
+          checkpoint,
           'Expected initial checkpoint to be 0000000000000000000',
         );
       });
@@ -835,8 +831,8 @@ void describe.each(postgreSQLConnectionModes)(
           ...defaultPartitionAndVersion1,
         });
         assertDeepEqual(
-          checkpoint,
           expectedCheckpoint,
+          checkpoint,
           'Expected to return existing checkpoint',
         );
       });
@@ -1069,8 +1065,8 @@ void describe.each(postgreSQLConnectionModes)(
           ...defaultPartitionAndVersion1,
         });
         assertDeepEqual(
-          statusAfterCrash?.status,
           'running',
+          statusAfterCrash?.status,
           'Expected status to remain running after crash',
         );
 
@@ -1301,9 +1297,9 @@ void describe.each(postgreSQLConnectionModes)(
         await lockB.release({ execute: pool.execute });
 
         assertTrue(acquiredA);
-        assertDeepEqual(store1, { success: true, newCheckpoint: cp1 });
+        assertDeepEqual({ success: true, newCheckpoint: cp1 }, store1);
         assertFalse(blockedAfterCp1);
-        assertDeepEqual(store2, { success: true, newCheckpoint: cp2 });
+        assertDeepEqual({ success: true, newCheckpoint: cp2 }, store2);
         assertFalse(blockedAfterCp2);
         assertTrue(acquiredAfterExpiry);
       });

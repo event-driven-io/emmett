@@ -50,13 +50,7 @@ void describe('mongoDB event store consumer', () => {
     connectionString = database.connectionString;
   });
 
-  afterAll(async () => {
-    try {
-      await database.close();
-    } catch (error) {
-      console.log(error);
-    }
-  });
+  afterAll(() => database.close());
 
   void it(
     'creates not-started consumer for the specified connection string',

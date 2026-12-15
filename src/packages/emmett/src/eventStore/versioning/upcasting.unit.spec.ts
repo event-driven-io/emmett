@@ -54,13 +54,16 @@ describe('Upcasting schema version', () => {
 
     const result = upcastRecordedMessage(storedVersion1, { upcast });
 
-    assertDeepEqual(result, {
-      type: 'ProductItemAdded',
-      data: { productItem: { productId: 'shoes' } },
-      kind: 'Event',
-      schemaVersion: 2,
-      metadata,
-    });
+    assertDeepEqual(
+      {
+        type: 'ProductItemAdded',
+        data: { productItem: { productId: 'shoes' } },
+        kind: 'Event',
+        schemaVersion: 2,
+        metadata,
+      },
+      result,
+    );
   });
 
   it('sets version 1 when the upcaster returns only type and data', () => {
@@ -75,13 +78,16 @@ describe('Upcasting schema version', () => {
 
     const result = upcastRecordedMessage(storedVersion1, { upcast });
 
-    assertDeepEqual(result, {
-      type: 'ProductItemAdded',
-      data: { productItem: { productId: 'shoes' } },
-      kind: 'Event',
-      schemaVersion: 1,
-      metadata,
-    });
+    assertDeepEqual(
+      {
+        type: 'ProductItemAdded',
+        data: { productItem: { productId: 'shoes' } },
+        kind: 'Event',
+        schemaVersion: 1,
+        metadata,
+      },
+      result,
+    );
   });
 
   it('keeps the stored version when the upcaster returns the message unchanged', () => {
@@ -89,6 +95,6 @@ describe('Upcasting schema version', () => {
 
     const result = upcastRecordedMessage(storedVersion2, { upcast });
 
-    assertDeepEqual(result, storedVersion2);
+    assertDeepEqual(storedVersion2, result);
   });
 });

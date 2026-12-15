@@ -104,12 +104,15 @@ void describe('Schema migrations tests', () => {
     const { applied, skipped } = await eventStore.schema.migrate();
 
     // Then
-    assertDeepEqual(applied, [
-      ...migrations_0_42_0,
-      ...migrations_0_43_0,
-      ...migrations_1_0_0,
-      schemaMigration,
-    ]);
+    assertDeepEqual(
+      [
+        ...migrations_0_42_0,
+        ...migrations_0_43_0,
+        ...migrations_1_0_0,
+        schemaMigration,
+      ],
+      applied,
+    );
     assertThatArray(skipped).isEmpty();
 
     assertTrue(await tableExists(connection.execute, 'dmb_migrations'));
@@ -143,11 +146,14 @@ void describe('Schema migrations tests', () => {
     const { applied, skipped } = await eventStore.schema.migrate();
 
     // Then
-    assertDeepEqual(applied, [
-      migration_0_43_0_numericMessageSchemaVersionFor(schemaOptions),
-      migration_1_0_0_processorLockTimestampsFor(schemaOptions),
-      schemaMigrationFor(schemaOptions),
-    ]);
+    assertDeepEqual(
+      [
+        migration_0_43_0_numericMessageSchemaVersionFor(schemaOptions),
+        migration_1_0_0_processorLockTimestampsFor(schemaOptions),
+        schemaMigrationFor(schemaOptions),
+      ],
+      applied,
+    );
     assertThatArray(skipped).isEmpty();
 
     assertTrue(await configuredTableExists('events', 'emt_streams'));
@@ -178,12 +184,15 @@ void describe('Schema migrations tests', () => {
 
     // Then
     assertThatArray(applied).isEmpty();
-    assertDeepEqual(skipped, [
-      ...migrations_0_42_0,
-      ...migrations_0_43_0,
-      ...migrations_1_0_0,
-      schemaMigration,
-    ]);
+    assertDeepEqual(
+      [
+        ...migrations_0_42_0,
+        ...migrations_0_43_0,
+        ...migrations_1_0_0,
+        schemaMigration,
+      ],
+      skipped,
+    );
   });
 
   void it('skips the current schema migration when its SQL changed but the user already applied it', async () => {
@@ -199,7 +208,7 @@ void describe('Schema migrations tests', () => {
     ]);
 
     assertThatArray(applied).isEmpty();
-    assertDeepEqual(skipped, [sameMigrationChangedSQL]);
+    assertDeepEqual([sameMigrationChangedSQL], skipped);
   });
 
   for (const dryRun of ['transactional', 'diff'] as const) {
@@ -207,12 +216,15 @@ void describe('Schema migrations tests', () => {
       // Given
       const dryRunResult = await eventStore.schema.migrate({ dryRun });
 
-      assertDeepEqual(dryRunResult.applied, [
-        ...migrations_0_42_0,
-        ...migrations_0_43_0,
-        ...migrations_1_0_0,
-        schemaMigration,
-      ]);
+      assertDeepEqual(
+        [
+          ...migrations_0_42_0,
+          ...migrations_0_43_0,
+          ...migrations_1_0_0,
+          schemaMigration,
+        ],
+        dryRunResult.applied,
+      );
       assertFalse(await tableExists(connection.execute, 'dmb_migrations'));
       assertFalse(await tableExists(connection.execute, 'emt_streams'));
 
@@ -220,12 +232,15 @@ void describe('Schema migrations tests', () => {
       const { applied, skipped } = await eventStore.schema.migrate();
 
       // Then
-      assertDeepEqual(applied, [
-        ...migrations_0_42_0,
-        ...migrations_0_43_0,
-        ...migrations_1_0_0,
-        schemaMigration,
-      ]);
+      assertDeepEqual(
+        [
+          ...migrations_0_42_0,
+          ...migrations_0_43_0,
+          ...migrations_1_0_0,
+          schemaMigration,
+        ],
+        applied,
+      );
       assertThatArray(skipped).isEmpty();
 
       assertTrue(await tableExists(connection.execute, 'dmb_migrations'));
@@ -261,8 +276,8 @@ void describe('Schema migrations tests', () => {
       await eventStore.readStream<ShoppingCartEvent>(shoppingCartId);
 
     assertTrue(readShoppingCartResult.streamExists);
-    assertDeepEqual(readShoppingCartResult.currentStreamVersion, 2n);
-    assertDeepEqual(readShoppingCartResult.events.length, 2);
+    assertDeepEqual(2n, readShoppingCartResult.currentStreamVersion);
+    assertDeepEqual(2, readShoppingCartResult.events.length);
 
     const orderId = `order-${shoppingCartId}`;
 
@@ -279,8 +294,8 @@ void describe('Schema migrations tests', () => {
       await eventStore.readStream<OrderInitiated>(orderId);
 
     assertTrue(readOrderResult.streamExists);
-    assertDeepEqual(readOrderResult.currentStreamVersion, 1n);
-    assertDeepEqual(readOrderResult.events.length, 1);
+    assertDeepEqual(1n, readOrderResult.currentStreamVersion);
+    assertDeepEqual(1, readOrderResult.events.length);
 
     return {
       shoppingCart: {
@@ -330,7 +345,7 @@ void describe('Schema migrations tests', () => {
       partition: undefined,
     });
 
-    assertDeepEqual(shoppingCartCheckpoint.lastProcessedCheckpoint, null);
+    assertDeepEqual(null, shoppingCartCheckpoint.lastProcessedCheckpoint);
 
     const orderProcessorId = `processor-order-${order.streamId}`;
 
@@ -339,6 +354,6 @@ void describe('Schema migrations tests', () => {
       partition: undefined,
     });
 
-    assertDeepEqual(orderCheckpoint, { lastProcessedCheckpoint: null });
+    assertDeepEqual({ lastProcessedCheckpoint: null }, orderCheckpoint);
   };
 });

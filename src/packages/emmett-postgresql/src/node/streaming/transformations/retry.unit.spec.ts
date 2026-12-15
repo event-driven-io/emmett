@@ -32,7 +32,7 @@ void describe('retry', () => {
       result.push(readResult.value);
     }
 
-    assertDeepEqual(result, [2, 4, 6]);
+    assertDeepEqual([2, 4, 6], result);
   });
 
   void it('retrieses on transient failure and process successfully after retries', async () => {
@@ -63,7 +63,7 @@ void describe('retry', () => {
       result.push(readResult.value);
     }
 
-    assertDeepEqual(result, [2, 4, 6]);
+    assertDeepEqual([2, 4, 6], result);
   });
 
   void it('handle persistent stream errors and propagate them', async () => {
@@ -89,6 +89,6 @@ void describe('retry', () => {
       errorCaught = true;
     }
 
-    assertEqual(errorCaught, true);
+    assertEqual(true, errorCaught);
   });
 });

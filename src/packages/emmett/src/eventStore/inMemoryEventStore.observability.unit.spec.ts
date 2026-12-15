@@ -54,7 +54,7 @@ describe('inMemoryEventStore observability context', () => {
       })
       .then(({ spans }) => {
         // Then
-        assertDeepEqual(handled, [['ItemAdded'], ['CartOpened']]);
+        assertDeepEqual([['ItemAdded'], ['CartOpened']], handled);
         for (const index of [0, 1]) {
           spans
             .hasSingleSpanNamed('emmett.stream.append')

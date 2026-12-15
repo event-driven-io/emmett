@@ -121,7 +121,7 @@ void describe('SQLite processor pool', () => {
     async () => {
       const { consumerPool, seenPool, handled } = await poolSeenBy();
 
-      assertEqual(handled, 1);
+      assertEqual(1, handled);
       assertTrue(seenPool === consumerPool);
     },
   );
@@ -133,7 +133,7 @@ void describe('SQLite processor pool', () => {
       const { consumerPool, seenPool, handled } =
         await poolSeenBy(otherFileName);
 
-      assertEqual(handled, 1);
+      assertEqual(1, handled);
       assertTrue(seenPool !== undefined);
       assertFalse(seenPool === consumerPool);
     },
@@ -209,10 +209,10 @@ void describe('SQLite processor pool', () => {
       const { events } =
         await otherEventStore.readStream<GuestCheckedOut>(orderStreamName);
       assertDeepEqual(
-        events.map(({ type, data }) => ({ type, data })),
         [{ type: 'GuestCheckedOut', data: { guestId } }],
+        events.map(({ type, data }) => ({ type, data })),
       );
-      assertDeepEqual(committedInConsumerStore, []);
+      assertDeepEqual([], committedInConsumerStore);
     },
   );
 
@@ -241,7 +241,7 @@ void describe('SQLite processor pool', () => {
         });
 
       assertTrue(seenPool === consumerPool);
-      assertDeepEqual(committedInConsumerStore, [orderStreamName]);
+      assertDeepEqual([orderStreamName], committedInConsumerStore);
     },
   );
 
@@ -261,7 +261,7 @@ void describe('SQLite processor pool', () => {
           processorConnection: { fileName },
         });
 
-      assertDeepEqual(committedInConsumerStore, [orderStreamName]);
+      assertDeepEqual([orderStreamName], committedInConsumerStore);
     },
   );
 
@@ -299,7 +299,7 @@ void describe('SQLite processor pool', () => {
 
       await consumer.start();
 
-      assertEqual(handled.length, guestIds.length);
+      assertEqual(guestIds.length, handled.length);
     },
   );
 });

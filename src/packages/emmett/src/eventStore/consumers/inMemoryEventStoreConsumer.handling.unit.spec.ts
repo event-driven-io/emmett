@@ -114,7 +114,7 @@ void describe('In-memory event store started consumer', () => {
         // Then
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(projected, stored);
+        assertDeepEqual(stored, projected);
       },
     );
 
@@ -202,8 +202,8 @@ void describe('In-memory event store started consumer', () => {
         // Then
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(firstResult, stored);
-        assertDeepEqual(secondResult, stored);
+        assertDeepEqual(stored, firstResult);
+        assertDeepEqual(stored, secondResult);
 
         // And closing the first one keeps the second one consuming
         await first.close();
@@ -222,7 +222,7 @@ void describe('In-memory event store started consumer', () => {
           await eventStore.readStream<GuestStayEvent>(
             `guestStay-${otherGuestId}`,
           );
-        assertDeepEqual(secondResult, [...stored, ...newStored]);
+        assertDeepEqual([...stored, ...newStored], secondResult);
       },
     );
   });
@@ -368,10 +368,10 @@ void describe('In-memory event store started consumer', () => {
           });
 
         assertDeepEqual(
-          storeTracer.spans.map((s) => s.name),
           storeSpanNamesBeforeStart,
+          storeTracer.spans.map((s) => s.name),
         );
-        assertDeepEqual(storeLogs, []);
+        assertDeepEqual([], storeLogs);
       },
     );
 
@@ -427,18 +427,18 @@ void describe('In-memory event store started consumer', () => {
                 'emt:in_memory',
               );
             assertDeepEqual(
+              [],
               spanNames.filter(
                 (name) =>
                   name.includes('emt:in_memory') ||
                   name.includes('emt:default'),
               ),
-              [],
             );
             assertDeepEqual(
+              [],
               metricAttributeKeys.filter((key) =>
                 key.startsWith('messaging.destination.'),
               ),
-              [],
             );
           });
       },
@@ -592,7 +592,7 @@ void describe('In-memory event store started consumer', () => {
               return events.map((event) => event.metadata.timestamp);
             })
             .then(({ result, metrics }) => {
-              assertDeepEqual(result, [appendedAt, appendedAt]);
+              assertDeepEqual([appendedAt, appendedAt], result);
               metrics
                 .haveGaugeNamed(lagDuration)
                 .recordedValues([30])
@@ -707,7 +707,7 @@ void describe('In-memory event store started consumer', () => {
               return events.map((event) => event.metadata.timestamp);
             })
             .then(({ result, metrics }) => {
-              assertDeepEqual(result, [appendedAt, appendedAt]);
+              assertDeepEqual([appendedAt, appendedAt], result);
               metrics
                 .haveGaugeNamed(lagDuration)
                 .recordedValues([30])
@@ -734,8 +734,8 @@ void describe('In-memory event store started consumer', () => {
         const { events } = await store.readStream(`guestStay-${guestId}`);
 
         assertDeepEqual(
-          events.map((event) => event.metadata.timestamp),
           [passedIn],
+          events.map((event) => event.metadata.timestamp),
         );
       });
 
@@ -773,7 +773,7 @@ void describe('In-memory event store started consumer', () => {
               };
             })
             .then(({ result }) =>
-              assertDeepEqual(result, { fromBeginning: [14], fromEnd: [14] }),
+              assertDeepEqual({ fromBeginning: [14], fromEnd: [14] }, result),
             );
         },
       );
@@ -823,7 +823,7 @@ void describe('In-memory event store started consumer', () => {
               };
             })
             .then(({ result }) =>
-              assertDeepEqual(result, { reads: 1, first: [0], second: [0] }),
+              assertDeepEqual({ reads: 1, first: [0], second: [0] }, result),
             );
         },
       );
@@ -849,7 +849,7 @@ void describe('In-memory event store started consumer', () => {
               await meter.collect();
               return lagValues(meter, 'guests');
             })
-            .then(({ result }) => assertDeepEqual(result, []));
+            .then(({ result }) => assertDeepEqual([], result));
         },
       );
 
@@ -885,7 +885,7 @@ void describe('In-memory event store started consumer', () => {
               await consumer.close();
               return lagValues(meter, 'failing');
             })
-            .then(({ result }) => assertDeepEqual(result, [4]));
+            .then(({ result }) => assertDeepEqual([4], result));
         },
       );
 
@@ -928,7 +928,7 @@ void describe('In-memory event store started consumer', () => {
               await consumer.close();
               return lagValues(meter, 'guests');
             })
-            .then(({ result }) => assertDeepEqual(result, [4]));
+            .then(({ result }) => assertDeepEqual([4], result));
         },
       );
 
@@ -956,7 +956,7 @@ void describe('In-memory event store started consumer', () => {
               await consumer.close();
               return lagValues(meter, 'guests');
             })
-            .then(({ result }) => assertDeepEqual(result, [4]));
+            .then(({ result }) => assertDeepEqual([4], result));
         },
       );
 
@@ -979,7 +979,7 @@ void describe('In-memory event store started consumer', () => {
               await consumer.close();
               return lagValues(meter, 'guests');
             })
-            .then(({ result }) => assertDeepEqual(result, [0]));
+            .then(({ result }) => assertDeepEqual([0], result));
         },
       );
 
@@ -1022,7 +1022,7 @@ void describe('In-memory event store started consumer', () => {
               await consumer.close();
               return lagValues(meter, 'guests');
             })
-            .then(({ result }) => assertDeepEqual(result, [0]));
+            .then(({ result }) => assertDeepEqual([0], result));
         },
       );
 
@@ -1083,7 +1083,7 @@ void describe('In-memory event store started consumer', () => {
               };
             })
             .then(({ result }) =>
-              assertDeepEqual(result, { withoutStore: [4], notStoring: [4] }),
+              assertDeepEqual({ withoutStore: [4], notStoring: [4] }, result),
             );
         },
       );
@@ -1119,7 +1119,7 @@ void describe('In-memory event store started consumer', () => {
 
         const calls = outputs.reduce((sum, o) => sum + o.mock.calls.length, 0);
 
-        assertEqual(calls, 0);
+        assertEqual(0, calls);
       },
     );
   });
@@ -1160,7 +1160,7 @@ void describe('In-memory event store started consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(result, stored);
+        assertDeepEqual(stored, result);
       },
     );
 
@@ -1198,7 +1198,7 @@ void describe('In-memory event store started consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(result, stored);
+        assertDeepEqual(stored, result);
       },
     );
 
@@ -1247,7 +1247,7 @@ void describe('In-memory event store started consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(result, stored.slice(initialEvents.length));
+        assertDeepEqual(stored.slice(initialEvents.length), result);
       },
     );
 
@@ -1294,7 +1294,7 @@ void describe('In-memory event store started consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(result, stored);
+        assertDeepEqual(stored, result);
       },
     );
 
@@ -1351,8 +1351,8 @@ void describe('In-memory event store started consumer', () => {
           // while the END processor sees only messages appended after start
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(fromBeginning, stored);
-          assertDeepEqual(fromEnd, stored.slice(initialEvents.length));
+          assertDeepEqual(stored, fromBeginning);
+          assertDeepEqual(stored.slice(initialEvents.length), fromEnd);
         },
       );
 
@@ -1411,10 +1411,10 @@ void describe('In-memory event store started consumer', () => {
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(fromResuming, stored.slice(initialEvents.length));
+          assertDeepEqual(stored.slice(initialEvents.length), fromResuming);
           assertDeepEqual(
-            fromEnd,
             stored.slice(initialEvents.length + backlogEvents.length),
+            fromEnd,
           );
         },
       );
@@ -1467,8 +1467,8 @@ void describe('In-memory event store started consumer', () => {
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(firstEnd, stored.slice(initialEvents.length));
-          assertDeepEqual(secondEnd, stored.slice(initialEvents.length));
+          assertDeepEqual(stored.slice(initialEvents.length), firstEnd);
+          assertDeepEqual(stored.slice(initialEvents.length), secondEnd);
         },
       );
     });
@@ -1516,7 +1516,7 @@ void describe('In-memory event store started consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(fromEnd, stored.slice(initialEvents.length));
+        assertDeepEqual(stored.slice(initialEvents.length), fromEnd);
       },
     );
 
@@ -1593,8 +1593,8 @@ void describe('In-memory event store started consumer', () => {
           const expectedSecondRun =
             startFrom === 'BEGINNING' ? stored : stored.slice(firstRunEnd);
 
-          assertDeepEqual(firstRun, expectedFirstRun);
-          assertDeepEqual(secondRun, expectedSecondRun);
+          assertDeepEqual(expectedFirstRun, firstRun);
+          assertDeepEqual(expectedSecondRun, secondRun);
         },
       );
 
@@ -1667,8 +1667,8 @@ void describe('In-memory event store started consumer', () => {
           const expectedSecondRun =
             startFrom === 'BEGINNING' ? stored : stored.slice(firstRunEnd);
 
-          assertDeepEqual(firstRun, expectedFirstRun);
-          assertDeepEqual(secondRun, expectedSecondRun);
+          assertDeepEqual(expectedFirstRun, firstRun);
+          assertDeepEqual(expectedSecondRun, secondRun);
         },
       );
     });
@@ -1722,7 +1722,7 @@ void describe('In-memory event store started consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(result, stored.slice(initialEvents.length));
+        assertDeepEqual(stored.slice(initialEvents.length), result);
       },
     );
 
@@ -1783,7 +1783,7 @@ void describe('In-memory event store started consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(result, stored.slice(initialEvents.length));
+        assertDeepEqual(stored.slice(initialEvents.length), result);
       },
     );
 
@@ -1829,7 +1829,7 @@ void describe('In-memory event store started consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(result, stored.slice(initialEvents.length));
+        assertDeepEqual(stored.slice(initialEvents.length), result);
       },
     );
 
@@ -1868,7 +1868,7 @@ void describe('In-memory event store started consumer', () => {
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(result, stored);
+        assertDeepEqual(stored, result);
       },
     );
 
@@ -1931,8 +1931,8 @@ void describe('In-memory event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          result,
           stored.slice(initialEvents.length + firstBatch.length),
+          result,
         );
       },
     );
@@ -1978,8 +1978,8 @@ void describe('In-memory event store started consumer', () => {
         const { events: storedAfterFirstRun } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          result,
           storedAfterFirstRun.slice(initialEvents.length),
+          result,
         );
         await consumer.stop();
 
@@ -2002,8 +2002,8 @@ void describe('In-memory event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          result,
           stored.slice(initialEvents.length + firstBatch.length),
+          result,
         );
       },
     );
@@ -2054,8 +2054,8 @@ void describe('In-memory event store started consumer', () => {
         const { events: storedAfterFirstRun } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          result,
           storedAfterFirstRun.slice(initialEvents.length),
+          result,
         );
 
         await firstConsumer.close();
@@ -2088,8 +2088,8 @@ void describe('In-memory event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          result,
           stored.slice(initialEvents.length + firstBatch.length),
+          result,
         );
       },
     );
@@ -2144,7 +2144,7 @@ void describe('In-memory event store started consumer', () => {
         await consumer2.start();
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(result, stored.slice(1));
+        assertDeepEqual(stored.slice(1), result);
       },
     );
   });

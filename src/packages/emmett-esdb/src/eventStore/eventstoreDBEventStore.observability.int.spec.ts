@@ -108,7 +108,6 @@ void describe('EventStoreDBEventStore observability', () => {
             result.events[0]!.metadata;
 
           assertDeepEqual(
-            { messageId, correlationId, causationId, traceId, spanId },
             {
               messageId: appendedMessageId,
               correlationId: 'generated-correlation',
@@ -117,6 +116,7 @@ void describe('EventStoreDBEventStore observability', () => {
               traceId: 'append-trace',
               spanId: 'append-span',
             },
+            { messageId, correlationId, causationId, traceId, spanId },
           );
         });
     },
@@ -153,11 +153,11 @@ void describe('EventStoreDBEventStore observability', () => {
           const { correlationId, causationId } = result.events[0]!.metadata;
 
           assertDeepEqual(
-            { correlationId, causationId },
             {
               correlationId: 'seeded-correlation',
               causationId: 'triggering-message',
             },
+            { correlationId, causationId },
           );
         });
     },
@@ -354,10 +354,13 @@ void describe('EventStoreDBEventStore observability', () => {
               spans.find(
                 (span) => span.name === `emmett.stream.message.append ${type}`,
               )!.ownContext;
-            assertDeepEqual(traceContextsOf(events), [
-              createSpanOf('CatalogItemAdded'),
-              createSpanOf('CatalogItemRemoved'),
-            ]);
+            assertDeepEqual(
+              [
+                createSpanOf('CatalogItemAdded'),
+                createSpanOf('CatalogItemRemoved'),
+              ],
+              traceContextsOf(events),
+            );
           });
       },
     );
@@ -389,9 +392,10 @@ void describe('EventStoreDBEventStore observability', () => {
             spans
               .haveSpansNamed('emmett.stream.message.append CatalogItemAdded')
               .hasCount(0);
-            assertDeepEqual(traceContextsOf(events), [
-              { traceId: 'user-trace', spanId: 'user-span' },
-            ]);
+            assertDeepEqual(
+              [{ traceId: 'user-trace', spanId: 'user-span' }],
+              traceContextsOf(events),
+            );
           });
       },
     );
@@ -419,7 +423,7 @@ void describe('EventStoreDBEventStore observability', () => {
             const append = result.spans.find(
               (span) => span.name === 'emmett.stream.append',
             )!.ownContext;
-            assertDeepEqual(traceContextsOf(result.events), [append, append]);
+            assertDeepEqual([append, append], traceContextsOf(result.events));
           });
       },
     );
@@ -498,13 +502,8 @@ void describe('EventStoreDBEventStore observability', () => {
             return eventStore.readStream<CatalogItemAdded>(streamName);
           })
           .then(({ spans, result: { events } }) => {
-            assertDeepEqual(calls, 1);
+            assertDeepEqual(1, calls);
             assertDeepEqual(
-              events.map((event) => ({
-                productId: event.data.productId,
-                messageId: event.metadata.messageId,
-                timestamp: event.metadata.timestamp,
-              })),
               [
                 {
                   productId: 'stored-p-1',
@@ -512,6 +511,11 @@ void describe('EventStoreDBEventStore observability', () => {
                   timestamp: downcastTimestamp,
                 },
               ],
+              events.map((event) => ({
+                productId: event.data.productId,
+                messageId: event.metadata.messageId,
+                timestamp: event.metadata.timestamp,
+              })),
             );
             spans
               .hasSingleSpanNamed(
@@ -552,7 +556,7 @@ void describe('EventStoreDBEventStore observability', () => {
       'stores the store clock time in the event metadata',
       withDeadline,
       async () => {
-        assertDeepEqual(await appendAndRead(undefined), [appendedAt]);
+        assertDeepEqual([appendedAt], await appendAndRead(undefined));
       },
     );
 
@@ -562,9 +566,10 @@ void describe('EventStoreDBEventStore observability', () => {
       async () => {
         const passedIn = new Date('2026-12-01T08:00:00Z');
 
-        assertDeepEqual(await appendAndRead({ timestamp: passedIn }), [
-          passedIn,
-        ]);
+        assertDeepEqual(
+          [passedIn],
+          await appendAndRead({ timestamp: passedIn }),
+        );
       },
     );
 
@@ -573,8 +578,8 @@ void describe('EventStoreDBEventStore observability', () => {
       withDeadline,
       async () => {
         assertDeepEqual(
-          await appendAndRead({ timestamp: '2026-12-01T08:00:00.000Z' }),
           [new Date('2026-12-01T08:00:00Z')],
+          await appendAndRead({ timestamp: '2026-12-01T08:00:00.000Z' }),
         );
       },
     );
@@ -583,9 +588,10 @@ void describe('EventStoreDBEventStore observability', () => {
       'stores the store clock time when the timestamp passed in the message metadata is not a date',
       withDeadline,
       async () => {
-        assertDeepEqual(await appendAndRead({ timestamp: 'not a date' }), [
-          appendedAt,
-        ]);
+        assertDeepEqual(
+          [appendedAt],
+          await appendAndRead({ timestamp: 'not a date' }),
+        );
       },
     );
 
@@ -611,8 +617,8 @@ void describe('EventStoreDBEventStore observability', () => {
           await getEventStoreDBEventStore(client).readStream(streamName);
 
         assertDeepEqual(
-          events.map((event) => event.metadata.timestamp),
           recorded,
+          events.map((event) => event.metadata.timestamp),
         );
       },
     );

@@ -56,12 +56,8 @@ void describe('streamExists', () => {
   });
 
   afterAll(async () => {
-    try {
-      await pool?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await pool?.close();
+    await database?.close();
   });
 
   const events: ShoppingCartEvent[] = [

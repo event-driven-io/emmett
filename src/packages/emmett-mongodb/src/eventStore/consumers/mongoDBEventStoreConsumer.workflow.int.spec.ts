@@ -141,12 +141,8 @@ void describe('MongoDB event store workflow processor', () => {
   });
 
   afterAll(async () => {
-    try {
-      await eventStore?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await eventStore?.close();
+    await database?.close();
   });
 
   void it('ignores a message without a workflow id', withDeadline, async () => {
@@ -237,14 +233,14 @@ void describe('MongoDB event store workflow processor', () => {
 
       assertThatArray(events).isNotEmpty();
       assertEqual(
-        events[0]!.type,
         'GroupCheckoutWorkflow:InitiateGroupCheckout',
+        events[0]!.type,
       );
-      assertEqual(events[0]!.kind, 'Command');
-      assertEqual(events[1]!.type, 'GroupCheckoutInitiated');
-      assertEqual(events[1]!.kind, 'Event');
-      assertEqual(events[2]!.type, 'CheckOut');
-      assertEqual(events[2]!.kind, 'Command');
+      assertEqual('Command', events[0]!.kind);
+      assertEqual('GroupCheckoutInitiated', events[1]!.type);
+      assertEqual('Event', events[1]!.kind);
+      assertEqual('CheckOut', events[2]!.type);
+      assertEqual('Command', events[2]!.kind);
       assertThatArray(events).hasSize(3);
     },
   );
@@ -303,8 +299,8 @@ void describe('MongoDB event store workflow processor', () => {
       await consumer.start();
 
       assertDeepEqual(
-        committed.filter((streamName) => streamName === workflowStream),
         [workflowStream, workflowStream],
+        committed.filter((streamName) => streamName === workflowStream),
       );
     },
   );
@@ -378,16 +374,16 @@ void describe('MongoDB event store workflow processor', () => {
       const { events: inWorkflowDatabase } =
         await workflowStore.readStream(workflowStream);
       assertDeepEqual(
-        committed.filter((streamName) => streamName === workflowStream),
         [],
+        committed.filter((streamName) => streamName === workflowStream),
       );
       assertDeepEqual(
-        inConsumerDatabase.map(({ type }) => type),
         ['GroupCheckoutWorkflow:InitiateGroupCheckout'],
+        inConsumerDatabase.map(({ type }) => type),
       );
       assertDeepEqual(
-        inWorkflowDatabase.map(({ type }) => type),
         ['GroupCheckoutInitiated', 'CheckOut'],
+        inWorkflowDatabase.map(({ type }) => type),
       );
     },
   );
@@ -441,16 +437,16 @@ void describe('MongoDB event store workflow processor', () => {
 
       assertThatArray(events).isNotEmpty();
       assertEqual(
-        events[0]!.type,
         'GroupCheckoutWorkflow:InitiateGroupCheckout',
+        events[0]!.type,
       );
-      assertEqual(events[0]!.kind, 'Command');
-      assertEqual(events[1]!.type, 'GroupCheckoutInitiated');
-      assertEqual(events[1]!.kind, 'Event');
-      assertEqual(events[2]!.type, 'CheckOut');
-      assertEqual(events[2]!.kind, 'Command');
-      assertEqual(events[3]!.type, 'CheckOut');
-      assertEqual(events[3]!.kind, 'Command');
+      assertEqual('Command', events[0]!.kind);
+      assertEqual('GroupCheckoutInitiated', events[1]!.type);
+      assertEqual('Event', events[1]!.kind);
+      assertEqual('CheckOut', events[2]!.type);
+      assertEqual('Command', events[2]!.kind);
+      assertEqual('CheckOut', events[3]!.type);
+      assertEqual('Command', events[3]!.kind);
     },
   );
 
@@ -898,8 +894,8 @@ void describe('MongoDB event store workflow processor', () => {
       );
       const initiatedIndex = eventTypes.indexOf('GroupCheckoutInitiated');
       assertEqual(
-        initiateIndex < initiatedIndex,
         true,
+        initiateIndex < initiatedIndex,
         'Prefixed input should appear before its output',
       );
 
@@ -908,8 +904,8 @@ void describe('MongoDB event store workflow processor', () => {
       );
       const completedIndex = eventTypes.indexOf('GroupCheckoutCompleted');
       assertEqual(
-        guestCheckedOutIndex < completedIndex,
         true,
+        guestCheckedOutIndex < completedIndex,
         'Prefixed external input should appear before completion output',
       );
     },

@@ -27,12 +27,8 @@ void describe('MongoDBEventStore onAfterCommit', () => {
   });
 
   afterAll(async () => {
-    try {
-      await client.close();
-      await database.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await client.close();
+    await database.close();
   });
 
   void it('calls onAfterCommit hook after events append', async () => {

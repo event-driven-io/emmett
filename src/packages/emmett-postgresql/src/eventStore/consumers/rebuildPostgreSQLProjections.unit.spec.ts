@@ -22,7 +22,7 @@ void describe('rebuildPostgreSQLProjections', () => {
       });
 
       // Then
-      assertEqual(consumer.processors.length, 1);
+      assertEqual(1, consumer.processors.length);
     });
 
     void it('should generate processorId from projection name', () => {
@@ -42,8 +42,8 @@ void describe('rebuildPostgreSQLProjections', () => {
       // Then
       // Single projection option uses different format than projections array
       assertEqual(
-        consumer.processors[0]!.id,
         `emt:processor:projector:${projectionName}`,
+        consumer.processors[0]!.id,
       );
     });
 
@@ -62,7 +62,7 @@ void describe('rebuildPostgreSQLProjections', () => {
       });
 
       // Then
-      assertEqual(consumer.processors[0]!.type, 'projector');
+      assertEqual('projector', consumer.processors[0]!.type);
     });
   });
 
@@ -90,14 +90,14 @@ void describe('rebuildPostgreSQLProjections', () => {
       });
 
       // Then
-      assertEqual(consumer.processors.length, 2);
+      assertEqual(2, consumer.processors.length);
       assertEqual(
-        consumer.processors[0]!.id,
         `emt:processor:projector:${projection1Name}`,
+        consumer.processors[0]!.id,
       );
       assertEqual(
-        consumer.processors[1]!.id,
         `emt:processor:projector:${projection2Name}`,
+        consumer.processors[1]!.id,
       );
     });
 
@@ -128,14 +128,14 @@ void describe('rebuildPostgreSQLProjections', () => {
       });
 
       // Then
-      assertEqual(consumer.processors.length, 2);
+      assertEqual(2, consumer.processors.length);
       assertEqual(
-        consumer.processors[0]!.id,
         `emt:processor:projector:${projection1Name}`,
+        consumer.processors[0]!.id,
       );
       assertEqual(
-        consumer.processors[1]!.id,
         `emt:processor:projector:${projection2Name}`,
+        consumer.processors[1]!.id,
       );
     });
 
@@ -164,14 +164,14 @@ void describe('rebuildPostgreSQLProjections', () => {
       });
 
       // Then
-      assertEqual(consumer.processors.length, 2);
+      assertEqual(2, consumer.processors.length);
       assertEqual(
-        consumer.processors[0]!.id,
         `emt:processor:projector:${projection1Name}`,
+        consumer.processors[0]!.id,
       );
       assertEqual(
-        consumer.processors[1]!.id,
         `emt:processor:projector:${projection2Name}`,
+        consumer.processors[1]!.id,
       );
     });
   });
@@ -198,7 +198,7 @@ void describe('rebuildPostgreSQLProjections', () => {
       });
 
       // Then
-      assertEqual(consumer.processors[0]!.id, customProcessorId);
+      assertEqual(customProcessorId, consumer.processors[0]!.id);
     });
   });
 
@@ -287,7 +287,7 @@ void describe('rebuildPostgreSQLProjections', () => {
       });
 
       // Then
-      assertEqual(consumer.consumerId, customConsumerId);
+      assertEqual(customConsumerId, consumer.consumerId);
     });
   });
 

@@ -240,11 +240,14 @@ void describe('EventStoreDB event store consumer', () => {
 
       await consumer.start();
 
-      assertMatches(await summaries.findOne((d) => d._id === streamName), {
-        _id: streamName,
-        status: 'confirmed',
-        productItemsCount: productItem.quantity,
-      });
+      assertMatches(
+        {
+          _id: streamName,
+          status: 'confirmed',
+          productItemsCount: productItem.quantity,
+        },
+        await summaries.findOne((d) => d._id === streamName),
+      );
     });
 
     void it('leaves the event store usable after the consumer is closed', async () => {

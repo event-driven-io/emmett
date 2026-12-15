@@ -23,10 +23,10 @@ void describe('MessageSourceCaughtUp', () => {
     const caughtUp = MessageSourceCaughtUp(checkpoint);
 
     assertEqual(
-      getCheckpoint(caughtUp as unknown as RecordedMessage),
       checkpoint,
+      getCheckpoint(caughtUp as unknown as RecordedMessage),
     );
-    assertEqual(caughtUp.data.checkpoint, checkpoint);
+    assertEqual(checkpoint, caughtUp.data.checkpoint);
   });
 
   void it('recognises itself and nothing else', () => {

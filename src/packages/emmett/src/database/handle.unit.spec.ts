@@ -37,12 +37,12 @@ void describe('InMemoryDatabase Handle Operations', () => {
     const resultInMemoryDatabase = await users.handle(nonExistingId, handle, {
       expectedVersion: 'DOCUMENT_EXISTS',
     });
-    assertEqual(resultInMemoryDatabase.successful, false);
-    assertEqual(resultInMemoryDatabase.document, null);
+    assertEqual(false, resultInMemoryDatabase.successful);
+    assertEqual(null, resultInMemoryDatabase.document);
     const inMemoryDatabaseDoc = await users.findOne(
       ({ _id }) => _id === nonExistingId,
     );
-    assertEqual(inMemoryDatabaseDoc, null);
+    assertEqual(null, inMemoryDatabaseDoc);
   });
 
   void it('should NOT insert a new document if it does not exist and expected is numeric value', async () => {
@@ -54,12 +54,12 @@ void describe('InMemoryDatabase Handle Operations', () => {
       expectedVersion: 1n,
     });
 
-    assertEqual(resultInMemoryDatabase.successful, false);
-    assertEqual(resultInMemoryDatabase.document, null);
+    assertEqual(false, resultInMemoryDatabase.successful);
+    assertEqual(null, resultInMemoryDatabase.document);
     const inMemoryDatabaseDoc = await users.findOne(
       ({ _id }) => _id === nonExistingId,
     );
-    assertEqual(inMemoryDatabaseDoc, null);
+    assertEqual(null, inMemoryDatabaseDoc);
   });
 
   void it('should replace an existing document when expected version matches', async () => {
@@ -74,17 +74,23 @@ void describe('InMemoryDatabase Handle Operations', () => {
     );
 
     assertOk(resultInMemoryDatabase.successful);
-    assertDeepEqual(resultInMemoryDatabase.document, {
-      ...updatedDoc,
-      _version: 2n,
-    });
+    assertDeepEqual<unknown>(
+      {
+        ...updatedDoc,
+        _version: 2n,
+      },
+      resultInMemoryDatabase.document,
+    );
     const inMemoryDatabaseDoc = await users.findOne(
       ({ _id }) => _id === inMemoryDatabaseInsertResult.insertedId,
     );
-    assertDeepEqual(inMemoryDatabaseDoc, {
-      ...updatedDoc,
-      _version: 2n,
-    });
+    assertDeepEqual(
+      {
+        ...updatedDoc,
+        _version: 2n,
+      },
+      inMemoryDatabaseDoc,
+    );
   });
   void it('should NOT replace an existing document when expected DOCUMENT_DOES_NOT_EXIST', async () => {
     const existingDoc: User = { _id: 'test', name: 'John', age: 25 };
@@ -98,18 +104,24 @@ void describe('InMemoryDatabase Handle Operations', () => {
         expectedVersion: 'DOCUMENT_DOES_NOT_EXIST',
       },
     );
-    assertEqual(resultInMemoryDatabase.successful, false);
-    assertDeepEqual(resultInMemoryDatabase.document, {
-      ...existingDoc,
-      _version: 1n,
-    });
+    assertEqual(false, resultInMemoryDatabase.successful);
+    assertDeepEqual<unknown>(
+      {
+        ...existingDoc,
+        _version: 1n,
+      },
+      resultInMemoryDatabase.document,
+    );
     const inMemoryDatabaseDoc = await users.findOne(
       ({ _id }) => _id === inMemoryDatabaseInsertResult.insertedId,
     );
-    assertDeepEqual(inMemoryDatabaseDoc, {
-      ...existingDoc,
-      _version: 1n,
-    });
+    assertDeepEqual(
+      {
+        ...existingDoc,
+        _version: 1n,
+      },
+      inMemoryDatabaseDoc,
+    );
   });
   void it('should NOT replace an existing document when expected version is mismatched ', async () => {
     const existingDoc: User = { _id: 'test', name: 'John', age: 25 };
@@ -123,18 +135,24 @@ void describe('InMemoryDatabase Handle Operations', () => {
         expectedVersion: 333n,
       },
     );
-    assertEqual(resultInMemoryDatabase.successful, false);
-    assertDeepEqual(resultInMemoryDatabase.document, {
-      ...existingDoc,
-      _version: 1n,
-    });
+    assertEqual(false, resultInMemoryDatabase.successful);
+    assertDeepEqual<unknown>(
+      {
+        ...existingDoc,
+        _version: 1n,
+      },
+      resultInMemoryDatabase.document,
+    );
     const inMemoryDatabaseDoc = await users.findOne(
       ({ _id }) => _id === inMemoryDatabaseInsertResult.insertedId,
     );
-    assertDeepEqual(inMemoryDatabaseDoc, {
-      ...existingDoc,
-      _version: 1n,
-    });
+    assertDeepEqual(
+      {
+        ...existingDoc,
+        _version: 1n,
+      },
+      inMemoryDatabaseDoc,
+    );
   });
   void it('should delete an existing document when expected version matches', async () => {
     const existingDoc: User = { name: 'John', age: 25 };
@@ -148,11 +166,11 @@ void describe('InMemoryDatabase Handle Operations', () => {
       },
     );
     assertOk(resultInMemoryDatabase.successful);
-    assertEqual(resultInMemoryDatabase.document, null);
+    assertEqual(null, resultInMemoryDatabase.document);
     const inMemoryDatabaseDoc = await users.findOne(
       ({ _id }) => _id === inMemoryDatabaseInsertResult.insertedId,
     );
-    assertEqual(inMemoryDatabaseDoc, null);
+    assertEqual(null, inMemoryDatabaseDoc);
   });
   void it('should NOT delete an existing document when expected DOCUMENT_DOES_NOT_EXIST', async () => {
     const existingDoc: User = { name: 'John', age: 25 };
@@ -165,20 +183,26 @@ void describe('InMemoryDatabase Handle Operations', () => {
         expectedVersion: 'DOCUMENT_DOES_NOT_EXIST',
       },
     );
-    assertEqual(resultInMemoryDatabase.successful, false);
-    assertDeepEqual(resultInMemoryDatabase.document, {
-      ...existingDoc,
-      _id: inMemoryDatabaseInsertResult.insertedId!,
-      _version: 1n,
-    });
+    assertEqual(false, resultInMemoryDatabase.successful);
+    assertDeepEqual(
+      {
+        ...existingDoc,
+        _id: inMemoryDatabaseInsertResult.insertedId!,
+        _version: 1n,
+      },
+      resultInMemoryDatabase.document,
+    );
     const inMemoryDatabaseDoc = await users.findOne(
       ({ _id }) => _id === inMemoryDatabaseInsertResult.insertedId,
     );
-    assertDeepEqual(inMemoryDatabaseDoc, {
-      ...existingDoc,
-      _id: inMemoryDatabaseInsertResult.insertedId!,
-      _version: 1n,
-    });
+    assertDeepEqual(
+      {
+        ...existingDoc,
+        _id: inMemoryDatabaseInsertResult.insertedId!,
+        _version: 1n,
+      },
+      inMemoryDatabaseDoc,
+    );
   });
   void it('should NOT delete an existing document when expected version is mismatched', async () => {
     const existingDoc: User = { name: 'John', age: 25 };
@@ -191,19 +215,25 @@ void describe('InMemoryDatabase Handle Operations', () => {
         expectedVersion: 333n,
       },
     );
-    assertEqual(resultInMemoryDatabase.successful, false);
-    assertDeepEqual(resultInMemoryDatabase.document, {
-      ...existingDoc,
-      _id: inMemoryDatabaseInsertResult.insertedId!,
-      _version: 1n,
-    });
+    assertEqual(false, resultInMemoryDatabase.successful);
+    assertDeepEqual(
+      {
+        ...existingDoc,
+        _id: inMemoryDatabaseInsertResult.insertedId!,
+        _version: 1n,
+      },
+      resultInMemoryDatabase.document,
+    );
     const inMemoryDatabaseDoc = await users.findOne(
       ({ _id }) => _id === inMemoryDatabaseInsertResult.insertedId,
     );
-    assertDeepEqual(inMemoryDatabaseDoc, {
-      ...existingDoc,
-      _id: inMemoryDatabaseInsertResult.insertedId!,
-      _version: 1n,
-    });
+    assertDeepEqual(
+      {
+        ...existingDoc,
+        _id: inMemoryDatabaseInsertResult.insertedId!,
+        _version: 1n,
+      },
+      inMemoryDatabaseDoc,
+    );
   });
 });

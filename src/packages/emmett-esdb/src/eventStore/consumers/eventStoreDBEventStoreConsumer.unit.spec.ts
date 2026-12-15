@@ -210,8 +210,8 @@ void describe('eventStoreDBEventStoreConsumer injected message source', () => {
     assertEqual(processor, registered);
     assertEqual(processor, registeredAsProjector);
     assertEqual(processor, registeredAsWorkflow);
-    assertEqual(consumer.processors[0], processor);
-    assertEqual(consumer.processors.length, 1);
+    assertEqual<unknown>(processor, consumer.processors[0]);
+    assertEqual(1, consumer.processors.length);
     await consumer.close();
   });
 });

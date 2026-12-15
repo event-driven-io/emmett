@@ -45,27 +45,27 @@ void describe('send', () => {
     const response = await withContext((c) =>
       send(c, 200, { body: { message: 'ok' } }),
     );
-    assertEqual(response.status, 200);
-    assertDeepEqual(await response.json(), { message: 'ok' });
+    assertEqual(200, response.status);
+    assertDeepEqual({ message: 'ok' }, await response.json());
   });
 
   void it('sends status only when no body', async () => {
     const response = await withContext((c) => send(c, 204));
-    assertEqual(response.status, 204);
+    assertEqual(204, response.status);
   });
 
   void it('sets Location header when provided', async () => {
     const response = await withContext((c) =>
       send(c, 200, { location: '/items/1', body: 'x' }),
     );
-    assertEqual(response.headers.get('location'), '/items/1');
+    assertEqual('/items/1', response.headers.get('location'));
   });
 
   void it('sets ETag header when provided', async () => {
     const response = await withContext((c) =>
       send(c, 200, { eTag: toWeakETag(42), body: 'x' }),
     );
-    assertEqual(response.headers.get('etag'), 'W/"42"');
+    assertEqual('W/"42"', response.headers.get('etag'));
   });
 });
 
@@ -81,7 +81,7 @@ void describe('ResponseFromEvents', () => {
       }),
     );
 
-    assertEqual(response.status, 202);
+    assertEqual(202, response.status);
   });
 
   void it('maps a matching event from a complete handler result', async () => {
@@ -115,11 +115,14 @@ void describe('ResponseFromEvents', () => {
       });
     });
 
-    assertEqual(response.status, 409);
-    assertMatches(await response.json(), {
-      status: 409,
-      detail: 'Only 2 items are available',
-    });
+    assertEqual(409, response.status);
+    assertMatches(
+      {
+        status: 409,
+        detail: 'Only 2 items are available',
+      },
+      await response.json(),
+    );
   });
 
   void it('uses the complete result in a success response callback', async () => {
@@ -139,8 +142,8 @@ void describe('ResponseFromEvents', () => {
       }),
     );
 
-    assertEqual(response.status, 204);
-    assertEqual(response.headers.get('etag'), 'W/"4"');
+    assertEqual(204, response.status);
+    assertEqual('W/"4"', response.headers.get('etag'));
   });
 });
 
@@ -150,8 +153,8 @@ void describe('sendCreated', () => {
       (c) => sendCreated(c, { createdId: 'abc' }),
       'http://localhost/items',
     );
-    assertEqual(response.status, 201);
-    assertDeepEqual(await response.json(), { id: 'abc' });
+    assertEqual(201, response.status);
+    assertDeepEqual({ id: 'abc' }, await response.json());
     assertOk(response.headers.get('location')?.endsWith('/items/abc'));
   });
 
@@ -159,36 +162,36 @@ void describe('sendCreated', () => {
     const response = await withContext((c) =>
       sendCreated(c, { createdId: 'abc', body: { name: 'test' } }),
     );
-    assertDeepEqual(await response.json(), { id: 'abc', name: 'test' });
+    assertDeepEqual({ id: 'abc', name: 'test' }, await response.json());
   });
 
   void it('uses provided url as Location when url is given', async () => {
     const response = await withContext((c) =>
       sendCreated(c, { url: '/custom/url' }),
     );
-    assertEqual(response.headers.get('location'), '/custom/url');
+    assertEqual('/custom/url', response.headers.get('location'));
   });
 
   void it('uses body as-is when url is provided without createdId', async () => {
     const response = await withContext((c) =>
       sendCreated(c, { url: '/custom/url', body: { name: 'test' } }),
     );
-    assertDeepEqual(await response.json(), { name: 'test' });
+    assertDeepEqual({ name: 'test' }, await response.json());
   });
 
   void it('uses provided url and sets id in body when both url and createdId are given', async () => {
     const response = await withContext((c) =>
       sendCreated(c, { url: '/custom/url', createdId: 'abc' }),
     );
-    assertEqual(response.headers.get('location'), '/custom/url');
-    assertDeepEqual(await response.json(), { id: 'abc' });
+    assertEqual('/custom/url', response.headers.get('location'));
+    assertDeepEqual({ id: 'abc' }, await response.json());
   });
 
   void it('sets ETag header when provided', async () => {
     const response = await withContext((c) =>
       sendCreated(c, { createdId: 'abc', eTag: toWeakETag(1) }),
     );
-    assertEqual(response.headers.get('etag'), 'W/"1"');
+    assertEqual('W/"1"', response.headers.get('etag'));
   });
 });
 
@@ -197,38 +200,38 @@ void describe('sendAccepted', () => {
     const response = await withContext((c) =>
       sendAccepted(c, { location: '/items/123' }),
     );
-    assertEqual(response.status, 202);
-    assertEqual(response.headers.get('location'), '/items/123');
+    assertEqual(202, response.status);
+    assertEqual('/items/123', response.headers.get('location'));
   });
 
   void it('returns 202 with body and Location header', async () => {
     const response = await withContext((c) =>
       sendAccepted(c, { location: '/items/123', body: { status: 'pending' } }),
     );
-    assertEqual(response.status, 202);
-    assertDeepEqual(await response.json(), { status: 'pending' });
-    assertEqual(response.headers.get('location'), '/items/123');
+    assertEqual(202, response.status);
+    assertDeepEqual({ status: 'pending' }, await response.json());
+    assertEqual('/items/123', response.headers.get('location'));
   });
 });
 
 void describe('sendNoContent', () => {
   void it('returns 204 with no body', async () => {
     const response = await withContext((c) => sendNoContent(c));
-    assertEqual(response.status, 204);
+    assertEqual(204, response.status);
   });
 
   void it('sets ETag header when provided', async () => {
     const response = await withContext((c) =>
       sendNoContent(c, { eTag: toWeakETag(5) }),
     );
-    assertEqual(response.headers.get('etag'), 'W/"5"');
+    assertEqual('W/"5"', response.headers.get('etag'));
   });
 
   void it('sets Location header when provided', async () => {
     const response = await withContext((c) =>
       sendNoContent(c, { location: '/items/1' }),
     );
-    assertEqual(response.headers.get('location'), '/items/1');
+    assertEqual('/items/1', response.headers.get('location'));
   });
 });
 
@@ -237,7 +240,7 @@ void describe('sendProblem', () => {
     const response = await withContext((c) =>
       sendProblem(c, 400, { problemDetails: 'Bad input' }),
     );
-    assertEqual(response.status, 400);
+    assertEqual(400, response.status);
     assertOk(
       response.headers
         .get('content-type')
@@ -249,10 +252,13 @@ void describe('sendProblem', () => {
     const response = await withContext((c) =>
       sendProblem(c, 422, { problemDetails: 'Validation failed' }),
     );
-    assertMatches(await response.json(), {
-      detail: 'Validation failed',
-      status: 422,
-    });
+    assertMatches(
+      {
+        detail: 'Validation failed',
+        status: 422,
+      },
+      await response.json(),
+    );
   });
 
   void it('uses provided ProblemDocument directly', async () => {
@@ -262,38 +268,44 @@ void describe('sendProblem', () => {
       status: 404,
     });
     const response = await withContext((c) => sendProblem(c, 404, { problem }));
-    assertMatches(await response.json(), {
-      type: 'https://example.com/not-found',
-      title: 'Not Found',
-      status: 404,
-    });
+    assertMatches(
+      {
+        type: 'https://example.com/not-found',
+        title: 'Not Found',
+        status: 404,
+      },
+      await response.json(),
+    );
   });
 
   void it('uses default options when none are provided', async () => {
     const response = await withContext((c) => sendProblem(c, 500));
-    assertEqual(response.status, 500);
+    assertEqual(500, response.status);
     assertOk(
       response.headers
         .get('content-type')
         ?.includes('application/problem+json'),
     );
-    assertMatches(await response.json(), {
-      detail: 'Error occured!',
-      status: 500,
-    });
+    assertMatches(
+      {
+        detail: 'Error occured!',
+        status: 500,
+      },
+      await response.json(),
+    );
   });
 
   void it('sets Location header when provided', async () => {
     const response = await withContext((c) =>
       sendProblem(c, 400, { problemDetails: 'Bad input', location: '/help' }),
     );
-    assertEqual(response.headers.get('location'), '/help');
+    assertEqual('/help', response.headers.get('location'));
   });
 
   void it('sets ETag header when provided', async () => {
     const response = await withContext((c) =>
       sendProblem(c, 409, { problemDetails: 'Conflict', eTag: toWeakETag(3) }),
     );
-    assertEqual(response.headers.get('etag'), 'W/"3"');
+    assertEqual('W/"3"', response.headers.get('etag'));
   });
 });

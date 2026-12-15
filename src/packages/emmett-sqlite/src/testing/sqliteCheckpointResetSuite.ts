@@ -106,8 +106,8 @@ export const registerSQLiteCheckpointResetTests = <
       SQL`SELECT processor_instance_id, status FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
     );
 
-    assertDeepEqual(resetResult, { success: true, newCheckpoint: cp1 });
-    assertDeepEqual(afterReset, { lastCheckpoint: cp1 });
+    assertDeepEqual({ success: true, newCheckpoint: cp1 }, resetResult);
+    assertDeepEqual({ lastCheckpoint: cp1 }, afterReset);
     assertEqual(instanceId, row.rows[0]?.processor_instance_id);
     assertEqual('running', row.rows[0]?.status);
   });
@@ -141,8 +141,8 @@ export const registerSQLiteCheckpointResetTests = <
         checkpointerContext(),
       );
 
-      assertDeepEqual(resetResult, { success: true, newCheckpoint: null });
-      assertDeepEqual(afterReset, { lastCheckpoint: null });
+      assertDeepEqual({ success: true, newCheckpoint: null }, resetResult);
+      assertDeepEqual({ lastCheckpoint: null }, afterReset);
     },
   );
 
@@ -159,8 +159,8 @@ export const registerSQLiteCheckpointResetTests = <
       checkpointerContext(),
     );
 
-    assertDeepEqual(resetResult, { success: true, newCheckpoint: null });
-    assertDeepEqual(afterReset, { lastCheckpoint: null });
+    assertDeepEqual({ success: true, newCheckpoint: null }, resetResult);
+    assertDeepEqual({ lastCheckpoint: null }, afterReset);
   });
 
   void it('sets an explicit position when no checkpoint row exists yet', async () => {
@@ -177,8 +177,8 @@ export const registerSQLiteCheckpointResetTests = <
       checkpointerContext(),
     );
 
-    assertDeepEqual(resetResult, { success: true, newCheckpoint: cp1 });
-    assertDeepEqual(afterReset, { lastCheckpoint: cp1 });
+    assertDeepEqual({ success: true, newCheckpoint: cp1 }, resetResult);
+    assertDeepEqual({ lastCheckpoint: cp1 }, afterReset);
   });
 
   void it.each([
@@ -213,8 +213,8 @@ export const registerSQLiteCheckpointResetTests = <
         checkpointerContext(),
       );
 
-      assertDeepEqual(resetResult, { success: false, reason: 'MISMATCH' });
-      assertDeepEqual(afterReset, { lastCheckpoint: cp3 });
+      assertDeepEqual({ success: false, reason: 'MISMATCH' }, resetResult);
+      assertDeepEqual({ lastCheckpoint: cp3 }, afterReset);
     },
   );
 
@@ -243,8 +243,8 @@ export const registerSQLiteCheckpointResetTests = <
       checkpointerContext(),
     );
 
-    assertDeepEqual(resetResult, { success: true, newCheckpoint: cp1 });
-    assertDeepEqual(afterReset, { lastCheckpoint: cp1 });
+    assertDeepEqual({ success: true, newCheckpoint: cp1 }, resetResult);
+    assertDeepEqual({ lastCheckpoint: cp1 }, afterReset);
   });
 
   void it('causes a subsequent store using the pre-reset checkpoint to return MISMATCH', async () => {
@@ -282,8 +282,8 @@ export const registerSQLiteCheckpointResetTests = <
       checkpointerContext(),
     );
 
-    assertDeepEqual(staleStore, { success: false, reason: 'MISMATCH' });
-    assertDeepEqual(storedAfter, { lastCheckpoint: cp1 });
+    assertDeepEqual({ success: false, reason: 'MISMATCH' }, staleStore);
+    assertDeepEqual({ lastCheckpoint: cp1 }, storedAfter);
   });
 
   void it('rolls back the next batch and stops the consumer without retrying when its checkpoint was reset while it ran', async () => {
@@ -342,16 +342,16 @@ export const registerSQLiteCheckpointResetTests = <
     assertEqual(1, m4Attempts);
     assertFalse(processor.isActive);
     assertDeepEqual(
-      await checkpointer.read({ processorId }, checkpointerContext()),
       { lastCheckpoint: checkpoint1 },
+      await checkpointer.read({ processorId }, checkpointerContext()),
     );
     if (fixture.supportsTransactionRollback) {
       const rows = await pool.execute.query<{ seq: number }>(
         SQL`SELECT seq FROM test_reset_projections WHERE processor_id = ${processorId} ORDER BY id ASC`,
       );
       assertDeepEqual(
-        rows.rows.map((r) => r.seq),
         [1, 2, 3],
+        rows.rows.map((r) => r.seq),
       );
     }
   });
@@ -422,7 +422,7 @@ export const registerSQLiteCheckpointResetTests = <
       { processorId },
       checkpointerContext(),
     );
-    assertDeepEqual(replayed, [2, 3, 4]);
-    assertDeepEqual(storedAfter, { lastCheckpoint: checkpoint4 });
+    assertDeepEqual([2, 3, 4], replayed);
+    assertDeepEqual({ lastCheckpoint: checkpoint4 }, storedAfter);
   });
 };
