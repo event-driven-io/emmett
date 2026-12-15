@@ -73,7 +73,7 @@ describe('inMemoryEventStore observability context', () => {
   });
 
   it('generates persisted message ids from the configured context generator', async () => {
-    const eventStore = getInMemoryEventStore({
+    await using eventStore = getInMemoryEventStore({
       observability: {
         contextGenerator: testObservabilityContextGenerator({
           traceIds: 'trace',
@@ -105,7 +105,7 @@ describe('inMemoryEventStore observability context', () => {
   });
 
   it('a direct append self-instruments the observability id set onto persisted events', async () => {
-    const eventStore = getInMemoryEventStore({
+    await using eventStore = getInMemoryEventStore({
       observability: {
         tracer: noopTracer(),
         contextGenerator: testObservabilityContextGenerator({
@@ -166,7 +166,7 @@ describe('inMemoryEventStore observability context', () => {
       correlationIds: 'corr-1',
       messageIds: ['generated-1'],
     });
-    const eventStore = getInMemoryEventStore({
+    await using eventStore = getInMemoryEventStore({
       observability: {
         tracer: noopTracer(),
         contextGenerator: {
@@ -195,7 +195,7 @@ describe('inMemoryEventStore observability context', () => {
   });
 
   it('a raw append seeds correlation from observability.context', async () => {
-    const eventStore = getInMemoryEventStore({
+    await using eventStore = getInMemoryEventStore({
       observability: {
         contextGenerator: testObservabilityContextGenerator({
           traceIds: 'trace-1',
@@ -223,7 +223,7 @@ describe('inMemoryEventStore observability context', () => {
   });
 
   it('a raw append persists the triggering messageId as causationId when seeded', async () => {
-    const eventStore = getInMemoryEventStore({
+    await using eventStore = getInMemoryEventStore({
       observability: {
         contextGenerator: testObservabilityContextGenerator({
           traceIds: 'trace-1',
@@ -441,7 +441,7 @@ describe('inMemoryEventStore create spans', () => {
       }));
 
   it('rejects the second of two concurrent appends that expect the same stream version', async () => {
-    const eventStore = getInMemoryEventStore();
+    await using eventStore = getInMemoryEventStore();
     const append = (productId: string) =>
       eventStore.appendToStream<ProductItemAdded>(
         'shopping_cart-123',

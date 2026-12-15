@@ -1,5 +1,5 @@
 import { v4 as uuid } from 'uuid';
-import { describe, expectTypeOf, it, onTestFinished } from 'vitest';
+import { describe, expectTypeOf, it } from 'vitest';
 import { getProjectorId } from '../../processors';
 import { projections, type ProjectionDefinition } from '../../projections';
 import {
@@ -63,7 +63,7 @@ const guestStay = () => {
 
 void describe('In-memory event store async projections', () => {
   void it(`append doesn't run async projections`, withDeadline, async () => {
-    const eventStore = getInMemoryEventStore({
+    await using eventStore = getInMemoryEventStore({
       projections: projections.async([
         guestSummaryProjection('asyncSummaries'),
       ]),
@@ -82,7 +82,7 @@ void describe('In-memory event store async projections', () => {
     'consumer with includeAsyncProjections runs them',
     withDeadline,
     async () => {
-      const eventStore = getInMemoryEventStore({
+      await using eventStore = getInMemoryEventStore({
         projections: projections.async([
           guestSummaryProjection('asyncSummaries'),
         ]),
@@ -91,7 +91,6 @@ void describe('In-memory event store async projections', () => {
       const { streamName, events } = guestStay();
 
       void consumer.start();
-      onTestFinished(() => consumer.close());
 
       await eventStore.appendToStream(streamName, events);
       await consumer.whenCaughtUp();
@@ -111,8 +110,8 @@ void describe('In-memory event store async projections', () => {
     },
   );
 
-  void it(`consumer without includeAsyncProjections doesn't add them`, () => {
-    const eventStore = getInMemoryEventStore({
+  void it(`consumer without includeAsyncProjections doesn't add them`, async () => {
+    await using eventStore = getInMemoryEventStore({
       projections: projections.async([
         guestSummaryProjection('asyncSummaries'),
       ]),
@@ -123,8 +122,8 @@ void describe('In-memory event store async projections', () => {
     assertThatArray([...consumer.processors]).isEmpty();
   });
 
-  void it(`consumer with includeAsyncProjections doesn't add inline projections`, () => {
-    const eventStore = getInMemoryEventStore({
+  void it(`consumer with includeAsyncProjections doesn't add inline projections`, async () => {
+    await using eventStore = getInMemoryEventStore({
       projections: [
         ...projections.inline([guestSummaryProjection('inlineSummaries')]),
         ...projections.async([guestSummaryProjection('asyncSummaries')]),
@@ -143,7 +142,7 @@ void describe('In-memory event store async projections', () => {
     'inline projections still run during append',
     withDeadline,
     async () => {
-      const eventStore = getInMemoryEventStore({
+      await using eventStore = getInMemoryEventStore({
         projections: [
           ...projections.inline([guestSummaryProjection('inlineSummaries')]),
           ...projections.async([guestSummaryProjection('asyncSummaries')]),
@@ -202,9 +201,10 @@ void describe('In-memory event store async projections', () => {
         return eventStore;
       }
 
-      const consumer = eventStore.consumer({ includeAsyncProjections: true });
+      await using consumer = eventStore.consumer({
+        includeAsyncProjections: true,
+      });
       void consumer.start();
-      onTestFinished(() => consumer.close());
 
       await eventStore.appendToStream(streamName, events);
       await consumer.whenCaughtUp();
@@ -252,7 +252,7 @@ void describe('In-memory event store async projections', () => {
     `an async projection's checkpoint is in the store's database`,
     withDeadline,
     async () => {
-      const eventStore = getInMemoryEventStore({
+      await using eventStore = getInMemoryEventStore({
         projections: projections.async([
           guestSummaryProjection('asyncSummaries'),
         ]),
@@ -261,7 +261,6 @@ void describe('In-memory event store async projections', () => {
       const { streamName, events } = guestStay();
 
       void consumer.start();
-      onTestFinished(() => consumer.close());
 
       const { lastEventGlobalPosition } = await eventStore.appendToStream(
         streamName,

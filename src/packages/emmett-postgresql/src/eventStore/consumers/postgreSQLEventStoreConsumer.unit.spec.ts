@@ -10,7 +10,7 @@ import {
   type RecordedMessageMetadataWithGlobalPosition,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
-import { describe, expectTypeOf, it, onTestFinished } from 'vitest';
+import { describe, expectTypeOf, it } from 'vitest';
 import type { AnyPostgreSQLEventStoreDriver } from '..';
 import { getPostgreSQLEventStore } from '../postgreSQLEventStore';
 import {
@@ -94,7 +94,7 @@ void describe('PostgreSQL event store consumer', () => {
         },
       };
 
-      const consumer = postgreSQLEventStoreConsumer<Tested>({
+      await using consumer = postgreSQLEventStoreConsumer<Tested>({
         connectionString,
         source: trackedSource,
         processors: [collectingReactor([])],
@@ -118,7 +118,7 @@ void describe('PostgreSQL event store consumer', () => {
         RecordedMessageMetadataWithGlobalPosition
       >({ messages: [] });
       const processor = collectingReactor([]);
-      const consumer = postgreSQLEventStoreConsumer<Tested>({
+      await using consumer = postgreSQLEventStoreConsumer<Tested>({
         connectionString,
         source,
       });
@@ -132,17 +132,12 @@ void describe('PostgreSQL event store consumer', () => {
   });
 
   void describe('created by the event store', () => {
-    void it('is the strongly typed PostgreSQL consumer', () => {
-      const eventStore = getPostgreSQLEventStore({
+    void it('is the strongly typed PostgreSQL consumer', async () => {
+      await using eventStore = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
       });
       const storeConsumer: PostgreSQLEventStoreConsumer = eventStore.consumer();
-
-      onTestFinished(async () => {
-        await storeConsumer.close();
-        await eventStore.close();
-      });
 
       assertEqual('function', typeof storeConsumer.projector);
       assertEqual('function', typeof storeConsumer.reactor);
@@ -151,12 +146,10 @@ void describe('PostgreSQL event store consumer', () => {
   });
 
   void describe('created without a driver', () => {
-    void it('has a type that libraries can export without annotation', () => {
-      const consumer = postgreSQLEventStoreConsumer<Tested>({
+    void it('has a type that libraries can export without annotation', async () => {
+      await using consumer = postgreSQLEventStoreConsumer<Tested>({
         connectionString,
       });
-
-      onTestFinished(() => consumer.close());
 
       expectTypeOf(consumer).toEqualTypeOf<
         PostgreSQLEventStoreConsumer<Tested, AnyPostgreSQLEventStoreDriver>

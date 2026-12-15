@@ -69,7 +69,7 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
     async () => {
       // Given
       const processed: GuestStayEvent[] = [];
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
       });
@@ -88,7 +88,6 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
 
       // When
       void consumer.start();
-      onTestFinished(() => consumer.close());
       await consumer.whenStarted();
 
       await eventStore.appendToStream(`guestStay-${guestId}`, events);
@@ -109,7 +108,7 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
     async () => {
       // Given
       const processed: GuestStayEvent[] = [];
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
       });
@@ -128,7 +127,6 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
 
       // When
       void consumer.start();
-      onTestFinished(() => consumer.close());
       await consumer.whenStarted();
 
       const appendResult = await eventStore.appendToStream(
@@ -151,7 +149,7 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
     withDeadline,
     async () => {
       // Given
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
       });
@@ -166,7 +164,6 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
       ]);
 
       void consumer.start();
-      onTestFinished(() => consumer.close());
       await consumer.whenStarted();
 
       // When

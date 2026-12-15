@@ -5,7 +5,7 @@ import {
 } from '@event-driven-io/emmett';
 import { MongoNotConnectedError } from 'mongodb';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
+import { afterAll, beforeAll, describe, it } from 'vitest';
 import { getMongoDBEventStore, toStreamName } from '.';
 import {
   assertCanAppend,
@@ -48,7 +48,7 @@ void describe('MongoDBEventStore on process shutdown', () => {
     let processorAppends = 0;
     let processorAppendsWhenStoreClosed: number | undefined;
     const storeClosed = asyncAwaiter();
-    const eventStore = getMongoDBEventStore({
+    await using eventStore = getMongoDBEventStore({
       connectionString: database.connectionString,
       clientOptions: { directConnection: true },
       hooks: {
@@ -58,7 +58,6 @@ void describe('MongoDBEventStore on process shutdown', () => {
         },
       },
     });
-    onTestFinished(() => eventStore.close());
 
     const consumer = eventStore.consumer();
     consumer.reactor<ShoppingCartEvent>({
@@ -81,7 +80,6 @@ void describe('MongoDBEventStore on process shutdown', () => {
         },
       },
     });
-    onTestFinished(() => consumer.close());
     void consumer.start();
     await consumer.whenStarted();
 

@@ -44,7 +44,7 @@ void describe('closeable', () => {
     const workFinished = asyncAwaiter();
     const resourceClosed = asyncAwaiter();
 
-    const resource = closeable(
+    await using _resource = closeable(
       () => {
         calls.push('resource');
         resourceClosed.resolve();
@@ -52,7 +52,6 @@ void describe('closeable', () => {
       },
       { stage: 'resources' },
     );
-    onTestFinished(() => resource.close());
     const stopWorkOnShutdown = onShutdown(async () => {
       calls.push('work');
       workStarted.resolve();

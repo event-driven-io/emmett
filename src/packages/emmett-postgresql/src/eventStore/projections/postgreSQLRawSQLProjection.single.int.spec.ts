@@ -156,7 +156,7 @@ void describe('PostgreSQL Projections', () => {
   for (const dryRun of ['transactional', 'diff'] as const) {
     void it(`creates no raw SQL projection table when the user runs a ${dryRun} dry run`, async () => {
       const tableName = schemaName('dry_run_projection');
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString,
         schema: { autoMigration: 'None' },
@@ -175,10 +175,7 @@ void describe('PostgreSQL Projections', () => {
       });
       const pool = dumbo({ driver: pgDumboDriver, connectionString });
 
-      onTestFinished(async () => {
-        await store.close();
-        await pool.close();
-      });
+      onTestFinished(() => pool.close());
 
       await store.schema.migrate({ dryRun });
 
@@ -189,7 +186,7 @@ void describe('PostgreSQL Projections', () => {
   void it('reverts the raw SQL projection table and the event store schema when another projection fails during migration', async () => {
     const eventSchemaName = schemaName('events');
     const tableName = schemaName('reverted_projection');
-    const store = getPostgreSQLEventStore({
+    await using store = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString,
       schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
@@ -219,10 +216,7 @@ void describe('PostgreSQL Projections', () => {
     });
     const pool = dumbo({ driver: pgDumboDriver, connectionString });
 
-    onTestFinished(async () => {
-      await store.close();
-      await pool.close();
-    });
+    onTestFinished(() => pool.close());
 
     await assertRejects(
       store.schema.migrate(),

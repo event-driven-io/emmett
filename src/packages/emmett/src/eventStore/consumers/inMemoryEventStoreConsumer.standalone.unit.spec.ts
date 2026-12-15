@@ -3,7 +3,7 @@ import {
   testObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
 import { v4 as uuid } from 'uuid';
-import { describe, expectTypeOf, it, onTestFinished } from 'vitest';
+import { describe, expectTypeOf, it } from 'vitest';
 import { inMemoryMessageSource } from '../../consumers';
 import type { MessageSource } from '../../consumers';
 import { getInMemoryDatabase, type InMemoryDatabase } from '../../database';
@@ -122,8 +122,8 @@ void describe('In-memory event store consumer with injected message source', () 
     return store;
   };
 
-  void it('creates a not-started consumer', () => {
-    const consumer = inMemoryEventStoreConsumer({
+  void it('creates a not-started consumer', async () => {
+    await using consumer = inMemoryEventStoreConsumer({
       source: injectedSource().source,
       messageStore: getInMemoryEventStore(),
     });
@@ -135,7 +135,7 @@ void describe('In-memory event store consumer with injected message source', () 
     const { source, messages } = injectedSource();
     const result: GuestStayEvent[] = [];
 
-    const consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
+    await using consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
       source,
       messageStore: getInMemoryEventStore(),
     });
@@ -147,7 +147,6 @@ void describe('In-memory event store consumer with injected message source', () 
     });
 
     void consumer.start();
-    onTestFinished(() => consumer.close());
 
     await consumer.whenCaughtUp();
 
@@ -157,7 +156,7 @@ void describe('In-memory event store consumer with injected message source', () 
   void it('does NOT close the injected source when consumer is closed', async () => {
     const { source, closes } = injectedSource();
 
-    const consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
+    await using consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
       source,
       messageStore: getInMemoryEventStore(),
     });
@@ -177,7 +176,7 @@ void describe('In-memory event store consumer with injected message source', () 
     const { source } = injectedSource();
     let hookCalls = 0;
 
-    const consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
+    await using consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
       source,
       messageStore: getInMemoryEventStore(),
       hooks: {
@@ -206,7 +205,7 @@ void describe('In-memory event store consumer with injected message source', () 
       checkpoints: 'DISABLED',
       eachMessage: () => {},
     });
-    const consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
+    await using consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
       source,
       messageStore: getInMemoryEventStore(),
     });
@@ -231,10 +230,10 @@ void describe('In-memory event store consumer with injected message source', () 
 
   void it('projector uses the message store database for read model and checkpoint', async () => {
     const { source } = injectedSource();
-    const messageStore = getInMemoryEventStore();
+    await using messageStore = getInMemoryEventStore();
     const processorId = uuid();
 
-    const consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
+    await using consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
       source,
       messageStore,
     });
@@ -251,7 +250,6 @@ void describe('In-memory event store consumer with injected message source', () 
     });
 
     void consumer.start();
-    onTestFinished(() => consumer.close());
 
     await consumer.whenCaughtUp();
 
@@ -273,11 +271,11 @@ void describe('In-memory event store consumer with injected message source', () 
 
   void it('reactor with its own database keeps it', async () => {
     const { source } = injectedSource();
-    const messageStore = getInMemoryEventStore();
+    await using messageStore = getInMemoryEventStore();
     const ownDatabase = getInMemoryDatabase();
     const processorId = uuid();
 
-    const consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
+    await using consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
       source,
       messageStore,
     });
@@ -288,7 +286,6 @@ void describe('In-memory event store consumer with injected message source', () 
     });
 
     void consumer.start();
-    onTestFinished(() => consumer.close());
 
     await consumer.whenCaughtUp();
 
@@ -307,7 +304,7 @@ void describe('In-memory event store consumer with injected message source', () 
     const { source } = injectedSource();
     const processorId = uuid();
 
-    const consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
+    await using consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
       source,
       messageStore: storeWithoutDatabase(),
     });
@@ -317,7 +314,6 @@ void describe('In-memory event store consumer with injected message source', () 
     });
 
     void consumer.start();
-    onTestFinished(() => consumer.close());
 
     await consumer.whenCaughtUp();
 
@@ -338,7 +334,7 @@ void describe('In-memory event store consumer with injected message source', () 
     const traceId = uuid();
     const spanId = uuid();
     const appendedAt = new Date('2026-12-09T10:00:00Z');
-    const messageStore = getInMemoryEventStore({
+    await using messageStore = getInMemoryEventStore({
       observability: {
         tracer: noopTracer(),
         contextGenerator: testObservabilityContextGenerator({
@@ -368,14 +364,13 @@ void describe('In-memory event store consumer with injected message source', () 
         ]);
       },
     });
-    const consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
+    await using consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
       source,
       messageStore,
     });
     consumer.reactor(processor);
 
     void consumer.start();
-    onTestFinished(() => consumer.close());
 
     await consumer.whenCaughtUp();
 
@@ -421,7 +416,7 @@ void describe('In-memory event store consumer with injected message source', () 
     const database = getInMemoryDatabase();
     const processorId = uuid();
 
-    const consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
+    await using consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
       source,
       messageStore: { ...storeWithoutDatabase(), database } as EventStore,
     });
@@ -431,7 +426,6 @@ void describe('In-memory event store consumer with injected message source', () 
     });
 
     void consumer.start();
-    onTestFinished(() => consumer.close());
 
     await consumer.whenCaughtUp();
 
@@ -480,7 +474,7 @@ void describe('In-memory event store consumer with injected message source', () 
       const traceId = uuid();
       const spanId = uuid();
       const appendedAt = new Date('2026-12-09T10:00:00Z');
-      const messageStore = getInMemoryEventStore({
+      await using messageStore = getInMemoryEventStore({
         observability: {
           tracer: noopTracer(),
           contextGenerator: testObservabilityContextGenerator({
@@ -492,7 +486,7 @@ void describe('In-memory event store consumer with injected message source', () 
         clock: { now: () => appendedAt.getTime() },
       });
       const input = workflowInput();
-      const consumer = inMemoryEventStoreConsumer({
+      await using consumer = inMemoryEventStoreConsumer({
         source: workflowSource(input),
         messageStore,
       });
@@ -514,7 +508,6 @@ void describe('In-memory event store consumer with injected message source', () 
       });
 
       void consumer.start();
-      onTestFinished(() => consumer.close());
 
       await consumer.whenCaughtUp();
 
@@ -591,9 +584,9 @@ void describe('In-memory event store consumer with injected message source', () 
     });
 
     void it('workflow checkpoint is in messageStore.database', async () => {
-      const messageStore = getInMemoryEventStore();
+      await using messageStore = getInMemoryEventStore();
       const processorId = uuid();
-      const consumer = inMemoryEventStoreConsumer({
+      await using consumer = inMemoryEventStoreConsumer({
         source: workflowSource(),
         messageStore,
       });
@@ -604,7 +597,6 @@ void describe('In-memory event store consumer with injected message source', () 
       >({ ...workflowOptions, processorId });
 
       void consumer.start();
-      onTestFinished(() => consumer.close());
 
       await consumer.whenCaughtUp();
 

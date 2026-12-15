@@ -10,17 +10,18 @@ import {
   assertFalse,
   assertIsNotNull,
   assertTrue,
+  type Closeable,
   EmmettAttributes,
+  type EmmettObservabilityConfig,
+  type Event,
   EventStoreBehaviours,
   MessagingAttributes,
+  type ProjectionHandlerContext,
   projections,
+  type ReadEvent,
   setupEmmettObservability,
   STREAM_DOES_NOT_EXIST,
   WrapEventStore,
-  type EmmettObservabilityConfig,
-  type ProjectionHandlerContext,
-  type ReadEvent,
-  type Event,
 } from '@event-driven-io/emmett';
 import { MongoClient, type Collection } from 'mongodb';
 import { v4 as uuid } from 'uuid';
@@ -104,7 +105,7 @@ void describe('MongoDBEventStore', () => {
   });
   const given = ObservabilitySpec.for({ naming });
   let database: SharedMongoDBDatabase;
-  let eventStore: MongoDBEventStore;
+  let eventStore: MongoDBEventStore & Closeable;
   let client: MongoClient;
   let collection: Collection<EventStream>;
 
@@ -127,6 +128,7 @@ void describe('MongoDBEventStore', () => {
   });
 
   afterAll(async () => {
+    await eventStore.close();
     await client.close();
     await database.close();
   });
@@ -842,7 +844,7 @@ void describe('MongoDBEventStore', () => {
     const appendAndRead = async (
       metadata: Record<string, unknown> | undefined,
     ) => {
-      const store = getMongoDBEventStore({
+      await using store = getMongoDBEventStore({
         client,
         clock: { now: () => appendedAt.getTime() },
       });

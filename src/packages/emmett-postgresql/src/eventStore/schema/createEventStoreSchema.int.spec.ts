@@ -636,7 +636,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
     const firstSchemaName = 'configured_runtime_first';
     const secondSchemaName = 'configured_runtime_second';
     const streamName = `shopping_cart-${uuid()}`;
-    const firstEventStore = getPostgreSQLEventStore({
+    await using firstEventStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: connectionString,
       schema: {
@@ -644,18 +644,13 @@ void describe('createEventStoreSchema with configured database schemas', () => {
         databaseSchemaName: firstSchemaName,
       },
     });
-    const secondEventStore = getPostgreSQLEventStore({
+    await using secondEventStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: connectionString,
       schema: {
         autoMigration: 'CreateOrUpdate',
         databaseSchemaName: secondSchemaName,
       },
-    });
-
-    onTestFinished(async () => {
-      await firstEventStore.close();
-      await secondEventStore.close();
     });
 
     await firstEventStore.appendToStream(streamName, [

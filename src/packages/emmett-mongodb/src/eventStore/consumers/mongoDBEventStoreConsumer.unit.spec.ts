@@ -134,7 +134,7 @@ void describe('mongoDB event store consumer', () => {
   void it('does NOT close the injected message source', async () => {
     const { source, wasClosed } = borrowedSource([messageAt(1)]);
 
-    const consumer = mongoDBEventStoreConsumer<NumberRecorded>({
+    await using consumer = mongoDBEventStoreConsumer<NumberRecorded>({
       connectionString,
       source,
       until: { noMessagesLeft: true },
@@ -158,7 +158,7 @@ void describe('mongoDB event store consumer', () => {
       processorId: uuid(),
       eachMessage: () => {},
     });
-    const consumer = mongoDBEventStoreConsumer<NumberRecorded>({
+    await using consumer = mongoDBEventStoreConsumer<NumberRecorded>({
       connectionString,
       source,
     });
@@ -293,10 +293,8 @@ void describe('mongoDB processor without a client', () => {
 });
 
 void describe('mongoDB event store consumer created by the event store', () => {
-  void it('returns a strongly typed MongoDB consumer', () => {
-    const eventStore = getMongoDBEventStore({ connectionString });
-
-    onTestFinished(() => eventStore.close());
+  void it('returns a strongly typed MongoDB consumer', async () => {
+    await using eventStore = getMongoDBEventStore({ connectionString });
 
     const consumer: MongoDBEventStoreConsumer = eventStore.consumer();
 
@@ -305,10 +303,8 @@ void describe('mongoDB event store consumer created by the event store', () => {
     assertEqual('function', typeof consumer.workflowProcessor);
   });
 
-  void it('returns a NEW consumer instance on each call', () => {
-    const eventStore = getMongoDBEventStore({ connectionString });
-
-    onTestFinished(() => eventStore.close());
+  void it('returns a NEW consumer instance on each call', async () => {
+    await using eventStore = getMongoDBEventStore({ connectionString });
 
     const first = eventStore.consumer();
     const second = eventStore.consumer();
@@ -320,7 +316,7 @@ void describe('mongoDB event store consumer created by the event store', () => {
   void it('forwards the store clock to consumers even when clock is undefined and lets consumer options override it', async () => {
     const failure = new TransientError('Lost');
     let storeNow = 1_000;
-    const eventStore = getMongoDBEventStore({
+    await using eventStore = getMongoDBEventStore({
       connectionString,
       clock: { now: () => storeNow },
     });
@@ -336,8 +332,6 @@ void describe('mongoDB event store consumer created by the event store', () => {
           },
         },
       });
-
-    onTestFinished(() => eventStore.close());
 
     let inheritedAttempts = 0;
     const inheritedConsumer = eventStore.consumer({

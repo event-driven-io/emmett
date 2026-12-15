@@ -14,7 +14,7 @@ import {
   type ReadEvent,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
-import { beforeAll, describe, it, onTestFinished } from 'vitest';
+import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import {
   getSharedEventStoreDB,
   type SharedEventStoreDB,
@@ -46,6 +46,8 @@ void describe('EventStoreDB event store started consumer', () => {
     eventStore = getEventStoreDBEventStore(eventStoreDB.getClient());
     summaries = database.collection(shoppingCartsSummaryCollectionName);
   });
+
+  afterAll(() => eventStore.close());
 
   void describe('eachMessage', () => {
     void it(
@@ -107,7 +109,7 @@ void describe('EventStoreDB event store started consumer', () => {
           projection: shoppingCartsSummaryProjection,
           connectionOptions: { database },
         });
-        const consumer =
+        await using consumer =
           eventStoreDBEventStoreConsumer<ShoppingCartSummaryEvent>({
             connectionString,
             processors: [inMemoryProcessor],
@@ -130,7 +132,6 @@ void describe('EventStoreDB event store started consumer', () => {
         ];
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, events);
@@ -183,14 +184,13 @@ void describe('EventStoreDB event store started consumer', () => {
           },
         });
 
-        const consumer =
+        await using consumer =
           eventStoreDBEventStoreConsumer<ShoppingCartSummaryEvent>({
             connectionString,
             processors: [inMemoryProcessor],
           });
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, events);
@@ -241,14 +241,13 @@ void describe('EventStoreDB event store started consumer', () => {
           startFrom: 'CURRENT',
         });
 
-        const consumer =
+        await using consumer =
           eventStoreDBEventStoreConsumer<ShoppingCartSummaryEvent>({
             connectionString,
             processors: [inMemoryProcessor],
           });
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, events);
@@ -298,7 +297,7 @@ void describe('EventStoreDB event store started consumer', () => {
           startFrom: 'CURRENT',
         });
 
-        const consumer =
+        await using consumer =
           eventStoreDBEventStoreConsumer<ShoppingCartSummaryEvent>({
             connectionString,
             processors: [inMemoryProcessor],
@@ -311,7 +310,6 @@ void describe('EventStoreDB event store started consumer', () => {
         await consumerPromise;
 
         onTestFinished(async () => {
-          await consumer.close();
           await consumerPromise;
         });
 
@@ -365,12 +363,11 @@ void describe('EventStoreDB event store started consumer', () => {
           startFrom: 'CURRENT',
         });
 
-        const consumer =
+        await using consumer =
           eventStoreDBEventStoreConsumer<ShoppingCartSummaryEvent>({
             connectionString,
             processors: [inMemoryProcessor],
           });
-        onTestFinished(() => consumer.close());
 
         // When
         void consumer.start();
@@ -378,13 +375,12 @@ void describe('EventStoreDB event store started consumer', () => {
 
         await consumer.close();
 
-        const newConsumer = eventStoreDBEventStoreConsumer({
+        await using newConsumer = eventStoreDBEventStoreConsumer({
           connectionString,
           processors: [inMemoryProcessor],
         });
 
         void newConsumer.start();
-        onTestFinished(() => newConsumer.close());
         await newConsumer.whenStarted();
 
         await eventStore.appendToStream(streamName, events);
@@ -496,7 +492,7 @@ void describe('EventStoreDB event store started consumer', () => {
       const client = eventStoreDB.getClient();
       const seenClients: unknown[] = [];
 
-      const consumer = eventStoreDBEventStoreConsumer({ client });
+      await using consumer = eventStoreDBEventStoreConsumer({ client });
       consumer.projector<ProductItemAdded>({
         processorId: uuid(),
         projection: projection<ProductItemAdded>({
@@ -512,8 +508,6 @@ void describe('EventStoreDB event store started consumer', () => {
         stopAfter: (event) =>
           event.metadata.globalPosition === lastEventGlobalPosition,
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -535,7 +529,7 @@ void describe('EventStoreDB event store started consumer', () => {
           { type: 'ProductItemAdded', data: { productItem } },
         ] as ProductItemAdded[],
       );
-      const storeWithContextGenerator = getEventStoreDBEventStore(
+      await using storeWithContextGenerator = getEventStoreDBEventStore(
         eventStoreDB.getClient(),
         {
           observability: {

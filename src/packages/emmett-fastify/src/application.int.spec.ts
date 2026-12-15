@@ -29,11 +29,9 @@ const spyOnOutput = () => {
 void describe('Fastify logger', () => {
   void it('the Fastify logger is off by default', async () => {
     const output = spyOnOutput();
-    const app = await getApplication({ registerRoutes: registerTraceRoute });
-
-    onTestFinished(async () => {
-      output.restore();
-      await app.close();
+    onTestFinished(() => output.restore());
+    await using app = await getApplication({
+      registerRoutes: registerTraceRoute,
     });
 
     await startAPI(app, { port: 0 });
@@ -73,11 +71,9 @@ void describe('Fastify logger', () => {
 
   void it('startAPI writes nothing to the console when the logger is off', async () => {
     const output = spyOnOutput();
-    const app = await getApplication({ serverOptions: { logger: false } });
-
-    onTestFinished(async () => {
-      output.restore();
-      await app.close();
+    onTestFinished(() => output.restore());
+    await using app = await getApplication({
+      serverOptions: { logger: false },
     });
 
     await startAPI(app, { port: 0 });
@@ -107,11 +103,10 @@ void describe('observability', () => {
   const traceIdHeaderFrom = async (
     options: Parameters<typeof getApplication>[0],
   ) => {
-    const app = await getApplication({
+    await using app = await getApplication({
       ...options,
       registerRoutes: registerTraceRoute,
     });
-    onTestFinished(() => app.close());
 
     const response = await withActiveSpan(() =>
       app.inject({ method: 'GET', url: '/trace' }),
@@ -144,11 +139,9 @@ void describe('observability', () => {
   });
 
   void it('traceIdHook adds x-trace-id to an application set up by the caller', async () => {
-    const app = Fastify();
+    await using app = Fastify();
     app.addHook('onRequest', traceIdHook);
     registerTraceRoute(app);
-
-    onTestFinished(() => app.close());
 
     const response = await withActiveSpan(() =>
       app.inject({ method: 'GET', url: '/trace' }),

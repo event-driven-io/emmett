@@ -4,7 +4,7 @@ import {
   asyncAwaiter,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
+import { afterAll, beforeAll, describe, it } from 'vitest';
 import { pgEventStoreDriver } from '../pg';
 import {
   sharedPostgreSQLDatabase,
@@ -52,7 +52,7 @@ void describe('PostgreSQLEventStore on process shutdown', () => {
     let processorAppends = 0;
     let processorAppendsWhenStoreClosed: number | undefined;
     const storeClosed = asyncAwaiter();
-    const eventStore = getPostgreSQLEventStore({
+    await using eventStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: database.connectionStringFor({
         applicationName: uuid(),
@@ -64,7 +64,6 @@ void describe('PostgreSQLEventStore on process shutdown', () => {
         },
       },
     });
-    onTestFinished(() => eventStore.close());
 
     const consumer = eventStore.consumer();
     consumer.reactor<ShoppingCartEvent>({
@@ -79,7 +78,6 @@ void describe('PostgreSQLEventStore on process shutdown', () => {
         },
       },
     });
-    onTestFinished(() => consumer.close());
     void consumer.start();
     await consumer.whenStarted();
 

@@ -19,14 +19,7 @@ import {
   type Event,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  it,
-  onTestFinished,
-} from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 import { pgEventStoreDriver } from '../../pg';
 import {
   sharedPostgreSQLDatabase,
@@ -436,18 +429,16 @@ void describe('PostgreSQL projection schema', () => {
   void it(
     'describes the projection tables in the projection and event store schema SQL',
     withDeadline,
-    () => {
+    async () => {
       const eventSchemaName = schemaName('events');
       const collectionName = schemaName('shopping_cart_summary');
       const projection = shoppingCartProjection(collectionName);
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString,
         schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
         projections: [{ type: 'async', projection }],
       });
-
-      onTestFinished(() => store.close());
 
       assertTrue(isPostgreSQLProjectionWithSchema(projection));
       assertTrue(projection.schema.sql().includes(collectionName));
@@ -662,14 +653,13 @@ void describe('PostgreSQL projection schema', () => {
       'inherits custom migrations when a consumer starts with %s',
       withDeadline,
       async (autoMigration) => {
-        const provisioningStore = eventStore({
+        await using provisioningStore = eventStore({
           schema: { autoMigration: 'None' },
         });
-        onTestFinished(() => provisioningStore.close());
 
         await provisioningStore.schema.migrate();
 
-        const store = eventStore({
+        await using store = eventStore({
           schema: { migrations: [createSettings()] },
         });
         const consumer = store.consumer({
@@ -679,10 +669,6 @@ void describe('PostgreSQL projection schema', () => {
         consumer.reactor<ProductItemAdded>({
           processorId: 'custom-migrations',
           eachMessage: () => {},
-        });
-        onTestFinished(async () => {
-          await consumer.close();
-          await store.close();
         });
 
         if (autoMigration === 'EnsureMigrated') {
@@ -819,14 +805,13 @@ void describe('PostgreSQL projection schema', () => {
       'inherits schema components when a consumer starts with %s',
       withDeadline,
       async (autoMigration) => {
-        const provisioningStore = eventStore({
+        await using provisioningStore = eventStore({
           schema: { autoMigration: 'None' },
         });
-        onTestFinished(() => provisioningStore.close());
 
         await provisioningStore.schema.migrate();
 
-        const store = eventStore({
+        await using store = eventStore({
           schema: {
             components: [
               schemaComponent('app:settings', {
@@ -842,10 +827,6 @@ void describe('PostgreSQL projection schema', () => {
         consumer.reactor<ProductItemAdded>({
           processorId: 'custom-components',
           eachMessage: () => {},
-        });
-        onTestFinished(async () => {
-          await consumer.close();
-          await store.close();
         });
 
         if (autoMigration === 'EnsureMigrated') {

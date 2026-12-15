@@ -291,7 +291,7 @@ void describe('SQLiteEventStore', () => {
   });
 
   void it('should automatically create schema', async () => {
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: d1EventStoreDriver,
       schema: {
         autoMigration: 'CreateOrUpdate',
@@ -318,7 +318,7 @@ void describe('SQLiteEventStore', () => {
   });
 
   void it('should not overwrite event store if it exists', async () => {
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       schema: {
         autoMigration: 'CreateOrUpdate',
       },
@@ -342,7 +342,7 @@ void describe('SQLiteEventStore', () => {
 
     assertIsNotNull(events);
     assertEqual(1, events.length);
-    const sameEventStore = getSQLiteEventStore({
+    await using sameEventStore = getSQLiteEventStore({
       driver: d1EventStoreDriver,
       schema: {
         autoMigration: 'CreateOrUpdate',
@@ -358,7 +358,7 @@ void describe('SQLiteEventStore', () => {
 
   void it('should allow events to be processed in the onBeforeCommit hook', async () => {
     const savedEvents = [];
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: d1EventStoreDriver,
       schema: {
         autoMigration: 'CreateOrUpdate',
@@ -388,7 +388,7 @@ void describe('SQLiteEventStore', () => {
 
   void it('should pass the stream positions of the appended events to the onBeforeCommit hook', async () => {
     const streamPositions: bigint[] = [];
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: d1EventStoreDriver,
       schema: {
         autoMigration: 'CreateOrUpdate',
@@ -425,7 +425,7 @@ void describe('SQLiteEventStore', () => {
 
   void it('should pass the stream positions of the appended events to inline projections', async () => {
     const streamPositions: bigint[] = [];
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: d1EventStoreDriver,
       schema: {
         autoMigration: 'CreateOrUpdate',
@@ -469,8 +469,6 @@ void describe('SQLiteEventStore', () => {
 void describe('SQLiteEventStore with a database schema configured by the user', () => {
   let mf: Miniflare;
   let database: D1Database;
-  let eventStore: SQLiteEventStore;
-
   beforeAll(async () => {
     mf = new Miniflare({
       modules: true,
@@ -484,8 +482,8 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
     await mf.dispose();
   });
 
-  beforeEach(() => {
-    eventStore = getSQLiteEventStore({
+  void it('should append and read events from the configured schema', async () => {
+    await using eventStore = getSQLiteEventStore({
       driver: d1EventStoreDriver,
       schema: {
         autoMigration: 'CreateOrUpdate',
@@ -494,10 +492,6 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
       database,
     });
 
-    onTestFinished(() => eventStore.close());
-  });
-
-  void it('should append and read events from the configured schema', async () => {
     const productItem: PricedProductItem = {
       productId: '123',
       quantity: 10,
@@ -520,6 +514,15 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
   });
 
   void it('should keep processor checkpoints in the configured schema', async () => {
+    await using eventStore = getSQLiteEventStore({
+      driver: d1EventStoreDriver,
+      schema: {
+        autoMigration: 'CreateOrUpdate',
+        databaseSchemaName: 'events',
+      },
+      database,
+    });
+
     const productItem: PricedProductItem = {
       productId: '123',
       quantity: 10,
@@ -532,7 +535,7 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
       { type: 'ProductItemAdded', data: { productItem } },
     ]);
 
-    const consumer = eventStore.consumer<ShoppingCartEvent>({
+    await using consumer = eventStore.consumer<ShoppingCartEvent>({
       stopWhen: { noMessagesLeft: true },
     });
     consumer.reactor({
@@ -540,8 +543,6 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
       canHandle: ['ProductItemAdded'],
       eachMessage: () => {},
     });
-
-    onTestFinished(() => consumer.close());
 
     await consumer.start();
 
@@ -559,6 +560,15 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
   });
 
   void it('should keep the default schema tables uncreated', async () => {
+    await using eventStore = getSQLiteEventStore({
+      driver: d1EventStoreDriver,
+      schema: {
+        autoMigration: 'CreateOrUpdate',
+        databaseSchemaName: 'events',
+      },
+      database,
+    });
+
     const productItem: PricedProductItem = {
       productId: '123',
       quantity: 10,
@@ -709,7 +719,7 @@ void describe('SQLiteEventStore upcasting', () => {
   });
 
   void it('should upcast ISO string to Date and string to BigInt when aggregating', async () => {
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: d1EventStoreDriver,
       schema: { autoMigration: 'CreateOrUpdate' },
       database,

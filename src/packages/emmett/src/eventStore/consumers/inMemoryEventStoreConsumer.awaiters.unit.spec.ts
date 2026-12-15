@@ -1,12 +1,9 @@
 import { v4 as uuid } from 'uuid';
-import { beforeEach, describe, it, onTestFinished } from 'vitest';
+import { describe, it } from 'vitest';
 import { bigIntProcessorCheckpoint } from '../../processors';
 import { assertDeepEqual, assertRejects } from '../../testing';
 import type { Event } from '../../typing';
-import {
-  getInMemoryEventStore,
-  type InMemoryEventStore,
-} from '../inMemoryEventStore';
+import { getInMemoryEventStore } from '../inMemoryEventStore';
 
 type GuestStayEvent = Event<
   'GuestCheckedIn' | 'GuestCheckedOut',
@@ -16,19 +13,15 @@ type GuestStayEvent = Event<
 const withDeadline = { timeout: 30000 };
 
 void describe('waiting for an in-memory consumer to catch up in a test', () => {
-  let eventStore: InMemoryEventStore;
-
-  beforeEach(() => {
-    eventStore = getInMemoryEventStore();
-  });
-
   void it(
     'lets a test append after start and assert once the consumer has caught up',
     withDeadline,
     async () => {
+      await using eventStore = getInMemoryEventStore();
+
       // Given
       const processed: GuestStayEvent[] = [];
-      const consumer = eventStore.consumer();
+      await using consumer = eventStore.consumer();
       consumer.reactor<GuestStayEvent>({
         processorId: uuid(),
         eachMessage: (event) => {
@@ -44,7 +37,6 @@ void describe('waiting for an in-memory consumer to catch up in a test', () => {
 
       // When
       void consumer.start();
-      onTestFinished(() => consumer.close());
       await consumer.whenStarted();
 
       await eventStore.appendToStream(`guestStay-${guestId}`, events);
@@ -63,9 +55,11 @@ void describe('waiting for an in-memory consumer to catch up in a test', () => {
     'lets a test wait for a specific appended position',
     withDeadline,
     async () => {
+      await using eventStore = getInMemoryEventStore();
+
       // Given
       const processed: GuestStayEvent[] = [];
-      const consumer = eventStore.consumer();
+      await using consumer = eventStore.consumer();
       consumer.reactor<GuestStayEvent>({
         processorId: uuid(),
         eachMessage: (event) => {
@@ -81,7 +75,6 @@ void describe('waiting for an in-memory consumer to catch up in a test', () => {
 
       // When
       void consumer.start();
-      onTestFinished(() => consumer.close());
       await consumer.whenStarted();
 
       const appendResult = await eventStore.appendToStream(
@@ -103,8 +96,10 @@ void describe('waiting for an in-memory consumer to catch up in a test', () => {
     'fails fast with a clear error instead of hanging when the point is never reached',
     withDeadline,
     async () => {
+      await using eventStore = getInMemoryEventStore();
+
       // Given
-      const consumer = eventStore.consumer();
+      await using consumer = eventStore.consumer();
       consumer.reactor<GuestStayEvent>({
         processorId: uuid(),
         eachMessage: () => {},
@@ -116,7 +111,6 @@ void describe('waiting for an in-memory consumer to catch up in a test', () => {
       ]);
 
       void consumer.start();
-      onTestFinished(() => consumer.close());
       await consumer.whenStarted();
 
       // When

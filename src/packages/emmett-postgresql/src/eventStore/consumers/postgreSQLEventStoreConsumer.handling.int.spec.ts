@@ -130,7 +130,7 @@ void describe.each(postgreSQLConnectionModes)(
           const result: GuestStayEvent[] = [];
 
           // When
-          const consumer = postgreSQLEventStoreConsumer({
+          await using consumer = postgreSQLEventStoreConsumer({
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -142,8 +142,6 @@ void describe.each(postgreSQLConnectionModes)(
               result.push(event);
             },
           });
-
-          onTestFinished(() => consumer.close());
 
           await consumer.start();
 
@@ -162,7 +160,7 @@ void describe.each(postgreSQLConnectionModes)(
           const result: GuestStayEvent[] = [];
 
           // When
-          const consumer = postgreSQLEventStoreConsumer({
+          await using consumer = postgreSQLEventStoreConsumer({
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -180,7 +178,6 @@ void describe.each(postgreSQLConnectionModes)(
           ];
 
           void consumer.start();
-          onTestFinished(() => consumer.close());
           await consumer.whenStarted();
 
           await eventStore.appendToStream(streamName, events);
@@ -217,7 +214,7 @@ void describe.each(postgreSQLConnectionModes)(
           const result: GuestStayEvent[] = [];
 
           // When
-          const consumer = postgreSQLEventStoreConsumer({
+          await using consumer = postgreSQLEventStoreConsumer({
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -231,7 +228,6 @@ void describe.each(postgreSQLConnectionModes)(
           });
 
           void consumer.start();
-          onTestFinished(() => consumer.close());
           await consumer.whenStarted();
 
           await eventStore.appendToStream(streamName, events);
@@ -268,7 +264,7 @@ void describe.each(postgreSQLConnectionModes)(
           const result: GuestStayEvent[] = [];
 
           // When
-          const consumer = postgreSQLEventStoreConsumer({
+          await using consumer = postgreSQLEventStoreConsumer({
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -280,7 +276,6 @@ void describe.each(postgreSQLConnectionModes)(
           });
 
           void consumer.start();
-          onTestFinished(() => consumer.close());
           await consumer.whenStarted();
 
           await eventStore.appendToStream(streamName, events);
@@ -317,7 +312,7 @@ void describe.each(postgreSQLConnectionModes)(
           let result: GuestStayEvent[] = [];
 
           // When
-          const consumer = postgreSQLEventStoreConsumer({
+          await using consumer = postgreSQLEventStoreConsumer({
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -336,7 +331,6 @@ void describe.each(postgreSQLConnectionModes)(
           result = [];
 
           void consumer.start();
-          onTestFinished(() => consumer.close());
           await consumer.whenStarted();
 
           await eventStore.appendToStream(streamName, events);
@@ -383,10 +377,9 @@ void describe.each(postgreSQLConnectionModes)(
           };
 
           // When
-          const consumer = postgreSQLEventStoreConsumer({
+          await using consumer = postgreSQLEventStoreConsumer({
             connectionString,
           });
-          onTestFinished(() => consumer.close());
 
           consumer.reactor<GuestStayEvent>(processorOptions);
 
@@ -396,13 +389,12 @@ void describe.each(postgreSQLConnectionModes)(
 
           result = [];
 
-          const newConsumer = postgreSQLEventStoreConsumer({
+          await using newConsumer = postgreSQLEventStoreConsumer({
             connectionString,
           });
           newConsumer.reactor<GuestStayEvent>(processorOptions);
 
           void newConsumer.start();
-          onTestFinished(() => newConsumer.close());
           await newConsumer.whenStarted();
 
           await eventStore.appendToStream(streamName, events);
@@ -438,7 +430,7 @@ void describe.each(postgreSQLConnectionModes)(
           const result: GuestStayEvent[] = [];
 
           // When
-          const consumer = postgreSQLEventStoreConsumer({
+          await using consumer = postgreSQLEventStoreConsumer({
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -450,7 +442,6 @@ void describe.each(postgreSQLConnectionModes)(
           });
 
           void consumer.start();
-          onTestFinished(() => consumer.close());
           await consumer.whenStarted();
 
           await eventStore.appendToStream(streamName, events);
@@ -479,7 +470,7 @@ void describe.each(postgreSQLConnectionModes)(
           const result: GuestStayEvent[] = [];
 
           // When
-          const consumer = postgreSQLEventStoreConsumer({
+          await using consumer = postgreSQLEventStoreConsumer({
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -491,7 +482,6 @@ void describe.each(postgreSQLConnectionModes)(
           });
 
           void consumer.start();
-          onTestFinished(() => consumer.close());
           await consumer.whenStarted();
 
           await eventStore.appendToStream(streamName, events);
@@ -527,7 +517,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           let result: GuestStayEvent[] = [];
 
-          const consumer = postgreSQLEventStoreConsumer({
+          await using consumer = postgreSQLEventStoreConsumer({
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -559,7 +549,6 @@ void describe.each(postgreSQLConnectionModes)(
             { type: 'GuestCheckedIn', data: { guestId: thirdGuestId } },
             { type: 'GuestCheckedOut', data: { guestId: thirdGuestId } },
           ];
-          onTestFinished(() => consumer.close());
 
           await eventStore.appendToStream(streamName, secondBatch);
 
@@ -623,14 +612,13 @@ void describe.each(postgreSQLConnectionModes)(
             },
           };
 
-          const firstConsumer = postgreSQLEventStoreConsumer({
+          await using firstConsumer = postgreSQLEventStoreConsumer({
             connectionString,
           });
           firstConsumer.reactor<GuestStayEvent>(reactorDefinition);
 
           // Run 1: process first batch appended after END start
           void firstConsumer.start();
-          onTestFinished(() => firstConsumer.close());
 
           await firstConsumer.whenStarted();
 
@@ -646,7 +634,7 @@ void describe.each(postgreSQLConnectionModes)(
           await firstConsumer.close();
 
           // Run 2: process events appended while stopped
-          const secondConsumer = postgreSQLEventStoreConsumer({
+          await using secondConsumer = postgreSQLEventStoreConsumer({
             connectionString,
           });
           secondConsumer.reactor<GuestStayEvent>(reactorDefinition);
@@ -662,7 +650,6 @@ void describe.each(postgreSQLConnectionModes)(
             { type: 'GuestCheckedIn', data: { guestId: liveGuestId } },
             { type: 'GuestCheckedOut', data: { guestId: liveGuestId } },
           ];
-          onTestFinished(() => secondConsumer.close());
 
           await eventStore.appendToStream(streamName, secondBatch);
 
@@ -706,7 +693,7 @@ void describe.each(postgreSQLConnectionModes)(
             const fromEnd: GuestStayEvent[] = [];
 
             // When
-            const consumer = postgreSQLEventStoreConsumer({
+            await using consumer = postgreSQLEventStoreConsumer({
               connectionString,
             });
             consumer.reactor<GuestStayEvent>({
@@ -725,7 +712,6 @@ void describe.each(postgreSQLConnectionModes)(
             });
 
             void consumer.start();
-            onTestFinished(() => consumer.close());
             await consumer.whenStarted();
 
             await eventStore.appendToStream(streamName, newEvents);
@@ -770,7 +756,7 @@ void describe.each(postgreSQLConnectionModes)(
             const fromResuming: GuestStayEvent[] = [];
             const fromEnd: GuestStayEvent[] = [];
 
-            const consumer = postgreSQLEventStoreConsumer({
+            await using consumer = postgreSQLEventStoreConsumer({
               connectionString,
             });
             consumer.reactor<GuestStayEvent>({
@@ -789,7 +775,6 @@ void describe.each(postgreSQLConnectionModes)(
             });
 
             void consumer.start();
-            onTestFinished(() => consumer.close());
             await consumer.whenStarted();
 
             await eventStore.appendToStream(streamName, newEvents);
@@ -828,7 +813,7 @@ void describe.each(postgreSQLConnectionModes)(
             const firstEnd: GuestStayEvent[] = [];
             const secondEnd: GuestStayEvent[] = [];
 
-            const consumer = postgreSQLEventStoreConsumer({
+            await using consumer = postgreSQLEventStoreConsumer({
               connectionString,
             });
             consumer.reactor<GuestStayEvent>({
@@ -847,7 +832,6 @@ void describe.each(postgreSQLConnectionModes)(
             });
 
             void consumer.start();
-            onTestFinished(() => consumer.close());
             await consumer.whenStarted();
 
             await eventStore.appendToStream(streamName, newEvents);
@@ -885,7 +869,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           const fromEnd: GuestStayEvent[] = [];
 
-          const consumer = postgreSQLEventStoreConsumer({
+          await using consumer = postgreSQLEventStoreConsumer({
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -897,7 +881,6 @@ void describe.each(postgreSQLConnectionModes)(
           });
 
           void consumer.start();
-          onTestFinished(() => consumer.close());
           await consumer.whenStarted();
 
           await eventStore.appendToStream(streamName, firstAppend);
@@ -940,7 +923,7 @@ void describe.each(postgreSQLConnectionModes)(
             const firstRun: GuestStayEvent[] = [];
             const secondRun: GuestStayEvent[] = [];
 
-            const firstConsumer = postgreSQLEventStoreConsumer({
+            await using firstConsumer = postgreSQLEventStoreConsumer({
               connectionString,
             });
             firstConsumer.reactor<GuestStayEvent>({
@@ -951,7 +934,6 @@ void describe.each(postgreSQLConnectionModes)(
                 firstRun.push(event);
               },
             });
-            onTestFinished(() => firstConsumer.close());
 
             void firstConsumer.start();
             await firstConsumer.whenStarted();
@@ -960,7 +942,7 @@ void describe.each(postgreSQLConnectionModes)(
 
             await firstConsumer.close();
 
-            const secondConsumer = postgreSQLEventStoreConsumer({
+            await using secondConsumer = postgreSQLEventStoreConsumer({
               connectionString,
             });
             secondConsumer.reactor<GuestStayEvent>({
@@ -973,7 +955,6 @@ void describe.each(postgreSQLConnectionModes)(
             });
 
             void secondConsumer.start();
-            onTestFinished(() => secondConsumer.close());
             await secondConsumer.whenStarted();
             await eventStore.appendToStream(streamName, secondNewEvents);
             await secondConsumer.whenCaughtUp();
@@ -1022,7 +1003,7 @@ void describe.each(postgreSQLConnectionModes)(
             const firstRun: GuestStayEvent[] = [];
             const secondRun: GuestStayEvent[] = [];
 
-            const firstConsumer = postgreSQLEventStoreConsumer({
+            await using firstConsumer = postgreSQLEventStoreConsumer({
               connectionString,
             });
             firstConsumer.projector<GuestStayEvent>({
@@ -1031,7 +1012,6 @@ void describe.each(postgreSQLConnectionModes)(
               checkpoints: 'DISABLED',
               projection: collectingProjection(firstRun, projectionName),
             });
-            onTestFinished(() => firstConsumer.close());
 
             void firstConsumer.start();
             await firstConsumer.whenStarted();
@@ -1040,7 +1020,7 @@ void describe.each(postgreSQLConnectionModes)(
 
             await firstConsumer.close();
 
-            const secondConsumer = postgreSQLEventStoreConsumer({
+            await using secondConsumer = postgreSQLEventStoreConsumer({
               connectionString,
             });
             secondConsumer.projector<GuestStayEvent>({
@@ -1051,7 +1031,6 @@ void describe.each(postgreSQLConnectionModes)(
             });
 
             void secondConsumer.start();
-            onTestFinished(() => secondConsumer.close());
             await secondConsumer.whenStarted();
             await eventStore.appendToStream(streamName, secondNewEvents);
             await secondConsumer.whenCaughtUp();
@@ -1090,7 +1069,7 @@ void describe.each(postgreSQLConnectionModes)(
           const result: GuestStayEvent[] = [];
 
           // When
-          const consumer = postgreSQLEventStoreConsumer({
+          await using consumer = postgreSQLEventStoreConsumer({
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -1101,8 +1080,6 @@ void describe.each(postgreSQLConnectionModes)(
               result.push(event);
             },
           });
-
-          onTestFinished(() => consumer.close());
 
           void consumer.start();
 
@@ -1277,14 +1254,15 @@ void describe.each(postgreSQLConnectionModes)(
 
           onTestFinished(() => outputs.forEach((o) => o.mockRestore()));
 
-          const consumer = postgreSQLEventStoreConsumer({ connectionString });
+          await using consumer = postgreSQLEventStoreConsumer({
+            connectionString,
+          });
           consumer.reactor<GuestStayEvent>({
             processorId: uuid(),
             stopAfter: (event) =>
               event.metadata.globalPosition === lastEventGlobalPosition,
             eachMessage: () => {},
           });
-          onTestFinished(() => consumer.close());
 
           await consumer.start();
 
@@ -1850,14 +1828,14 @@ void describe.each(postgreSQLConnectionModes)(
             otherInstanceLock.tryAcquire({ execute: connection.execute }),
           );
 
-          const consumer = postgreSQLEventStoreConsumer({ connectionString });
+          await using consumer = postgreSQLEventStoreConsumer({
+            connectionString,
+          });
           consumer.reactor<GuestStayEvent>({
             processorId,
             startFrom: 'CURRENT',
             eachMessage: () => {},
           });
-
-          onTestFinished(() => consumer.close());
 
           await assertThrowsAsync<EmmettError>(
             () => consumer.start(),
@@ -1889,13 +1867,13 @@ void describe.each(postgreSQLConnectionModes)(
             otherInstanceLock.tryAcquire({ execute: connection.execute }),
           );
 
-          const consumer = postgreSQLEventStoreConsumer({ connectionString });
+          await using consumer = postgreSQLEventStoreConsumer({
+            connectionString,
+          });
           consumer.projector<GuestStayEvent>({
             projection: collectingProjection([], projectionName),
             startFrom: 'CURRENT',
           });
-
-          onTestFinished(() => consumer.close());
 
           await assertThrowsAsync<EmmettError>(
             () => consumer.start(),
@@ -1946,7 +1924,9 @@ void describe.each(postgreSQLConnectionModes)(
 
           const result: GuestStayEvent[] = [];
 
-          const consumer = postgreSQLEventStoreConsumer({ connectionString });
+          await using consumer = postgreSQLEventStoreConsumer({
+            connectionString,
+          });
           consumer.reactor<GuestStayEvent>({
             processorId,
             stopAfter: (event) =>
@@ -1956,8 +1936,6 @@ void describe.each(postgreSQLConnectionModes)(
               result.push(event);
             },
           });
-
-          onTestFinished(() => consumer.close());
 
           await consumer.start();
 
@@ -2026,7 +2004,9 @@ void describe.each(postgreSQLConnectionModes)(
             [{ type: 'GuestCheckedIn', data: { guestId } }],
           );
 
-          const consumer1 = postgreSQLEventStoreConsumer({ connectionString });
+          await using consumer1 = postgreSQLEventStoreConsumer({
+            connectionString,
+          });
           consumer1.reactor<GuestStayEvent>({
             processorId,
             startFrom: 'BEGINNING',
@@ -2034,7 +2014,6 @@ void describe.each(postgreSQLConnectionModes)(
               event.metadata.globalPosition === lastEventGlobalPosition,
             eachMessage: () => {},
           });
-          onTestFinished(() => consumer1.close());
 
           await consumer1.start();
 
@@ -2048,7 +2027,9 @@ void describe.each(postgreSQLConnectionModes)(
             await eventStore.appendToStream(streamName, [nextEvent]);
           const result: GuestStayEvent[] = [];
 
-          const consumer2 = postgreSQLEventStoreConsumer({ connectionString });
+          await using consumer2 = postgreSQLEventStoreConsumer({
+            connectionString,
+          });
           consumer2.reactor<GuestStayEvent>({
             processorId,
             startFrom: 'BEGINNING',
@@ -2058,8 +2039,6 @@ void describe.each(postgreSQLConnectionModes)(
               result.push(event);
             },
           });
-
-          onTestFinished(() => consumer2.close());
 
           await consumer2.start();
           const { events: stored } =
@@ -2081,14 +2060,15 @@ void describe.each(postgreSQLConnectionModes)(
               { type: 'GuestCheckedIn', data: { guestId } },
             ]);
 
-          const consumer1 = postgreSQLEventStoreConsumer({ connectionString });
+          await using consumer1 = postgreSQLEventStoreConsumer({
+            connectionString,
+          });
           consumer1.reactor<GuestStayEvent>({
             processorId,
             stopAfter: (event) =>
               event.metadata.globalPosition === firstPosition,
             eachMessage: () => {},
           });
-          onTestFinished(() => consumer1.close());
 
           await consumer1.start();
 
@@ -2100,7 +2080,9 @@ void describe.each(postgreSQLConnectionModes)(
             ]);
 
           const result: GuestStayEvent[] = [];
-          const consumer2 = postgreSQLEventStoreConsumer({ connectionString });
+          await using consumer2 = postgreSQLEventStoreConsumer({
+            connectionString,
+          });
           consumer2.reactor<GuestStayEvent>({
             processorId,
             stopAfter: (event) =>
@@ -2109,8 +2091,6 @@ void describe.each(postgreSQLConnectionModes)(
               result.push(event);
             },
           });
-
-          onTestFinished(() => consumer2.close());
 
           await consumer2.start();
 
@@ -2145,7 +2125,9 @@ void describe.each(postgreSQLConnectionModes)(
           );
 
           const result: GuestStayEvent[] = [];
-          const consumer = postgreSQLEventStoreConsumer({ connectionString });
+          await using consumer = postgreSQLEventStoreConsumer({
+            connectionString,
+          });
           consumer.reactor<GuestStayEvent>({
             processorId,
             processorInstanceId,
@@ -2156,8 +2138,6 @@ void describe.each(postgreSQLConnectionModes)(
               result.push(event);
             },
           });
-
-          onTestFinished(() => consumer.close());
 
           await consumer.start();
 
@@ -2207,7 +2187,9 @@ void describe.each(postgreSQLConnectionModes)(
           });
 
           const result: GuestStayEvent[] = [];
-          const consumer = postgreSQLEventStoreConsumer({ connectionString });
+          await using consumer = postgreSQLEventStoreConsumer({
+            connectionString,
+          });
           consumer.reactor<GuestStayEvent>({
             processorId,
             stopAfter: (event) =>
@@ -2225,8 +2207,6 @@ void describe.each(postgreSQLConnectionModes)(
               result.push(event);
             },
           });
-
-          onTestFinished(() => consumer.close());
 
           await consumer.start();
 
@@ -2352,12 +2332,11 @@ void describe.each(postgreSQLConnectionModes)(
     const appendedAt = new Date('2026-12-09T10:00:00Z');
 
     const appendGuestAt = async (time: Date) => {
-      const clockedStore = getPostgreSQLEventStore({
+      await using clockedStore = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString,
         clock: { now: () => time.getTime() },
       });
-      onTestFinished(() => clockedStore.close());
 
       const guestId = uuid();
       const { lastEventGlobalPosition } = await clockedStore.appendToStream(

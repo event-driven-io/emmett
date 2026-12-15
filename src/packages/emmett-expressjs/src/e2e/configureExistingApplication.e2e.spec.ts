@@ -14,7 +14,7 @@ import { shoppingCartApi } from './commandHandler/api';
 
 void describe('configureApplication E2E', () => {
   void it('keeps existing routes and adds the shopping cart API', async () => {
-    const eventStore = getInMemoryEventStore();
+    await using eventStore = getInMemoryEventStore();
     const clientId = 'client-123';
     const shoppingCarts = shoppingCartApi(eventStore);
 

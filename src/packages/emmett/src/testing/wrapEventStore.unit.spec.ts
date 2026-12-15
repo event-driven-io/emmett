@@ -1,5 +1,5 @@
 import { v7 as uuid } from 'uuid';
-import { describe, it, onTestFinished } from 'vitest';
+import { describe, it } from 'vitest';
 import { CommandHandler } from '../commandHandling';
 import {
   DefaultConsumerBatchDeadlineInMs,
@@ -67,7 +67,7 @@ const withSessionSupport = <Store extends EventStore>(
 void describe('WrapEventStore', () => {
   void it('records events appended by a command handler', async () => {
     // Given
-    const eventStore = WrapEventStore(getInMemoryEventStore());
+    await using eventStore = WrapEventStore(getInMemoryEventStore());
 
     // When
     await handle(eventStore, 'stream-1', () => [event]);
@@ -97,7 +97,7 @@ void describe('WrapEventStore', () => {
 
   void it('passes the session options to the wrapped store', async () => {
     // Given
-    const inner = getInMemoryEventStore();
+    await using inner = getInMemoryEventStore();
     const receivedOptions: unknown[] = [];
     const eventStore = WrapEventStore({
       ...inner,
@@ -127,7 +127,7 @@ void describe('WrapEventStore', () => {
       // Given
       // #region conflicts-on-the-next-appends
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [conflicts],
       });
 
@@ -163,7 +163,7 @@ void describe('WrapEventStore', () => {
     void it('stops conflicting once the set number of appends conflicted', async () => {
       // Given
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [conflicts],
       });
 
@@ -186,7 +186,7 @@ void describe('WrapEventStore', () => {
     void it('reports the expected version of the append it makes conflict', async () => {
       // Given
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [conflicts],
       });
 
@@ -209,7 +209,7 @@ void describe('WrapEventStore', () => {
     void it('fails the next calls of any method with the given error and then recovers', async () => {
       // Given
       const failures = EventStoreBehaviours.failsOnTheNextCalls();
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [failures],
       });
       const unavailable = new EmmettError('The store is unavailable');
@@ -257,7 +257,7 @@ void describe('WrapEventStore', () => {
 
     void it('fails transiently after two to four calls, never twice in a row', async () => {
       // Given
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [
           EventStoreBehaviours.failsTransiently({ random: () => 0 }),
         ],
@@ -279,7 +279,7 @@ void describe('WrapEventStore', () => {
 
     void it('waits up to four calls before the next transient failure', async () => {
       // Given
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [
           EventStoreBehaviours.failsTransiently({ random: () => 0.99 }),
         ],
@@ -305,7 +305,7 @@ void describe('WrapEventStore', () => {
     void it('fails transiently with the given error', async () => {
       // Given
       const timeout = new EmmettError('The store timed out');
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [
           EventStoreBehaviours.failsTransiently({
             random: () => 0,
@@ -326,7 +326,7 @@ void describe('WrapEventStore', () => {
     void it('does not fail the setup of a test', async () => {
       // Given
       const failures = EventStoreBehaviours.failsOnTheNextCalls();
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [failures],
       });
 
@@ -354,7 +354,7 @@ void describe('WrapEventStore', () => {
         }),
       };
 
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [recordsAppends],
       });
       // #endregion custom-behaviour
@@ -378,7 +378,6 @@ void describe('WrapEventStore', () => {
       steps: () => Promise<void>,
     ) => {
       void consumer.start();
-      onTestFinished(() => consumer.close());
 
       await consumer.whenStarted();
       await steps();
@@ -387,7 +386,7 @@ void describe('WrapEventStore', () => {
     void it('records the messages the source delivers', async () => {
       // Given
       const deliveries = EventStoreBehaviours.recordsDeliveries();
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [deliveries],
       });
       const consumer = eventStore.consumer<SomethingHappened>();
@@ -415,7 +414,7 @@ void describe('WrapEventStore', () => {
       count: number,
     ) => {
       const deliveries = EventStoreBehaviours.recordsDeliveries();
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [behaviour, deliveries],
       });
       const consumer = eventStore.consumer<SomethingHappened>();
@@ -474,7 +473,7 @@ void describe('WrapEventStore', () => {
         random: () => 0,
         scheduler,
       });
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [lateDelivery],
       });
       const consumer = eventStore.consumer<SomethingHappened>({ scheduler });
@@ -508,7 +507,7 @@ void describe('WrapEventStore', () => {
       // #region delivers-twice
       const redelivery = EventStoreBehaviours.deliversTwice();
       const deliveries = EventStoreBehaviours.recordsDeliveries();
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [redelivery, deliveries],
       });
       const handled: string[] = [];
@@ -521,7 +520,6 @@ void describe('WrapEventStore', () => {
       });
 
       void consumer.start();
-      onTestFinished(() => consumer.close());
       await consumer.whenStarted();
 
       redelivery.times(1);
@@ -540,7 +538,7 @@ void describe('WrapEventStore', () => {
       // Given
       const redelivery = EventStoreBehaviours.deliversTwice();
       const deliveries = EventStoreBehaviours.recordsDeliveries();
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       const handled: string[] = [];
       const consumer = eventStore.consumer<SomethingHappened>({
         behaviours: [redelivery, deliveries],
@@ -568,7 +566,7 @@ void describe('WrapEventStore', () => {
     void it('fails the next reads of the consumer with the given error', async () => {
       // Given
       const readFailures = EventStoreBehaviours.failsOnTheNextReads();
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [readFailures],
       });
       const unavailable = new EmmettError('The source is unavailable');
@@ -588,7 +586,7 @@ void describe('WrapEventStore', () => {
       // Given
       const checkpointFailures =
         EventStoreBehaviours.failsOnTheNextCheckpoints();
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [checkpointFailures],
       });
       const handled: string[] = [];
@@ -616,7 +614,7 @@ void describe('WrapEventStore', () => {
     void it('makes the appends of a reactor conflict until it retries enough', async () => {
       // Given
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [conflicts],
       });
       let attempts = 0;
@@ -653,7 +651,7 @@ void describe('WrapEventStore', () => {
     void it('pauses a processor after it handled a message and before it stores the checkpoint, until the test resumes it', async () => {
       // Given
       const paused = EventStoreBehaviours.pausesBeforeTheNextCheckpoint();
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [paused],
       });
       const handled: string[] = [];
@@ -695,7 +693,7 @@ void describe('WrapEventStore', () => {
         delayInMs: 1000,
         scheduler,
       });
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [lateDelivery],
       });
       const handled: string[] = [];

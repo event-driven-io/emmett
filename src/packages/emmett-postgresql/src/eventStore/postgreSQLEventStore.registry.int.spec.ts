@@ -106,7 +106,7 @@ void describe('Postgres event store without registered dumbo drivers', () => {
   void it('opens no pool of its own when handed a native pg pool', async () => {
     const nativePool = new pg.Pool({ connectionString });
 
-    const eventStore = getPostgreSQLEventStore({
+    await using eventStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: connectionString,
       schema: { autoMigration: 'None' },
@@ -117,7 +117,6 @@ void describe('Postgres event store without registered dumbo drivers', () => {
     });
 
     onTestFinished(async () => {
-      await eventStore.close();
       await nativePool.end();
     });
 

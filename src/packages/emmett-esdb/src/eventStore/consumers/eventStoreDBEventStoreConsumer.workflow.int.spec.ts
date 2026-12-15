@@ -12,7 +12,7 @@ import {
   workflowOutputHandler,
   workflowStreamName,
 } from '@event-driven-io/emmett';
-import { beforeAll, describe, it, onTestFinished } from 'vitest';
+import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import { v4 as uuid } from 'uuid';
 import {
   getSharedEventStoreDB,
@@ -116,11 +116,13 @@ void describe('EventStoreDB event store workflow processor', () => {
     eventStore = getEventStoreDBEventStore(eventStoreDB.getClient());
   });
 
+  afterAll(() => eventStore.close());
+
   void it('ignores a message without a workflow id', withDeadline, async () => {
     const guestId = uuid();
     const nonExistentStreamId = uuid();
 
-    const consumer = eventStoreDBEventStoreConsumer({
+    await using consumer = eventStoreDBEventStoreConsumer({
       connectionString,
     });
 
@@ -133,8 +135,6 @@ void describe('EventStoreDB event store workflow processor', () => {
       startFrom: 'END',
       getWorkflowId: () => null,
     });
-
-    onTestFinished(() => consumer.close());
 
     void consumer.start();
     await consumer.whenStarted();
@@ -163,7 +163,7 @@ void describe('EventStoreDB event store workflow processor', () => {
       const guestStayAccountIds = [uuid()];
       const now = Clock.nowDate();
 
-      const consumer = eventStoreDBEventStoreConsumer({
+      await using consumer = eventStoreDBEventStoreConsumer({
         connectionString,
       });
 
@@ -176,8 +176,6 @@ void describe('EventStoreDB event store workflow processor', () => {
         startFrom: 'END',
         separateInputInboxFromProcessing: false,
       });
-
-      onTestFinished(() => consumer.close());
 
       void consumer.start();
       await consumer.whenStarted();
@@ -226,7 +224,7 @@ void describe('EventStoreDB event store workflow processor', () => {
       const guestStayAccountIds = [uuid(), uuid()];
       const now = Clock.nowDate();
 
-      const consumer = eventStoreDBEventStoreConsumer({
+      await using consumer = eventStoreDBEventStoreConsumer({
         connectionString,
       });
 
@@ -242,8 +240,6 @@ void describe('EventStoreDB event store workflow processor', () => {
           message.type === 'GroupCheckoutInitiated' &&
           message.data.groupCheckoutId === groupCheckoutId,
       });
-
-      onTestFinished(() => consumer.close());
 
       const consumerPromise = consumer.start();
       await consumer.whenStarted();
@@ -303,7 +299,7 @@ void describe('EventStoreDB event store workflow processor', () => {
         const now = Clock.nowDate();
         const firstClient = eventStoreDB.getClient();
 
-        const firstConsumer = eventStoreDBEventStoreConsumer({
+        await using firstConsumer = eventStoreDBEventStoreConsumer({
           client: firstClient,
           from: { stream: workflowStream },
         });
@@ -318,7 +314,6 @@ void describe('EventStoreDB event store workflow processor', () => {
           separateInputInboxFromProcessing: true,
           stopAfter: (message) => message.type === 'GroupCheckoutInitiated',
         });
-        onTestFinished(() => firstConsumer.close());
 
         const firstConsumerPromise = firstConsumer.start();
         await firstConsumer.whenStarted();
@@ -349,7 +344,7 @@ void describe('EventStoreDB event store workflow processor', () => {
           },
         });
 
-        const recreatedConsumer = eventStoreDBEventStoreConsumer({
+        await using recreatedConsumer = eventStoreDBEventStoreConsumer({
           client: reuseClient ? firstClient : eventStoreDB.getClient(),
           from: { stream: workflowStream },
           until: { caughtUp: true },
@@ -366,7 +361,6 @@ void describe('EventStoreDB event store workflow processor', () => {
 
         const recreatedConsumerPromise = recreatedConsumer.start();
         onTestFinished(async () => {
-          await recreatedConsumer.close();
           await recreatedConsumerPromise;
         });
         await recreatedConsumer.whenCaughtUp();
@@ -405,7 +399,7 @@ void describe('EventStoreDB event store workflow processor', () => {
         metadata: { messageId: uuid() },
       };
 
-      const consumer = eventStoreDBEventStoreConsumer({
+      await using consumer = eventStoreDBEventStoreConsumer({
         connectionString,
       });
 
@@ -414,8 +408,6 @@ void describe('EventStoreDB event store workflow processor', () => {
         PaymentCapture,
         CapturePayment
       >(paymentCaptureOptions);
-
-      onTestFinished(() => consumer.close());
 
       void consumer.start();
 
@@ -460,7 +452,7 @@ void describe('EventStoreDB event store workflow processor', () => {
         metadata: { messageId: uuid() },
       });
 
-      const consumer = eventStoreDBEventStoreConsumer({
+      await using consumer = eventStoreDBEventStoreConsumer({
         connectionString,
       });
 
@@ -473,8 +465,6 @@ void describe('EventStoreDB event store workflow processor', () => {
         processorId: uuid(),
         stopAfter: (message) => message.data.paymentId === laterPaymentId,
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -514,7 +504,7 @@ void describe('EventStoreDB event store workflow processor', () => {
       });
 
       const redelivery = EventStoreBehaviours.deliversTwice();
-      const consumer = eventStoreDBEventStoreConsumer({
+      await using consumer = eventStoreDBEventStoreConsumer({
         connectionString,
         behaviours: [redelivery],
       });
@@ -530,8 +520,6 @@ void describe('EventStoreDB event store workflow processor', () => {
       });
 
       redelivery.times(1);
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -569,7 +557,7 @@ void describe('EventStoreDB event store workflow processor', () => {
         EventStoreBehaviours.failsOnTheNextCheckpoints();
 
       const processUntilLaterPayment = async () => {
-        const consumer = eventStoreDBEventStoreConsumer({
+        await using consumer = eventStoreDBEventStoreConsumer({
           connectionString,
           behaviours: [checkpointFailures],
         });
@@ -584,8 +572,6 @@ void describe('EventStoreDB event store workflow processor', () => {
           processorId,
           stopAfter: (message) => message.data.paymentId === laterPaymentId,
         });
-
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
       };
@@ -617,7 +603,7 @@ void describe('EventStoreDB event store workflow processor', () => {
       const guestStayAccountId = uuid();
       const now = Clock.nowDate();
 
-      const consumer = eventStoreDBEventStoreConsumer({
+      await using consumer = eventStoreDBEventStoreConsumer({
         connectionString,
       });
 
@@ -651,8 +637,6 @@ void describe('EventStoreDB event store workflow processor', () => {
           message.type === 'GroupCheckoutCompleted' &&
           message.data.groupCheckoutId === groupCheckoutId,
       });
-
-      onTestFinished(() => consumer.close());
 
       const consumerPromise = consumer.start();
       await consumer.whenStarted();
@@ -696,7 +680,7 @@ void describe('EventStoreDB event store workflow processor', () => {
       const guestStayAccountIds = [uuid(), uuid()];
       const now = Clock.nowDate();
 
-      const consumer = eventStoreDBEventStoreConsumer({
+      await using consumer = eventStoreDBEventStoreConsumer({
         connectionString,
       });
 
@@ -730,8 +714,6 @@ void describe('EventStoreDB event store workflow processor', () => {
           message.type === 'GroupCheckoutCompleted' &&
           message.data.groupCheckoutId === groupCheckoutId,
       });
-
-      onTestFinished(() => consumer.close());
 
       const consumerPromise = consumer.start();
       await consumer.whenStarted();
@@ -788,7 +770,7 @@ void describe('EventStoreDB event store workflow processor', () => {
         },
       });
 
-      const consumer = eventStoreDBEventStoreConsumer({
+      await using consumer = eventStoreDBEventStoreConsumer({
         connectionString,
       });
 
@@ -804,8 +786,6 @@ void describe('EventStoreDB event store workflow processor', () => {
           message.type === 'GroupCheckoutCompleted' &&
           message.data.groupCheckoutId === groupCheckoutId,
       });
-
-      onTestFinished(() => consumer.close());
 
       const consumerPromise = consumer.start();
       await consumer.whenStarted();

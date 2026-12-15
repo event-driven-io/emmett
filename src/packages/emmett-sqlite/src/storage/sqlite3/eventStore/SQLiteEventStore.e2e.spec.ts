@@ -372,7 +372,7 @@ void describe('SQLiteEventStore', () => {
   });
 
   void it('should automatically create schema', async () => {
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       schema: {
         autoMigration: 'CreateOrUpdate',
@@ -402,7 +402,7 @@ void describe('SQLiteEventStore', () => {
     const pool = sqlite3Pool({ fileName });
     onTestFinished(() => pool.close());
 
-    const store = getSQLiteEventStore({
+    await using store = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName,
       pool,
@@ -457,6 +457,32 @@ void describe('SQLiteEventStore', () => {
     assertEqual(1, closeHookCalls);
   });
 
+  void it('closes the consumers it created before it closes its pool', async () => {
+    const calls: string[] = [];
+    await using store = getSQLiteEventStore({
+      driver: sqlite3EventStoreDriver,
+      fileName,
+      hooks: {
+        onClose: () => {
+          calls.push('store');
+        },
+      },
+    });
+    const consumer = store.consumer({
+      hooks: {
+        onClose: async () => {
+          await store.streamExists(uuid());
+          calls.push('consumer');
+        },
+      },
+    });
+    await consumer.init();
+
+    await store.close();
+
+    assertDeepEqual(['consumer', 'store'], calls);
+  });
+
   void it('runs the init and close hooks given to a consumer it created', async () => {
     const calls: string[] = [];
     await using store = getSQLiteEventStore({
@@ -483,7 +509,7 @@ void describe('SQLiteEventStore', () => {
   });
 
   void it('should create the sqlite connection in memory, and not close the connection', async () => {
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       schema: {
         autoMigration: 'CreateOrUpdate',
@@ -509,7 +535,7 @@ void describe('SQLiteEventStore', () => {
   });
 
   void it('should not overwrite event store if it exists', async () => {
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       schema: {
         autoMigration: 'CreateOrUpdate',
       },
@@ -533,7 +559,7 @@ void describe('SQLiteEventStore', () => {
 
     assertIsNotNull(events);
     assertEqual(1, events.length);
-    const sameEventStore = getSQLiteEventStore({
+    await using sameEventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       schema: {
         autoMigration: 'CreateOrUpdate',
@@ -549,7 +575,7 @@ void describe('SQLiteEventStore', () => {
 
   void it('should allow events to be processed in the onBeforeCommit hook', async () => {
     const savedEvents = [];
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       schema: {
         autoMigration: 'CreateOrUpdate',
@@ -579,7 +605,7 @@ void describe('SQLiteEventStore', () => {
 
   void it('should pass the stream positions of the appended events to the onBeforeCommit hook', async () => {
     const streamPositions: bigint[] = [];
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       schema: {
         autoMigration: 'CreateOrUpdate',
@@ -616,7 +642,7 @@ void describe('SQLiteEventStore', () => {
 
   void it('should pass the stream positions of the appended events to inline projections', async () => {
     const streamPositions: bigint[] = [];
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       schema: {
         autoMigration: 'CreateOrUpdate',
@@ -671,7 +697,7 @@ void describe('SQLiteEventStore', () => {
     >;
     const projected: RecordedMessage[] = [];
     const hooked: RecordedMessage[] = [];
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       schema: {
         autoMigration: 'CreateOrUpdate',
@@ -1360,9 +1386,8 @@ void describe('SQLiteEventStore', () => {
     const appendAndRead = async (
       metadata: Record<string, unknown> | undefined,
     ) => {
-      const store = storeAt(appendedAt);
+      await using store = storeAt(appendedAt);
       const streamName = `shopping_cart-${uuid()}`;
-      onTestFinished(() => store.close());
 
       await store.appendToStream(streamName, [
         {
@@ -1458,9 +1483,8 @@ void describe('SQLiteEventStore', () => {
     });
 
     void it('reads the timestamp a stored row keeps in its metadata before its created time', async () => {
-      const store = storeAt(appendedAt);
+      await using store = storeAt(appendedAt);
       const streamName = `shopping_cart-${uuid()}`;
-      onTestFinished(() => store.close());
 
       await store.schema.migrate();
       await storeRow(
@@ -1485,9 +1509,8 @@ void describe('SQLiteEventStore', () => {
     });
 
     void it('reads the created time of a row the database timestamped as UTC', async () => {
-      const store = storeAt(appendedAt);
+      await using store = storeAt(appendedAt);
       const streamName = `shopping_cart-${uuid()}`;
-      onTestFinished(() => store.close());
 
       await store.schema.migrate();
       await storeRow(streamName, {}, '2026-12-05 09:00:00');
@@ -1686,7 +1709,7 @@ void describe('SQLiteEventStore upcasting', () => {
   });
 
   void it('should upcast ISO string to Date and string to BigInt when aggregating', async () => {
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       schema: { autoMigration: 'CreateOrUpdate' },
       fileName: InMemorySQLiteDatabase,

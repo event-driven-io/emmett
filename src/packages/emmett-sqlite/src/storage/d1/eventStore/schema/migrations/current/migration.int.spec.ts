@@ -97,6 +97,7 @@ void describe('Schema migrations tests', () => {
       pool,
       schema: { autoMigration: 'None' },
     });
+    onTestFinished(() => eventStore.close());
   });
 
   void it('migrates from fresh schema', async () => {
@@ -134,7 +135,7 @@ void describe('Schema migrations tests', () => {
         tableName: 'emmett_migrations',
       },
     };
-    eventStore = getSQLiteEventStore({
+    await using configuredEventStore = getSQLiteEventStore({
       driver: d1EventStoreDriver,
       database,
       pool,
@@ -145,7 +146,7 @@ void describe('Schema migrations tests', () => {
     });
 
     // When
-    const { applied, skipped } = await eventStore.schema.migrate();
+    const { applied, skipped } = await configuredEventStore.schema.migrate();
 
     // Then
     assertDeepEqual(
@@ -174,7 +175,7 @@ void describe('Schema migrations tests', () => {
       await configuredTableExists('infrastructure', 'dmb_migrations'),
     );
 
-    await assertCanAppendAndRead(eventStore);
+    await assertCanAppendAndRead(configuredEventStore);
   });
 
   void it('migrates from latest schema', async () => {

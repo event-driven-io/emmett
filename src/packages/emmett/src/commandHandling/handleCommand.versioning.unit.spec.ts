@@ -88,7 +88,7 @@ const addSocks = (): ProductItemAdded => ({
 
 void describe('CommandHandler schema versioning', () => {
   void it('upcasts a stream mixing old and current shapes', async () => {
-    const eventStore = getInMemoryEventStore();
+    await using eventStore = getInMemoryEventStore();
     const shoppingCartId = randomUUID();
 
     await eventStore.appendToStream<StoredShoppingCartEvent>(shoppingCartId, [
@@ -135,7 +135,7 @@ void describe('CommandHandler schema versioning', () => {
   });
 
   void it('downcasts to the stored shape on append', async () => {
-    const eventStore = getInMemoryEventStore();
+    await using eventStore = getInMemoryEventStore();
     const shoppingCartId = randomUUID();
 
     await handle(eventStore, shoppingCartId, addSocks);
@@ -170,7 +170,7 @@ void describe('CommandHandler schema versioning', () => {
   });
 
   void it('round-trips through downcast on append and upcast on read', async () => {
-    const eventStore = getInMemoryEventStore();
+    await using eventStore = getInMemoryEventStore();
     const shoppingCartId = randomUUID();
 
     await handle(eventStore, shoppingCartId, addSocks);

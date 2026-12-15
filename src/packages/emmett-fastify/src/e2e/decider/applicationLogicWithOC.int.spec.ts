@@ -4,11 +4,11 @@ import {
   assertMatches,
   assertOk,
   getInMemoryEventStore,
-  type EventStore,
+  type InMemoryEventStore,
 } from '@event-driven-io/emmett';
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
-import { beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { getApplication } from '../..';
 import { RegisterRoutes } from './api';
 import { ShoppingCartErrors } from './businessLogic';
@@ -16,9 +16,10 @@ import type { ShoppingCartEvent } from './shoppingCart';
 
 void describe('Application logic with optimistic concurrency using Fastify', () => {
   let app: FastifyInstance;
-  let eventStore: EventStore;
+  let eventStore: InMemoryEventStore;
   beforeEach(async () => {
     eventStore = getInMemoryEventStore();
+    onTestFinished(() => eventStore.close());
     const registerRoutes = RegisterRoutes(eventStore);
     app = await getApplication({ registerRoutes });
   });

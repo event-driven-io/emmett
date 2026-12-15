@@ -34,7 +34,7 @@ void describe('MongoDBEventStore onAfterCommit', () => {
   void it('calls onAfterCommit hook after events append', async () => {
     // Given
     const appendedEvents: MongoDBReadEvent[] = [];
-    const eventStore = getMongoDBEventStore({
+    await using eventStore = getMongoDBEventStore({
       client,
       hooks: {
         onAfterCommit: (events) => {
@@ -67,7 +67,7 @@ void describe('MongoDBEventStore onAfterCommit', () => {
   void it('calls onAfterCommit hook exactly once for each events append', async () => {
     // Given
     const appendedEvents: MongoDBReadEvent[] = [];
-    const eventStore = getMongoDBEventStore({
+    await using eventStore = getMongoDBEventStore({
       client,
       hooks: {
         onAfterCommit: (events) => {
@@ -113,7 +113,7 @@ void describe('MongoDBEventStore onAfterCommit', () => {
   void it('silently fails when onAfterCommit hook failed but still keeps events', async () => {
     // Given
     const appendedEvents: MongoDBReadEvent[] = [];
-    const eventStore = getMongoDBEventStore({
+    await using eventStore = getMongoDBEventStore({
       client,
       hooks: {
         onAfterCommit: (events) => {

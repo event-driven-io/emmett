@@ -105,7 +105,7 @@ void describe('SQLite processor transaction handling', () => {
       const guestStayAccountIds = [uuid()];
       const now = Clock.nowDate();
 
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
       });
@@ -139,7 +139,6 @@ void describe('SQLite processor transaction handling', () => {
       });
 
       // When
-      onTestFinished(() => consumer.close());
 
       await handleWorkflowWithSeparateInbox(eventStore, {
         type: 'InitiateGroupCheckout',
@@ -183,7 +182,7 @@ void describe('SQLite processor transaction handling', () => {
       const failedStream = `failed-${id}`;
 
       const pool = sqlite3Pool({ fileName, serializer: JSONSerializer });
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
       });
@@ -209,7 +208,6 @@ void describe('SQLite processor transaction handling', () => {
       ]);
 
       // When
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -239,7 +237,7 @@ void describe('SQLite processor transaction handling', () => {
         EventStoreBehaviours.failsOnTheNextCheckpoints();
 
       const pool = sqlite3Pool({ fileName, serializer: JSONSerializer });
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
         behaviours: [checkpointFailures],
@@ -265,7 +263,6 @@ void describe('SQLite processor transaction handling', () => {
       );
 
       // When
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -293,7 +290,7 @@ void describe('SQLite processor transaction handling', () => {
       let attempts = 0;
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
 
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
         behaviours: [conflicts],
@@ -323,7 +320,6 @@ void describe('SQLite processor transaction handling', () => {
       conflicts.times(1);
 
       // When
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -353,7 +349,7 @@ void describe('SQLite processor transaction handling', () => {
         retry: NoRetries,
       });
 
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
         behaviours: [conflicts],
@@ -378,7 +374,6 @@ void describe('SQLite processor transaction handling', () => {
       conflicts.times(1);
 
       // When
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -402,7 +397,7 @@ void describe('SQLite processor transaction handling', () => {
       const reactionsStream = `reactions-${id}`;
       let failed = false;
 
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
       });
@@ -431,7 +426,6 @@ void describe('SQLite processor transaction handling', () => {
       ]);
 
       // When
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
       await consumer.start();
@@ -455,7 +449,7 @@ void describe('SQLite processor transaction handling', () => {
       let attempts = 0;
       const firstAttemptStarted = asyncAwaiter();
 
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
         processorDefaults: {
@@ -480,7 +474,6 @@ void describe('SQLite processor transaction handling', () => {
       });
 
       // When
-      onTestFinished(() => consumer.close());
 
       void consumer.start();
 
@@ -519,7 +512,7 @@ void describe('SQLite processor transaction handling', () => {
       const projected: string[] = [];
       const hooked: string[] = [];
 
-      const store = getSQLiteEventStore({
+      await using store = getSQLiteEventStore({
         ...config,
         projections: projections.inline([
           sqliteProjection<Event<'Reacted', { id: string }>>({
@@ -553,10 +546,6 @@ void describe('SQLite processor transaction handling', () => {
       ]);
 
       // When
-      onTestFinished(async () => {
-        await consumer.close();
-        await store.close();
-      });
 
       await consumer.start();
 
@@ -573,7 +562,7 @@ void describe('SQLite processor transaction handling', () => {
       // Given
       const id = uuid();
       const meter = collectingMeter();
-      const store = getSQLiteEventStore({
+      await using store = getSQLiteEventStore({
         ...config,
         observability: { meter },
       });
@@ -593,10 +582,6 @@ void describe('SQLite processor transaction handling', () => {
       ]);
 
       // When
-      onTestFinished(async () => {
-        await consumer.close();
-        await store.close();
-      });
 
       await consumer.start();
 

@@ -92,6 +92,7 @@ void describe('Schema migrations tests', () => {
       try {
         await runTest();
       } finally {
+        await eventStore.close();
         await connection.close();
       }
     });
@@ -132,7 +133,7 @@ void describe('Schema migrations tests', () => {
         tableName: 'emmett_migrations',
       },
     };
-    eventStore = getSQLiteEventStore({
+    await using configuredEventStore = getSQLiteEventStore({
       driver: durableObjectEventStoreDriver,
       storage,
       pool,
@@ -143,7 +144,7 @@ void describe('Schema migrations tests', () => {
     });
 
     // When
-    const { applied, skipped } = await eventStore.schema.migrate();
+    const { applied, skipped } = await configuredEventStore.schema.migrate();
 
     // Then
     assertDeepEqual(
@@ -172,7 +173,7 @@ void describe('Schema migrations tests', () => {
       await configuredTableExists('infrastructure', 'dmb_migrations'),
     );
 
-    await assertCanAppendAndRead(eventStore);
+    await assertCanAppendAndRead(configuredEventStore);
   });
 
   void it('migrates from latest schema', async () => {

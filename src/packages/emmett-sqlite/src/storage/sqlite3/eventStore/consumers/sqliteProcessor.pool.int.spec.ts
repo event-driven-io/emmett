@@ -75,11 +75,12 @@ void describe('SQLite processor pool', () => {
       fileName,
       transactionOptions: { allowNestedTransactions: true },
     });
+    onTestFinished(() => consumerPool.close());
 
     let seenPool: Dumbo | undefined;
     let handled = 0;
 
-    const consumer = sqliteEventStoreConsumer<
+    await using consumer = sqliteEventStoreConsumer<
       GuestCheckedIn,
       SQLite3EventStoreDriver
     >({
@@ -104,11 +105,6 @@ void describe('SQLite processor pool', () => {
     await eventStore.appendToStream(`guestStay-${uuid()}`, [
       { type: 'GuestCheckedIn', data: { guestId: uuid() } },
     ]);
-
-    onTestFinished(async () => {
-      await consumer.close();
-      await consumerPool.close();
-    });
 
     await consumer.start();
 
@@ -150,7 +146,7 @@ void describe('SQLite processor pool', () => {
     const orderStreamName = `order-${uuid()}`;
     const committedInConsumerStore: string[] = [];
     let seenPool: Dumbo | undefined;
-    const store = getSQLiteEventStore({
+    await using store = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName,
       hooks: {
@@ -166,7 +162,7 @@ void describe('SQLite processor pool', () => {
       { type: 'GuestCheckedIn', data: { guestId } },
     ]);
 
-    const consumer = options.consumer(store);
+    await using consumer = options.consumer(store);
     consumer.reactor<GuestCheckedIn>({
       processorId: uuid(),
       startFrom: 'BEGINNING',
@@ -181,11 +177,6 @@ void describe('SQLite processor pool', () => {
           [{ type: 'GuestCheckedOut', data: message.data }],
         );
       },
-    });
-
-    onTestFinished(async () => {
-      await consumer.close();
-      await store.close();
     });
 
     await consumer.start();
@@ -272,7 +263,7 @@ void describe('SQLite processor pool', () => {
       const guestIds = [uuid(), uuid(), uuid()];
       const handled: string[] = [];
 
-      const consumer = sqliteEventStoreConsumer<
+      await using consumer = sqliteEventStoreConsumer<
         GuestCheckedIn,
         SQLite3EventStoreDriver
       >({
@@ -294,8 +285,6 @@ void describe('SQLite processor pool', () => {
         await eventStore.appendToStream(`guestStay-${guestId}`, [
           { type: 'GuestCheckedIn', data: { guestId } },
         ]);
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 

@@ -30,8 +30,8 @@ void describe('ApiE2ESpecification', () => {
       .then([expectResponse(200, { body: { productItemsCount: 1 } })]);
   });
 
-  void it('uses worker fetch with an explicit event store', () => {
-    const eventStore = getInMemoryEventStore();
+  void it('uses worker fetch with an explicit event store', async () => {
+    await using eventStore = getInMemoryEventStore();
     const worker = {
       fetch: async (request: Request) => {
         if (request.method === 'POST') {

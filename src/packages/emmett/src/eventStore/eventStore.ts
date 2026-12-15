@@ -71,7 +71,8 @@ export interface EventStore<
    *
    * Call it again whenever you need another consumer running its own
    * processors. Stopping or closing one leaves the store open, so keep using
-   * the store afterwards and close it when you are done with it.
+   * the store afterwards and close it when you are done with it. Closing the
+   * store closes the consumers it created.
    */
   consumer<ConsumerMessageType extends Message = AnyMessage>(
     options?: MessageConsumerOptions<ConsumerMessageType>,

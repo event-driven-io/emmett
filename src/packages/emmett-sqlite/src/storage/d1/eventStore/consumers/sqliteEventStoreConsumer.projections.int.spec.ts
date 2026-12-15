@@ -86,7 +86,7 @@ void describe('SQLite event store started consumer', () => {
           { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
         ] as ShoppingCartSummaryEvent[]);
 
-        const consumer = sqliteEventStoreConsumer({
+        await using consumer = sqliteEventStoreConsumer({
           driver: d1EventStoreDriver,
           database,
         });
@@ -97,8 +97,6 @@ void describe('SQLite event store started consumer', () => {
             event.metadata.globalPosition ===
             appendResult.lastEventGlobalPosition,
         });
-
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -119,7 +117,7 @@ void describe('SQLite event store started consumer', () => {
       withDeadline,
       async () => {
         const streamName = `shopping_cart-shoppingCart:${uuid()}`;
-        const consumer = sqliteEventStoreConsumer({
+        await using consumer = sqliteEventStoreConsumer({
           driver: d1EventStoreDriver,
           database,
         });
@@ -129,7 +127,6 @@ void describe('SQLite event store started consumer', () => {
         });
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, [
@@ -162,7 +159,7 @@ void describe('SQLite event store started consumer', () => {
             { type: 'ProductItemAdded', data: { productItem } },
           ] as ShoppingCartSummaryEvent[]);
 
-        const consumer = sqliteEventStoreConsumer({
+        await using consumer = sqliteEventStoreConsumer({
           driver: d1EventStoreDriver,
           database,
         });
@@ -173,7 +170,6 @@ void describe('SQLite event store started consumer', () => {
         });
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, [
@@ -205,7 +201,7 @@ void describe('SQLite event store started consumer', () => {
           { type: 'ProductItemAdded', data: { productItem } },
         ] as ShoppingCartSummaryEvent[]);
 
-        const consumer = sqliteEventStoreConsumer({
+        await using consumer = sqliteEventStoreConsumer({
           driver: d1EventStoreDriver,
           database,
         });
@@ -216,7 +212,6 @@ void describe('SQLite event store started consumer', () => {
         });
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, [
@@ -250,7 +245,7 @@ void describe('SQLite event store started consumer', () => {
             { type: 'ProductItemAdded', data: { productItem } },
           ] as ShoppingCartSummaryEvent[]);
 
-        const consumer = sqliteEventStoreConsumer({
+        await using consumer = sqliteEventStoreConsumer({
           driver: d1EventStoreDriver,
           database,
         });
@@ -265,7 +260,6 @@ void describe('SQLite event store started consumer', () => {
         await consumer.stop();
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, [
@@ -309,11 +303,10 @@ void describe('SQLite event store started consumer', () => {
           stopAfter: (event) => event.metadata.globalPosition === startPosition,
         };
 
-        const consumer = sqliteEventStoreConsumer({
+        await using consumer = sqliteEventStoreConsumer({
           driver: d1EventStoreDriver,
           database,
         });
-        onTestFinished(() => consumer.close());
 
         consumer.projector<ShoppingCartSummaryEvent>(processorOptions);
 
@@ -321,14 +314,13 @@ void describe('SQLite event store started consumer', () => {
 
         await consumer.close();
 
-        const newConsumer = sqliteEventStoreConsumer({
+        await using newConsumer = sqliteEventStoreConsumer({
           driver: d1EventStoreDriver,
           database,
         });
         newConsumer.projector<ShoppingCartSummaryEvent>(processorOptions);
 
         void newConsumer.start();
-        onTestFinished(() => newConsumer.close());
         await newConsumer.whenStarted();
 
         await eventStore.appendToStream(streamName, [
@@ -362,7 +354,7 @@ void describe('SQLite event store started consumer', () => {
           { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
         ] as ShoppingCartSummaryEvent[]);
 
-        const consumer = eventStore.consumer({
+        await using consumer = eventStore.consumer({
           schema: { autoMigration: 'CreateOrUpdate' },
         });
         consumer.projector<ShoppingCartSummaryEvent>({
@@ -371,7 +363,6 @@ void describe('SQLite event store started consumer', () => {
         });
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
 
         await consumer.whenCaughtUp();
 

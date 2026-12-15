@@ -152,7 +152,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
           tableName: 'emmett_migrations',
         },
       };
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
         fileName: InMemorySQLiteDatabase,
         pool,
@@ -203,7 +203,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
   }
 
   void it('rolls back changes made by schema hooks when the user runs a transactional dry run', async () => {
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       pool,
@@ -231,7 +231,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
 
   void it('does not run schema hooks when the user runs a diff dry run', async () => {
     let hookCalls = 0;
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       pool,
@@ -252,7 +252,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
   });
 
   void it('rejects operations when the user requires an already migrated schema and it is not migrated', async () => {
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       pool,
@@ -269,7 +269,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
 
   void it('stores and reads events when the user requires an already migrated schema and migrated it first', async () => {
     const streamName = `shopping_cart-${uuid()}`;
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       pool,
@@ -326,7 +326,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
 
   void it('stores and reads events from the schema configured by the user', async () => {
     const streamName = `shopping_cart-${uuid()}`;
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       pool,
@@ -357,13 +357,13 @@ void describe('createEventStoreSchema with configured database schemas', () => {
 
   void it('keeps streams with the same name isolated between schemas configured by the user', async () => {
     const streamName = `shopping_cart-${uuid()}`;
-    const firstEventStore = getSQLiteEventStore({
+    await using firstEventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       pool,
       schema: { autoMigration: 'CreateOrUpdate', databaseSchemaName: 'first' },
     });
-    const secondEventStore = getSQLiteEventStore({
+    await using secondEventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       pool,
@@ -409,7 +409,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
       schema: schemaOptions,
     });
 
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       pool,

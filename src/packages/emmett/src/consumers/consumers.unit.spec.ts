@@ -577,7 +577,7 @@ void describe('consumer', () => {
     void it('retries a longer outage with the consumer default, while a reactor without retries stops at once', async () => {
       // Given
       type PaymentConfirmed = Event<'PaymentConfirmed', { paymentId: string }>;
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       const forwarded: string[] = [];
       const paymentForwarded = asyncAwaiter();
       let brokerCalls = 0;
@@ -614,7 +614,6 @@ void describe('consumer', () => {
       // #endregion processor-defaults-retry
 
       void consumer.start();
-      onTestFinished(() => consumer.close());
       await consumer.whenStarted();
 
       // When

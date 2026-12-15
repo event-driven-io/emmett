@@ -18,7 +18,7 @@ import {
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { v4 as uuid } from 'uuid';
-import { aroundEach, describe, it, onTestFinished } from 'vitest';
+import { aroundEach, describe, it } from 'vitest';
 import {
   durableObjectEventStoreDriver,
   type DurableObjectEventStoreOptions,
@@ -143,7 +143,7 @@ void describe('SQLite event store workflow processor', () => {
     const guestId = uuid();
     const nonExistentStreamId = uuid();
 
-    const consumer = sqliteEventStoreConsumer({
+    await using consumer = sqliteEventStoreConsumer({
       driver: durableObjectEventStoreDriver,
       storage,
     });
@@ -156,8 +156,6 @@ void describe('SQLite event store workflow processor', () => {
       ...workflowProcessorOptions,
       getWorkflowId: () => null,
     });
-
-    onTestFinished(() => consumer.close());
 
     void consumer.start();
 
@@ -186,7 +184,7 @@ void describe('SQLite event store workflow processor', () => {
       const guestStayAccountIds = [uuid()];
       const now = Clock.nowDate();
 
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: durableObjectEventStoreDriver,
         storage,
       });
@@ -199,8 +197,6 @@ void describe('SQLite event store workflow processor', () => {
         ...workflowProcessorOptions,
         separateInputInboxFromProcessing: false,
       });
-
-      onTestFinished(() => consumer.close());
 
       void consumer.start();
 
@@ -252,7 +248,7 @@ void describe('SQLite event store workflow processor', () => {
       const guestStayAccountIds = [uuid(), uuid()];
       const now = Clock.nowDate();
 
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: durableObjectEventStoreDriver,
         storage,
       });
@@ -268,8 +264,6 @@ void describe('SQLite event store workflow processor', () => {
           message.type === 'GroupCheckoutInitiated' &&
           message.data.groupCheckoutId === groupCheckoutId,
       });
-
-      onTestFinished(() => consumer.close());
 
       await handleWorkflowWithSeparateInbox(eventStore, {
         type: 'InitiateGroupCheckout',
@@ -319,7 +313,7 @@ void describe('SQLite event store workflow processor', () => {
         metadata: { messageId: uuid() },
       };
 
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: durableObjectEventStoreDriver,
         storage,
       });
@@ -329,8 +323,6 @@ void describe('SQLite event store workflow processor', () => {
         PaymentCapture,
         CapturePayment
       >(paymentCaptureOptions);
-
-      onTestFinished(() => consumer.close());
 
       void consumer.start();
 
@@ -375,7 +367,7 @@ void describe('SQLite event store workflow processor', () => {
         metadata: { messageId: uuid() },
       });
 
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: durableObjectEventStoreDriver,
         storage,
       });
@@ -389,8 +381,6 @@ void describe('SQLite event store workflow processor', () => {
         processorId: uuid(),
         stopAfter: (message) => message.data.paymentId === laterPaymentId,
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -430,7 +420,7 @@ void describe('SQLite event store workflow processor', () => {
       });
 
       const redelivery = EventStoreBehaviours.deliversTwice();
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: durableObjectEventStoreDriver,
         storage,
         behaviours: [redelivery],
@@ -447,8 +437,6 @@ void describe('SQLite event store workflow processor', () => {
       });
 
       redelivery.times(1);
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -486,7 +474,7 @@ void describe('SQLite event store workflow processor', () => {
         EventStoreBehaviours.failsOnTheNextCheckpoints();
 
       const processUntilLaterPayment = async () => {
-        const consumer = sqliteEventStoreConsumer({
+        await using consumer = sqliteEventStoreConsumer({
           driver: durableObjectEventStoreDriver,
           storage,
           behaviours: [checkpointFailures],
@@ -502,8 +490,6 @@ void describe('SQLite event store workflow processor', () => {
           processorId,
           stopAfter: (message) => message.data.paymentId === laterPaymentId,
         });
-
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
       };
@@ -535,7 +521,7 @@ void describe('SQLite event store workflow processor', () => {
       const guestStayAccountId = uuid();
       const now = Clock.nowDate();
 
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: durableObjectEventStoreDriver,
         storage,
       });
@@ -573,8 +559,6 @@ void describe('SQLite event store workflow processor', () => {
           );
         },
       });
-
-      onTestFinished(() => consumer.close());
 
       await handleWorkflow(eventStore, {
         type: 'InitiateGroupCheckout',
@@ -615,7 +599,7 @@ void describe('SQLite event store workflow processor', () => {
       const guestStayAccountIds = [uuid(), uuid()];
       const now = Clock.nowDate();
 
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: durableObjectEventStoreDriver,
         storage,
       });
@@ -653,8 +637,6 @@ void describe('SQLite event store workflow processor', () => {
           );
         },
       });
-
-      onTestFinished(() => consumer.close());
 
       await handleWorkflow(eventStore, {
         type: 'InitiateGroupCheckout',
@@ -708,7 +690,7 @@ void describe('SQLite event store workflow processor', () => {
         },
       });
 
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: durableObjectEventStoreDriver,
         storage,
       });
@@ -724,8 +706,6 @@ void describe('SQLite event store workflow processor', () => {
           message.type === 'GroupCheckoutCompleted' &&
           message.data.groupCheckoutId === groupCheckoutId,
       });
-
-      onTestFinished(() => consumer.close());
 
       await eventStore.appendToStream(`guestStay-${guestId}`, [
         {

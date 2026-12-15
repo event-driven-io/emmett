@@ -11,7 +11,7 @@ import {
   type RecordedMessage,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
-import { describe, it, onTestFinished } from 'vitest';
+import { describe, it } from 'vitest';
 import { sqlite3EventStoreDriver } from '../../../../sqlite3';
 import { getSQLiteEventStore } from '../../../../eventStore/SQLiteEventStore';
 import {
@@ -84,7 +84,7 @@ void describe('SQLite event store consumer with injected message source', () => 
     const { source, messages } = injectedSource();
     const result: GuestStayEvent[] = [];
 
-    const consumer = sqliteEventStoreConsumer<
+    await using consumer = sqliteEventStoreConsumer<
       GuestStayEvent,
       typeof sqlite3EventStoreDriver
     >({
@@ -101,7 +101,6 @@ void describe('SQLite event store consumer with injected message source', () => 
     });
 
     void consumer.start();
-    onTestFinished(() => consumer.close());
     await consumer.whenCaughtUp();
 
     assertDeepEqual(messages, result);
@@ -110,7 +109,7 @@ void describe('SQLite event store consumer with injected message source', () => 
   void it('does NOT close the injected source when consumer is closed', async () => {
     const { source, closes } = injectedSource();
 
-    const consumer = sqliteEventStoreConsumer<
+    await using consumer = sqliteEventStoreConsumer<
       GuestStayEvent,
       typeof sqlite3EventStoreDriver
     >({
@@ -138,7 +137,7 @@ void describe('SQLite event store consumer with injected message source', () => 
       checkpoints: 'DISABLED',
       eachMessage: () => {},
     });
-    const consumer = sqliteEventStoreConsumer<
+    await using consumer = sqliteEventStoreConsumer<
       GuestStayEvent,
       typeof sqlite3EventStoreDriver
     >({
@@ -154,8 +153,8 @@ void describe('SQLite event store consumer with injected message source', () => 
     await consumer.close();
   });
 
-  void it('event store returns the strongly typed SQLite consumer', () => {
-    const eventStore = getSQLiteEventStore({
+  void it('event store returns the strongly typed SQLite consumer', async () => {
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
     });

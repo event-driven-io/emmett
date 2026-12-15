@@ -244,6 +244,8 @@ Build a consumer from the store to run projectors and reactors on appended event
 
 <<< @/snippets/eventStores/consumers/inMemoryConsumer.unit.spec.ts#in-memory-consumer-close
 
+Closing the store closes the consumers it created. Declare the store with `await using`, and its consumers close with it at the end of the block.
+
 ### PostgreSQL
 
 ```typescript

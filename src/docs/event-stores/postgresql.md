@@ -221,6 +221,8 @@ Closing a consumer leaves the event store open. Keep using the store afterwards,
 
 <<< @/snippets/eventStores/consumers/postgreSQLConsumer.int.spec.ts#postgresql-consumer-close
 
+Closing the event store closes the consumers it created first, then its connection pool. Declare the store with `await using`, and its consumers close with it at the end of the block.
+
 You can also run a consumer without an event store, straight from a connection string, with `postgreSQLEventStoreConsumer({ connectionString })`. That consumer opens its own connection, so closing it closes the connection too.
 
 ## Database Schema

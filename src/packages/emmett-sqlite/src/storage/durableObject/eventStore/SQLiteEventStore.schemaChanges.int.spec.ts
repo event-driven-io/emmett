@@ -22,7 +22,7 @@ import {
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { v4 as uuid } from 'uuid';
-import { aroundEach, describe, it, onTestFinished } from 'vitest';
+import { aroundEach, describe, it } from 'vitest';
 import { durableObjectEventStoreDriver } from '..';
 import { getSQLiteEventStore } from '../../../eventStore/SQLiteEventStore';
 import { pongoSingleStreamProjection } from '../../../eventStore/projections';
@@ -203,13 +203,12 @@ void describe('SQLite event store schema changes after the user migrated the sch
   const migrate = async (
     projection?: ReturnType<typeof guestStaySummaryProjection>,
   ) => {
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: durableObjectEventStoreDriver,
       storage,
       schema: { autoMigration: 'None', databaseSchemaName },
       projections: projection ? [{ type: 'async', projection }] : [],
     });
-    onTestFinished(() => eventStore.close());
 
     await eventStore.schema.migrate();
   };
@@ -240,12 +239,11 @@ void describe('SQLite event store schema changes after the user migrated the sch
   const projectEvent = async (
     eventStore: ReturnType<typeof getSQLiteEventStore>,
   ) => {
-    const consumer = eventStore.consumer<GuestCheckedIn>({
+    await using consumer = eventStore.consumer<GuestCheckedIn>({
       includeAsyncProjections: true,
     });
 
     void consumer.start();
-    onTestFinished(() => consumer.close());
 
     await consumer.whenStarted();
 

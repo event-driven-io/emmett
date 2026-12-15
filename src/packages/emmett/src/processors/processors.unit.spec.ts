@@ -145,7 +145,7 @@ void describe('Processors', () => {
       const processorId = uuid();
       let onStartCalled = false;
 
-      const processor = reactor({
+      await using processor = reactor({
         processorId,
         eachMessage: () => Promise.resolve(),
         hooks: {
@@ -158,7 +158,6 @@ void describe('Processors', () => {
 
       // When
       await processor.start();
-      onTestFinished(() => processor.close());
 
       // Then
       assertEqual(true, onStartCalled);
@@ -501,7 +500,7 @@ void describe('Processors', () => {
         const processorId = uuid();
         const handledMessages: RecordedMessage[] = [];
 
-        const processor = reactor({
+        await using processor = reactor({
           processorId,
           canHandle,
           eachMessage: (message) => {
@@ -544,7 +543,6 @@ void describe('Processors', () => {
         ];
 
         await processor.start();
-        onTestFinished(() => processor.close());
 
         // When
         await processor.handle(recordedEvents, {});
@@ -571,7 +569,7 @@ void describe('Processors', () => {
         const processorId = uuid();
         const handledMessages: RecordedMessage[] = [];
 
-        const processor = reactor({
+        await using processor = reactor({
           processorId,
           canHandle,
           eachMessage: (message) => {
@@ -614,7 +612,6 @@ void describe('Processors', () => {
         ];
 
         await processor.start();
-        onTestFinished(() => processor.close());
 
         // When
         await processor.handle(recordedEvents, {});
@@ -629,7 +626,7 @@ void describe('Processors', () => {
       const processorId = uuid();
       const handledMessages: RecordedMessage[] = [];
 
-      const processor = reactor({
+      await using processor = reactor({
         processorId,
         canHandle: ['test'],
         eachMessage: (message) => {
@@ -701,7 +698,6 @@ void describe('Processors', () => {
       ];
 
       await processor.start({});
-      onTestFinished(() => processor.close());
 
       // When
       await processor.handle(recordedEvents, {});
@@ -717,7 +713,7 @@ void describe('Processors', () => {
       const processorId = uuid();
       const checkpoint = bigIntProcessorCheckpoint(123n);
 
-      const processor = reactor({
+      await using processor = reactor({
         processorId,
         eachMessage: () => Promise.resolve(),
         checkpoints: {
@@ -729,7 +725,6 @@ void describe('Processors', () => {
 
       // When
       const startPosition = await processor.start({});
-      onTestFinished(() => processor.close());
 
       // Then
       assertDeepEqual({ lastCheckpoint: checkpoint }, startPosition);
@@ -755,7 +750,7 @@ void describe('Processors', () => {
         reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
       };
 
-      const processor = reactor({
+      await using processor = reactor({
         processorId,
         eachMessage: () => Promise.resolve(),
         checkpoints,
@@ -778,7 +773,6 @@ void describe('Processors', () => {
         },
       };
       await processor.start();
-      onTestFinished(() => processor.close());
 
       // When
       await processor.handle([recordedEvent], {});
@@ -808,7 +802,7 @@ void describe('Processors', () => {
         reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
       };
 
-      const processor = reactor({
+      await using processor = reactor({
         processorId,
         eachMessage: (message) =>
           message.data.counter === 2
@@ -837,7 +831,6 @@ void describe('Processors', () => {
       });
       const handled = recorded(1);
       await processor.start();
-      onTestFinished(() => processor.close());
 
       // When
       const result = await processor.handle([handled, recorded(2)], {});
@@ -859,7 +852,7 @@ void describe('Processors', () => {
     void it('handles a message again after it failed with a transient error by default', async () => {
       // Given
       let attempts = 0;
-      const processor = reactor<TestEvent>({
+      await using processor = reactor<TestEvent>({
         processorId: uuid(),
         checkpoints: 'DISABLED',
         eachMessage: () =>
@@ -869,7 +862,6 @@ void describe('Processors', () => {
       });
 
       await processor.start({});
-      onTestFinished(() => processor.close());
 
       // When
       const result = await processor.handle([recordedAt(1n)], {});
@@ -884,7 +876,7 @@ void describe('Processors', () => {
       // Given
       let attempts = 0;
       const failure = new TransientError('Lost');
-      const processor = reactor<TestEvent>({
+      await using processor = reactor<TestEvent>({
         processorId: uuid(),
         checkpoints: 'DISABLED',
         eachMessage: () => {
@@ -894,7 +886,6 @@ void describe('Processors', () => {
       });
 
       await processor.start({});
-      onTestFinished(() => processor.close());
 
       // When
       await processor.handle([recordedAt(1n)], {});
@@ -911,7 +902,7 @@ void describe('Processors', () => {
         Promise.resolve({ status: ++attempts === 1 ? 503 : 200 });
 
       // #region reactor-transient-error
-      const processor = reactor<TestEvent>({
+      await using processor = reactor<TestEvent>({
         processorId: uuid(),
         checkpoints: 'DISABLED',
         eachMessage: async (message) => {
@@ -923,7 +914,6 @@ void describe('Processors', () => {
       // #endregion reactor-transient-error
 
       await processor.start({});
-      onTestFinished(() => processor.close());
 
       // When
       const result = await processor.handle([recordedAt(1n)], {});
@@ -945,7 +935,7 @@ void describe('Processors', () => {
           : Promise.resolve();
 
       // #region reactor-third-party-error
-      const processor = reactor<TestEvent>({
+      await using processor = reactor<TestEvent>({
         processorId: uuid(),
         checkpoints: 'DISABLED',
         retry: {
@@ -959,7 +949,6 @@ void describe('Processors', () => {
       // #endregion reactor-third-party-error
 
       await processor.start({});
-      onTestFinished(() => processor.close());
 
       // When
       const result = await processor.handle([recordedAt(1n)], {});
@@ -973,7 +962,7 @@ void describe('Processors', () => {
     void it('handles a message again when its command handler without retries conflicted on the version it read', async () => {
       // Given
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [conflicts],
       });
       conflicts.times(1);
@@ -987,7 +976,7 @@ void describe('Processors', () => {
         retry: NoRetries,
       });
 
-      const processor = reactor<TestEvent>({
+      await using processor = reactor<TestEvent>({
         processorId: uuid(),
         checkpoints: 'DISABLED',
         eachMessage: async (received) => {
@@ -1001,7 +990,6 @@ void describe('Processors', () => {
       // #endregion reactor-command-handler
 
       await processor.start({});
-      onTestFinished(() => processor.close());
 
       // When
       const result = await processor.handle([recordedAt(1n)], {});
@@ -1019,7 +1007,7 @@ void describe('Processors', () => {
     void it('handles a message once when its command handler retries the conflict on the version it read', async () => {
       // Given
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [conflicts],
       });
       conflicts.times(1);
@@ -1032,7 +1020,7 @@ void describe('Processors', () => {
         initialState: () => 0,
       });
 
-      const processor = reactor<TestEvent>({
+      await using processor = reactor<TestEvent>({
         processorId: uuid(),
         checkpoints: 'DISABLED',
         eachMessage: async (received) => {
@@ -1045,7 +1033,6 @@ void describe('Processors', () => {
       });
 
       await processor.start({});
-      onTestFinished(() => processor.close());
 
       // When
       const result = await processor.handle([recordedAt(1n)], {});
@@ -1064,7 +1051,7 @@ void describe('Processors', () => {
     void it('does not retry a version conflict on an explicit expected version by default', async () => {
       // Given
       let attempts = 0;
-      const processor = reactor<TestEvent>({
+      await using processor = reactor<TestEvent>({
         processorId: uuid(),
         checkpoints: 'DISABLED',
         eachMessage: () => {
@@ -1074,7 +1061,6 @@ void describe('Processors', () => {
       });
 
       await processor.start({});
-      onTestFinished(() => processor.close());
 
       // When
       await processor.handle([recordedAt(1n)], {});
@@ -1086,7 +1072,7 @@ void describe('Processors', () => {
     void it('does not retry an error that cannot clear by default', async () => {
       // Given
       let attempts = 0;
-      const processor = reactor<TestEvent>({
+      await using processor = reactor<TestEvent>({
         processorId: uuid(),
         checkpoints: 'DISABLED',
         eachMessage: () => {
@@ -1096,7 +1082,6 @@ void describe('Processors', () => {
       });
 
       await processor.start({});
-      onTestFinished(() => processor.close());
 
       // When
       await processor.handle([recordedAt(1n)], {});
@@ -1125,14 +1110,13 @@ void describe('Processors', () => {
           }),
         reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
       };
-      const processor = reactor({
+      await using processor = reactor({
         processorId: uuid(),
         checkpoints,
         eachMessage: () => Promise.reject(new EmmettError('boom')),
       });
 
       await processor.start({});
-      onTestFinished(() => processor.close());
 
       // When
       await processor.handle([recordedAt(1n)], {});
@@ -1146,7 +1130,7 @@ void describe('Processors', () => {
       const processorId = uuid();
       const handledMessages: RecordedMessage[] = [];
 
-      const processor = reactor({
+      await using processor = reactor({
         processorId,
         startFrom: { lastCheckpoint: bigIntProcessorCheckpoint(2n) },
         eachMessage: (message) => {
@@ -1174,7 +1158,6 @@ void describe('Processors', () => {
       }));
 
       await processor.start({});
-      onTestFinished(() => processor.close());
 
       // When
       await processor.handle(recordedEvents, {});
@@ -1207,7 +1190,7 @@ void describe('Processors', () => {
     void it('handles a message delivered twice in one batch once when it has checkpoints', async () => {
       // Given
       const handledCounters: number[] = [];
-      const processor = reactor<TestEvent>({
+      await using processor = reactor<TestEvent>({
         processorId: uuid(),
         checkpoints: 'DISABLED',
         eachMessage: (message) => {
@@ -1218,7 +1201,6 @@ void describe('Processors', () => {
       const first = recordedAt(1n);
 
       await processor.start({});
-      onTestFinished(() => processor.close());
 
       // When
       await processor.handle([first, first, recordedAt(2n)], {});
@@ -1230,7 +1212,7 @@ void describe('Processors', () => {
     void it('handles every delivery of a message delivered twice in one batch when it has no checkpoints', async () => {
       // Given
       const handledCounters: number[] = [];
-      const processor = reactor<TestEvent>({
+      await using processor = reactor<TestEvent>({
         processorId: uuid(),
         eachMessage: (message) => {
           handledCounters.push(message.data.counter);
@@ -1240,7 +1222,6 @@ void describe('Processors', () => {
       const first = recordedAt(1n);
 
       await processor.start({});
-      onTestFinished(() => processor.close());
 
       // When
       await processor.handle([first, first, recordedAt(2n)], {});
@@ -1287,13 +1268,12 @@ void describe('Processors', () => {
 
     void it('lets a test wait for its appended messages to be processed before asserting', async () => {
       // Given
-      const processor = reactor({
+      await using processor = reactor({
         processorId: uuid(),
         eachMessage: () => Promise.resolve(),
         checkpoints: positionCheckpointer(),
       });
       await processor.start();
-      onTestFinished(() => processor.close());
 
       let resolved = false;
       const whenProcessed = processor
@@ -1319,13 +1299,12 @@ void describe('Processors', () => {
 
     void it('does not hang when the messages were already processed before the wait', async () => {
       // Given
-      const processor = reactor({
+      await using processor = reactor({
         processorId: uuid(),
         eachMessage: () => Promise.resolve(),
         checkpoints: positionCheckpointer(),
       });
       await processor.start();
-      onTestFinished(() => processor.close());
       await processor.handle([recordedEvent(5n)], {});
 
       // When / Then - resolves without any further handling
@@ -1335,14 +1314,13 @@ void describe('Processors', () => {
     void it('fails fast with a clear error instead of hanging when the processor never catches up', async () => {
       // Given
       const scheduler = Scheduler.fixed();
-      const processor = reactor({
+      await using processor = reactor({
         processorId: uuid(),
         eachMessage: () => Promise.resolve(),
         checkpoints: positionCheckpointer(),
         scheduler,
       });
       await processor.start();
-      onTestFinished(() => processor.close());
 
       // When
       const rejected = assertRejects(
@@ -1358,14 +1336,13 @@ void describe('Processors', () => {
     void it('releases timed out waits while the processor keeps running', async () => {
       // Given
       const scheduler = Scheduler.fixed();
-      const processor = reactor({
+      await using processor = reactor({
         processorId: uuid(),
         eachMessage: () => Promise.resolve(),
         checkpoints: positionCheckpointer(),
         scheduler,
       });
       await processor.start();
-      onTestFinished(() => processor.close());
 
       const waitCount = 200;
       const checkpointLength = 100_000;
@@ -1402,13 +1379,12 @@ void describe('Processors', () => {
 
     void it('resolves when the target batch is skipped', async () => {
       // Given
-      const processor = reactor({
+      await using processor = reactor({
         processorId: uuid(),
         eachMessage: () => ({ type: 'SKIP' }),
         checkpoints: positionCheckpointer(),
       });
       await processor.start();
-      onTestFinished(() => processor.close());
 
       let resolved = false;
       const whenProcessed = processor
@@ -1427,13 +1403,12 @@ void describe('Processors', () => {
 
     void it('resolves a wait for the checkpoint where the processor stopped', async () => {
       // Given
-      const processor = reactor({
+      await using processor = reactor({
         processorId: uuid(),
         eachMessage: () => ({ type: 'STOP' }),
         checkpoints: positionCheckpointer(),
       });
       await processor.start();
-      onTestFinished(() => processor.close());
 
       const whenProcessed = processor
         .whenProcessed(bigIntProcessorCheckpoint(1n))
@@ -1454,14 +1429,13 @@ void describe('Processors', () => {
     void it('does not resolve past a stopped batch', async () => {
       // Given
       const scheduler = Scheduler.fixed();
-      const processor = reactor({
+      await using processor = reactor({
         processorId: uuid(),
         eachMessage: () => ({ type: 'STOP' }),
         checkpoints: positionCheckpointer(),
         scheduler,
       });
       await processor.start();
-      onTestFinished(() => processor.close());
 
       // When
       await processor.handle([recordedEvent(1n), recordedEvent(2n)], {});
@@ -1598,9 +1572,8 @@ void describe('Processors', () => {
 
     void it('skips a message with nothing to do and keeps processing', async () => {
       // Given
-      const processor = paymentReactor(uuid());
+      await using processor = paymentReactor(uuid());
       await processor.start();
-      onTestFinished(() => processor.close());
 
       // When
       await processor.handle(orders([0, 100]), {});
@@ -1613,9 +1586,8 @@ void describe('Processors', () => {
 
     void it('stops the reactor when the critical path fails', async () => {
       // Given
-      const processor = paymentReactor(uuid());
+      await using processor = paymentReactor(uuid());
       await processor.start();
-      onTestFinished(() => processor.close());
 
       // When
       const result = await processor.handle(orders([999, 100]), {});
@@ -1677,7 +1649,7 @@ void describe('Processors', () => {
       // Given
       const stored = bigIntProcessorCheckpoint(9n);
       const { checkpoints, wasRead } = trackingCheckpointer(stored);
-      const processor = reactor({
+      await using processor = reactor({
         processorId: uuid(),
         startFrom: 'BEGINNING',
         eachMessage: () => Promise.resolve(),
@@ -1686,7 +1658,6 @@ void describe('Processors', () => {
 
       // When
       const startPosition = await processor.start({});
-      onTestFinished(() => processor.close());
 
       // Then
       assertDeepEqual({ lastCheckpoint: stored }, startPosition);
@@ -1698,7 +1669,7 @@ void describe('Processors', () => {
       const provided = bigIntProcessorCheckpoint(5n);
       const stored = bigIntProcessorCheckpoint(9n);
       const { checkpoints, wasRead } = trackingCheckpointer(stored);
-      const processor = reactor({
+      await using processor = reactor({
         processorId: uuid(),
         startFrom: { lastCheckpoint: provided },
         eachMessage: () => Promise.resolve(),
@@ -1707,7 +1678,6 @@ void describe('Processors', () => {
 
       // When
       const startPosition = await processor.start({});
-      onTestFinished(() => processor.close());
 
       // Then
       assertDeepEqual({ lastCheckpoint: stored }, startPosition);
@@ -1717,7 +1687,7 @@ void describe('Processors', () => {
     void it('resolves the default to BEGINNING when no checkpoint is stored', async () => {
       // Given
       const { checkpoints } = trackingCheckpointer(null);
-      const processor = reactor({
+      await using processor = reactor({
         processorId: uuid(),
         eachMessage: () => Promise.resolve(),
         checkpoints,
@@ -1725,7 +1695,6 @@ void describe('Processors', () => {
 
       // When
       const startPosition = await processor.start({});
-      onTestFinished(() => processor.close());
 
       // Then
       assertEqual<unknown>('BEGINNING', startPosition);
@@ -1735,7 +1704,7 @@ void describe('Processors', () => {
       // Given
       const stored = bigIntProcessorCheckpoint(7n);
       const { checkpoints } = trackingCheckpointer(stored);
-      const processor = reactor({
+      await using processor = reactor({
         processorId: uuid(),
         eachMessage: () => Promise.resolve(),
         checkpoints,
@@ -1743,7 +1712,6 @@ void describe('Processors', () => {
 
       // When
       const startPosition = await processor.start({});
-      onTestFinished(() => processor.close());
 
       // Then
       assertDeepEqual({ lastCheckpoint: stored }, startPosition);
@@ -1752,13 +1720,13 @@ void describe('Processors', () => {
     void it('treats CURRENT as a deprecated alias of the default', async () => {
       // Given
       const stored = bigIntProcessorCheckpoint(7n);
-      const withCurrent = reactor({
+      await using withCurrent = reactor({
         processorId: uuid(),
         startFrom: 'CURRENT',
         eachMessage: () => Promise.resolve(),
         checkpoints: trackingCheckpointer(stored).checkpoints,
       });
-      const withDefault = reactor({
+      await using withDefault = reactor({
         processorId: uuid(),
         eachMessage: () => Promise.resolve(),
         checkpoints: trackingCheckpointer(stored).checkpoints,
@@ -1766,9 +1734,7 @@ void describe('Processors', () => {
 
       // When
       const currentPosition = await withCurrent.start({});
-      onTestFinished(() => withCurrent.close());
       const defaultPosition = await withDefault.start({});
-      onTestFinished(() => withDefault.close());
 
       // Then
       assertDeepEqual(defaultPosition, currentPosition);
@@ -1779,7 +1745,7 @@ void describe('Processors', () => {
       // Given
       const stored = bigIntProcessorCheckpoint(9n);
       const { checkpoints, wasRead } = trackingCheckpointer(stored);
-      const processor = reactor({
+      await using processor = reactor({
         processorId: uuid(),
         startFrom: 'END',
         eachMessage: () => Promise.resolve(),
@@ -1788,7 +1754,6 @@ void describe('Processors', () => {
 
       // When
       const startPosition = await processor.start({});
-      onTestFinished(() => processor.close());
 
       // Then
       assertDeepEqual({ lastCheckpoint: stored }, startPosition);
@@ -1802,7 +1767,7 @@ void describe('Processors', () => {
     ])('uses startFrom %j when no checkpoint is stored', async (startFrom) => {
       // Given
       const { checkpoints, wasRead } = trackingCheckpointer(null);
-      const processor = reactor({
+      await using processor = reactor({
         processorId: uuid(),
         startFrom,
         eachMessage: () => Promise.resolve(),
@@ -1811,7 +1776,6 @@ void describe('Processors', () => {
 
       // When
       const startPosition = await processor.start({});
-      onTestFinished(() => processor.close());
 
       // Then
       assertDeepEqual(startFrom, startPosition);
@@ -1849,7 +1813,7 @@ void describe('Processors', () => {
       const projectionName = uuid();
       let truncateCalled = false;
 
-      const processor = projector({
+      await using processor = projector({
         truncateOnStart: true,
         projection: {
           name: projectionName,
@@ -1864,7 +1828,6 @@ void describe('Processors', () => {
 
       // When
       await processor.start();
-      onTestFinished(() => processor.close());
 
       // Then
       assertEqual(true, truncateCalled);
@@ -1875,7 +1838,7 @@ void describe('Processors', () => {
       const projectionName = uuid();
       const handledEvents: RecordedMessage<Event>[] = [];
 
-      const processor = projector({
+      await using processor = projector({
         projection: {
           name: projectionName,
           canHandle: ['test'],
@@ -1923,7 +1886,6 @@ void describe('Processors', () => {
       ];
 
       await processor.start();
-      onTestFinished(() => processor.close());
 
       // When
       await processor.handle(recordedEvents, {});
@@ -1957,7 +1919,7 @@ void describe('Processors', () => {
       const projectionName = uuid();
       let truncateCalled = false;
 
-      const processor = projector({
+      await using processor = projector({
         truncateOnStart: false,
         projection: {
           name: projectionName,
@@ -1972,7 +1934,6 @@ void describe('Processors', () => {
 
       // When
       await processor.start();
-      onTestFinished(() => processor.close());
 
       // Then
       assertEqual(false, truncateCalled);
@@ -1983,7 +1944,7 @@ void describe('Processors', () => {
       const projectionName = uuid();
       let truncateCalled = false;
 
-      const processor = projector({
+      await using processor = projector({
         projection: {
           name: projectionName,
           canHandle: [],
@@ -1997,7 +1958,6 @@ void describe('Processors', () => {
 
       // When
       await processor.start();
-      onTestFinished(() => processor.close());
 
       // Then
       assertEqual(false, truncateCalled);
@@ -2008,7 +1968,7 @@ void describe('Processors', () => {
       const projectionName = uuid();
       const callOrder: string[] = [];
 
-      const processor = projector({
+      await using processor = projector({
         truncateOnStart: true,
         projection: {
           name: projectionName,
@@ -2029,7 +1989,6 @@ void describe('Processors', () => {
 
       // When
       await processor.start();
-      onTestFinished(() => processor.close());
 
       // Then
       assertDeepEqual(['truncate', 'onStart'], callOrder);

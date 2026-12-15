@@ -37,8 +37,8 @@ void describe('EventStore consumer contract', () => {
     assertTrue(typeof asBaseStore.consumer === 'undefined');
   });
 
-  void it('calls consumer on any event store without optional chaining', () => {
-    const eventStore: EventStore = getInMemoryEventStore();
+  void it('calls consumer on any event store without optional chaining', async () => {
+    await using eventStore: EventStore = getInMemoryEventStore();
 
     const consumer = eventStore.consumer();
 

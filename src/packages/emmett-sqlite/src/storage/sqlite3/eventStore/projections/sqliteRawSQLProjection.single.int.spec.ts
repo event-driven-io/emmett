@@ -205,7 +205,7 @@ void describe('SQLite Projections', () => {
         path.dirname(fileURLToPath(import.meta.url)),
         `raw-sql-dry-run-${uuid()}.db`,
       );
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
         fileName,
         schema: { autoMigration: 'None' },
@@ -225,7 +225,6 @@ void describe('SQLite Projections', () => {
       const pool = sqlite3Pool({ fileName });
 
       onTestFinished(async () => {
-        await eventStore.close();
         await pool.close();
         deleteSQLiteDatabaseFiles(fileName);
       });
@@ -241,7 +240,7 @@ void describe('SQLite Projections', () => {
       path.dirname(fileURLToPath(import.meta.url)),
       `raw-sql-reverted-${uuid()}.db`,
     );
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName,
       schema: { autoMigration: 'None' },
@@ -272,7 +271,6 @@ void describe('SQLite Projections', () => {
     const pool = sqlite3Pool({ fileName });
 
     onTestFinished(async () => {
-      await eventStore.close();
       await pool.close();
       deleteSQLiteDatabaseFiles(fileName);
     });

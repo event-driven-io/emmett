@@ -6,7 +6,7 @@ import {
 } from '@event-driven-io/emmett';
 import { jsonEvent, type EventStoreDBClient } from '@eventstore/db-client';
 import { v4 as uuid } from 'uuid';
-import { beforeAll, describe, expect, it, onTestFinished } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PricedProductItem } from '../testing/shoppingCart.domain';
 import { getSharedEventStoreDB } from '../testing/sharedEventStoreDB';
 import {
@@ -36,6 +36,8 @@ void describe('EventStoreDBEventStore schema version', () => {
     eventStore = getEventStoreDBEventStore(client);
   });
 
+  afterAll(() => eventStore.close());
+
   const appendEventAs_0_43_0_rc_2 = async (
     streamName: string,
     metadata_0_43_0_rc_2: Record<string, unknown>,
@@ -54,7 +56,7 @@ void describe('EventStoreDBEventStore schema version', () => {
     streamName: string,
     append: () => Promise<void>,
   ): Promise<RecordedMessage<Event>[]> => {
-    const consumer = eventStore.consumer<Event>();
+    await using consumer = eventStore.consumer<Event>();
     const received: RecordedMessage<Event>[] = [];
 
     consumer.reactor(
@@ -69,7 +71,6 @@ void describe('EventStoreDBEventStore schema version', () => {
     );
 
     void consumer.start();
-    onTestFinished(() => consumer.close());
 
     await consumer.whenStarted();
     await append();

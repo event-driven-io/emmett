@@ -110,6 +110,13 @@ await using eventStore = getPostgreSQLEventStore({
 
 Event stores, consumers and processors have `[Symbol.asyncDispose]`, so `await using` closes them when the test body ends, also when it fails. Resources declared with `await using` close in the reverse order of declaration.
 
+An event store closes the consumers it created before it closes itself. Declare the store with `await using` and create its consumers with `const`:
+
+```ts
+await using eventStore = getInMemoryEventStore();
+const consumer = eventStore.consumer();
+```
+
 Why: the declaration is also the cleanup, so it cannot be forgotten, and it needs no `let`, no `try/finally` and no extra nesting.
 
 ### Register the cleanup with `onTestFinished` when `await using` does not fit
@@ -117,14 +124,14 @@ Why: the declaration is also the cleanup, so it cannot be forgotten, and it need
 Use `onTestFinished` right after the resource is created when:
 
 - the resource has no `[Symbol.asyncDispose]`, for example a Dumbo pool;
-- the resource is created in `beforeEach` or in a helper, because `await using` closes at the end of the block it is declared in.
+- the resource is created in `beforeEach`, or in a helper or callback that returns it or something that uses it, because `await using` closes at the end of the block it is declared in. A helper that finishes with the resource before it returns declares it with `await using`.
 
 ```ts
 const pool = dumbo({ driver: pgDumboDriver, connectionString });
 onTestFinished(() => pool.close());
 ```
 
-Do not register an `onTestFinished` cleanup after an `await using` declaration in the same test. `await using` closes when the test body ends, before any `onTestFinished` callback, so that resource would close after the one declared later. In `beforeEach`, register the cleanup there, not in `afterEach`. Vitest runs `onTestFinished` callbacks in reverse order of registration, so resources close in the reverse order of creation.
+`await using` closes when the test body ends, before any `onTestFinished` callback. Do not register an `onTestFinished` cleanup for a resource that uses one declared with `await using` in the same test, as it would close after the resource it uses. A pool created before the event store that takes it, or a spy restore, can stay in `onTestFinished`. In `beforeEach`, register the cleanup there, not in `afterEach`. Vitest runs `onTestFinished` callbacks in reverse order of registration, so resources close in the reverse order of creation.
 
 Why: the cleanup sits next to the line it undoes and runs even when the test fails. `afterEach` runs before `onTestFinished`, so mixing the two can close a resource that a later cleanup still needs; a Miniflare instance disposed in `afterEach` broke the D1 cleanups that way.
 

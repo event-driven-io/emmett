@@ -169,7 +169,7 @@ void describe('Workflow Processor', () => {
 
     void it('should handle workflow messages and store them in event store', async () => {
       // Given
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       const groupCheckoutId = randomUUID();
       const guestStayAccountIds = [randomUUID()];
       const now = Clock.nowDate();
@@ -213,7 +213,7 @@ void describe('Workflow Processor', () => {
 
     void it('does not retry an error that is not transient by default', async () => {
       // Given
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       let attempts = 0;
 
       const processor = workflowProcessor({
@@ -253,7 +253,7 @@ void describe('Workflow Processor', () => {
     void it('leaves retrying a conflict to the processor, running the workflow once per attempt', async () => {
       // Given
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [conflicts],
       });
       let attempts = 0;
@@ -296,7 +296,7 @@ void describe('Workflow Processor', () => {
 
     void it('retries a failing workflow in a new processing scope', async () => {
       // Given
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       let scopes = 0;
       const scopesOfAttempts: number[] = [];
       const countingScope: MessageProcessingScope<WorkflowProcessorContext> = (
@@ -348,7 +348,7 @@ void describe('Workflow Processor', () => {
 
     void it('should handle prefixed messages in separated inbox mode', async () => {
       // Given
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       const groupCheckoutId = randomUUID();
       const guestStayAccountIds = [randomUUID()];
       const now = Clock.nowDate();
@@ -414,7 +414,7 @@ void describe('Workflow Processor', () => {
 
     void it('should skip messages when getWorkflowId returns null', async () => {
       // Given
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       const groupCheckoutId = randomUUID();
       const guestStayAccountIds = [randomUUID()];
       const now = Clock.nowDate();
@@ -457,7 +457,7 @@ void describe('Workflow Processor', () => {
 
     void it('should call onStart hook on start', async () => {
       // Given
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       let onStartCalled = false;
 
       const processor = workflowProcessor({
@@ -481,7 +481,7 @@ void describe('Workflow Processor', () => {
 
     void it('should call onClose hook on close', async () => {
       // Given
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       let onCloseCalled = false;
 
       const processor = workflowProcessor({
@@ -509,7 +509,7 @@ void describe('Workflow Processor', () => {
 
     void it('should set isActive to false when close is called', async () => {
       // Given
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       const processor = workflowProcessor(workflowOptions);
 
       // When
@@ -528,7 +528,7 @@ void describe('Workflow Processor', () => {
 
     void it('should automatically close on SIGTERM', async () => {
       // Given
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       let closeCalled = false;
 
       const processor = workflowProcessor({
@@ -557,7 +557,7 @@ void describe('Workflow Processor', () => {
 
     void it('should automatically close on SIGINT', async () => {
       // Given
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       const processor = workflowProcessor(workflowOptions);
 
       await processor.start({
@@ -575,7 +575,7 @@ void describe('Workflow Processor', () => {
 
     void it('should not process messages not in canHandle list', async () => {
       // Given
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       const processor = workflowProcessor(workflowOptions);
 
       const unknownMessage = recorded({
@@ -596,7 +596,7 @@ void describe('Workflow Processor', () => {
 
     void it('should process only matching messages in a mixed batch', async () => {
       // Given
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       const groupCheckoutId = randomUUID();
       const guestStayAccountIds = [randomUUID()];
       const now = Clock.nowDate();
@@ -666,7 +666,7 @@ void describe('Workflow Processor', () => {
 
     void it('should call router for output messages (dispatched by metadata, not type name)', async () => {
       // Given
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       const groupCheckoutId = randomUUID();
       const streamName = workflowStreamName({
         workflowName: 'GroupCheckoutWorkflow',
@@ -717,7 +717,7 @@ void describe('Workflow Processor', () => {
 
     void it('should NOT call router for input-flagged messages even if type is in canHandle', async () => {
       // Given
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       const groupCheckoutId = randomUUID();
       const guestStayAccountId = randomUUID();
       const streamName = workflowStreamName({
@@ -785,7 +785,7 @@ void describe('Workflow Processor', () => {
 
     void it('router returning an Input message appends it to the workflow stream', async () => {
       // Given
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       const groupCheckoutId = randomUUID();
       const guestStayAccountId = randomUUID();
       const streamName = workflowStreamName({
@@ -860,7 +860,7 @@ void describe('Workflow Processor', () => {
         correlationIds: 'unused-correlation',
       });
       const tracer = collectingTracer({ contextGenerator });
-      const eventStore = getInMemoryEventStore({
+      await using eventStore = getInMemoryEventStore({
         observability: { tracer, contextGenerator },
       });
       const groupCheckoutId = randomUUID();
@@ -927,7 +927,7 @@ void describe('Workflow Processor', () => {
 
     void it('router returning [] is a no-op', async () => {
       // Given
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       const groupCheckoutId = randomUUID();
       const streamName = workflowStreamName({
         workflowName: 'GroupCheckoutWorkflow',
@@ -964,7 +964,7 @@ void describe('Workflow Processor', () => {
 
     void it('router returning EmmettError stops processing', async () => {
       // Given
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       const groupCheckoutId = randomUUID();
       const streamName = workflowStreamName({
         workflowName: 'GroupCheckoutWorkflow',
@@ -1131,7 +1131,7 @@ void describe('Workflow Processor', () => {
 
     void it('copies an input marked as input in another stream into its inbox with the prefix, in separated inbox mode', async () => {
       // Given
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       const groupCheckoutId = randomUUID();
       const otherStreamName = `other-workflow-${randomUUID()}`;
       await eventStore.appendToStream<
@@ -1184,7 +1184,7 @@ void describe('Workflow Processor', () => {
       // Given: the output message's metadata.streamName is intentionally a
       // different value: the processor must derive the target stream from
       // getWorkflowId, not from message.metadata.streamName
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       const groupCheckoutId = randomUUID();
       const guestStayAccountId = randomUUID();
       const correctStream = workflowStreamName({

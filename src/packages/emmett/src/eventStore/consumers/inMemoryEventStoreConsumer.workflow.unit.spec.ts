@@ -1,6 +1,6 @@
 import { v4 as uuid } from 'uuid';
 import { EmmettError } from '../../errors';
-import { beforeEach, describe, it, onTestFinished } from 'vitest';
+import { describe, it } from 'vitest';
 import {
   assertDeepEqual,
   assertEqual,
@@ -22,10 +22,7 @@ import {
   type GroupCheckoutOutput,
   type GuestCheckedOut,
 } from '../../workflows/workflow.testHelpers';
-import {
-  getInMemoryEventStore,
-  type InMemoryEventStore,
-} from '../inMemoryEventStore';
+import { getInMemoryEventStore } from '../inMemoryEventStore';
 import { Clock } from '../../utils';
 
 const withDeadline = { timeout: 30000 };
@@ -97,17 +94,13 @@ const paymentCaptureOptions: WorkflowOptions<
 const handlePaymentCapture = WorkflowHandler(paymentCaptureOptions);
 
 void describe('In-memory event store workflow processor', () => {
-  let eventStore: InMemoryEventStore;
-
-  beforeEach(() => {
-    eventStore = getInMemoryEventStore();
-  });
-
   void it('ignores a message without a workflow id', withDeadline, async () => {
+    await using eventStore = getInMemoryEventStore();
+
     const guestId = uuid();
     const nonExistentStreamId = uuid();
 
-    const consumer = eventStore.consumer();
+    await using consumer = eventStore.consumer();
 
     consumer.workflowProcessor<
       GroupCheckoutInput,
@@ -117,8 +110,6 @@ void describe('In-memory event store workflow processor', () => {
       ...workflowProcessorOptions,
       getWorkflowId: () => null,
     });
-
-    onTestFinished(() => consumer.close());
 
     void consumer.start();
 
@@ -143,11 +134,13 @@ void describe('In-memory event store workflow processor', () => {
     'appends the input and its outputs together (separateInputInboxFromProcessing: false)',
     withDeadline,
     async () => {
+      await using eventStore = getInMemoryEventStore();
+
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid()];
       const now = Clock.nowDate();
 
-      const consumer = eventStore.consumer();
+      await using consumer = eventStore.consumer();
 
       consumer.workflowProcessor<
         GroupCheckoutInput,
@@ -157,8 +150,6 @@ void describe('In-memory event store workflow processor', () => {
         ...workflowProcessorOptions,
         separateInputInboxFromProcessing: false,
       });
-
-      onTestFinished(() => consumer.close());
 
       void consumer.start();
 
@@ -206,11 +197,13 @@ void describe('In-memory event store workflow processor', () => {
     'stores the input, then appends the outputs of its decision (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
+      await using eventStore = getInMemoryEventStore();
+
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid(), uuid()];
       const now = Clock.nowDate();
 
-      const consumer = eventStore.consumer();
+      await using consumer = eventStore.consumer();
 
       consumer.workflowProcessor<
         GroupCheckoutInput,
@@ -223,8 +216,6 @@ void describe('In-memory event store workflow processor', () => {
           message.type === 'GroupCheckoutInitiated' &&
           message.data.groupCheckoutId === groupCheckoutId,
       });
-
-      onTestFinished(() => consumer.close());
 
       await handleWorkflowWithSeparateInbox(eventStore, {
         type: 'InitiateGroupCheckout',
@@ -267,11 +258,13 @@ void describe('In-memory event store workflow processor', () => {
     'decides a message that the output handler returns (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
+      await using eventStore = getInMemoryEventStore();
+
       const groupCheckoutId = uuid();
       const guestStayAccountId = uuid();
       const now = Clock.nowDate();
 
-      const consumer = eventStore.consumer();
+      await using consumer = eventStore.consumer();
 
       consumer.workflowProcessor<
         GroupCheckoutInput,
@@ -306,8 +299,6 @@ void describe('In-memory event store workflow processor', () => {
           );
         },
       });
-
-      onTestFinished(() => consumer.close());
 
       await handleWorkflow(eventStore, {
         type: 'InitiateGroupCheckout',
@@ -344,11 +335,13 @@ void describe('In-memory event store workflow processor', () => {
     'completes group checkout after two guests check out (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
+      await using eventStore = getInMemoryEventStore();
+
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid(), uuid()];
       const now = Clock.nowDate();
 
-      const consumer = eventStore.consumer();
+      await using consumer = eventStore.consumer();
 
       consumer.workflowProcessor<
         GroupCheckoutInput,
@@ -383,8 +376,6 @@ void describe('In-memory event store workflow processor', () => {
           );
         },
       });
-
-      onTestFinished(() => consumer.close());
 
       await handleWorkflow(eventStore, {
         type: 'InitiateGroupCheckout',
@@ -423,6 +414,8 @@ void describe('In-memory event store workflow processor', () => {
     'stores an event from another stream before deciding it (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
+      await using eventStore = getInMemoryEventStore();
+
       const groupCheckoutId = uuid();
       const guestId = uuid();
       const now = Clock.nowDate();
@@ -438,7 +431,7 @@ void describe('In-memory event store workflow processor', () => {
         },
       });
 
-      const consumer = eventStore.consumer();
+      await using consumer = eventStore.consumer();
 
       consumer.workflowProcessor<
         GroupCheckoutInput,
@@ -451,8 +444,6 @@ void describe('In-memory event store workflow processor', () => {
           message.type === 'GroupCheckoutCompleted' &&
           message.data.groupCheckoutId === groupCheckoutId,
       });
-
-      onTestFinished(() => consumer.close());
 
       await eventStore.appendToStream(`guestStay-${guestId}`, [
         {
@@ -510,6 +501,8 @@ void describe('In-memory event store workflow processor', () => {
     'runs decide once when the same message is delivered twice (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
+      await using eventStore = getInMemoryEventStore();
+
       const paymentId = uuid();
       const laterPaymentId = uuid();
       const paymentAuthorized: PaymentAuthorized = {
@@ -526,7 +519,7 @@ void describe('In-memory event store workflow processor', () => {
         metadata: { messageId: uuid() },
       });
 
-      const consumer = eventStore.consumer();
+      await using consumer = eventStore.consumer();
 
       consumer.workflowProcessor<
         PaymentAuthorized,
@@ -536,8 +529,6 @@ void describe('In-memory event store workflow processor', () => {
         ...paymentCaptureOptions,
         stopAfter: (message) => message.data.paymentId === laterPaymentId,
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -563,6 +554,8 @@ void describe('In-memory event store workflow processor', () => {
     'evolves state once when the same message is delivered twice (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
+      await using eventStore = getInMemoryEventStore();
+
       const paymentId = uuid();
       const laterPaymentId = uuid();
       const paymentAuthorized: PaymentAuthorized = {
@@ -584,7 +577,7 @@ void describe('In-memory event store workflow processor', () => {
         metadata: { messageId: uuid() },
       });
 
-      const consumer = eventStore.consumer();
+      await using consumer = eventStore.consumer();
 
       consumer.workflowProcessor<
         PaymentAuthorized,
@@ -595,8 +588,6 @@ void describe('In-memory event store workflow processor', () => {
         processorId: uuid(),
         stopAfter: (message) => message.data.paymentId === laterPaymentId,
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -621,6 +612,8 @@ void describe('In-memory event store workflow processor', () => {
     'runs decide once when the consumer delivers the same message twice (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
+      await using eventStore = getInMemoryEventStore();
+
       const paymentId = uuid();
       const laterPaymentId = uuid();
 
@@ -636,7 +629,7 @@ void describe('In-memory event store workflow processor', () => {
       });
 
       const redelivery = EventStoreBehaviours.deliversTwice();
-      const consumer = eventStore.consumer({ behaviours: [redelivery] });
+      await using consumer = eventStore.consumer({ behaviours: [redelivery] });
 
       consumer.workflowProcessor<
         PaymentAuthorized,
@@ -649,8 +642,6 @@ void describe('In-memory event store workflow processor', () => {
       });
 
       redelivery.times(1);
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -669,6 +660,8 @@ void describe('In-memory event store workflow processor', () => {
     'does not run decide again when outputs were appended but the checkpoint was not stored (useCausationIdForIdempotencyCheck: true)',
     withDeadline,
     async () => {
+      await using eventStore = getInMemoryEventStore();
+
       const paymentId = uuid();
       const laterPaymentId = uuid();
 
@@ -688,7 +681,7 @@ void describe('In-memory event store workflow processor', () => {
         EventStoreBehaviours.failsOnTheNextCheckpoints();
 
       const processUntilLaterPayment = async () => {
-        const consumer = eventStore.consumer({
+        await using consumer = eventStore.consumer({
           behaviours: [checkpointFailures],
         });
 
@@ -704,8 +697,6 @@ void describe('In-memory event store workflow processor', () => {
           stopAfter: (message) => message.data.paymentId === laterPaymentId,
         });
         // #endregion workflow-causation-idempotency
-
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
       };

@@ -48,7 +48,7 @@ void describe('eventStoreDBEventStoreConsumer client ownership', () => {
 
     onTestFinished(() => connectionString.mockRestore());
 
-    const consumer = eventStoreDBEventStoreConsumer({
+    await using consumer = eventStoreDBEventStoreConsumer({
       connectionString: 'esdb://localhost:2113?tls=false',
     });
 
@@ -60,7 +60,7 @@ void describe('eventStoreDBEventStoreConsumer client ownership', () => {
   void it('leaves a client it was given to its owner', async () => {
     const { client, disposals } = fakeClient();
 
-    const consumer = eventStoreDBEventStoreConsumer({ client });
+    await using consumer = eventStoreDBEventStoreConsumer({ client });
 
     await consumer.close();
 
@@ -87,7 +87,7 @@ void describe('eventStoreDBEventStoreConsumer client ownership', () => {
       handle: () => Promise.resolve(),
       whenProcessed: () => Promise.resolve(),
     } as MessageProcessor;
-    const consumer = eventStoreDBEventStoreConsumer({
+    await using consumer = eventStoreDBEventStoreConsumer({
       client,
       processors: [processor],
     });
@@ -156,7 +156,7 @@ void describe('eventStoreDBEventStoreConsumer injected message source', () => {
       EventStoreDBReadEventMetadata
     >[] = [];
 
-    const consumer = eventStoreDBEventStoreConsumer<GuestCheckedIn>({
+    await using consumer = eventStoreDBEventStoreConsumer<GuestCheckedIn>({
       client,
       source,
     });
@@ -170,8 +170,6 @@ void describe('eventStoreDBEventStoreConsumer injected message source', () => {
       },
     });
 
-    onTestFinished(() => consumer.close());
-
     await consumer.start();
 
     assertEqual(2, handled.length);
@@ -182,7 +180,7 @@ void describe('eventStoreDBEventStoreConsumer injected message source', () => {
     const { client } = fakeClient();
     const { source, closes } = countingSource();
 
-    const consumer = eventStoreDBEventStoreConsumer<GuestCheckedIn>({
+    await using consumer = eventStoreDBEventStoreConsumer<GuestCheckedIn>({
       client,
       source,
     });
@@ -199,7 +197,7 @@ void describe('eventStoreDBEventStoreConsumer injected message source', () => {
       processorId: 'existing-processor',
       eachMessage: () => {},
     });
-    const consumer = eventStoreDBEventStoreConsumer<GuestCheckedIn>({
+    await using consumer = eventStoreDBEventStoreConsumer<GuestCheckedIn>({
       client,
       source,
     });

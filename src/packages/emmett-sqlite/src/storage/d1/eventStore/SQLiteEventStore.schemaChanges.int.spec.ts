@@ -200,13 +200,12 @@ void describe('SQLite event store schema changes after the user migrated the sch
   const migrate = async (
     projection?: ReturnType<typeof guestStaySummaryProjection>,
   ) => {
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: d1EventStoreDriver,
       database,
       schema: { autoMigration: 'None', databaseSchemaName },
       projections: projection ? [{ type: 'async', projection }] : [],
     });
-    onTestFinished(() => eventStore.close());
 
     await eventStore.schema.migrate();
   };
@@ -237,12 +236,11 @@ void describe('SQLite event store schema changes after the user migrated the sch
   const projectEvent = async (
     eventStore: ReturnType<typeof getSQLiteEventStore>,
   ) => {
-    const consumer = eventStore.consumer<GuestCheckedIn>({
+    await using consumer = eventStore.consumer<GuestCheckedIn>({
       includeAsyncProjections: true,
     });
 
     void consumer.start();
-    onTestFinished(() => consumer.close());
 
     await consumer.whenStarted();
 

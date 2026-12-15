@@ -28,7 +28,7 @@ const initiateGroupCheckout = (
 
 describe('WorkflowHandler middleware', () => {
   it('returns rejected workflow outputs while retaining the durable input', async () => {
-    const eventStore = getInMemoryEventStore();
+    await using eventStore = getInMemoryEventStore();
     const input = initiateGroupCheckout('group-checkout-1', []);
     // #region workflow-output-rejection
     const handle = WorkflowHandler({
@@ -62,7 +62,7 @@ describe('WorkflowHandler middleware', () => {
 
   it('runs invocation hooks once and decision middleware for every retry', async () => {
     const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
-    const eventStore = WrapEventStore(getInMemoryEventStore(), {
+    await using eventStore = WrapEventStore(getInMemoryEventStore(), {
       behaviours: [conflicts],
     });
     const input = initiateGroupCheckout('group-checkout-retry');

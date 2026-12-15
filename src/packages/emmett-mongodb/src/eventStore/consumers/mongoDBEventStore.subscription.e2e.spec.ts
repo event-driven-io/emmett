@@ -5,6 +5,7 @@ import {
   assertNotEqual,
   assertOk,
   assertTrue,
+  type Closeable,
   ProcessorCheckpoint,
   STREAM_DOES_NOT_EXIST,
 } from '@event-driven-io/emmett';
@@ -35,7 +36,7 @@ const withDeadline = { timeout: 30000 };
 
 void describe('MongoDBEventStore subscription', () => {
   let database: SharedMongoDBDatabase;
-  let eventStore: MongoDBEventStore;
+  let eventStore: MongoDBEventStore & Closeable;
   let client: MongoClient;
   let collection: Collection<EventStream>;
   let consumer: MongoDBEventStoreConsumer<ShoppingCartEvent>;
@@ -87,6 +88,7 @@ void describe('MongoDBEventStore subscription', () => {
     if (consumer) {
       await consumer.close();
     }
+    await eventStore.close();
     await client.close();
     await database.close();
   });

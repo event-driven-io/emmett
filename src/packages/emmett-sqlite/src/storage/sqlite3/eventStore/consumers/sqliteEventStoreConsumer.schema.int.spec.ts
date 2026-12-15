@@ -111,7 +111,7 @@ void describe('SQLite event store consumer schema configuration', () => {
     withDeadline,
     async () => {
       const processorId = `processor:${uuid()}`;
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
         fileName,
         schema: { autoMigration: 'CreateOrUpdate', databaseSchemaName },
@@ -128,10 +128,6 @@ void describe('SQLite event store consumer schema configuration', () => {
       await eventStore.appendToStream(`guestStay-${uuid()}`, [
         { type: 'GuestCheckedIn', data: { guestId: uuid() } },
       ]);
-      onTestFinished(async () => {
-        await consumer.close();
-        await eventStore.close();
-      });
 
       await consumer.start();
 
@@ -150,7 +146,7 @@ void describe('SQLite event store consumer schema configuration', () => {
     withDeadline,
     async () => {
       const groupCheckoutId = uuid();
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
         fileName,
         schema: { autoMigration: 'None', databaseSchemaName },
@@ -174,11 +170,6 @@ void describe('SQLite event store consumer schema configuration', () => {
           message.data.groupCheckoutId === groupCheckoutId,
       });
 
-      onTestFinished(async () => {
-        await consumer.close();
-        await eventStore.close();
-      });
-
       await consumer.start();
 
       assertDeepEqual(
@@ -199,7 +190,7 @@ void describe('SQLite event store consumer schema configuration', () => {
     withDeadline,
     async () => {
       const groupCheckoutId = uuid();
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
         fileName,
         schema: { autoMigration: 'None', databaseSchemaName },
@@ -210,7 +201,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         initiateGroupCheckout(groupCheckoutId),
       );
 
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
         schema: { databaseSchemaName },
@@ -225,11 +216,6 @@ void describe('SQLite event store consumer schema configuration', () => {
         stopAfter: (message) =>
           message.type === 'GroupCheckoutInitiated' &&
           message.data.groupCheckoutId === groupCheckoutId,
-      });
-
-      onTestFinished(async () => {
-        await consumer.close();
-        await eventStore.close();
       });
 
       await consumer.start();
@@ -276,7 +262,7 @@ void describe('SQLite event store consumer schema configuration', () => {
     async () => {
       const guestId = uuid();
       const streamName = `guestStay-${guestId}`;
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
         fileName,
         pool,
@@ -351,13 +337,11 @@ void describe('SQLite event store consumer schema configuration', () => {
     async () => {
       const projectionsDatabaseSchemaName = 'read_models';
       const collectionName = 'shopping_cart_summary';
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
         fileName,
         schema: { autoMigration: 'None', databaseSchemaName },
       });
-
-      onTestFinished(() => eventStore.close());
 
       await eventStore.schema.migrate();
 
@@ -373,8 +357,6 @@ void describe('SQLite event store consumer schema configuration', () => {
           autoMigration: 'CreateOrUpdate',
         },
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -401,13 +383,11 @@ void describe('SQLite event store consumer schema configuration', () => {
     async () => {
       const projectionsDatabaseSchemaName = 'read_models';
       const collectionName = 'shopping_cart_summary';
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
         fileName,
         schema: { autoMigration: 'None', databaseSchemaName },
       });
-
-      onTestFinished(() => eventStore.close());
 
       await eventStore.schema.migrate();
 
@@ -422,8 +402,6 @@ void describe('SQLite event store consumer schema configuration', () => {
           projectionsDatabaseSchemaName,
         },
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -445,7 +423,7 @@ void describe('SQLite event store consumer schema configuration', () => {
     async () => {
       const projectionsDatabaseSchemaName = 'read_models';
       const collectionName = 'shopping_cart_summary';
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -459,8 +437,6 @@ void describe('SQLite event store consumer schema configuration', () => {
           projectionsDatabaseSchemaName,
         },
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -613,12 +589,12 @@ void describe('SQLite event store consumer schema configuration', () => {
     withDeadline,
     async () => {
       const collectionName = 'guest_stay_summary';
-      const eventStoreWithoutProjections = getSQLiteEventStore({
+      await using eventStoreWithoutProjections = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
         fileName,
         schema: { autoMigration: 'None', databaseSchemaName },
       });
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
         fileName,
         schema: { autoMigration: 'None', databaseSchemaName },
@@ -628,11 +604,6 @@ void describe('SQLite event store consumer schema configuration', () => {
             projection: guestStaySummaryProjection(collectionName),
           },
         ],
-      });
-
-      onTestFinished(async () => {
-        await eventStoreWithoutProjections.close();
-        await eventStore.close();
       });
 
       await eventStoreWithoutProjections.schema.migrate();
@@ -659,12 +630,12 @@ void describe('SQLite event store consumer schema configuration', () => {
     withDeadline,
     async () => {
       const collectionName = 'guest_stay_summary';
-      const eventStoreWithoutProjections = getSQLiteEventStore({
+      await using eventStoreWithoutProjections = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
         fileName,
         schema: { autoMigration: 'None', databaseSchemaName },
       });
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
         fileName,
         schema: { autoMigration: 'EnsureMigrated', databaseSchemaName },
@@ -674,11 +645,6 @@ void describe('SQLite event store consumer schema configuration', () => {
             projection: guestStaySummaryProjection(collectionName),
           },
         ],
-      });
-
-      onTestFinished(async () => {
-        await eventStoreWithoutProjections.close();
-        await eventStore.close();
       });
 
       await eventStoreWithoutProjections.schema.migrate();
@@ -750,7 +716,7 @@ void describe('SQLite event store consumer schema configuration', () => {
     withDeadline,
     async () => {
       const collectionName = 'guest_stay_summary';
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -760,8 +726,6 @@ void describe('SQLite event store consumer schema configuration', () => {
         processorId: `processor:${uuid()}`,
         projection: guestStaySummaryProjection(collectionName),
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -788,7 +752,7 @@ void describe('SQLite event store consumer schema configuration', () => {
     withDeadline,
     async () => {
       const tableName = 'guest_stays';
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -807,8 +771,6 @@ void describe('SQLite event store consumer schema configuration', () => {
           evolve: () => SQL`SELECT 1;`,
         }),
       });
-
-      onTestFinished(() => consumer.close());
 
       await assertRejects(consumer.start());
 
@@ -830,7 +792,7 @@ void describe('SQLite event store consumer schema configuration', () => {
     async () => {
       const projectionsDatabaseSchemaName = 'read_models';
       const tableName = 'guest_stays';
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -854,8 +816,6 @@ void describe('SQLite event store consumer schema configuration', () => {
         },
       });
 
-      onTestFinished(() => consumer.close());
-
       await assertRejects(consumer.start());
 
       assertFalse(
@@ -875,7 +835,7 @@ void describe('SQLite event store consumer schema configuration', () => {
     withDeadline,
     async () => {
       const collectionName = 'guest_stay_summary';
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -889,8 +849,6 @@ void describe('SQLite event store consumer schema configuration', () => {
           autoMigration: 'EnsureMigrated',
         },
       });
-
-      onTestFinished(() => consumer.close());
 
       await assertRejects(
         consumer.start(),
@@ -916,18 +874,16 @@ void describe('SQLite event store consumer schema configuration', () => {
     async () => {
       const collectionName = 'guest_stay_summary';
       const projection = guestStaySummaryProjection(collectionName);
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
         fileName,
         schema: { autoMigration: 'None', databaseSchemaName },
         projections: [{ type: 'async', projection }],
       });
 
-      onTestFinished(() => eventStore.close());
-
       await eventStore.schema.migrate();
 
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
         schema: { databaseSchemaName },
@@ -942,7 +898,6 @@ void describe('SQLite event store consumer schema configuration', () => {
       });
 
       void consumer.start();
-      onTestFinished(() => consumer.close());
 
       await consumer.whenStarted();
 
@@ -961,13 +916,11 @@ void describe('SQLite event store consumer schema configuration', () => {
     withDeadline,
     async () => {
       const tableName = 'sent_emails';
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
         fileName,
         schema: { autoMigration: 'CreateOrUpdate', databaseSchemaName },
       });
-
-      onTestFinished(() => eventStore.close());
 
       const consumer = eventStore.consumer<GuestStayEvent>({
         stopWhen: { noMessagesLeft: true },
@@ -977,7 +930,6 @@ void describe('SQLite event store consumer schema configuration', () => {
         schema: { definition: sentEmailsSchema(tableName) },
         eachMessage: () => {},
       });
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -996,7 +948,7 @@ void describe('SQLite event store consumer schema configuration', () => {
     withDeadline,
     async () => {
       const tableName = 'sent_emails';
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -1007,8 +959,6 @@ void describe('SQLite event store consumer schema configuration', () => {
         schema: { definition: sentEmailsSchema(tableName) },
         eachMessage: () => {},
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -1036,7 +986,7 @@ void describe('SQLite event store consumer schema configuration', () => {
     async () => {
       const emailsSchemaName = 'emails';
       const tableName = 'sent_emails';
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -1049,8 +999,6 @@ void describe('SQLite event store consumer schema configuration', () => {
         },
         eachMessage: () => {},
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -1075,7 +1023,7 @@ void describe('SQLite event store consumer schema configuration', () => {
     async () => {
       const tableName = 'sent_emails';
       const migrationName = `test:${tableName}:create`;
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -1090,8 +1038,6 @@ void describe('SQLite event store consumer schema configuration', () => {
         ],
         eachMessage: () => {},
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -1112,13 +1058,11 @@ void describe('SQLite event store consumer schema configuration', () => {
     withDeadline,
     async () => {
       const tableName = 'sent_emails';
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
         fileName,
         schema: { autoMigration: 'None', databaseSchemaName },
       });
-
-      onTestFinished(() => eventStore.close());
 
       await eventStore.schema.migrate();
 
@@ -1131,7 +1075,6 @@ void describe('SQLite event store consumer schema configuration', () => {
         schema: { definition: sentEmailsSchema(tableName) },
         eachMessage: () => {},
       });
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -1149,13 +1092,11 @@ void describe('SQLite event store consumer schema configuration', () => {
     withDeadline,
     async () => {
       const tableName = 'sent_emails';
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
         fileName,
         schema: { autoMigration: 'None', databaseSchemaName },
       });
-
-      onTestFinished(() => eventStore.close());
 
       await eventStore.schema.migrate();
 
@@ -1171,7 +1112,6 @@ void describe('SQLite event store consumer schema configuration', () => {
         },
         eachMessage: () => {},
       });
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -1190,13 +1130,11 @@ void describe('SQLite event store consumer schema configuration', () => {
     async () => {
       const tableName = 'sent_emails';
       const migrationName = `test:${tableName}:create`;
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
         fileName,
         schema: { autoMigration: 'None', databaseSchemaName },
       });
-
-      onTestFinished(() => eventStore.close());
 
       await eventStore.schema.migrate();
 
@@ -1213,7 +1151,6 @@ void describe('SQLite event store consumer schema configuration', () => {
         ],
         eachMessage: () => {},
       });
-      onTestFinished(() => consumer.close());
 
       await assertRejects(
         consumer.start(),
@@ -1236,7 +1173,7 @@ void describe('SQLite event store consumer schema configuration', () => {
     withDeadline,
     async () => {
       const tableName = 'sent_emails';
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -1251,8 +1188,6 @@ void describe('SQLite event store consumer schema configuration', () => {
         ],
         eachMessage: () => {},
       });
-
-      onTestFinished(() => consumer.close());
 
       await assertRejects(consumer.start());
 
@@ -1273,7 +1208,7 @@ void describe('SQLite event store consumer schema configuration', () => {
     withDeadline,
     async () => {
       const tableName = 'group_checkouts';
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -1287,8 +1222,6 @@ void describe('SQLite event store consumer schema configuration', () => {
         ...workflowProcessorOptions,
         schema: { definition: sentEmailsSchema(tableName) },
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -1315,13 +1248,11 @@ void describe('SQLite event store consumer schema configuration', () => {
     withDeadline,
     async () => {
       const tableName = 'group_checkouts';
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
         fileName,
         schema: { autoMigration: 'None', databaseSchemaName },
       });
-
-      onTestFinished(() => eventStore.close());
 
       await eventStore.schema.migrate();
 
@@ -1337,7 +1268,6 @@ void describe('SQLite event store consumer schema configuration', () => {
         ...workflowProcessorOptions,
         schema: { definition: sentEmailsSchema(tableName) },
       });
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 

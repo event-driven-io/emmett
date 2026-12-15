@@ -14,7 +14,7 @@ import {
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { v4 as uuid } from 'uuid';
-import { aroundEach, describe, it, onTestFinished } from 'vitest';
+import { aroundEach, describe, it } from 'vitest';
 import { durableObjectEventStoreDriver } from '../..';
 import { getSQLiteEventStore } from '../../../../eventStore/SQLiteEventStore';
 import { createEventStoreSchema } from '../../../../eventStore/schema/index';
@@ -120,7 +120,7 @@ void describe('truncateTables', () => {
 
   void it('truncates only the event store configured database schema through schema.dangerous.truncate', async () => {
     // Given
-    const first = getSQLiteEventStore({
+    await using first = getSQLiteEventStore({
       driver: durableObjectEventStoreDriver,
       storage,
       schema: {
@@ -128,18 +128,13 @@ void describe('truncateTables', () => {
         databaseSchemaName: 'events',
       },
     });
-    const second = getSQLiteEventStore({
+    await using second = getSQLiteEventStore({
       driver: durableObjectEventStoreDriver,
       storage,
       schema: {
         autoMigration: 'CreateOrUpdate',
         databaseSchemaName: 'other_events',
       },
-    });
-
-    onTestFinished(async () => {
-      await first.close();
-      await second.close();
     });
 
     await first.appendToStream(`shopping_cart-${uuid()}`, events);

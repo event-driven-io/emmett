@@ -110,7 +110,7 @@ const selectCartHandling: Middleware<CartCommand, Cart, CartEvent> =
 
 describe('DeciderCommandHandler middleware', () => {
   it('runs invocation hooks once and decision hooks for every command', async () => {
-    const eventStore = getInMemoryEventStore();
+    await using eventStore = getInMemoryEventStore();
     const shoppingCartId = randomUUID();
     const lifecycle: string[] = [];
     const authorizeCommands = (commands: CartCommand | CartCommand[]) => {

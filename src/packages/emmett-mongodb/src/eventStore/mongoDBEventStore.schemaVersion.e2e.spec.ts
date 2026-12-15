@@ -1,6 +1,7 @@
 import {
   assertOk,
   Clock,
+  type Closeable,
   event,
   type Event,
   reactor,
@@ -8,14 +9,7 @@ import {
 } from '@event-driven-io/emmett';
 import { MongoClient, type Collection } from 'mongodb';
 import { v4 as uuid } from 'uuid';
-import {
-  afterAll,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  onTestFinished,
-} from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PricedProductItem } from '../testing';
 import {
   sharedMongoDBDatabase,
@@ -38,7 +32,7 @@ type ProductItemAddedV2 = Event<
 
 void describe('MongoDBEventStore schema version', () => {
   let database: SharedMongoDBDatabase;
-  let eventStore: MongoDBEventStore;
+  let eventStore: MongoDBEventStore & Closeable;
   let client: MongoClient;
   let collection: Collection<EventStream>;
 
@@ -64,6 +58,7 @@ void describe('MongoDBEventStore schema version', () => {
   });
 
   afterAll(async () => {
+    await eventStore.close();
     await client.close();
     await database.close();
   });
@@ -103,7 +98,7 @@ void describe('MongoDBEventStore schema version', () => {
     streamName: string,
     insert: () => Promise<void>,
   ): Promise<RecordedMessage<Event>[]> => {
-    const consumer = eventStore.consumer<Event>();
+    await using consumer = eventStore.consumer<Event>();
     const received: RecordedMessage<Event>[] = [];
 
     consumer.reactor(
@@ -118,7 +113,6 @@ void describe('MongoDBEventStore schema version', () => {
     );
 
     void consumer.start();
-    onTestFinished(() => consumer.close());
 
     await consumer.whenStarted();
     await insert();
