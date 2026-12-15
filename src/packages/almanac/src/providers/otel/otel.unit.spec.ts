@@ -137,10 +137,13 @@ describe('otel', () => {
 
   it('shuts down the SDK once when the process stops', async () => {
     const instance = sdk();
+    const shutDown = new Promise<void>((resolve) =>
+      instance.shutdown.mockImplementation(() => resolve()),
+    );
     observability(otel({ sdk: instance }));
 
     process.emit('SIGTERM');
-    await vi.waitFor(() => expect(instance.shutdown).toHaveBeenCalledOnce());
+    await shutDown;
 
     process.emit('SIGTERM');
     await Promise.resolve();

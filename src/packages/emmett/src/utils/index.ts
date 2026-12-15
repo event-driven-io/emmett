@@ -1,5 +1,10 @@
 export * from './async';
 export { Clock, systemClock, type FixedClock } from './clock';
+export {
+  Scheduler,
+  type FixedScheduler,
+  type ScheduledTask,
+} from './scheduler';
 export * from './closeable';
 export * from './collections';
 export * from './deepEquals';

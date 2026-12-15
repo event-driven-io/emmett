@@ -3,6 +3,7 @@ import {
   assertFalse,
   assertOk,
   assertTrue,
+  Scheduler,
 } from '@event-driven-io/emmett';
 import { ReadableStream, TransformStream } from 'node:stream/web';
 import { describe, it } from 'vitest';
@@ -32,7 +33,8 @@ void describe('NotifyAboutNoActiveReadersStream', () => {
     assertEqual(stream.streamId, customStreamId);
   });
 
-  void it('should start and stop checking intervals correctly', async () => {
+  void it('notifies once the reader released the stream', async () => {
+    const scheduler = Scheduler.fixed();
     let callbackInvoked = false;
 
     const mockCallback = (stream: NotifyAboutNoActiveReadersStream<number>) => {
@@ -43,18 +45,20 @@ void describe('NotifyAboutNoActiveReadersStream', () => {
     const stream = notifyAboutNoActiveReadersStream(mockCallback, {
       intervalCheckInMs: 10,
       streamId: customStreamId,
+      scheduler,
     });
 
     const reader = stream.readable.getReader();
     reader.releaseLock();
 
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await scheduler.advanceBy(10);
 
     assertTrue(callbackInvoked);
     assertFalse(stream.hasActiveSubscribers);
   });
 
   void it('triggers callback after the piped stream is fully read and closed', async () => {
+    const scheduler = Scheduler.fixed();
     let callbackInvoked = false;
     const chunksCount = 5;
 
@@ -76,6 +80,7 @@ void describe('NotifyAboutNoActiveReadersStream', () => {
     const stream = notifyAboutNoActiveReadersStream(mockCallback, {
       intervalCheckInMs: 10,
       streamId: customStreamId,
+      scheduler,
     });
 
     // Pipe the source stream into the NotifyAboutNoActiveReadersStream
@@ -85,13 +90,14 @@ void describe('NotifyAboutNoActiveReadersStream', () => {
     const chunks = await collect(pipedStream);
     assertEqual(chunks.length, 5);
 
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await scheduler.advanceBy(10);
 
     assertTrue(callbackInvoked);
     assertFalse(stream.hasActiveSubscribers);
   });
 
   void it('detects no active readers when piped from another active stream', async () => {
+    const scheduler = Scheduler.fixed();
     let callbackInvoked = false;
     const chunksCount = 5;
 
@@ -119,6 +125,7 @@ void describe('NotifyAboutNoActiveReadersStream', () => {
     const stream = notifyAboutNoActiveReadersStream(mockCallback, {
       intervalCheckInMs: 10,
       streamId: customStreamId,
+      scheduler,
     });
 
     // Pipe the source stream into the NotifyAboutNoActiveReadersStream
@@ -130,7 +137,7 @@ void describe('NotifyAboutNoActiveReadersStream', () => {
     const chunks = await collect(pipedStream);
     assertEqual(chunks.length, 5);
 
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await scheduler.advanceBy(10);
 
     assertTrue(callbackInvoked);
     assertFalse(stream.hasActiveSubscribers);

@@ -11,7 +11,6 @@ import {
   assertEqual,
   assertFalse,
   assertTrue,
-  asyncAwaiter,
   projections,
   type Event,
 } from '@event-driven-io/emmett';
@@ -24,6 +23,7 @@ import {
   sharedPostgreSQLDatabase,
   type PostgreSQLTestDatabase,
 } from '../../testing/postgreSQLTestDatabase';
+import { inspectEveryPooledBackend } from '../../testing/inspectEveryPooledBackend';
 import {
   getPostgreSQLEventStore,
   type PostgresEventStore,
@@ -356,28 +356,19 @@ void describe('PostgreSQL processor pool', () => {
         });
 
         // When
-        await store.appendToStream<GuestCheckedIn>(streamName, [
-          { type: 'GuestCheckedIn', data: { guestId: 'guest-hygiene-1' } },
-        ]);
+        const { lastEventGlobalPosition } =
+          await store.appendToStream<GuestCheckedIn>(streamName, [
+            { type: 'GuestCheckedIn', data: { guestId: 'guest-hygiene-1' } },
+          ]);
         await store.readStream<GuestCheckedIn>(streamName);
 
         void consumer.start();
-        await consumer.whenStarted();
-        await consumer.whenCaughtUp();
+        await consumer.whenProcessed(lastEventGlobalPosition);
         await consumer.stop();
 
-        const allEntered = asyncAwaiter<void>();
-        let enteredCount = 0;
-        const inspectedBackends = await Promise.all(
-          Array.from({ length: poolSize }, () =>
-            pool.withTransaction(async ({ execute }) => {
-              const state = await inspectBackendSessionState(execute);
-              enteredCount++;
-              if (enteredCount === poolSize) allEntered.resolve();
-              await allEntered.wait;
-              return state;
-            }),
-          ),
+        const inspectedBackends = await inspectEveryPooledBackend(
+          Array.from({ length: poolSize }, () => pool),
+          inspectBackendSessionState,
         );
         const { tempTableCount } = await single(
           directPool.execute.query<{ tempTableCount: string }>(

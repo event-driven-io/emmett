@@ -9,6 +9,7 @@ import {
   type Message,
   type MessageSource,
   type RecordedMessage,
+  type Scheduler,
   type SubscribeOptions,
 } from '@event-driven-io/emmett';
 import type { MongoClient } from 'mongodb';
@@ -32,6 +33,7 @@ export type MongoDBMessageSourceOptions = {
   collectionName?: string;
   batchSize?: number;
   pullingFrequencyInMs?: number;
+  scheduler?: Scheduler;
 };
 
 export const mongoDBMessageSource = <MessageType extends Message = AnyMessage>({
@@ -40,6 +42,7 @@ export const mongoDBMessageSource = <MessageType extends Message = AnyMessage>({
   collectionName,
   batchSize,
   pullingFrequencyInMs,
+  scheduler,
 }: MongoDBMessageSourceOptions): MessageSource<
   MessageType,
   MongoDBChangeStreamMessageMetadata
@@ -96,7 +99,7 @@ export const mongoDBMessageSource = <MessageType extends Message = AnyMessage>({
             lastCheckpoint ?? ProcessorCheckpoint('0'),
           );
 
-          await delayOrAbort(idleWaitInMs, signal);
+          await delayOrAbort(idleWaitInMs, signal, { scheduler });
           continue;
         }
 

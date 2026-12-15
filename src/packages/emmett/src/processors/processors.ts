@@ -45,7 +45,8 @@ import {
   type SingleMessageHandlerResult,
   type SingleRecordedMessageHandlerWithContext,
 } from '../typing';
-import { systemClock, unrefTimer, type Clock } from '../utils/clock';
+import { systemClock, type Clock } from '../utils/clock';
+import { Scheduler, type ScheduledTask } from '../utils/scheduler';
 import { onShutdown } from '../utils/lifecycle';
 import { asyncAwaiter } from '../utils/promises';
 import { asyncRetry, type AsyncRetryOptions } from '../utils/retry';
@@ -65,6 +66,7 @@ import {
   type LockAcquisitionPolicy,
   type ProcessorLock,
   type ProcessorLockOptions,
+  type ProcessorLockOwner,
 } from './processorLock';
 
 export type CurrentMessageProcessorPosition =
@@ -159,20 +161,19 @@ const raceWithTimeout = (
   wait: Promise<void>,
   timeout: number | undefined,
   timeoutMessage: () => string,
+  scheduler: Scheduler,
 ): Promise<void> => {
   if (timeout === undefined) return wait;
 
-  let timer: ReturnType<typeof setTimeout>;
+  let timer: ScheduledTask | undefined;
   const timeoutPromise = new Promise<void>((_resolve, reject) => {
-    timer = setTimeout(
+    timer = scheduler.schedule(
       () => reject(new EmmettError(timeoutMessage())),
       timeout,
     );
   });
 
-  return Promise.race([wait, timeoutPromise]).finally(() =>
-    clearTimeout(timer),
-  );
+  return Promise.race([wait, timeoutPromise]).finally(() => timer?.cancel());
 };
 
 export type MessageProcessor<
@@ -293,6 +294,7 @@ export type ProcessorFactoryDefaults = {
   retry?: AsyncRetryOptions;
   behaviours?: EventStoreBehaviour[];
   clock?: Clock;
+  scheduler?: Scheduler;
 };
 
 export const withMessageProcessorFactory = <
@@ -357,6 +359,8 @@ export type ProcessorHooks<
   onInit?: OnReactorInitHook<HandlerContext>;
   onStart?: OnReactorStartHook<HandlerContext>;
   onClose?: OnReactorCloseHook<HandlerContext>;
+  onLockRenewed?: OnReactorLockRenewedHook;
+  onLockTakenOver?: OnReactorLockTakenOverHook;
 };
 
 export type BaseMessageProcessorOptions<
@@ -382,6 +386,7 @@ export type BaseMessageProcessorOptions<
   retry?: AsyncRetryOptions;
   behaviours?: EventStoreBehaviour[];
   clock?: Clock;
+  scheduler?: Scheduler;
 } & JSONSerializationOptions & {
     observability?: ProcessorObservabilityConfig;
   };
@@ -419,6 +424,14 @@ export type OnReactorStartHook<
 export type OnReactorCloseHook<
   HandlerContext extends AnyMessageHandlerContext = AnyMessageHandlerContext,
 > = (context: HandlerContext) => Promise<void>;
+
+export type OnReactorLockRenewedHook = (
+  owner: ProcessorLockOwner,
+) => Promise<void>;
+
+export type OnReactorLockTakenOverHook = (
+  owner: ProcessorLockOwner,
+) => Promise<void>;
 
 export type ReactorOptions<
   MessageType extends AnyMessage = AnyMessage,
@@ -634,6 +647,7 @@ export const reactor = <
     retry,
     behaviours,
     clock = systemClock,
+    scheduler = Scheduler.system,
   } = options;
 
   const retryOptions = retry ?? DefaultMessageHandlerRetryOptions;
@@ -873,12 +887,12 @@ export const reactor = <
   let isActive = false;
   let isClosed = false;
   let isLockAcquired = false;
-  let lockRenewTimer: ReturnType<typeof setTimeout> | null = null;
+  let lockRenewTimer: ScheduledTask | null = null;
   let lockRenewContext: PartialHandlerContext<HandlerContext> = {};
 
   const clearLockRenewTimer = () => {
     if (lockRenewTimer !== null) {
-      clearTimeout(lockRenewTimer);
+      lockRenewTimer.cancel();
       lockRenewTimer = null;
     }
   };
@@ -898,12 +912,34 @@ export const reactor = <
     const intervalMs = lockRenewIntervalMs();
     if (intervalMs <= 0) return;
 
-    lockRenewTimer = setTimeout(() => {
+    lockRenewTimer = scheduler.schedule(() => {
       lockRenewTimer = null;
-      void runLockRenew();
+      return runLockRenew();
     }, intervalMs);
-    unrefTimer(lockRenewTimer);
   };
+
+  const lockOwner: ProcessorLockOwner = {
+    processorId,
+    processorInstanceId: instanceId,
+  };
+
+  const stopHoldingLock = () => {
+    isActive = false;
+    isLockAcquired = false;
+    lastCheckpoint = null;
+    clearLockRenewTimer();
+  };
+
+  const runLockHook = (
+    scope: ObservabilityScope,
+    span:
+      | typeof EmmettSpans.processor.hooks.onLockRenewed
+      | typeof EmmettSpans.processor.hooks.onLockTakenOver,
+    hook: OnReactorLockRenewedHook | OnReactorLockTakenOverHook | undefined,
+  ): Promise<void> =>
+    hook
+      ? scope.scope(span, () => hook(lockOwner)).catch(() => undefined)
+      : Promise.resolve();
 
   const runLockRenew = async (): Promise<void> => {
     const lock = lockOptions.lock;
@@ -914,12 +950,13 @@ export const reactor = <
     const shouldRetry = renewRetry.shouldRetryError ?? isTransientError;
 
     try {
-      const renewed = await collector.lifecycleScope(
+      await collector.lifecycleScope(
         EmmettSpans.processor.lock.renew,
         { processorId, instanceId, type },
         async (renewScope) => {
+          let renewed: boolean;
           try {
-            return await asyncRetry(
+            renewed = await asyncRetry(
               async () => {
                 if (!isActive || isClosed || !isLockAcquired) return false;
                 return await processingScope<boolean>(
@@ -963,28 +1000,35 @@ export const reactor = <
             );
             throw err;
           }
+
+          if (!isActive || isClosed || !isLockAcquired) return;
+
+          if (renewed) {
+            await runLockHook(
+              renewScope,
+              EmmettSpans.processor.hooks.onLockRenewed,
+              hooks.onLockRenewed,
+            );
+            return;
+          }
+
+          stopHoldingLock();
+          await runLockHook(
+            renewScope,
+            EmmettSpans.processor.hooks.onLockTakenOver,
+            hooks.onLockTakenOver,
+          );
         },
       );
 
       if (!isActive || isClosed || !isLockAcquired) return;
-
-      if (!renewed) {
-        isActive = false;
-        isLockAcquired = false;
-        lastCheckpoint = null;
-        clearLockRenewTimer();
-        return;
-      }
 
       scheduleLockRenew();
     } catch (err) {
       if (!isActive || isClosed || !isLockAcquired) return;
 
       if (!shouldRetry(err)) {
-        isActive = false;
-        isLockAcquired = false;
-        lastCheckpoint = null;
-        clearLockRenewTimer();
+        stopHoldingLock();
         return;
       }
 
@@ -1051,6 +1095,7 @@ export const reactor = <
       options?.timeout,
       () =>
         `Processor ${processorId} with instance id ${instanceId} did not process checkpoint ${checkpoint} within ${options!.timeout}ms (last processed checkpoint: ${lastCheckpoint ?? 'none'})`,
+      scheduler,
     ).finally(() => checkpointWaiters.delete(waiter));
   };
 
@@ -1288,6 +1333,12 @@ export const reactor = <
       if (checkpointStopReason !== null) {
         lastCheckpoint = null;
         lastStoredCheckpoint = null;
+        if (checkpointStopReason === 'TAKEN_OVER')
+          await runLockHook(
+            scope,
+            EmmettSpans.processor.hooks.onLockTakenOver,
+            hooks.onLockTakenOver,
+          );
         return { type: 'STOP', reason: checkpointStopReason };
       }
 
@@ -1674,6 +1725,8 @@ export const projector = <
             }
           : undefined,
       onClose: options.hooks?.onClose,
+      onLockRenewed: options.hooks?.onLockRenewed,
+      onLockTakenOver: options.hooks?.onLockTakenOver,
     },
     eachBatch: (events, context) =>
       context.observabilityScope.scope(

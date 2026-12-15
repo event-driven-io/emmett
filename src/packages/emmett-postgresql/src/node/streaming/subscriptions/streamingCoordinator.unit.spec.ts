@@ -7,6 +7,7 @@ import {
   type ProcessorCheckpoint,
   type ReadEvent,
   type ReadEventMetadataWithGlobalPosition,
+  Scheduler,
 } from '@event-driven-io/emmett';
 import { beforeEach, describe, it } from 'vitest';
 import { collect } from '../../streaming';
@@ -52,8 +53,7 @@ void describe('StreamingCoordinator', () => {
 
     const listenerStream = streamingCoordinator
       .stream()
-      .pipeThrough(stopOn(caughtUpFrom(event.metadata.checkpoint!)))
-      .pipeThrough(waitAtMost(20));
+      .pipeThrough(stopOn(caughtUpFrom(event.metadata.checkpoint!)));
 
     const collectedEvents = collect(listenerStream);
 
@@ -73,12 +73,10 @@ void describe('StreamingCoordinator', () => {
 
     const listenerStream1 = streamingCoordinator
       .stream()
-      .pipeThrough(stopOn(caughtUpFrom(event2.metadata.checkpoint!)))
-      .pipeThrough(waitAtMost(20));
+      .pipeThrough(stopOn(caughtUpFrom(event2.metadata.checkpoint!)));
     const listenerStream2 = streamingCoordinator
       .stream()
-      .pipeThrough(stopOn(caughtUpFrom(event2.metadata.checkpoint!)))
-      .pipeThrough(waitAtMost(20));
+      .pipeThrough(stopOn(caughtUpFrom(event2.metadata.checkpoint!)));
 
     const collectedEvents1 = collect(listenerStream1);
     const collectedEvents2 = collect(listenerStream2);
@@ -105,9 +103,9 @@ void describe('StreamingCoordinator', () => {
 
     const subscription = streamingCoordinator.stream();
 
-    const listenerStream = subscription
-      .pipeThrough(stopOn(caughtUpFrom(event.metadata.checkpoint!)))
-      .pipeThrough(waitAtMost(20));
+    const listenerStream = subscription.pipeThrough(
+      stopOn(caughtUpFrom(event.metadata.checkpoint!)),
+    );
 
     const collectedEvents = collect(listenerStream);
 
@@ -130,12 +128,14 @@ void describe('StreamingCoordinator', () => {
   });
 
   void it('handles empty notification', async () => {
+    const scheduler = Scheduler.fixed();
     const listenerStream = streamingCoordinator
       .stream()
-      .pipeThrough(waitAtMost(20));
+      .pipeThrough(waitAtMost(20, { scheduler }));
     const collectedEvents = collect(listenerStream);
 
     await streamingCoordinator.notify([]);
+    await scheduler.advanceBy(20);
 
     const result = await collectedEvents;
 

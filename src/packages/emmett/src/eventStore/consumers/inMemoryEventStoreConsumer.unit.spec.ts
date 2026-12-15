@@ -3,7 +3,7 @@ import {
   testObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
 import { v4 as uuid } from 'uuid';
-import { afterEach, beforeEach, describe, expectTypeOf, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expectTypeOf, it } from 'vitest';
 import type { EmmettError } from '../../errors';
 import { getInMemoryDatabase } from '../../database';
 import {
@@ -35,6 +35,8 @@ import {
   type InMemoryEventStore,
 } from '../inMemoryEventStore';
 import { inMemorySingleStreamProjection } from '../projections';
+import { flushPendingCallbacks } from '../../taskProcessing/gatedWork.testHelpers';
+import { asyncAwaiter, Scheduler } from '../../utils';
 import type { InMemoryEventStoreConsumer } from './inMemoryEventStoreConsumer';
 
 type GuestCheckedIn = Event<'GuestCheckedIn', { guestId: string }>;
@@ -463,6 +465,8 @@ void describe('In-memory event store consumer', () => {
       'each concurrent append returns the global position of its own last event',
       withDeadline,
       async () => {
+        const firstProjecting = asyncAwaiter();
+        const projectionFinished = asyncAwaiter();
         const slowStore = getInMemoryEventStore({
           projections: [
             {
@@ -470,7 +474,10 @@ void describe('In-memory event store consumer', () => {
               projection: {
                 name: 'slow',
                 canHandle: ['GuestCheckedIn'],
-                handle: () => new Promise((resolve) => setTimeout(resolve, 10)),
+                handle: async () => {
+                  firstProjecting.resolve();
+                  await projectionFinished.wait;
+                },
               },
             },
           ],
@@ -478,10 +485,14 @@ void describe('In-memory event store consumer', () => {
         const first = guestStay();
         const second = guestStay();
 
-        const [firstResult, secondResult] = await Promise.all([
+        const appends = Promise.all([
           slowStore.appendToStream(first.streamName, [first.events[0]!]),
           slowStore.appendToStream(second.streamName, [second.events[0]!]),
         ]);
+        await firstProjecting.wait;
+        await flushPendingCallbacks();
+        projectionFinished.resolve();
+        const [firstResult, secondResult] = await appends;
 
         const { events: firstStored } = await slowStore.readStream(
           first.streamName,
@@ -886,10 +897,6 @@ void describe('In-memory event store consumer', () => {
   });
 
   void describe('batching', () => {
-    afterEach(() => {
-      vi.useRealTimers();
-    });
-
     void it('batch size limits eachBatch', withDeadline, async () => {
       const consumer = eventStore.consumer({ pulling: { batchSize: 2 } });
       const batches: ReadEvent<GuestStayEvent>[][] = [];
@@ -925,10 +932,10 @@ void describe('In-memory event store consumer', () => {
       'batch deadline flushes a partial batch',
       withDeadline,
       async () => {
-        vi.useFakeTimers();
-
+        const scheduler = Scheduler.fixed();
         const consumer = eventStore.consumer({
           pulling: { batchSize: 10, batchDeadlineInMs: 20 },
+          scheduler,
         });
         const batches: ReadEvent<GuestStayEvent>[][] = [];
         consumer.reactor<GuestStayEvent>({
@@ -950,7 +957,7 @@ void describe('In-memory event store consumer', () => {
           await consumer.whenStarted();
           await eventStore.appendToStream(streamName, events);
 
-          await vi.advanceTimersByTimeAsync(20);
+          await scheduler.advanceBy(20);
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);

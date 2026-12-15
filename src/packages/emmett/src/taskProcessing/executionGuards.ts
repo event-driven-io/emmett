@@ -1,6 +1,7 @@
 import type { Observability } from '@event-driven-io/almanac';
 import { v7 as uuid } from 'uuid';
 import { IllegalStateError } from '../errors';
+import type { Scheduler } from '../utils/scheduler';
 import { Abort, type AbortContext, type AbortOptions } from './abort';
 import {
   taskProcessor,
@@ -22,6 +23,7 @@ export const guardExclusiveAccess = (options?: {
   observability?: Partial<Observability>;
   maxQueueSize?: number;
   maxTaskIdleTime?: number;
+  scheduler?: Scheduler;
 }): ExclusiveAccessGuard => {
   const processor = taskProcessor({
     maxActiveTasks: 1,
@@ -31,6 +33,9 @@ export const guardExclusiveAccess = (options?: {
       : {}),
     ...(options?.maxTaskIdleTime !== undefined
       ? { maxTaskIdleTime: options.maxTaskIdleTime }
+      : {}),
+    ...(options?.scheduler !== undefined
+      ? { scheduler: options.scheduler }
       : {}),
   });
 
@@ -59,6 +64,7 @@ export const guardConcurrentAccess = (options?: {
   maxActiveTasks?: number;
   maxQueueSize?: number;
   maxTaskIdleTime?: number;
+  scheduler?: Scheduler;
 }): ConcurrentAccessGuard => {
   const processor = taskProcessor({
     maxActiveTasks: options?.maxActiveTasks ?? Number.MAX_SAFE_INTEGER,
@@ -68,6 +74,9 @@ export const guardConcurrentAccess = (options?: {
       : {}),
     ...(options?.maxTaskIdleTime !== undefined
       ? { maxTaskIdleTime: options.maxTaskIdleTime }
+      : {}),
+    ...(options?.scheduler !== undefined
+      ? { scheduler: options.scheduler }
       : {}),
   });
 
@@ -104,6 +113,7 @@ export const guardBoundedAccess = <Resource>(
     maxQueueSize?: number;
     reuseResources?: boolean;
     closeResource?: (resource: Resource) => void | Promise<void>;
+    scheduler?: Scheduler;
   },
 ): BoundedAccessGuard<Resource> => {
   let isStopped = false;
@@ -112,6 +122,9 @@ export const guardBoundedAccess = <Resource>(
     maxQueueSize: options.maxQueueSize ?? 1000,
     ...(options.observability !== undefined
       ? { observability: options.observability }
+      : {}),
+    ...(options.scheduler !== undefined
+      ? { scheduler: options.scheduler }
       : {}),
   });
 
@@ -243,6 +256,7 @@ export const guardInitializedOnce = <T>(
     observability?: Partial<Observability>;
     maxQueueSize?: number;
     maxRetries?: number;
+    scheduler?: Scheduler;
   },
 ): InitializedOnceGuard<T> => {
   let initPromise: Promise<T> | null = null;
@@ -252,6 +266,9 @@ export const guardInitializedOnce = <T>(
     maxQueueSize: options?.maxQueueSize ?? 1000,
     ...(options?.observability !== undefined
       ? { observability: options?.observability }
+      : {}),
+    ...(options?.scheduler !== undefined
+      ? { scheduler: options.scheduler }
       : {}),
   });
 

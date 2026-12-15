@@ -211,7 +211,7 @@ void describe('MongoDBEventStore subscription', () => {
 
     const consumerPromise = consumer.start();
 
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await consumer.whenStarted();
 
     await eventStore.appendToStream<ShoppingCartEvent>(
       streamName,

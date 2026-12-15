@@ -1,4 +1,4 @@
-import { describe, it, vi } from 'vitest';
+import { describe, it } from 'vitest';
 import { MessageSourceCaughtUp } from '../eventStore/events';
 import { TransientError, ValidationError } from '../errors';
 import {
@@ -7,6 +7,8 @@ import {
 } from '../processors';
 import { assertDeepEqual, assertEqual, assertRejects } from '../testing';
 import type { RecordedMessage } from '../typing';
+import { Clock, systemClock } from '../utils/clock';
+import { Scheduler } from '../utils/scheduler';
 import {
   consumerReadRetryDelay,
   DefaultConsumerReadRetryOptions,
@@ -29,15 +31,23 @@ type Read = { messages: MessageSourceMessage[]; error?: Error };
 
 const sourceReading = (
   reads: Read[],
-): { source: MessageSource; froms: CurrentMessageProcessorPosition[] } => {
+  clock: Clock = systemClock,
+): {
+  source: MessageSource;
+  froms: CurrentMessageProcessorPosition[];
+  readAt: number[];
+} => {
   const froms: CurrentMessageProcessorPosition[] = [];
+  const readAt: number[] = [];
 
   return {
     froms,
+    readAt,
     source: {
       read: async function* ({ from }) {
         const read = reads[froms.length] ?? reads[reads.length - 1]!;
         froms.push(from);
+        readAt.push(clock.now());
 
         await Promise.resolve();
         yield* read.messages;
@@ -267,45 +277,34 @@ void describe('readWithRetry', () => {
   });
 
   void it('waits the configured time before each next read', async () => {
-    vi.useFakeTimers();
-    try {
-      const failure = new TransientError('Lost');
-      const { source, froms } = sourceReading([
-        { messages: [], error: failure },
-      ]);
+    const clock = Clock.fixed(0);
+    const scheduler = Scheduler.fixed(clock);
+    const failure = new TransientError('Lost');
+    const { source, readAt } = sourceReading(
+      [{ messages: [], error: failure }],
+      clock,
+    );
 
-      const reading = assertRejects(
-        readAll(
-          readWithRetry(source, {
-            from: 'BEGINNING',
-            signal: new AbortController().signal,
-            retryOptions: {
-              retries: 2,
-              minTimeout: 10,
-              factor: 2,
-              randomize: false,
-            },
-          }),
-        ),
-        failure,
-      );
+    const reading = assertRejects(
+      readAll(
+        readWithRetry(source, {
+          from: 'BEGINNING',
+          signal: new AbortController().signal,
+          scheduler,
+          retryOptions: {
+            retries: 2,
+            minTimeout: 10,
+            factor: 2,
+            randomize: false,
+          },
+        }),
+      ),
+      failure,
+    );
+    await scheduler.advanceBy(1_000);
+    await reading;
 
-      await vi.advanceTimersByTimeAsync(9);
-      assertEqual(froms.length, 1);
-
-      await vi.advanceTimersByTimeAsync(1);
-      assertEqual(froms.length, 2);
-
-      await vi.advanceTimersByTimeAsync(19);
-      assertEqual(froms.length, 2);
-
-      await vi.advanceTimersByTimeAsync(1);
-      assertEqual(froms.length, 3);
-
-      await reading;
-    } finally {
-      vi.useRealTimers();
-    }
+    assertDeepEqual(readAt, [0, 10, 30]);
   });
 
   void it('stops waiting for the next read when aborted', async () => {

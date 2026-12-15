@@ -1,3 +1,4 @@
+import type { ScheduledTask, Scheduler } from '@event-driven-io/emmett';
 import { TransformStream } from 'node:stream/web';
 import { v4 as uuid } from 'uuid';
 
@@ -5,14 +6,21 @@ export const notifyAboutNoActiveReadersStream = <Item>(
   onNoActiveReaderCallback: (
     stream: NotifyAboutNoActiveReadersStream<Item>,
   ) => void,
-  options: { streamId?: string; intervalCheckInMs?: number } = {},
+  options: NotifyAboutNoActiveReadersOptions = {},
 ) => new NotifyAboutNoActiveReadersStream(onNoActiveReaderCallback, options);
+
+export type NotifyAboutNoActiveReadersOptions = {
+  streamId?: string;
+  intervalCheckInMs?: number;
+  scheduler?: Scheduler;
+};
 
 export class NotifyAboutNoActiveReadersStream<Item> extends TransformStream<
   Item,
   Item
 > {
-  private checkInterval: NodeJS.Timeout | null = null;
+  private nextCheck: ScheduledTask | null = null;
+  private scheduler: Scheduler | undefined;
   public readonly streamId: string;
   private _isStopped: boolean = false;
   public get hasActiveSubscribers() {
@@ -23,7 +31,7 @@ export class NotifyAboutNoActiveReadersStream<Item> extends TransformStream<
     private onNoActiveReaderCallback: (
       stream: NotifyAboutNoActiveReadersStream<Item>,
     ) => void,
-    options: { streamId?: string; intervalCheckInMs?: number } = {},
+    options: NotifyAboutNoActiveReadersOptions = {},
   ) {
     super();
     // TODO: Investigate how to properly handle cancellation in TransformStream
@@ -36,28 +44,31 @@ export class NotifyAboutNoActiveReadersStream<Item> extends TransformStream<
     this.streamId = options?.streamId ?? uuid();
 
     this.onNoActiveReaderCallback = onNoActiveReaderCallback;
+    this.scheduler = options?.scheduler;
 
-    this.startChecking(options?.intervalCheckInMs ?? 20);
+    this.scheduleCheck(options?.intervalCheckInMs ?? 20);
   }
 
-  private startChecking(interval: number) {
-    this.checkInterval = setInterval(() => {
-      this.checkNoActiveReader();
-    }, interval);
+  private scheduleCheck(interval: number) {
+    const check = () => {
+      if (this.readable.locked) this.scheduleCheck(interval);
+      else this.stopChecking();
+    };
+
+    if (this.scheduler) {
+      this.nextCheck = this.scheduler.schedule(check, interval);
+      return;
+    }
+    const timeoutId = setTimeout(check, interval);
+    this.nextCheck = { cancel: () => clearTimeout(timeoutId) };
   }
 
   private stopChecking() {
-    if (!this.checkInterval) return;
+    if (!this.nextCheck) return;
 
-    clearInterval(this.checkInterval);
-    this.checkInterval = null;
+    this.nextCheck.cancel();
+    this.nextCheck = null;
     this._isStopped = true;
     this.onNoActiveReaderCallback(this);
-  }
-
-  private checkNoActiveReader() {
-    if (!this.readable.locked && !this._isStopped) {
-      this.stopChecking();
-    }
   }
 }

@@ -2,6 +2,7 @@ import type { Dumbo } from '@event-driven-io/dumbo';
 import {
   pollingMessageSource,
   type PollingBackoffOptions,
+  type Scheduler,
   type AnyMessage,
   type Message,
   type MessageSource,
@@ -24,6 +25,7 @@ export type PostgreSQLMessageSourceOptions = {
   batchSize?: number;
   pullingFrequencyInMs?: number;
   backoff?: PollingBackoffOptions;
+  scheduler?: Scheduler;
   partition?: string;
   databaseSchemaName?: string;
 };
@@ -35,6 +37,7 @@ export const postgreSQLMessageSource = <
   batchSize,
   pullingFrequencyInMs,
   backoff,
+  scheduler,
   partition,
   databaseSchemaName,
 }: PostgreSQLMessageSourceOptions): MessageSource<
@@ -80,6 +83,7 @@ export const postgreSQLMessageSource = <
       pullingFrequencyInMs ??
       DefaultPostgreSQLEventStoreProcessorPullingFrequencyInMs,
     backoff,
+    scheduler,
   });
 
   return {

@@ -1,5 +1,5 @@
 import { v7 as uuid } from 'uuid';
-import { describe, it, onTestFinished, vi } from 'vitest';
+import { describe, it, onTestFinished } from 'vitest';
 import { CommandHandler } from '../commandHandling';
 import {
   DefaultConsumerBatchDeadlineInMs,
@@ -15,10 +15,12 @@ import {
   type EventStoreSessionFactory,
 } from '../eventStore';
 import type { Event } from '../typing';
-import { NoRetries } from '../utils';
+import { NoRetries, Scheduler } from '../utils';
+import { Clock } from '../utils/clock';
 import {
   assertDeepEqual,
   assertEqual,
+  assertFalse,
   assertMatches,
   assertThrowsAsync,
   assertTrue,
@@ -468,19 +470,22 @@ void describe('WrapEventStore', () => {
 
     void it('holds a message back every two to four messages when given random', async () => {
       // Given
+      const clock = Clock.fixed(0);
+      const scheduler = Scheduler.fixed(clock);
       const handledAt: number[] = [];
       const lateDelivery = EventStoreBehaviours.deliversLate({
         delayInMs: 100,
         random: () => 0,
+        scheduler,
       });
       const eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [lateDelivery],
       });
-      const consumer = eventStore.consumer<SomethingHappened>();
+      const consumer = eventStore.consumer<SomethingHappened>({ scheduler });
       consumer.reactor({
         processorId: uuid(),
         eachMessage: () => {
-          handledAt.push(Date.now());
+          handledAt.push(clock.now());
         },
       });
 
@@ -490,12 +495,14 @@ void describe('WrapEventStore', () => {
           happened('1'),
           happened('2'),
         ]);
-        await consumer.whenCaughtUp();
+        await scheduler.advanceBy(1_000);
       });
 
       // Then
-      assertEqual(handledAt.length, 2);
-      assertTrue(handledAt[1]! - handledAt[0]! >= 90);
+      assertDeepEqual(handledAt, [
+        DefaultConsumerBatchDeadlineInMs,
+        100 + DefaultConsumerBatchDeadlineInMs,
+      ]);
     });
 
     void it('skips a message delivered twice in a processor with checkpoints', async () => {
@@ -647,20 +654,56 @@ void describe('WrapEventStore', () => {
       assertEqual(events.length, 1);
     });
 
+    void it('pauses a processor after it handled a message and before it stores the checkpoint, until the test resumes it', async () => {
+      // Given
+      const paused = EventStoreBehaviours.pausesBeforeTheNextCheckpoint();
+      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+        behaviours: [paused],
+      });
+      const handled: string[] = [];
+      const consumer = eventStore.consumer<SomethingHappened>();
+      const processor = consumer.reactor({
+        processorId: uuid(),
+        eachMessage: (message) => {
+          handled.push(message.data.something);
+        },
+      });
+      let processed = false;
+
+      // When / Then
+      await consuming(consumer, async () => {
+        const { lastEventGlobalPosition } = await eventStore.appendToStream(
+          'stream-25',
+          [happened('first')],
+        );
+        const processing = processor
+          .whenProcessed(lastEventGlobalPosition)
+          .then(() => {
+            processed = true;
+          });
+
+        await paused.reached;
+        assertDeepEqual(handled, ['first']);
+        assertFalse(processed);
+
+        paused.resume();
+        await processing;
+        assertTrue(processed);
+      });
+    });
+
     void it('delivers the next message late', async () => {
       // Given
-      vi.useFakeTimers();
-      onTestFinished(() => {
-        vi.useRealTimers();
-      });
+      const scheduler = Scheduler.fixed();
       const lateDelivery = EventStoreBehaviours.deliversLate({
         delayInMs: 1000,
+        scheduler,
       });
       const eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [lateDelivery],
       });
       const handled: string[] = [];
-      const consumer = eventStore.consumer<SomethingHappened>();
+      const consumer = eventStore.consumer<SomethingHappened>({ scheduler });
       consumer.reactor({
         processorId: uuid(),
         eachMessage: (message) => {
@@ -674,10 +717,11 @@ void describe('WrapEventStore', () => {
       await consuming(consumer, async () => {
         await eventStore.appendToStream('stream-24', [happened('first')]);
 
-        await vi.advanceTimersByTimeAsync(999);
+        await lateDelivery.held;
+        await scheduler.advanceBy(999);
         assertDeepEqual(handled, []);
 
-        await vi.advanceTimersByTimeAsync(1 + DefaultConsumerBatchDeadlineInMs);
+        await scheduler.advanceBy(1 + DefaultConsumerBatchDeadlineInMs);
         assertDeepEqual(handled, ['first']);
       });
     });

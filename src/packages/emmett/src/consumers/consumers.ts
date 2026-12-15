@@ -27,6 +27,7 @@ import {
   mergeObservability,
 } from '../observability';
 import type { Clock } from '../utils/clock';
+import type { Scheduler } from '../utils/scheduler';
 import { FusionStreams } from '../streaming';
 import {
   withSourceBehaviours,
@@ -87,6 +88,7 @@ export type MessageConsumerOptions<
   behaviours?: EventStoreBehaviour[];
   resilience?: MessageConsumerResilienceOptions;
   clock?: Clock;
+  scheduler?: Scheduler;
 };
 
 export type MessageConsumer<
@@ -304,6 +306,7 @@ export const consumer = <
     retry: processorOptions.retry ?? options.processorDefaults?.retry,
     behaviours: processorOptions.behaviours ?? options.behaviours,
     clock: processorOptions.clock ?? options.clock,
+    scheduler: processorOptions.scheduler ?? options.scheduler,
   });
 
   // A processor that fails to initialise is closed there and then, so the
@@ -534,6 +537,7 @@ export const consumer = <
                   signal: controller.signal,
                   retryOptions: options.resilience?.retryOptions,
                   clock: options.clock,
+                  scheduler: options.scheduler,
                   onRetry: (error, attempt) =>
                     startScope.log(
                       retryLog(
@@ -620,6 +624,7 @@ export const consumer = <
               signal: controller.signal,
               retryOptions: options.resilience?.retryOptions,
               clock: options.clock,
+              scheduler: options.scheduler,
               tracePoll: (fetch) =>
                 collector.tracePoll(
                   {
@@ -658,6 +663,7 @@ export const consumer = <
           ).chunk({
             size: batchSize ?? DefaultConsumerBatchSize,
             deadlineInMs: batchDeadlineInMs ?? DefaultConsumerBatchDeadlineInMs,
+            scheduler: options.scheduler,
           });
 
           let waitingForBatch = startStopwatch(options.clock);

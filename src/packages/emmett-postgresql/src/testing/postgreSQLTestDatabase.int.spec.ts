@@ -1,11 +1,8 @@
-import {
-  assertEqual,
-  assertThrowsAsync,
-  asyncAwaiter,
-} from '@event-driven-io/emmett';
+import { assertEqual, assertThrowsAsync } from '@event-driven-io/emmett';
 import { dumbo, single, SQL, type SQLExecutor } from '@event-driven-io/dumbo';
 import { endPgPool, getPgPool, pgDumboDriver } from '@event-driven-io/dumbo/pg';
 import { describe, it, onTestFinished } from 'vitest';
+import { inspectEveryPooledBackend } from './inspectEveryPooledBackend';
 import {
   postgreSQLConnectionModes,
   sharedPostgreSQLDatabase,
@@ -52,18 +49,9 @@ describe('sharedPostgreSQLDatabase', () => {
     });
 
     // When
-    const allEntered = asyncAwaiter<void>();
-    let enteredCount = 0;
-    const warmupPids = await Promise.all(
-      clientPools.slice(0, poolSize).map((pool) =>
-        pool.withTransaction(async ({ execute }) => {
-          const pid = await readBackendPid(execute);
-          enteredCount++;
-          if (enteredCount === poolSize) allEntered.resolve();
-          await allEntered.wait;
-          return pid;
-        }),
-      ),
+    const warmupPids = await inspectEveryPooledBackend(
+      clientPools.slice(0, poolSize),
+      readBackendPid,
     );
 
     const concurrentPids = await Promise.all(

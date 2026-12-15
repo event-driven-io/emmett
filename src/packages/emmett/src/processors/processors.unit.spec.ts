@@ -24,7 +24,12 @@ import {
   type ReadEventMetadata,
   type RecordedMessage,
 } from '../typing';
-import { NoRetries, type AsyncRetryOptions } from '../utils';
+import {
+  asyncAwaiter,
+  NoRetries,
+  Scheduler,
+  type AsyncRetryOptions,
+} from '../utils';
 import { isString } from '../validation';
 import {
   bigIntProcessorCheckpoint,
@@ -1253,27 +1258,35 @@ void describe('Processors', () => {
 
     void it('fails fast with a clear error instead of hanging when the processor never catches up', async () => {
       // Given
+      const scheduler = Scheduler.fixed();
       const processor = reactor({
         processorId: uuid(),
         eachMessage: () => Promise.resolve(),
         checkpoints: positionCheckpointer(),
+        scheduler,
       });
       await processor.start();
       onTestFinished(() => processor.close());
 
-      // When / Then
-      await assertRejects(
+      // When
+      const rejected = assertRejects(
         processor.whenProcessed(bigIntProcessorCheckpoint(2n), { timeout: 20 }),
         (error: EmmettError) => error instanceof EmmettError,
       );
+      await scheduler.advanceBy(20);
+
+      // Then
+      await rejected;
     });
 
     void it('releases timed out waits while the processor keeps running', async () => {
       // Given
+      const scheduler = Scheduler.fixed();
       const processor = reactor({
         processorId: uuid(),
         eachMessage: () => Promise.resolve(),
         checkpoints: positionCheckpointer(),
+        scheduler,
       });
       await processor.start();
       onTestFinished(() => processor.close());
@@ -1285,7 +1298,7 @@ void describe('Processors', () => {
       const heapBefore = await heapUsedAfterCollecting();
 
       // When
-      await Promise.all(
+      const timedOut = Promise.all(
         Array.from({ length: waitCount }, (_, index) =>
           assertRejects(
             processor.whenProcessed(
@@ -1298,6 +1311,8 @@ void describe('Processors', () => {
           ),
         ),
       );
+      await scheduler.advanceBy(10);
+      await timedOut;
 
       const heapGrowth = (await heapUsedAfterCollecting()) - heapBefore;
 
@@ -1355,23 +1370,19 @@ void describe('Processors', () => {
       await processor.handle([recordedEvent(1n), recordedEvent(2n)], {});
 
       // Then
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const outcome = await Promise.race([
-        whenProcessed,
-        new Promise<'still pending'>((resolve) => {
-          timer = setTimeout(() => resolve('still pending'), 100);
-        }),
-      ]).finally(() => clearTimeout(timer));
+      const outcome = await whenProcessed;
 
       assertEqual('resolved', outcome);
     });
 
     void it('does not resolve past a stopped batch', async () => {
       // Given
+      const scheduler = Scheduler.fixed();
       const processor = reactor({
         processorId: uuid(),
         eachMessage: () => ({ type: 'STOP' }),
         checkpoints: positionCheckpointer(),
+        scheduler,
       });
       await processor.start();
       onTestFinished(() => processor.close());
@@ -1380,12 +1391,14 @@ void describe('Processors', () => {
       await processor.handle([recordedEvent(1n), recordedEvent(2n)], {});
 
       // Then
-      await assertRejects(
+      const rejected = assertRejects(
         processor.whenProcessed(bigIntProcessorCheckpoint(2n), {
           timeout: 20,
         }),
         (error: EmmettError) => error instanceof EmmettError,
       );
+      await scheduler.advanceBy(20);
+      await rejected;
     });
 
     void it('fails the wait instead of hanging when the processor is closed before catching up', async () => {
@@ -1408,13 +1421,7 @@ void describe('Processors', () => {
       await processor.close();
 
       // Then
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const outcome = await Promise.race([
-        whenProcessed,
-        new Promise<'still pending'>((resolve) => {
-          timer = setTimeout(() => resolve('still pending'), 100);
-        }),
-      ]).finally(() => clearTimeout(timer));
+      const outcome = await whenProcessed;
 
       assertOk(
         outcome instanceof EmmettError,
@@ -1441,13 +1448,7 @@ void describe('Processors', () => {
         );
 
       // Then
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const outcome = await Promise.race([
-        whenProcessed,
-        new Promise<'still pending'>((resolve) => {
-          timer = setTimeout(() => resolve('still pending'), 100);
-        }),
-      ]).finally(() => clearTimeout(timer));
+      const outcome = await whenProcessed;
 
       assertOk(
         outcome instanceof EmmettError,
@@ -2230,15 +2231,27 @@ void describe('Processors', () => {
     void it('makes no more attempts once the processor is closed', async () => {
       // Given
       const handled: number[] = [];
-      const processor = retrying(true, handled, Infinity, {
+      const secondMessageFailed = asyncAwaiter();
+      const failing = failingOnTheSecondMessage(handled, Infinity);
+      const { checkpointer, processingScope } = database({
+        rollsBackErrors: true,
+      });
+      const processor = reactor<TestEvent, Metadata>({
+        processorId: uuid(),
+        processingScope,
+        checkpoints: checkpointer,
         retry: { retries: 5, minTimeout: 100, factor: 1 },
+        eachMessage: (received) => {
+          const handling = failing(received);
+          if (received.data.counter === 2) secondMessageFailed.resolve();
+          return handling;
+        },
       });
       await processor.start({});
 
       // When
       const handling = processor.handle([message(1), message(2)], {});
-      while (!handled.includes(2))
-        await new Promise((resolve) => setTimeout(resolve, 1));
+      await secondMessageFailed.wait;
       await processor.close();
       const result = await handling;
 

@@ -7,6 +7,7 @@ import type {
   RecordedMessage,
 } from '../../typing';
 import { delayOrAbort, type MaybePromise } from '../../utils';
+import type { Scheduler } from '../../utils/scheduler';
 import type {
   MessageSource,
   MessageSourceMessage,
@@ -51,6 +52,7 @@ export type PollingMessageSourceOptions<
   batchSize?: number;
   pullingFrequencyInMs?: number;
   backoff?: PollingBackoffOptions;
+  scheduler?: Scheduler;
   close?: () => MaybePromise<void>;
 };
 
@@ -82,6 +84,7 @@ export const pollingMessageSource = <
   const {
     readBatch,
     readLastMessageCheckpoint,
+    scheduler,
     close = () => Promise.resolve(),
   } = options;
 
@@ -134,6 +137,7 @@ export const pollingMessageSource = <
             backoff,
           ),
           signal,
+          { scheduler },
         );
       }
     },

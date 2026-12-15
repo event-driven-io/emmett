@@ -1,5 +1,6 @@
 import {
   type DefaultRecord,
+  asyncAwaiter,
   assertEqual,
   assertFails,
   assertTrue,
@@ -263,163 +264,34 @@ void describe('restreamer', () => {
     assertEqual(results[1]!.transformed, true);
   });
 
-  void it('handles minTimeouted stream closure', async () => {
+  void it('transforms items that arrive one by one after the reading started', async () => {
     const objects: DefaultRecord[] = [
       { id: 1, data: 'A'.repeat(1500) },
       { id: 2, data: 'B'.repeat(500) },
     ];
+    const arrivals = objects.map(() => asyncAwaiter());
 
     const sourceStream = new ReadableStream<DefaultRecord>({
       start(controller) {
-        let index = 0;
-        function push() {
-          if (index < objects.length) {
-            controller.enqueue(objects[index++]!);
-            setTimeout(push, 25); // Short minTimeout between enqueues for testing
-          } else {
-            controller.close();
+        void (async () => {
+          for (const [index, object] of objects.entries()) {
+            await arrivals[index]!.wait;
+            controller.enqueue(object);
           }
-        }
-        push();
+          controller.close();
+        })();
       },
     });
 
     const restreamer = restream(
       () => sourceStream,
       (input: DefaultRecord) => ({ ...input, transformed: true }),
-      { retries: 3, minTimeout: 25 }, // Retry options
+      { retries: 3, minTimeout: 25 },
     );
-    const results = await collect(restreamer);
+    const collecting = collect(restreamer);
+    for (const arrival of arrivals) arrival.resolve();
+    const results = await collecting;
 
-    // Should handle minTimeouted closure correctly
-    assertEqual(results.length, 2);
-    assertEqual(results[0]!.transformed, true);
-    assertEqual(results[1]!.transformed, true);
-  });
-
-  void it('handles rapid stream closure after enqueuing', async () => {
-    const objects: DefaultRecord[] = [
-      { id: 1, data: 'A'.repeat(1500) },
-      { id: 2, data: 'B'.repeat(500) },
-    ];
-
-    const sourceStream = new ReadableStream<DefaultRecord>({
-      start(controller) {
-        try {
-          for (const obj of objects) {
-            controller.enqueue(obj);
-          }
-          controller.close(); // Immediately close after enqueuing
-        } catch (error) {
-          controller.error(error);
-        }
-      },
-    });
-
-    const restreamer = restream(
-      () => sourceStream,
-      (input: DefaultRecord) => ({ ...input, transformed: true }),
-      { retries: 3, minTimeout: 25 }, // Retry options
-    );
-    const results = await collect(restreamer);
-
-    // Should handle rapid closure correctly
-    assertEqual(results.length, 2);
-    assertEqual(results[0]!.transformed, true);
-    assertEqual(results[1]!.transformed, true);
-  });
-
-  void it('handles rapid stream closure after enqueuing', async () => {
-    const objects: DefaultRecord[] = [
-      { id: 1, data: 'A'.repeat(1500) },
-      { id: 2, data: 'B'.repeat(500) },
-    ];
-
-    const sourceStream = new ReadableStream<DefaultRecord>({
-      start(controller) {
-        try {
-          for (const obj of objects) {
-            controller.enqueue(obj);
-          }
-          controller.close(); // Immediately close after enqueuing
-        } catch (error) {
-          controller.error(error);
-        }
-      },
-    });
-
-    const restreamer = restream(
-      () => sourceStream,
-      (input: DefaultRecord) => ({ ...input, transformed: true }),
-      { retries: 3, minTimeout: 25 }, // Retry options
-    );
-    const results = await collect(restreamer);
-
-    // Should handle rapid closure correctly
-    assertEqual(results.length, 2);
-    assertEqual(results[0]!.transformed, true);
-    assertEqual(results[1]!.transformed, true);
-  });
-
-  void it('handles rapid stream closure after enqueuing', async () => {
-    const objects: DefaultRecord[] = [
-      { id: 1, data: 'A'.repeat(1500) },
-      { id: 2, data: 'B'.repeat(500) },
-    ];
-
-    const sourceStream = new ReadableStream<DefaultRecord>({
-      start(controller) {
-        try {
-          for (const obj of objects) {
-            controller.enqueue(obj);
-          }
-          controller.close(); // Immediately close after enqueuing
-        } catch (error) {
-          controller.error(error);
-        }
-      },
-    });
-
-    const restreamer = restream(
-      () => sourceStream,
-      (input: DefaultRecord) => ({ ...input, transformed: true }),
-      { retries: 3, minTimeout: 25 }, // Retry options
-    );
-    const results = await collect(restreamer);
-
-    // Should handle rapid closure correctly
-    assertEqual(results.length, 2);
-    assertEqual(results[0]!.transformed, true);
-    assertEqual(results[1]!.transformed, true);
-  });
-
-  void it('handles rapid stream closure after enqueuing', async () => {
-    const objects: DefaultRecord[] = [
-      { id: 1, data: 'A'.repeat(1500) },
-      { id: 2, data: 'B'.repeat(500) },
-    ];
-
-    const sourceStream = new ReadableStream<DefaultRecord>({
-      start(controller) {
-        try {
-          for (const obj of objects) {
-            controller.enqueue(obj);
-          }
-          controller.close(); // Immediately close after enqueuing
-        } catch (error) {
-          controller.error(error);
-        }
-      },
-    });
-
-    const restreamer = restream(
-      () => sourceStream,
-      (input: DefaultRecord) => ({ ...input, transformed: true }),
-      { retries: 3, minTimeout: 25 }, // Retry options
-    );
-    const results = await collect(restreamer);
-
-    // Should handle rapid closure correctly
     assertEqual(results.length, 2);
     assertEqual(results[0]!.transformed, true);
     assertEqual(results[1]!.transformed, true);
@@ -600,42 +472,6 @@ void describe('restreamer', () => {
       assertEqual(results[1]!.transformed, true);
     });
 
-    void it('handles data arrival after a significant minTimeout', async () => {
-      const minTimeoutedData = [
-        { id: 11, data: 'K'.repeat(1000) },
-        { id: 12, data: 'L'.repeat(500) },
-      ];
-
-      const sourceStream = new ReadableStream<DefaultRecord>({
-        start(controller) {
-          setTimeout(() => {
-            try {
-              for (const obj of minTimeoutedData) {
-                controller.enqueue(obj);
-              }
-              controller.close();
-            } catch (error) {
-              controller.error(error);
-            }
-          }, 1000); // minTimeout data arrival by 1 second
-        },
-      });
-
-      const restreamer = restream(
-        () => sourceStream,
-        (input: DefaultRecord) => ({ ...input, transformed: true }),
-        {
-          retries: 3,
-          minTimeout: 25,
-        },
-      );
-      const results = await collect(restreamer);
-
-      assertEqual(results.length, 2);
-      assertEqual(results[0]!.transformed, true);
-      assertEqual(results[1]!.transformed, true);
-    });
-
     void it('handles unrecoverable errors in source stream', async () => {
       const sourceStream = new ReadableStream<DefaultRecord>({
         start(controller) {
@@ -662,39 +498,6 @@ void describe('restreamer', () => {
       } catch (error) {
         assertEqual((error as Error).message, 'Unrecoverable stream error');
       }
-    });
-
-    void it('handles stream backpressure gracefully', async () => {
-      const objects: DefaultRecord[] = [
-        { id: 13, data: 'M'.repeat(1500) },
-        { id: 14, data: 'N'.repeat(500) },
-      ];
-
-      const sourceStream = new ReadableStream<DefaultRecord>({
-        start(controller) {
-          try {
-            for (const obj of objects) {
-              controller.enqueue(obj);
-              // Simulate backpressure by introducing a minTimeout
-              setTimeout(() => {}, 100);
-            }
-            controller.close();
-          } catch (error) {
-            controller.error(error);
-          }
-        },
-      });
-
-      const restreamer = restream(
-        () => sourceStream,
-        (input: DefaultRecord) => ({ ...input, transformed: true }),
-        { retries: 3, minTimeout: 25 },
-      );
-      const results = await collect(restreamer);
-
-      assertEqual(results.length, 2);
-      assertEqual(results[0]!.transformed, true);
-      assertEqual(results[1]!.transformed, true);
     });
 
     void it('handles a large number of small items', async () => {
@@ -801,39 +604,6 @@ void describe('restreamer', () => {
           } catch (error) {
             controller.error(error);
           }
-        },
-      });
-
-      const restreamer = restream(
-        () => sourceStream,
-        (input: DefaultRecord) => ({ ...input, transformed: true }),
-        { retries: 3, minTimeout: 25 },
-      );
-      const results = await collect(restreamer);
-
-      assertEqual(results.length, 2);
-      assertEqual(results[0]!.transformed, true);
-      assertEqual(results[1]!.transformed, true);
-    });
-
-    void it('handles slow data arrival', async () => {
-      const objects: DefaultRecord[] = [
-        { id: 1, data: 'Slow data 1' },
-        { id: 2, data: 'Slow data 2' },
-      ];
-
-      const sourceStream = new ReadableStream<DefaultRecord>({
-        start(controller) {
-          let index = 0;
-          function push() {
-            if (index < objects.length) {
-              controller.enqueue(objects[index++]!);
-              setTimeout(push, 1000); // minTimeout between enqueues
-            } else {
-              controller.close();
-            }
-          }
-          push();
         },
       });
 

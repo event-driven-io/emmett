@@ -164,6 +164,7 @@ export const mongoDBEventStoreConsumer = <
         collectionName: singleCollectionName(options.storage),
         batchSize: options.pulling?.batchSize,
         pullingFrequencyInMs: options.pulling?.pullingFrequencyInMs,
+        scheduler: options.scheduler,
       });
 
   const workflowProcessorFactory: MongoDBWorkflowProcessorFactory<

@@ -328,6 +328,8 @@ export const inMemoryProjector = <EventType extends AnyEvent = AnyEvent>(
           if (options.hooks?.onClose) await options.hooks?.onClose(context);
         }
       : undefined,
+    onLockRenewed: options.hooks?.onLockRenewed,
+    onLockTakenOver: options.hooks?.onLockTakenOver,
   };
 
   const processor = projector<
@@ -360,6 +362,8 @@ export const inMemoryReactor = <MessageType extends AnyMessage = AnyMessage>(
     onInit: options.hooks?.onInit,
     onStart: options.hooks?.onStart,
     onClose: options.hooks?.onClose,
+    onLockRenewed: options.hooks?.onLockRenewed,
+    onLockTakenOver: options.hooks?.onLockTakenOver,
   };
 
   const processor = reactor({

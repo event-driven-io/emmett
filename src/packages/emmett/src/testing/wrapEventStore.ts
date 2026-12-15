@@ -19,7 +19,7 @@ import {
 } from '../eventStore';
 import { MessageSourceControlMessage } from '../eventStore/events';
 import type { Event, EventMetaDataOf, RecordedMessage } from '../typing';
-import { delayOrAbort } from '../utils';
+import { asyncAwaiter, delayOrAbort, type Scheduler } from '../utils';
 import {
   withStoreBehaviours,
   type EventStoreBehaviour,
@@ -183,21 +183,34 @@ export const EventStoreBehaviours = {
   deliversLate: (options: {
     delayInMs: number;
     random?: () => number;
-  }): EventStoreBehaviour & { times: (count: number) => void } => {
+    scheduler?: Scheduler;
+  }): EventStoreBehaviour & {
+    times: (count: number) => void;
+    held: Promise<void>;
+  } => {
     const { isNext, times } = onTheNextMessages(options.random);
+    const held = asyncAwaiter();
 
     return {
       decorateSource: (source) => ({
         ...source,
         read: async function* (readOptions) {
           for await (const message of source.read(readOptions)) {
-            if (isNext(message))
-              await delayOrAbort(options.delayInMs, readOptions.signal);
+            if (isNext(message)) {
+              const delivered = delayOrAbort(
+                options.delayInMs,
+                readOptions.signal,
+                { scheduler: options.scheduler },
+              );
+              held.resolve();
+              await delivered;
+            }
             yield message;
           }
         },
       }),
       times,
+      held: held.wait,
     };
   },
 
@@ -242,6 +255,31 @@ export const EventStoreBehaviours = {
         },
       }),
       times,
+    };
+  },
+
+  pausesBeforeTheNextCheckpoint: (): EventStoreBehaviour & {
+    reached: Promise<void>;
+    resume: () => void;
+  } => {
+    const reached = asyncAwaiter<void>();
+    const resumed = asyncAwaiter<void>();
+    let paused = false;
+
+    return {
+      decorateCheckpoints: (checkpoints) => ({
+        ...checkpoints,
+        store: async (options, context) => {
+          if (!paused) {
+            paused = true;
+            reached.resolve();
+            await resumed.wait;
+          }
+          return checkpoints.store(options, context);
+        },
+      }),
+      reached: reached.wait,
+      resume: () => resumed.resolve(),
     };
   },
 

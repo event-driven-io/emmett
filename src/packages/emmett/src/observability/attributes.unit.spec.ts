@@ -255,6 +255,14 @@ describe('EmmettSpans', () => {
             operation: 'emmett.processor.hooks.on_start',
             requiresTarget: false,
           },
+          onLockRenewed: {
+            operation: 'emmett.processor.hooks.on_lock_renewed',
+            requiresTarget: false,
+          },
+          onLockTakenOver: {
+            operation: 'emmett.processor.hooks.on_lock_taken_over',
+            requiresTarget: false,
+          },
         },
       },
       consumer: {
