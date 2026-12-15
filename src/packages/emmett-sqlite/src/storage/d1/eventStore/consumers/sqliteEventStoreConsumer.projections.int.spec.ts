@@ -297,13 +297,13 @@ void describe('SQLite event store started consumer', () => {
           driver: d1EventStoreDriver,
           database,
         });
-        try {
-          consumer.projector<ShoppingCartSummaryEvent>(processorOptions);
+        onTestFinished(() => consumer.close());
 
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+        consumer.projector<ShoppingCartSummaryEvent>(processorOptions);
+
+        await consumer.start();
+
+        await consumer.close();
 
         const newConsumer = sqliteEventStoreConsumer({
           driver: d1EventStoreDriver,

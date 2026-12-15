@@ -140,8 +140,6 @@ void describe('SQLite processor transaction handling', () => {
       // When
       onTestFinished(() => consumer.close());
 
-      const consumerPromise = consumer.start();
-
       await handleWorkflowWithSeparateInbox(eventStore, {
         type: 'InitiateGroupCheckout',
         kind: 'Command',
@@ -153,7 +151,7 @@ void describe('SQLite processor transaction handling', () => {
         },
       });
 
-      await consumerPromise;
+      await consumer.start();
 
       // Then
       assertEqual(1, reactorMessageStores.length);
@@ -210,11 +208,9 @@ void describe('SQLite processor transaction handling', () => {
       ]);
 
       // When
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       // Then
       onTestFinished(() => pool.close());
@@ -268,11 +264,9 @@ void describe('SQLite processor transaction handling', () => {
       );
 
       // When
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       // Then
       onTestFinished(() => pool.close());
@@ -471,7 +465,6 @@ void describe('SQLite processor transaction handling', () => {
       consumer.reactor<Event<'Triggered', { id: string }>>({
         processorId: `retried-${id}`,
         canHandle: ['Triggered'],
-        stopAfter: (message) => message.data.id === id,
         eachMessage: async (message, context) => {
           if (message.data.id !== id) return;
           attempts++;
@@ -488,7 +481,7 @@ void describe('SQLite processor transaction handling', () => {
       // When
       onTestFinished(() => consumer.close());
 
-      const consuming = consumer.start();
+      void consumer.start();
 
       await eventStore.appendToStream(`trigger-${id}`, [
         { type: 'Triggered', data: { id } },
@@ -501,7 +494,7 @@ void describe('SQLite processor transaction handling', () => {
       ]);
       const attemptsWhenConcurrentAppendFinished = attempts;
 
-      await consuming;
+      await consumer.whenCaughtUp();
 
       // Then
       assertEqual(1, attemptsWhenConcurrentAppendFinished);

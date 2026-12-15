@@ -378,14 +378,11 @@ void describe('WrapEventStore', () => {
       consumer: MessageConsumer,
       steps: () => Promise<void>,
     ) => {
-      const started = consumer.start();
-      try {
-        await consumer.whenStarted();
-        await steps();
-      } finally {
-        await consumer.close();
-        await started;
-      }
+      void consumer.start();
+      onTestFinished(() => consumer.close());
+
+      await consumer.whenStarted();
+      await steps();
     };
 
     void it('records the messages the source delivers', async () => {

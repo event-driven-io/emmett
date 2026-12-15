@@ -424,14 +424,13 @@ void describe('EventStoreDB event store started consumer', () => {
           return consumer;
         })
           .when(async (consumer, { meter }) => {
-            const running = consumer.start();
+            void consumer.start();
             await consumer.whenProcessed(bigIntProcessorCheckpoint(1n));
             await appendGuests(streamName, 3);
             await handling.reached;
             await meter.collect();
             handling.release();
             await consumer.stop();
-            await running;
           })
           .then(({ metrics }) =>
             metrics
@@ -466,12 +465,11 @@ void describe('EventStoreDB event store started consumer', () => {
           return consumer;
         })
           .when(async (consumer, { meter }) => {
-            const running = consumer.start();
+            void consumer.start();
             await handling.reached;
             await meter.collect();
             handling.release();
             await consumer.stop();
-            await running;
           })
           .then(({ metrics }) =>
             metrics.haveGaugeNamed(lag).recordedValues([5]),
@@ -507,14 +505,13 @@ void describe('EventStoreDB event store started consumer', () => {
           return consumer;
         })
           .when(async (consumer, { meter }) => {
-            const running = consumer.start();
+            void consumer.start();
             await consumer.whenProcessed(bigIntProcessorCheckpoint(0n));
             await appendGuests(streamName, 1);
             await handling.reached;
             await meter.collect();
             handling.release();
             await consumer.stop();
-            await running;
           })
           .then(({ metrics }) =>
             metrics
@@ -557,14 +554,13 @@ void describe('EventStoreDB event store started consumer', () => {
           return consumer;
         })
           .when(async (consumer, { meter }) => {
-            const running = consumer.start();
+            void consumer.start();
             await consumer.whenProcessed(bigIntProcessorCheckpoint(0n));
             await appendGuests(streamName, 1);
             await handling.reached;
             await meter.collect();
             handling.release();
             await consumer.stop();
-            await running;
           })
           .then(({ metrics }) =>
             metrics
@@ -1174,25 +1170,24 @@ void describe('EventStoreDB event store started consumer', () => {
               firstResult.push(event);
             },
           });
+          onTestFinished(() => firstConsumer.close());
 
-          let firstConsumerPromise: Promise<void> | undefined;
-          try {
-            firstConsumerPromise = firstConsumer.start();
-            await firstConsumer.whenStarted();
+          void firstConsumer.start();
+          await firstConsumer.whenStarted();
 
-            await eventStore.appendToStream(streamName, firstBatch);
-            await firstConsumer.whenCaughtUp();
+          await eventStore.appendToStream(streamName, firstBatch);
+          await firstConsumer.whenCaughtUp();
 
-            const { events: stored } =
-              await eventStore.readStream<GuestStayEvent>(streamName);
-            assertDeepEqual(
-              withoutSubscriptionCheckpoint(firstResult),
-              withoutSubscriptionCheckpoint(stored.slice(initialEvents.length)),
-            );
-          } finally {
-            await firstConsumer.close();
-            await firstConsumerPromise;
-          }
+          const { events: storedAfterFirstRun } =
+            await eventStore.readStream<GuestStayEvent>(streamName);
+          assertDeepEqual(
+            withoutSubscriptionCheckpoint(firstResult),
+            withoutSubscriptionCheckpoint(
+              storedAfterFirstRun.slice(initialEvents.length),
+            ),
+          );
+
+          await firstConsumer.close();
 
           const secondBatch: GuestStayEvent[] = [
             { type: 'GuestCheckedIn', data: { guestId: thirdGuestId } },
@@ -1275,17 +1270,14 @@ void describe('EventStoreDB event store started consumer', () => {
               firstRun.push(event);
             },
           });
+          onTestFinished(() => firstConsumer.close());
 
-          let firstConsumerPromise: Promise<void> | undefined;
-          try {
-            firstConsumerPromise = firstConsumer.start();
-            await firstConsumer.whenStarted();
-            await eventStore.appendToStream(streamName, firstNewEvents);
-            await firstConsumer.whenCaughtUp();
-          } finally {
-            await firstConsumer.close();
-            await firstConsumerPromise;
-          }
+          void firstConsumer.start();
+          await firstConsumer.whenStarted();
+          await eventStore.appendToStream(streamName, firstNewEvents);
+          await firstConsumer.whenCaughtUp();
+
+          await firstConsumer.close();
 
           const secondConsumer = eventStoreDBEventStoreConsumer({
             client: eventStoreDB.getClient(),
@@ -1656,16 +1648,14 @@ void describe('EventStoreDB event store started consumer', () => {
             connectionString,
             from: subscription,
           });
-          let consumerPromise: Promise<void> | undefined;
-          try {
-            consumer.reactor<GuestStayEvent>(processorOptions);
+          onTestFinished(() => consumer.close());
 
-            consumerPromise = consumer.start();
-            await consumer.whenCaughtUp();
-          } finally {
-            await consumer.close();
-            await consumerPromise;
-          }
+          consumer.reactor<GuestStayEvent>(processorOptions);
+
+          void consumer.start();
+          await consumer.whenCaughtUp();
+
+          await consumer.close();
 
           result = [];
 

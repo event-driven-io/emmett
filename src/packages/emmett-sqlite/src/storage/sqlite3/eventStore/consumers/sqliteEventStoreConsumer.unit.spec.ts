@@ -124,10 +124,9 @@ void describe('SQLite event store consumer with injected message source', () => 
       eachMessage: () => {},
     });
 
-    const consumerPromise = consumer.start();
+    void consumer.start();
     await consumer.whenCaughtUp();
     await consumer.close();
-    await consumerPromise;
 
     assertEqual(closes(), 0);
   });

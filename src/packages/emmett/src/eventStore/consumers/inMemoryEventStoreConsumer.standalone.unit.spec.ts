@@ -165,10 +165,9 @@ void describe('In-memory event store consumer with injected message source', () 
       eachMessage: () => {},
     });
 
-    const consumerPromise = consumer.start();
+    void consumer.start();
     await consumer.whenCaughtUp();
     await consumer.close();
-    await consumerPromise;
 
     assertEqual(closes(), 0);
   });
@@ -192,10 +191,9 @@ void describe('In-memory event store consumer with injected message source', () 
       eachMessage: () => {},
     });
 
-    const consumerPromise = consumer.start();
+    void consumer.start();
     await consumer.whenCaughtUp();
     await consumer.close();
-    await consumerPromise;
 
     assertEqual(hookCalls, 1);
   });

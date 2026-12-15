@@ -115,14 +115,11 @@ void describe('In-memory event store workflow processor', () => {
     >({
       ...workflowProcessorOptions,
       getWorkflowId: () => null,
-      stopAfter: (message) =>
-        message.type === 'GuestCheckedOut' &&
-        message.data.guestStayAccountId === guestId,
     });
 
     onTestFinished(() => consumer.close());
 
-    const consumerPromise = consumer.start();
+    void consumer.start();
 
     await eventStore.appendToStream(`guestStay-${guestId}`, [
       {
@@ -134,7 +131,7 @@ void describe('In-memory event store workflow processor', () => {
       },
     ]);
 
-    await consumerPromise;
+    await consumer.whenCaughtUp();
 
     // No workflow stream should have been created
     const { events } = await eventStore.readStream(nonExistentStreamId);
@@ -158,14 +155,11 @@ void describe('In-memory event store workflow processor', () => {
       >({
         ...workflowProcessorOptions,
         separateInputInboxFromProcessing: false,
-        stopAfter: (message) =>
-          message.type === 'InitiateGroupCheckout' &&
-          message.data.groupCheckoutId === groupCheckoutId,
       });
 
       onTestFinished(() => consumer.close());
 
-      const consumerPromise = consumer.start();
+      void consumer.start();
 
       await eventStore.appendToStream(`groupCheckout-${groupCheckoutId}`, [
         {
@@ -180,7 +174,7 @@ void describe('In-memory event store workflow processor', () => {
         },
       ] as unknown as Event[]);
 
-      await consumerPromise;
+      await consumer.whenCaughtUp();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -231,8 +225,6 @@ void describe('In-memory event store workflow processor', () => {
 
       onTestFinished(() => consumer.close());
 
-      const consumerPromise = consumer.start();
-
       await handleWorkflowWithSeparateInbox(eventStore, {
         type: 'InitiateGroupCheckout',
         kind: 'Command',
@@ -244,7 +236,7 @@ void describe('In-memory event store workflow processor', () => {
         },
       });
 
-      await consumerPromise;
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -316,8 +308,6 @@ void describe('In-memory event store workflow processor', () => {
 
       onTestFinished(() => consumer.close());
 
-      const consumerPromise = consumer.start();
-
       await handleWorkflow(eventStore, {
         type: 'InitiateGroupCheckout',
         kind: 'Command',
@@ -329,7 +319,7 @@ void describe('In-memory event store workflow processor', () => {
         },
       });
 
-      await consumerPromise;
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -395,8 +385,6 @@ void describe('In-memory event store workflow processor', () => {
 
       onTestFinished(() => consumer.close());
 
-      const consumerPromise = consumer.start();
-
       await handleWorkflow(eventStore, {
         type: 'InitiateGroupCheckout',
         kind: 'Command',
@@ -408,7 +396,7 @@ void describe('In-memory event store workflow processor', () => {
         },
       });
 
-      await consumerPromise;
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -465,8 +453,6 @@ void describe('In-memory event store workflow processor', () => {
 
       onTestFinished(() => consumer.close());
 
-      const consumerPromise = consumer.start();
-
       await eventStore.appendToStream(`guestStay-${guestId}`, [
         {
           type: 'GuestCheckedOut',
@@ -478,7 +464,7 @@ void describe('In-memory event store workflow processor', () => {
         },
       ]);
 
-      await consumerPromise;
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -718,11 +704,9 @@ void describe('In-memory event store workflow processor', () => {
         });
         // #endregion workflow-causation-idempotency
 
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+        onTestFinished(() => consumer.close());
+
+        await consumer.start();
       };
 
       checkpointFailures.times(

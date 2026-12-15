@@ -351,11 +351,9 @@ void describe('SQLite projection schema', () => {
         });
 
       const migrated = storeWith(SQL`id TEXT PRIMARY KEY`);
-      try {
-        await migrated.schema.migrate();
-      } finally {
-        await migrated.close();
-      }
+      onTestFinished(() => migrated.close());
+
+      await migrated.schema.migrate();
 
       const changed = storeWith(SQL`id TEXT PRIMARY KEY, total INTEGER`);
       onTestFinished(() => changed.close());
@@ -389,18 +387,14 @@ void describe('SQLite projection schema', () => {
         });
 
       const migrated = storeWith(SQL`id TEXT PRIMARY KEY`);
-      try {
-        await migrated.schema.migrate();
-      } finally {
-        await migrated.close();
-      }
+      onTestFinished(() => migrated.close());
+
+      await migrated.schema.migrate();
 
       const overridden = storeWith(SQL`id TEXT PRIMARY KEY, total INTEGER`);
-      try {
-        await overridden.schema.migrate({ overrideMigrationHashes: true });
-      } finally {
-        await overridden.close();
-      }
+      onTestFinished(() => overridden.close());
+
+      await overridden.schema.migrate({ overrideMigrationHashes: true });
 
       const changed = storeWith(SQL`id TEXT PRIMARY KEY, total INTEGER`);
       onTestFinished(() => changed.close());
@@ -414,11 +408,9 @@ void describe('SQLite projection schema', () => {
     withDeadline,
     async () => {
       const provisioning = eventStore({ schema: { autoMigration: 'None' } });
-      try {
-        await provisioning.schema.migrate();
-      } finally {
-        await provisioning.close();
-      }
+      onTestFinished(() => provisioning.close());
+
+      await provisioning.schema.migrate();
 
       const store = eventStore({
         schema: { autoMigration: 'EnsureMigrated' },
@@ -776,12 +768,10 @@ void describe('SQLite projection schema', () => {
           schema: { autoMigration: 'None', migrations: [migration] },
           projections: [{ type: 'inline', projection }],
         });
-        try {
-          const result = await first.schema.migrate();
-          assertEqual('app:settings:create', result.applied.at(-1)?.name);
-        } finally {
-          await first.close();
-        }
+        onTestFinished(() => first.close());
+
+        const migrated = await first.schema.migrate();
+        assertEqual('app:settings:create', migrated.applied.at(-1)?.name);
 
         const next = sqlMigration('app:settings:next', [
           SQL`INSERT INTO ${settingsTable()} (id, value) VALUES ('next', 'ready')`,
@@ -791,10 +781,12 @@ void describe('SQLite projection schema', () => {
         });
         onTestFinished(() => reopened.close());
 
-        const result = await reopened.schema.migrate();
-        assertEqual(1, result.applied.length);
-        assertEqual(next.name, result.applied[0]?.name);
-        assertTrue(result.skipped.some(({ name }) => name === migration.name));
+        const remigrated = await reopened.schema.migrate();
+        assertEqual(1, remigrated.applied.length);
+        assertEqual(next.name, remigrated.applied[0]?.name);
+        assertTrue(
+          remigrated.skipped.some(({ name }) => name === migration.name),
+        );
         await reopened.schema.ensureMigrated();
         assertEqual(
           2,
@@ -814,30 +806,24 @@ void describe('SQLite projection schema', () => {
         const provisioningStore = eventStore({
           schema: { autoMigration: 'None' },
         });
-        try {
-          await provisioningStore.schema.migrate();
-        } finally {
-          await provisioningStore.close();
-        }
+        onTestFinished(() => provisioningStore.close());
+
+        await provisioningStore.schema.migrate();
+
         const store = eventStore({
           schema: { autoMigration, migrations: [createSettings()] },
         });
-        try {
-          if (autoMigration === 'EnsureMigrated') {
-            await assertRejects(
-              store.readStream('missing'),
-              isCustomMigrationPending,
-            );
-          } else {
-            await store.readStream('missing');
-          }
-          assertEqual(
-            autoMigration === 'CreateOrUpdate',
-            await settingsExist(),
+        onTestFinished(() => store.close());
+
+        if (autoMigration === 'EnsureMigrated') {
+          await assertRejects(
+            store.readStream('missing'),
+            isCustomMigrationPending,
           );
-        } finally {
-          await store.close();
+        } else {
+          await store.readStream('missing');
         }
+        assertEqual(autoMigration === 'CreateOrUpdate', await settingsExist());
       },
     );
 
@@ -872,11 +858,10 @@ void describe('SQLite projection schema', () => {
         const first = eventStore({
           schema: { autoMigration: 'None', migrations: [migration] },
         });
-        try {
-          await first.schema.migrate();
-        } finally {
-          await first.close();
-        }
+        onTestFinished(() => first.close());
+
+        await first.schema.migrate();
+
         const store = eventStore({
           schema: {
             autoMigration: 'None',
@@ -944,11 +929,10 @@ void describe('SQLite projection schema', () => {
         const provisioningStore = eventStore({
           schema: { autoMigration: 'None' },
         });
-        try {
-          await provisioningStore.schema.migrate();
-        } finally {
-          await provisioningStore.close();
-        }
+        onTestFinished(() => provisioningStore.close());
+
+        await provisioningStore.schema.migrate();
+
         const store = eventStore({
           schema: { migrations: [createSettings()] },
         });
@@ -960,20 +944,20 @@ void describe('SQLite projection schema', () => {
           processorId: 'custom-migrations',
           eachMessage: () => {},
         });
-        try {
-          if (autoMigration === 'EnsureMigrated') {
-            await assertRejects(consumer.start(), isCustomMigrationPending);
-          } else {
-            await consumer.start();
-          }
-          assertEqual(
-            autoMigration === undefined || autoMigration === 'CreateOrUpdate',
-            await settingsExist(),
-          );
-        } finally {
+        onTestFinished(async () => {
           await consumer.close();
           await store.close();
+        });
+
+        if (autoMigration === 'EnsureMigrated') {
+          await assertRejects(consumer.start(), isCustomMigrationPending);
+        } else {
+          await consumer.start();
         }
+        assertEqual(
+          autoMigration === undefined || autoMigration === 'CreateOrUpdate',
+          await settingsExist(),
+        );
       },
     );
 
@@ -1023,37 +1007,36 @@ void describe('SQLite projection schema', () => {
           projections: [{ type: 'inline' as const, projection }],
         };
         const store = eventStore(options);
-        try {
-          const pending = await store.schema.migrate({ dryRun: 'diff' });
-          assertTrue(pending.applied.some(({ name }) => name === seed.name));
-          assertFalse(
-            await tableExists(
-              pool.execute,
-              sqliteTableName({
-                databaseSchemaName: applicationSchemaName,
-                tableName: 'settings',
-              }),
-            ),
-          );
-          await assertRejects(
-            store.schema.ensureMigrated(),
-            (error) =>
-              error instanceof PendingMigrationsError &&
-              error.pendingMigrations.some(({ name }) => name === seed.name),
-          );
-          await store.schema.migrate();
-          await store.schema.ensureMigrated();
-          assertEqual(
-            'finished',
-            (
-              await pool.execute.query<{ value: string }>(
-                SQL`SELECT value FROM ${applicationTable} WHERE id = 'initial'`,
-              )
-            ).rows[0]?.value,
-          );
-        } finally {
-          await store.close();
-        }
+        onTestFinished(() => store.close());
+
+        const pending = await store.schema.migrate({ dryRun: 'diff' });
+        assertTrue(pending.applied.some(({ name }) => name === seed.name));
+        assertFalse(
+          await tableExists(
+            pool.execute,
+            sqliteTableName({
+              databaseSchemaName: applicationSchemaName,
+              tableName: 'settings',
+            }),
+          ),
+        );
+        await assertRejects(
+          store.schema.ensureMigrated(),
+          (error) =>
+            error instanceof PendingMigrationsError &&
+            error.pendingMigrations.some(({ name }) => name === seed.name),
+        );
+        await store.schema.migrate();
+        await store.schema.ensureMigrated();
+        assertEqual(
+          'finished',
+          (
+            await pool.execute.query<{ value: string }>(
+              SQL`SELECT value FROM ${applicationTable} WHERE id = 'initial'`,
+            )
+          ).rows[0]?.value,
+        );
+
         const reopened = eventStore(options);
         onTestFinished(() => reopened.close());
 
@@ -1079,11 +1062,10 @@ void describe('SQLite projection schema', () => {
         const provisioningStore = eventStore({
           schema: { autoMigration: 'None' },
         });
-        try {
-          await provisioningStore.schema.migrate();
-        } finally {
-          await provisioningStore.close();
-        }
+        onTestFinished(() => provisioningStore.close());
+
+        await provisioningStore.schema.migrate();
+
         const store = eventStore({
           schema: {
             autoMigration,
@@ -1094,22 +1076,17 @@ void describe('SQLite projection schema', () => {
             ],
           },
         });
-        try {
-          if (autoMigration === 'EnsureMigrated') {
-            await assertRejects(
-              store.readStream('missing'),
-              isCustomMigrationPending,
-            );
-          } else {
-            await store.readStream('missing');
-          }
-          assertEqual(
-            autoMigration === 'CreateOrUpdate',
-            await settingsExist(),
+        onTestFinished(() => store.close());
+
+        if (autoMigration === 'EnsureMigrated') {
+          await assertRejects(
+            store.readStream('missing'),
+            isCustomMigrationPending,
           );
-        } finally {
-          await store.close();
+        } else {
+          await store.readStream('missing');
         }
+        assertEqual(autoMigration === 'CreateOrUpdate', await settingsExist());
       },
     );
 
@@ -1125,11 +1102,10 @@ void describe('SQLite projection schema', () => {
         const provisioningStore = eventStore({
           schema: { autoMigration: 'None' },
         });
-        try {
-          await provisioningStore.schema.migrate();
-        } finally {
-          await provisioningStore.close();
-        }
+        onTestFinished(() => provisioningStore.close());
+
+        await provisioningStore.schema.migrate();
+
         const store = eventStore({
           schema: {
             components: [
@@ -1147,20 +1123,20 @@ void describe('SQLite projection schema', () => {
           processorId: 'custom-components',
           eachMessage: () => {},
         });
-        try {
-          if (autoMigration === 'EnsureMigrated') {
-            await assertRejects(consumer.start(), isCustomMigrationPending);
-          } else {
-            await consumer.start();
-          }
-          assertEqual(
-            autoMigration === undefined || autoMigration === 'CreateOrUpdate',
-            await settingsExist(),
-          );
-        } finally {
+        onTestFinished(async () => {
           await consumer.close();
           await store.close();
+        });
+
+        if (autoMigration === 'EnsureMigrated') {
+          await assertRejects(consumer.start(), isCustomMigrationPending);
+        } else {
+          await consumer.start();
         }
+        assertEqual(
+          autoMigration === undefined || autoMigration === 'CreateOrUpdate',
+          await settingsExist(),
+        );
       },
     );
 

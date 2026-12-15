@@ -385,11 +385,11 @@ void describe('MongoDB event store started consumer', () => {
             }),
           ],
         });
-        try {
-          await captureConsumer.start();
-        } finally {
-          await captureConsumer.close();
-        }
+        onTestFinished(() => captureConsumer.close());
+
+        await captureConsumer.start();
+
+        await captureConsumer.close();
 
         const result: ReadEvent<
           GuestStayEvent,
@@ -532,11 +532,11 @@ void describe('MongoDB event store started consumer', () => {
             if (event.metadata.streamName === streamName) result.push(event);
           },
         });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+        onTestFinished(() => consumer.close());
+
+        await consumer.start();
+
+        await consumer.close();
 
         result = [];
 
@@ -856,7 +856,7 @@ void describe('MongoDB event store started consumer', () => {
         });
 
         // Run 1: process first batch appended after END start
-        const firstConsumerPromise = consumer.start();
+        void consumer.start();
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, firstBatch);
@@ -870,7 +870,6 @@ void describe('MongoDB event store started consumer', () => {
           ),
         );
         await consumer.stop();
-        await firstConsumerPromise;
 
         // Run 2: process events appended while stopped
         result = [];
@@ -959,24 +958,23 @@ void describe('MongoDB event store started consumer', () => {
         firstConsumer.reactor<GuestStayEvent>(reactorDefinition);
 
         // Run 1: process first batch appended after END start
-        const firstConsumerPromise = firstConsumer.start();
-        try {
-          await firstConsumer.whenStarted();
+        void firstConsumer.start();
+        onTestFinished(() => firstConsumer.close());
 
-          await eventStore.appendToStream(streamName, firstBatch);
-          await firstConsumer.whenCaughtUp();
-          const { events: firstRunStored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(
-            withoutSubscriptionCheckpoint(result),
-            withoutSubscriptionCheckpoint(
-              firstRunStored.slice(initialEvents.length),
-            ),
-          );
-        } finally {
-          await firstConsumer.close();
-          await firstConsumerPromise;
-        }
+        await firstConsumer.whenStarted();
+
+        await eventStore.appendToStream(streamName, firstBatch);
+        await firstConsumer.whenCaughtUp();
+        const { events: firstRunStored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(
+          withoutSubscriptionCheckpoint(result),
+          withoutSubscriptionCheckpoint(
+            firstRunStored.slice(initialEvents.length),
+          ),
+        );
+
+        await firstConsumer.close();
 
         // Run 2: process events appended while stopped
         const secondConsumer = mongoDBEventStoreConsumer({
@@ -996,29 +994,24 @@ void describe('MongoDB event store started consumer', () => {
           { type: 'GuestCheckedIn', data: { guestId: liveGuestId } },
           { type: 'GuestCheckedOut', data: { guestId: liveGuestId } },
         ];
+        onTestFinished(() => secondConsumer.close());
 
-        let secondConsumerPromise: Promise<void> | undefined;
-        try {
-          await eventStore.appendToStream(streamName, secondBatch);
+        await eventStore.appendToStream(streamName, secondBatch);
 
-          secondConsumerPromise = secondConsumer.start();
-          await secondConsumer.whenStarted();
+        void secondConsumer.start();
+        await secondConsumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, liveBatch);
-          await secondConsumer.whenCaughtUp();
+        await eventStore.appendToStream(streamName, liveBatch);
+        await secondConsumer.whenCaughtUp();
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(
-            withoutSubscriptionCheckpoint(result),
-            withoutSubscriptionCheckpoint(
-              stored.slice(initialEvents.length + firstBatch.length),
-            ),
-          );
-        } finally {
-          await secondConsumer.close();
-          await secondConsumerPromise;
-        }
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(
+          withoutSubscriptionCheckpoint(result),
+          withoutSubscriptionCheckpoint(
+            stored.slice(initialEvents.length + firstBatch.length),
+          ),
+        );
       },
     );
 
@@ -1074,17 +1067,14 @@ void describe('MongoDB event store started consumer', () => {
                 firstRun.push(event);
             },
           });
+          onTestFinished(() => firstConsumer.close());
 
-          let firstConsumerPromise: Promise<void> | undefined;
-          try {
-            firstConsumerPromise = firstConsumer.start();
-            await firstConsumer.whenStarted();
-            await eventStore.appendToStream(streamName, firstNewEvents);
-            await firstConsumer.whenCaughtUp();
-          } finally {
-            await firstConsumer.close();
-            await firstConsumerPromise;
-          }
+          void firstConsumer.start();
+          await firstConsumer.whenStarted();
+          await eventStore.appendToStream(streamName, firstNewEvents);
+          await firstConsumer.whenCaughtUp();
+
+          await firstConsumer.close();
 
           const secondConsumer = mongoDBEventStoreConsumer({
             connectionString,
@@ -1185,17 +1175,14 @@ void describe('MongoDB event store started consumer', () => {
               projectionName,
             ),
           });
+          onTestFinished(() => firstConsumer.close());
 
-          let firstConsumerPromise: Promise<void> | undefined;
-          try {
-            firstConsumerPromise = firstConsumer.start();
-            await firstConsumer.whenStarted();
-            await eventStore.appendToStream(streamName, firstNewEvents);
-            await firstConsumer.whenCaughtUp();
-          } finally {
-            await firstConsumer.close();
-            await firstConsumerPromise;
-          }
+          void firstConsumer.start();
+          await firstConsumer.whenStarted();
+          await eventStore.appendToStream(streamName, firstNewEvents);
+          await firstConsumer.whenCaughtUp();
+
+          await firstConsumer.close();
 
           const secondConsumer = mongoDBEventStoreConsumer({
             connectionString,
@@ -1335,11 +1322,11 @@ void describe('MongoDB event store started consumer', () => {
             eachMessage: () => undefined,
           });
 
-          try {
-            await initialConsumer.start();
-          } finally {
-            await initialConsumer.close();
-          }
+          onTestFinished(() => initialConsumer.close());
+
+          await initialConsumer.start();
+
+          await initialConsumer.close();
 
           await eventStore.appendToStream(streamName, [newEvent]);
 
@@ -1512,11 +1499,11 @@ void describe('MongoDB event store started consumer', () => {
               event.metadata.streamPosition === 1n,
             eachMessage: () => {},
           });
-          try {
-            await consumer1.start();
-          } finally {
-            await consumer1.close();
-          }
+          onTestFinished(() => consumer1.close());
+
+          await consumer1.start();
+
+          await consumer1.close();
 
           const nextEvent: GuestStayEvent = {
             type: 'GuestCheckedOut',
@@ -1684,58 +1671,52 @@ void describe('MongoDB event store started consumer', () => {
         MongoDBEventStoreConnectionOptions | undefined
       )[] = [];
 
-      try {
-        await eventStore.appendToStream<GuestStayEvent>(streamName, [
-          { type: 'GuestCheckedIn', data: { guestId } },
-        ]);
-        const store = getMongoDBEventStore({
-          client,
-          hooks: {
-            onAfterCommit: (events) => {
-              committed.push(
-                ...events.map((event) => event.metadata.streamName),
-              );
-            },
+      onTestFinished(() => client.close());
+
+      await eventStore.appendToStream<GuestStayEvent>(streamName, [
+        { type: 'GuestCheckedIn', data: { guestId } },
+      ]);
+      const store = getMongoDBEventStore({
+        client,
+        hooks: {
+          onAfterCommit: (events) => {
+            committed.push(...events.map((event) => event.metadata.streamName));
           },
-        });
+        },
+      });
 
-        const consumer = options.consumer(store);
-        consumer.reactor<GuestStayEvent>({
-          processorId: uuid(),
-          connectionOptions: options.reactorConnection?.(client),
-          eachMessage: async (message, context) => {
-            if (message.metadata.streamName !== streamName) return;
+      const consumer = options.consumer(store);
+      consumer.reactor<GuestStayEvent>({
+        processorId: uuid(),
+        connectionOptions: options.reactorConnection?.(client),
+        eachMessage: async (message, context) => {
+          if (message.metadata.streamName !== streamName) return;
 
-            sessionConnections.push(context.session.connectionOptions);
-            await context.session.messageStore.appendToStream<GuestStayEvent>(
-              orderStreamName,
-              [{ type: 'GuestCheckedOut', data: message.data }],
-            );
-          },
-          stopAfter: (event) =>
-            event.metadata.streamName === streamName &&
-            event.metadata.streamPosition === 1n,
-        });
+          sessionConnections.push(context.session.connectionOptions);
+          await context.session.messageStore.appendToStream<GuestStayEvent>(
+            orderStreamName,
+            [{ type: 'GuestCheckedOut', data: message.data }],
+          );
+        },
+        stopAfter: (event) =>
+          event.metadata.streamName === streamName &&
+          event.metadata.streamPosition === 1n,
+      });
 
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+      onTestFinished(() => consumer.close());
 
-        const { events } =
-          await eventStore.readStream<GuestStayEvent>(orderStreamName);
+      await consumer.start();
 
-        return {
-          committed,
-          orderStreamName,
-          appended: events.map(({ type, data }) => ({ type, data })),
-          guestId,
-          sessionConnections,
-        };
-      } finally {
-        await client.close();
-      }
+      const { events } =
+        await eventStore.readStream<GuestStayEvent>(orderStreamName);
+
+      return {
+        committed,
+        orderStreamName,
+        appended: events.map(({ type, data }) => ({ type, data })),
+        guestId,
+        sessionConnections,
+      };
     };
 
     void it(

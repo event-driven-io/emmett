@@ -275,6 +275,7 @@ export const consumer = <
   let isInitialized = false;
   let abortController: AbortController | null = null;
   let start: Promise<void>;
+  let closing: Promise<void> | undefined;
 
   const startedAwaiter: AsyncAwaiter<void> = asyncAwaiter<void>();
 
@@ -732,7 +733,7 @@ export const consumer = <
     },
     stop,
     close: () =>
-      collector.lifecycleScope(
+      (closing ??= collector.lifecycleScope(
         EmmettSpans.consumer.close,
         lifecycleContext(),
         async (closeScope) => {
@@ -751,6 +752,6 @@ export const consumer = <
             );
           }
         },
-      ),
+      )),
   };
 };

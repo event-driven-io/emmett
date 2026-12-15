@@ -46,11 +46,9 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
       transactionOptions: { allowNestedTransactions: true },
     });
 
-    try {
-      await handle(pool);
-    } finally {
-      await pool.close();
-    }
+    onTestFinished(() => pool.close());
+
+    await handle(pool);
   };
 
   const appendProductItemAdded = async (streamName: string, count: number) => {
@@ -60,17 +58,15 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
       schema: { autoMigration: 'None' },
     });
 
-    try {
-      return await eventStore.appendToStream<ShoppingCartEvent>(
-        streamName,
-        Array.from({ length: count }, () => ({
-          type: 'ProductItemAdded' as const,
-          data: { productItem },
-        })),
-      );
-    } finally {
-      await eventStore.close();
-    }
+    onTestFinished(() => eventStore.close());
+
+    return await eventStore.appendToStream<ShoppingCartEvent>(
+      streamName,
+      Array.from({ length: count }, () => ({
+        type: 'ProductItemAdded' as const,
+        data: { productItem },
+      })),
+    );
   };
 
   beforeAll(async () => {

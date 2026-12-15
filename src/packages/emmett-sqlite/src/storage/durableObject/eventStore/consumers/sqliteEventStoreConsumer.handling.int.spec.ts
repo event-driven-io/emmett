@@ -93,7 +93,6 @@ void describe('SQLite event store started consumer', () => {
       withDeadline,
       async () => {
         const iterations = 10;
-        const errors: Error[] = [];
 
         await eventStore.appendToStream(`testStream-${uuid()}`, [
           { type: 'TestEvent', data: {} },
@@ -110,22 +109,12 @@ void describe('SQLite event store started consumer', () => {
             consumer.reactor<GuestStayEvent>({
               processorId: uuid(),
               eachMessage: () => {},
-              stopAfter: () => true,
             });
 
-            try {
-              const startPromise = consumer.start();
-              //await consumer.close();
-              await startPromise;
-            } catch (error) {
-              errors.push(error as Error);
-            } finally {
-              await consumer.close();
-            }
+            void consumer.start();
+            await consumer.close();
           }),
         );
-
-        assertThatArray(errors).hasSize(0);
       },
     );
   });
@@ -184,14 +173,9 @@ void describe('SQLite event store started consumer', () => {
           eachMessage: () => {},
         });
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
         // When
         await ownedStore.appendToStream(streamName, [
@@ -752,16 +736,14 @@ void describe('SQLite event store started consumer', () => {
               firstRun.push(event);
             },
           });
-          let firstConsumerPromise: Promise<void> | undefined;
-          try {
-            firstConsumerPromise = firstConsumer.start();
-            await firstConsumer.whenStarted();
-            await eventStore.appendToStream(streamName, firstNewEvents);
-            await firstConsumer.whenCaughtUp();
-          } finally {
-            await firstConsumer.close();
-            await firstConsumerPromise;
-          }
+          onTestFinished(() => firstConsumer.close());
+
+          void firstConsumer.start();
+          await firstConsumer.whenStarted();
+          await eventStore.appendToStream(streamName, firstNewEvents);
+          await firstConsumer.whenCaughtUp();
+
+          await firstConsumer.close();
 
           const secondConsumer = sqliteEventStoreConsumer({
             driver: durableObjectEventStoreDriver,
@@ -836,16 +818,14 @@ void describe('SQLite event store started consumer', () => {
             checkpoints: 'DISABLED',
             projection: collectingProjection(firstRun, projectionName),
           });
-          let firstConsumerPromise: Promise<void> | undefined;
-          try {
-            firstConsumerPromise = firstConsumer.start();
-            await firstConsumer.whenStarted();
-            await eventStore.appendToStream(streamName, firstNewEvents);
-            await firstConsumer.whenCaughtUp();
-          } finally {
-            await firstConsumer.close();
-            await firstConsumerPromise;
-          }
+          onTestFinished(() => firstConsumer.close());
+
+          void firstConsumer.start();
+          await firstConsumer.whenStarted();
+          await eventStore.appendToStream(streamName, firstNewEvents);
+          await firstConsumer.whenCaughtUp();
+
+          await firstConsumer.close();
 
           const secondConsumer = sqliteEventStoreConsumer({
             driver: durableObjectEventStoreDriver,
@@ -977,13 +957,13 @@ void describe('SQLite event store started consumer', () => {
           driver: durableObjectEventStoreDriver,
           storage,
         });
-        try {
-          consumer.reactor<GuestStayEvent>(processorOptions);
+        onTestFinished(() => consumer.close());
 
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+        consumer.reactor<GuestStayEvent>(processorOptions);
+
+        await consumer.start();
+
+        await consumer.close();
 
         result = [];
 
@@ -1134,13 +1114,12 @@ void describe('SQLite event store started consumer', () => {
         });
 
         // Run 1: process first batch appended after END start
-        const firstConsumerPromise = consumer.start();
+        void consumer.start();
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, firstBatch);
         await consumer.whenCaughtUp();
         await consumer.stop();
-        await firstConsumerPromise;
 
         // Run 2: restart and process second batch only
         result = [];

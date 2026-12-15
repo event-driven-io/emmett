@@ -229,11 +229,12 @@ void describe('Rebuilding PostgreSQL Projections', () => {
         projection: shoppingCartsSummaryProjectionNew,
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
+
+      await consumer.close();
+
       // #endregion rebuild-projection
 
       summary = await summaries.findOne({ _id: streamName });
@@ -537,6 +538,7 @@ void describe('Rebuilding PostgreSQL Projections', () => {
           pulling: { batchSize: 1 },
         });
 
+        onTestFinished(() => consumer1.close());
         const consumer1Promise = consumer1.start();
 
         await reachedTwo.wait;
@@ -554,19 +556,14 @@ void describe('Rebuilding PostgreSQL Projections', () => {
           projection,
         });
 
-        try {
-          await consumer2.start();
-        } finally {
-          await consumer2.close();
-          // TODO:Simulate releasing lock without closing the consumer
-          try {
-            await consumer1Promise;
-          } catch {
-            // Expected error from first consumer
-          } finally {
-            await consumer1.close();
-          }
-        }
+        onTestFinished(() => consumer2.close());
+
+        await consumer2.start();
+        await consumer2.close();
+        // TODO:Simulate releasing lock without closing the consumer
+        await consumer1Promise.catch(() => {
+          // Expected error from first consumer
+        });
 
         assertDeepEqual(await rowCount(pool), 5);
         assertDeepEqual((await getProductIds(pool)).sort(), productIds.sort());

@@ -76,40 +76,38 @@ describe('EventStoreDBEventStore', () => {
       const downcastId = uuid();
       const store = await eventStoreFactory();
 
-      try {
-        await store.appendToStream(
-          streamName,
-          [
-            {
-              type: 'ProductAdded',
-              data: { productId: 'product-1' },
-              metadata: { messageId: inputId },
-            },
-          ],
+      onTestFinished(() => teardownHook());
+
+      await store.appendToStream(
+        streamName,
+        [
           {
-            schema: {
-              versioning: {
-                downcast:
-                  source === 'downcasting'
-                    ? (event) => ({
-                        ...event,
-                        metadata: { messageId: downcastId },
-                      })
-                    : undefined,
-              },
+            type: 'ProductAdded',
+            data: { productId: 'product-1' },
+            metadata: { messageId: inputId },
+          },
+        ],
+        {
+          schema: {
+            versioning: {
+              downcast:
+                source === 'downcasting'
+                  ? (event) => ({
+                      ...event,
+                      metadata: { messageId: downcastId },
+                    })
+                  : undefined,
             },
           },
-        );
+        },
+      );
 
-        const { events } = await store.readStream(streamName);
-        const expectedId = source === 'downcasting' ? downcastId : inputId;
-        expect(events[0]?.metadata).toMatchObject({
-          messageId: expectedId,
-          eventId: expectedId,
-        });
-      } finally {
-        await teardownHook();
-      }
+      const { events } = await store.readStream(streamName);
+      const expectedId = source === 'downcasting' ? downcastId : inputId;
+      expect(events[0]?.metadata).toMatchObject({
+        messageId: expectedId,
+        eventId: expectedId,
+      });
     },
   );
 

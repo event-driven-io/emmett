@@ -6,7 +6,7 @@ import {
 } from '@event-driven-io/emmett';
 import { jsonEvent, type EventStoreDBClient } from '@eventstore/db-client';
 import { v4 as uuid } from 'uuid';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import type { PricedProductItem } from '../testing/shoppingCart.domain';
 import { getSharedEventStoreDB } from '../testing/sharedEventStoreDB';
 import {
@@ -68,15 +68,12 @@ void describe('EventStoreDBEventStore schema version', () => {
       }),
     );
 
-    const consumerPromise = consumer.start();
-    try {
-      await consumer.whenStarted();
-      await append();
-      await consumer.whenCaughtUp();
-    } finally {
-      await consumer.close();
-      await consumerPromise;
-    }
+    void consumer.start();
+    onTestFinished(() => consumer.close());
+
+    await consumer.whenStarted();
+    await append();
+    await consumer.whenCaughtUp();
 
     return received;
   };

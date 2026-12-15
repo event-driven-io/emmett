@@ -111,11 +111,9 @@ void describe('Durable Object event store schema migration', () => {
   const messagesTableExists = async (): Promise<boolean> => {
     const pool = cloudflareDurableObjectSQLitePool({ storage });
 
-    try {
-      return await tableExists(pool.execute, 'emt_messages');
-    } finally {
-      await pool.close();
-    }
+    onTestFinished(() => pool.close());
+
+    return await tableExists(pool.execute, 'emt_messages');
   };
 
   const assertStreamHoldsOnly = async (

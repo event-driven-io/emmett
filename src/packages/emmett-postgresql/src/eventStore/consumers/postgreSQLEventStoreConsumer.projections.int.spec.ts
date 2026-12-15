@@ -362,13 +362,13 @@ void describe('PostgreSQL event store started consumer', () => {
         const consumer = postgreSQLEventStoreConsumer({
           connectionString,
         });
-        try {
-          consumer.projector<ShoppingCartSummaryEvent>(processorOptions);
+        onTestFinished(() => consumer.close());
 
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+        consumer.projector<ShoppingCartSummaryEvent>(processorOptions);
+
+        await consumer.start();
+
+        await consumer.close();
 
         const newConsumer = postgreSQLEventStoreConsumer({
           connectionString,
@@ -450,14 +450,9 @@ void describe('PostgreSQL event store started consumer', () => {
         });
 
         // When
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
         // Then
         await store.appendToStream(streamName, [

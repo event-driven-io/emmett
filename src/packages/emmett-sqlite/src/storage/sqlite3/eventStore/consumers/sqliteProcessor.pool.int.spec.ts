@@ -105,12 +105,12 @@ void describe('SQLite processor pool', () => {
       { type: 'GuestCheckedIn', data: { guestId: uuid() } },
     ]);
 
-    try {
-      await consumer.start();
-    } finally {
+    onTestFinished(async () => {
       await consumer.close();
       await consumerPool.close();
-    }
+    });
+
+    await consumer.start();
 
     return { consumerPool, seenPool, handled };
   };
@@ -183,12 +183,12 @@ void describe('SQLite processor pool', () => {
       },
     });
 
-    try {
-      await consumer.start();
-    } finally {
+    onTestFinished(async () => {
       await consumer.close();
       await store.close();
-    }
+    });
+
+    await consumer.start();
 
     return { guestId, orderStreamName, committedInConsumerStore, seenPool };
   };

@@ -219,11 +219,10 @@ void describe('In-memory event store consumer', () => {
         await running.close();
       });
 
-      const stoppedPromise = stopped.start();
+      void stopped.start();
       await Promise.all([stopped.whenStarted(), running.whenStarted()]);
 
       await stopped.stop();
-      await stoppedPromise;
 
       const { streamName, events } = guestStay();
       const result = await eventStore.appendToStream(streamName, events);
@@ -263,12 +262,11 @@ void describe('In-memory event store consumer', () => {
     const consumer = eventStore.consumer();
     collectingReactor(consumer);
 
-    const consumerPromise = consumer.start();
+    void consumer.start();
     await consumer.whenStarted();
 
     await consumer.close();
     await consumer.close();
-    await consumerPromise;
 
     assertFalse(consumer.isRunning);
   });
@@ -393,14 +391,13 @@ void describe('In-memory event store consumer', () => {
         const running = eventStore.consumer();
         const runningReceived = collectingReactor(running);
 
-        const closedPromise = closed.start();
+        void closed.start();
         void running.start();
         onTestFinished(() => running.close());
 
         await Promise.all([closed.whenStarted(), running.whenStarted()]);
 
         await closed.close();
-        await closedPromise;
 
         const { streamName, events } = guestStay();
         const result = await eventStore.appendToStream(streamName, events);

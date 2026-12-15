@@ -408,6 +408,7 @@ export function getPostgreSQLEventStore(
   };
 
   let migrateSchema: Promise<RunSQLMigrationsResult> | undefined = undefined;
+  let closing: Promise<void> | undefined;
 
   const autoGenerateSchema =
     options.schema?.autoMigration === undefined ||
@@ -834,7 +835,7 @@ export function getPostgreSQLEventStore(
       return consumer;
     },
 
-    close: () => pool.close(),
+    close: () => (closing ??= pool.close()),
 
     async withSession<T = unknown>(
       callback: (session: EventStoreSession<PostgresEventStore>) => Promise<T>,

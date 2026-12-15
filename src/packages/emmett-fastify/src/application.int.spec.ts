@@ -113,14 +113,12 @@ void describe('observability', () => {
       ...options,
       registerRoutes: registerTraceRoute,
     });
-    try {
-      const response = await withActiveSpan(() =>
-        app.inject({ method: 'GET', url: '/trace' }),
-      );
-      return response.headers['x-trace-id'];
-    } finally {
-      await app.close();
-    }
+    onTestFinished(() => app.close());
+
+    const response = await withActiveSpan(() =>
+      app.inject({ method: 'GET', url: '/trace' }),
+    );
+    return response.headers['x-trace-id'];
   };
 
   afterEach(() => setupEmmettObservability(undefined));
