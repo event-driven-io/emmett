@@ -31,6 +31,7 @@ import {
   type ReadEventMetadataWithGlobalPosition,
 } from '../typing';
 import { systemClock, type Clock } from '../utils/clock';
+import { asyncDisposable, type Closeable } from '../utils/closeable';
 import { tryPublishMessagesAfterCommit } from './afterCommit';
 import {
   inMemoryEventStoreConsumer,
@@ -60,7 +61,15 @@ import { upcastRecordedMessages } from './versioning';
 
 export const InMemoryEventStoreDefaultStreamVersion = 0n;
 
-export interface InMemoryEventStore extends EventStore<ReadEventMetadataWithGlobalPosition> {
+/**
+ * An event store that keeps events in memory. Close it with `close()` or
+ * `await using` to close the consumers it created.
+ */
+export interface InMemoryEventStore
+  extends
+    EventStore<ReadEventMetadataWithGlobalPosition>,
+    Closeable,
+    AsyncDisposable {
   database: InMemoryDatabase;
   appendToStream<
     EventType extends Event,
@@ -207,8 +216,17 @@ export const getInMemoryEventStore = (
       readOptions?.observability,
     );
 
+  const consumers = new Set<Closeable>();
+
+  const storeResource = asyncDisposable({
+    close: async () => {
+      await Promise.all([...consumers].map((consumer) => consumer.close()));
+    },
+  });
+
   // Create the event store object
   const eventStore: InMemoryEventStore = {
+    ...storeResource,
     database,
     async aggregateStream<
       State,
@@ -381,7 +399,17 @@ export const getInMemoryEventStore = (
           ReadEventMetadataWithGlobalPosition
         >,
         messageStore: eventStore,
-        hooks: { onClose: () => Promise.resolve(source.close()) },
+        hooks: {
+          onInit: consumerOptions?.hooks?.onInit,
+          onClose: async () => {
+            try {
+              if (consumerOptions?.hooks?.onClose)
+                await consumerOptions.hooks.onClose();
+            } finally {
+              source.close();
+            }
+          },
+        },
       });
 
       if (consumerOptions?.includeAsyncProjections)
@@ -393,6 +421,7 @@ export const getInMemoryEventStore = (
             >['projection'],
           });
 
+      consumers.add(consumer);
       return consumer;
     },
   };

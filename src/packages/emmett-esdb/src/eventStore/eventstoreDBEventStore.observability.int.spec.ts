@@ -537,9 +537,12 @@ void describe('EventStoreDBEventStore observability', () => {
     const appendAndRead = async (
       metadata: Record<string, unknown> | undefined,
     ) => {
-      const eventStore = getEventStoreDBEventStore(eventStoreDB.getClient(), {
-        clock: { now: () => appendedAt.getTime() },
-      });
+      await using eventStore = getEventStoreDBEventStore(
+        eventStoreDB.getClient(),
+        {
+          clock: { now: () => appendedAt.getTime() },
+        },
+      );
       const streamName = `shopping_cart-${uuid()}`;
       await eventStore.appendToStream(streamName, [
         {

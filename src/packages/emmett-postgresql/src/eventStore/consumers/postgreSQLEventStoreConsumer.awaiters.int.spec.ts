@@ -4,14 +4,7 @@ import {
   type Event,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  it,
-  onTestFinished,
-} from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 import {
   sharedPostgreSQLDatabase,
   type PostgreSQLTestDatabase,
@@ -64,7 +57,7 @@ void describe('waiting for a PostgreSQL consumer to catch up in a test', () => {
     async () => {
       // Given
       const processed: GuestStayEvent[] = [];
-      const consumer = postgreSQLEventStoreConsumer({
+      await using consumer = postgreSQLEventStoreConsumer({
         connectionString,
       });
       consumer.reactor<GuestStayEvent>({
@@ -82,7 +75,6 @@ void describe('waiting for a PostgreSQL consumer to catch up in a test', () => {
 
       // When
       void consumer.start();
-      onTestFinished(() => consumer.close());
       await consumer.whenStarted();
 
       await eventStore.appendToStream(`guestStay-${guestId}`, events);
@@ -103,7 +95,7 @@ void describe('waiting for a PostgreSQL consumer to catch up in a test', () => {
     async () => {
       // Given
       const processed: GuestStayEvent[] = [];
-      const consumer = postgreSQLEventStoreConsumer({
+      await using consumer = postgreSQLEventStoreConsumer({
         connectionString,
       });
       consumer.reactor<GuestStayEvent>({
@@ -121,7 +113,6 @@ void describe('waiting for a PostgreSQL consumer to catch up in a test', () => {
 
       // When
       void consumer.start();
-      onTestFinished(() => consumer.close());
       await consumer.whenStarted();
 
       const appendResult = await eventStore.appendToStream(
@@ -144,7 +135,7 @@ void describe('waiting for a PostgreSQL consumer to catch up in a test', () => {
     withDeadline,
     async () => {
       // Given
-      const consumer = postgreSQLEventStoreConsumer({
+      await using consumer = postgreSQLEventStoreConsumer({
         connectionString,
       });
       consumer.reactor<GuestStayEvent>({
@@ -158,7 +149,6 @@ void describe('waiting for a PostgreSQL consumer to catch up in a test', () => {
       ]);
 
       void consumer.start();
-      onTestFinished(() => consumer.close());
       await consumer.whenStarted();
 
       // Then

@@ -7,7 +7,7 @@ import {
   type Event,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
+import { afterAll, beforeAll, describe, it } from 'vitest';
 import { createEventStoreSchema } from '.';
 import {
   sharedPostgreSQLDatabase,
@@ -345,7 +345,7 @@ void describe('truncateTables', () => {
     const truncatedSchemaName = schemaName('events');
     const otherSchemaName = schemaName('other_events');
 
-    const first = getPostgreSQLEventStore({
+    await using first = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: connectionString,
       schema: {
@@ -353,18 +353,13 @@ void describe('truncateTables', () => {
         databaseSchemaName: truncatedSchemaName,
       },
     });
-    const second = getPostgreSQLEventStore({
+    await using second = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: connectionString,
       schema: {
         autoMigration: 'CreateOrUpdate',
         databaseSchemaName: otherSchemaName,
       },
-    });
-
-    onTestFinished(async () => {
-      await first.close();
-      await second.close();
     });
 
     await first.appendToStream(`shopping_cart-${uuid()}`, [createTestEvent()]);

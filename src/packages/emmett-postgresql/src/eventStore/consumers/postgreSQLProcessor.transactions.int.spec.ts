@@ -13,14 +13,7 @@ import {
 } from '@event-driven-io/emmett';
 import { postgreSQLProjection } from '../projections';
 import { v4 as uuid } from 'uuid';
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  it,
-  onTestFinished,
-} from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 import {
   postgreSQLConnectionModes,
   sharedPostgreSQLDatabase,
@@ -90,7 +83,9 @@ void describe.each(postgreSQLConnectionModes)(
         const visibleToOtherConnectionsDuringHandling: number[] = [];
 
         // When
-        const consumer = postgreSQLEventStoreConsumer({ connectionString });
+        await using consumer = postgreSQLEventStoreConsumer({
+          connectionString,
+        });
         consumer.reactor<GuestStayEvent>({
           processorId: uuid(),
           stopAfter: (event) =>
@@ -108,8 +103,6 @@ void describe.each(postgreSQLConnectionModes)(
             visibleToOtherConnectionsDuringHandling.push(seen.events.length);
           },
         });
-
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -137,7 +130,9 @@ void describe.each(postgreSQLConnectionModes)(
           { type: 'GuestCheckedIn', data: { guestId: otherGuestId } },
         ]);
 
-        const consumer = postgreSQLEventStoreConsumer({ connectionString });
+        await using consumer = postgreSQLEventStoreConsumer({
+          connectionString,
+        });
         consumer.reactor<GuestStayEvent>({
           processorId,
           canHandle: ['GuestCheckedIn'],
@@ -154,7 +149,6 @@ void describe.each(postgreSQLConnectionModes)(
         });
 
         // When
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -184,7 +178,7 @@ void describe.each(postgreSQLConnectionModes)(
         const processorId = uuid();
         const checkpointFailures =
           EventStoreBehaviours.failsOnTheNextCheckpoints();
-        const wrapped = WrapEventStore(eventStore, {
+        await using wrapped = WrapEventStore(eventStore, {
           behaviours: [checkpointFailures],
         });
 
@@ -212,7 +206,6 @@ void describe.each(postgreSQLConnectionModes)(
         );
 
         // When
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -242,7 +235,9 @@ void describe.each(postgreSQLConnectionModes)(
         const reactionStream = `reaction-${guestId}`;
         let attempts = 0;
         const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
-        const wrapped = WrapEventStore(eventStore, { behaviours: [conflicts] });
+        await using wrapped = WrapEventStore(eventStore, {
+          behaviours: [conflicts],
+        });
 
         await eventStore.appendToStream(`guestStay-${guestId}`, [
           { type: 'GuestCheckedIn', data: { guestId } },
@@ -272,7 +267,6 @@ void describe.each(postgreSQLConnectionModes)(
         conflicts.times(1);
 
         // When
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -295,7 +289,9 @@ void describe.each(postgreSQLConnectionModes)(
         const reactionStream = `reaction-${guestId}`;
         let attempts = 0;
         const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
-        const wrapped = WrapEventStore(eventStore, { behaviours: [conflicts] });
+        await using wrapped = WrapEventStore(eventStore, {
+          behaviours: [conflicts],
+        });
         const handle = CommandHandler({
           evolve: (state: null) => state,
           initialState: () => null,
@@ -325,7 +321,6 @@ void describe.each(postgreSQLConnectionModes)(
         conflicts.times(1);
 
         // When
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -355,7 +350,9 @@ void describe.each(postgreSQLConnectionModes)(
           { type: 'GuestCheckedIn', data: { guestId } },
         ]);
 
-        const consumer = postgreSQLEventStoreConsumer({ connectionString });
+        await using consumer = postgreSQLEventStoreConsumer({
+          connectionString,
+        });
         consumer.reactor<GuestStayEvent>({
           processorId: uuid(),
           canHandle: ['GuestCheckedIn'],
@@ -371,7 +368,6 @@ void describe.each(postgreSQLConnectionModes)(
         });
 
         // When
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -400,7 +396,9 @@ void describe.each(postgreSQLConnectionModes)(
           { type: 'GuestCheckedIn', data: { guestId: otherGuestId } },
         ]);
 
-        const consumer = postgreSQLEventStoreConsumer({ connectionString });
+        await using consumer = postgreSQLEventStoreConsumer({
+          connectionString,
+        });
         consumer.reactor<GuestStayEvent>({
           processorId: uuid(),
           canHandle: ['GuestCheckedIn'],
@@ -420,7 +418,6 @@ void describe.each(postgreSQLConnectionModes)(
         });
 
         // When
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
         await consumer.start();
@@ -449,7 +446,7 @@ void describe.each(postgreSQLConnectionModes)(
         const hooked: string[] = [];
         let handled = false;
 
-        const store = getPostgreSQLEventStore({
+        await using store = getPostgreSQLEventStore({
           driver: pgEventStoreDriver,
           connectionString,
           projections: projections.inline([
@@ -486,10 +483,6 @@ void describe.each(postgreSQLConnectionModes)(
         });
 
         // When
-        onTestFinished(async () => {
-          await consumer.close();
-          await store.close();
-        });
 
         await consumer.start();
 

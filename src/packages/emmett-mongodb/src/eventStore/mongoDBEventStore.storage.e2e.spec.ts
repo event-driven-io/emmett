@@ -44,7 +44,7 @@ void describe('MongoDBEventStore storage resolution', () => {
   void it('sets up database and collection with COLLECTION_PER_STREAM_TYPE as default', async () => {
     // Given
     // When
-    const eventStore = getMongoDBEventStore({
+    await using eventStore = getMongoDBEventStore({
       client,
     });
 
@@ -64,7 +64,7 @@ void describe('MongoDBEventStore storage resolution', () => {
     const customCollectionName = uuid();
 
     // When
-    const eventStore = getMongoDBEventStore({
+    await using eventStore = getMongoDBEventStore({
       storage: {
         type: 'SINGLE_COLLECTION',
         collectionName: customCollectionName,
@@ -86,7 +86,7 @@ void describe('MongoDBEventStore storage resolution', () => {
   void it('sets up database and collection with default SINGLE_COLLECTION', async () => {
     // Given
     // When
-    const eventStore = getMongoDBEventStore({
+    await using eventStore = getMongoDBEventStore({
       storage: {
         type: 'SINGLE_COLLECTION',
       },
@@ -110,7 +110,7 @@ void describe('MongoDBEventStore storage resolution', () => {
     const databaseName = uuid();
 
     // When
-    const eventStore = getMongoDBEventStore({
+    await using eventStore = getMongoDBEventStore({
       storage: {
         type: 'CUSTOM',
         collectionFor: (

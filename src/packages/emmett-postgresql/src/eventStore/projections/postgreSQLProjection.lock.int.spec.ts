@@ -384,7 +384,7 @@ describe('Inline projection lock handling during appends', () => {
     // Given
     const projection = summaryProjection();
     const stream = `cart-${randomUUID()}`;
-    const store = await migratedStore({
+    await using store = await migratedStore({
       driver: pgEventStoreDriver,
       connectionString,
       projections: {
@@ -397,8 +397,6 @@ describe('Inline projection lock handling during appends', () => {
       initialState: () => null,
     });
     let attempts = 0;
-
-    onTestFinished(() => store.close());
 
     await pool.execute.command(
       SQL`UPDATE emt_projections SET status = 'rebuilding' WHERE name = ${projection.name} AND version = 2`,
@@ -647,7 +645,7 @@ describe('Inline projection lock handling during appends', () => {
     const inline = summaryProjection();
     const async = summaryProjection();
     const stream = `cart-${randomUUID()}`;
-    const store = await migratedStore({
+    await using store = await migratedStore({
       driver: pgEventStoreDriver,
       connectionString,
       projections: {
@@ -660,10 +658,6 @@ describe('Inline projection lock handling during appends', () => {
     });
     const consumer = store.consumer<ItemAdded>({
       includeAsyncProjections: true,
-    });
-    onTestFinished(async () => {
-      await consumer.close();
-      await store.close();
     });
 
     void consumer.start();

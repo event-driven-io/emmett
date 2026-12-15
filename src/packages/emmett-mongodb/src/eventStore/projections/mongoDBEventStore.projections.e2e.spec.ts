@@ -4,6 +4,7 @@ import {
   assertIsNotNull,
   assertNotEqual,
   Clock,
+  type Closeable,
   type Event,
   projections,
   STREAM_DOES_NOT_EXIST,
@@ -33,7 +34,7 @@ import {
 
 void describe('MongoDBEventStore', () => {
   let database: SharedMongoDBDatabase;
-  let eventStore: MongoDBEventStore;
+  let eventStore: MongoDBEventStore & Closeable;
   let client: MongoClient;
   let collection: Collection<EventStream>;
 
@@ -70,6 +71,7 @@ void describe('MongoDBEventStore', () => {
   });
 
   afterAll(async () => {
+    await eventStore.close();
     await client.close();
     await database.close();
   });
@@ -169,7 +171,7 @@ void describe('MongoDBEventStore', () => {
         'ReferenceAssigned',
         { referenceId: ObjectId }
       >;
-      const store = getMongoDBEventStore({
+      await using store = getMongoDBEventStore({
         client,
         projections: projections.inline([
           mongoDBInlineProjection({

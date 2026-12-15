@@ -18,10 +18,7 @@ import { v4 as uuid } from 'uuid';
 import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { d1EventStoreDriver } from '../..';
 import { createEventStoreSchema } from '../../../../eventStore/schema';
-import {
-  sqliteEventStoreConsumer,
-  type SQLiteEventStoreConsumer,
-} from '../../../../eventStore/consumers/sqliteEventStoreConsumer';
+import { sqliteEventStoreConsumer } from '../../../../eventStore/consumers/sqliteEventStoreConsumer';
 import type { SQLiteProcessor } from '../../../../eventStore/consumers/sqliteProcessor';
 
 void describe('SQLite event store consumer', () => {
@@ -73,8 +70,8 @@ void describe('SQLite event store consumer', () => {
     });
   });
 
-  void it('creates not-started consumer for the specified connection string', () => {
-    const consumer = sqliteEventStoreConsumer({
+  void it('creates not-started consumer for the specified connection string', async () => {
+    await using consumer = sqliteEventStoreConsumer({
       driver: d1EventStoreDriver,
       database,
       processors: [dummyProcessor],
@@ -84,21 +81,8 @@ void describe('SQLite event store consumer', () => {
   });
 
   void describe('created consumer', () => {
-    let consumer: SQLiteEventStoreConsumer;
-
-    beforeEach(() => {
-      consumer = sqliteEventStoreConsumer({
-        driver: d1EventStoreDriver,
-        database,
-        processors: [dummyProcessor],
-        connectionOptions: { connection },
-      });
-
-      onTestFinished(() => consumer.stop());
-    });
-
     void it('fails to start if there are no processors', async () => {
-      const consumerToNotExistingServer = sqliteEventStoreConsumer({
+      await using consumerToNotExistingServer = sqliteEventStoreConsumer({
         driver: d1EventStoreDriver,
         database,
         processors: [],
@@ -116,13 +100,12 @@ void describe('SQLite event store consumer', () => {
     });
 
     void it('whenStarted resolves after successful start', async () => {
-      const startedConsumer = sqliteEventStoreConsumer({
+      await using startedConsumer = sqliteEventStoreConsumer({
         driver: d1EventStoreDriver,
         database,
         processors: [dummyProcessor],
         connectionOptions: { connection },
       });
-      onTestFinished(() => startedConsumer.stop());
 
       void startedConsumer.start();
       await startedConsumer.whenStarted();
@@ -130,13 +113,12 @@ void describe('SQLite event store consumer', () => {
     });
 
     void it('whenStarted rejects if there are no processors', async () => {
-      const consumerWithoutProcessors = sqliteEventStoreConsumer({
+      await using consumerWithoutProcessors = sqliteEventStoreConsumer({
         driver: d1EventStoreDriver,
         database,
         processors: [],
         connectionOptions: { connection },
       });
-      onTestFinished(() => consumerWithoutProcessors.stop());
 
       try {
         consumerWithoutProcessors.start().catch(() => {});
@@ -152,12 +134,26 @@ void describe('SQLite event store consumer', () => {
     });
 
     void it(`stopping not started consumer doesn't fail`, async () => {
+      await using consumer = sqliteEventStoreConsumer({
+        driver: d1EventStoreDriver,
+        database,
+        processors: [dummyProcessor],
+        connectionOptions: { connection },
+      });
+
       await consumer.stop();
 
       assertFalse(consumer.isRunning);
     });
 
     void it(`stopping not started consumer is idempotent`, async () => {
+      await using consumer = sqliteEventStoreConsumer({
+        driver: d1EventStoreDriver,
+        database,
+        processors: [dummyProcessor],
+        connectionOptions: { connection },
+      });
+
       await consumer.stop();
       await consumer.stop();
 
@@ -166,10 +162,8 @@ void describe('SQLite event store consumer', () => {
   });
 
   void describe('started consumer', () => {
-    let consumer: SQLiteEventStoreConsumer;
-
-    beforeEach(async () => {
-      consumer = sqliteEventStoreConsumer({
+    void it('stops started consumer', async () => {
+      await using consumer = sqliteEventStoreConsumer({
         driver: d1EventStoreDriver,
         database,
         processors: [dummyProcessor],
@@ -178,10 +172,6 @@ void describe('SQLite event store consumer', () => {
       void consumer.start();
       await consumer.whenStarted();
 
-      onTestFinished(() => consumer.stop());
-    });
-
-    void it('stops started consumer', async () => {
       await consumer.stop();
 
       assertFalse(consumer.isRunning);

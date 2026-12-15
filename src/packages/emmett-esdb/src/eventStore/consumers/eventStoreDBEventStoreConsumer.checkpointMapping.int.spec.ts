@@ -6,7 +6,7 @@ import {
 } from '@event-driven-io/emmett';
 import { BACKWARDS, END, type ResolvedEvent } from '@eventstore/db-client';
 import { v4 as uuid } from 'uuid';
-import { beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, it } from 'vitest';
 import {
   getSharedEventStoreDB,
   type SharedEventStoreDB,
@@ -28,6 +28,8 @@ void describe('EventStoreDB checkpoint mapping', () => {
     eventStoreDB = getSharedEventStoreDB();
     eventStore = getEventStoreDBEventStore(eventStoreDB.getClient());
   });
+
+  afterAll(() => eventStore.close());
 
   const readLastFromAll = async (
     streamName: string,

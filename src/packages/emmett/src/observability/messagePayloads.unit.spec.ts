@@ -31,7 +31,7 @@ const appendAndReact = async (
   observability: Omit<ObservabilityTestConfig, 'includeMessagePayloads'> &
     EmmettObservabilityConfig,
 ) => {
-  const eventStore = getInMemoryEventStore({
+  await using eventStore = getInMemoryEventStore({
     observability: {
       ...observability,
       contextGenerator: testObservabilityContextGenerator({
@@ -118,7 +118,7 @@ describe('message payloads across append and processing', () => {
           }),
           observability,
         });
-        const eventStore = getInMemoryEventStore({ observability });
+        await using eventStore = getInMemoryEventStore({ observability });
         await handle(eventStore, 'shopping_cart-123', {
           type: 'AddProductItem',
           data: { productId: 'p-1', quantity: 2 },
@@ -154,7 +154,7 @@ describe('message payloads across append and processing', () => {
       includeMessagePayloads: { ProductItemAdded: ['productId'] },
     }))
       .when(async (observability) => {
-        const eventStore = getInMemoryEventStore({ observability });
+        await using eventStore = getInMemoryEventStore({ observability });
         await eventStore.appendToStream('shopping_cart-123', [
           {
             type: 'ProductItemAdded',

@@ -9,7 +9,7 @@ import {
 import type { Application } from 'express';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
-import { beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { getApplication } from '../..';
 import { HeaderNames, toWeakETag } from '../../etag';
 import {
@@ -28,6 +28,7 @@ void describe('Application logic with optimistic concurrency', () => {
 
   beforeEach(() => {
     eventStore = getInMemoryEventStore();
+    onTestFinished(() => eventStore.close());
     app = getApplication({ apis: [shoppingCartApi(eventStore)] });
   });
 

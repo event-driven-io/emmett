@@ -69,7 +69,7 @@ describe('workflowCollector with OTel', () => {
   });
 
   it('exports event store append/read spans from a plugged in-memory event store', async () => {
-    const store = getInMemoryEventStore({
+    await using store = getInMemoryEventStore({
       observability: { tracer: otelTracer('emmett-event-store-test') },
     });
 

@@ -6,7 +6,7 @@ import {
 } from '@event-driven-io/emmett';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
-import { describe, it, onTestFinished } from 'vitest';
+import { describe, it } from 'vitest';
 import { getApplication, startAPI } from '..';
 import { shoppingCartApi } from './commandHandler/api';
 
@@ -18,15 +18,11 @@ void describe('Server listening E2E', () => {
       apis: [shoppingCartApi(getInMemoryEventStore())],
     });
 
-    const server = startAPI(application, {
+    await using server = startAPI(application, {
       port: 0,
       observability: {
         logger: logger({ log: (event) => records.push(event) }),
       },
-    });
-
-    onTestFinished(() => {
-      server.close();
     });
 
     await once(server, 'listening');

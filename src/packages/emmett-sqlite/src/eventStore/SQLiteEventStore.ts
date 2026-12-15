@@ -25,6 +25,7 @@ import {
   NO_CONCURRENCY_CHECK,
   noopScope,
   closeable,
+  type Closeable,
   prepareMessagesToAppend,
   systemClock,
   withOperationScope,
@@ -307,10 +308,16 @@ export const getSQLiteEventStore = <
   });
   const clock = options.clock ?? systemClock;
 
+  const consumers = new Set<Closeable>();
+
   const storeResource = closeable(
     () =>
       collector.instrumentClose(async (scope) => {
-        if (isOwnPool) await pool.close();
+        try {
+          await Promise.all([...consumers].map((consumer) => consumer.close()));
+        } finally {
+          if (isOwnPool) await pool.close();
+        }
 
         const onClose = options.hooks?.onClose;
         if (onClose) {
@@ -662,6 +669,7 @@ export const getSQLiteEventStore = <
               : undefined,
           });
 
+      consumers.add(consumer);
       return consumer;
     },
 

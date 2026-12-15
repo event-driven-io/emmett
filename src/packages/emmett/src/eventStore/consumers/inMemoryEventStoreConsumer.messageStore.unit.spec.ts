@@ -18,6 +18,7 @@ void describe('In-memory event store consumer message store', () => {
 
   beforeEach(() => {
     eventStore = getInMemoryEventStore();
+    onTestFinished(() => eventStore.close());
   });
 
   const guestCheckedIn = () => {
@@ -71,7 +72,7 @@ void describe('In-memory event store consumer message store', () => {
     `reactor appends through the session's message store`,
     withDeadline,
     async () => {
-      const consumer = eventStore.consumer();
+      await using consumer = eventStore.consumer();
       const { guestId, streamName, event } = guestCheckedIn();
       const welcomeStreamName = `welcome-${guestId}`;
       consumer.reactor<GuestCheckedIn>({
@@ -88,7 +89,6 @@ void describe('In-memory event store consumer message store', () => {
       });
 
       void consumer.start();
-      onTestFinished(() => consumer.close());
 
       const { lastEventGlobalPosition } = await eventStore.appendToStream(
         streamName,
@@ -104,7 +104,7 @@ void describe('In-memory event store consumer message store', () => {
     'reactor appends continue the handled message flow',
     withDeadline,
     async () => {
-      const consumer = eventStore.consumer();
+      await using consumer = eventStore.consumer();
       const { guestId, streamName, event } = guestCheckedIn();
       const welcomeStreamName = `welcome-${guestId}`;
       consumer.reactor<GuestCheckedIn>({
@@ -121,7 +121,6 @@ void describe('In-memory event store consumer message store', () => {
       });
 
       void consumer.start();
-      onTestFinished(() => consumer.close());
 
       const { lastEventGlobalPosition } = await eventStore.appendToStream(
         streamName,
@@ -156,7 +155,7 @@ void describe('In-memory event store consumer message store', () => {
     `built inMemoryReactor passed to consumer.reactor appends through the session's message store`,
     withDeadline,
     async () => {
-      const consumer = eventStore.consumer();
+      await using consumer = eventStore.consumer();
       const { guestId, streamName, event } = guestCheckedIn();
       const welcomeStreamName = `welcome-${guestId}`;
       const reactor = inMemoryReactor<GuestCheckedIn>({
@@ -174,7 +173,6 @@ void describe('In-memory event store consumer message store', () => {
       consumer.reactor(reactor);
 
       void consumer.start();
-      onTestFinished(() => consumer.close());
 
       const { lastEventGlobalPosition } = await eventStore.appendToStream(
         streamName,

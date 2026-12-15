@@ -83,7 +83,7 @@ void describe('Postgres event store built through the deprecated positional form
   void it('takes a native pg pool through the deprecated connectionOptions', async () => {
     const nativePool = new pg.Pool({ connectionString });
 
-    const eventStore = getPostgreSQLEventStore(connectionString, {
+    await using eventStore = getPostgreSQLEventStore(connectionString, {
       schema: { autoMigration: 'None' },
       connectionOptions: {
         connectionString,
@@ -93,7 +93,6 @@ void describe('Postgres event store built through the deprecated positional form
     });
 
     onTestFinished(async () => {
-      await eventStore.close();
       await nativePool.end();
     });
 

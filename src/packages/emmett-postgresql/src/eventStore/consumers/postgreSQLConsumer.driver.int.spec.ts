@@ -53,13 +53,11 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
   };
 
   const appendProductItemAdded = async (streamName: string, count: number) => {
-    const eventStore = getPostgreSQLEventStore({
+    await using eventStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: connectionString,
       schema: { autoMigration: 'None' },
     });
-
-    onTestFinished(() => eventStore.close());
 
     return await eventStore.appendToStream<ShoppingCartEvent>(
       streamName,
@@ -76,32 +74,24 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
 
     restoreDumboDrivers = clearRegisteredDumboDrivers();
 
-    const eventStore = getPostgreSQLEventStore({
+    await using eventStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: connectionString,
       schema: { autoMigration: 'None' },
     });
-    try {
-      await eventStore.schema.migrate();
-    } finally {
-      await eventStore.close();
-    }
+    await eventStore.schema.migrate();
   });
 
   beforeEach(async () => {
-    const eventStore = getPostgreSQLEventStore({
+    await using eventStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: connectionString,
       schema: { autoMigration: 'None' },
     });
-    try {
-      await eventStore.schema.dangerous.truncate({
-        resetSequences: true,
-        truncateProjections: true,
-      });
-    } finally {
-      await eventStore.close();
-    }
+    await eventStore.schema.dangerous.truncate({
+      resetSequences: true,
+      truncateProjections: true,
+    });
   });
 
   afterAll(async () => {
@@ -117,7 +107,7 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
       const appendResult = await appendProductItemAdded(streamName, 1);
       const handled: string[] = [];
 
-      const consumer = postgreSQLEventStoreConsumer<ShoppingCartEvent>({
+      await using consumer = postgreSQLEventStoreConsumer<ShoppingCartEvent>({
         connectionString,
       });
       consumer.reactor<ShoppingCartEvent>({
@@ -129,8 +119,6 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
           handled.push(event.type);
         },
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -154,7 +142,7 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
         transactionOptions: { allowNestedTransactions: true },
       });
 
-      const consumer = postgreSQLEventStoreConsumer<ShoppingCartEvent>({
+      await using consumer = postgreSQLEventStoreConsumer<ShoppingCartEvent>({
         connectionString,
         pool,
       });
@@ -168,10 +156,7 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
         },
       });
 
-      onTestFinished(async () => {
-        await consumer.close();
-        await pool.close();
-      });
+      onTestFinished(() => pool.close());
 
       await consumer.start();
 
@@ -188,7 +173,7 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
       const reactionStream = `reaction-${uuid()}`;
       const appendResult = await appendProductItemAdded(streamName, 1);
 
-      const consumer = postgreSQLEventStoreConsumer<ShoppingCartEvent>({
+      await using consumer = postgreSQLEventStoreConsumer<ShoppingCartEvent>({
         connectionString,
       });
       consumer.reactor<ShoppingCartEvent>({
@@ -206,8 +191,6 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
           ]);
         },
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -263,7 +246,7 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
       const appendResult = await appendProductItemAdded(streamName, 1);
       const handled: string[] = [];
 
-      const consumer = postgreSQLEventStoreConsumer<ShoppingCartEvent>({
+      await using consumer = postgreSQLEventStoreConsumer<ShoppingCartEvent>({
         driver: pgEventStoreDriver,
         connectionOptions: { connectionString },
       });
@@ -276,8 +259,6 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
           handled.push(event.type);
         },
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 

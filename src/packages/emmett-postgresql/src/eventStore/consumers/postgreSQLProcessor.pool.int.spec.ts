@@ -78,10 +78,11 @@ void describe('PostgreSQL processor pool', () => {
       connectionString: consumerDatabase.connectionString,
       transactionOptions: { allowNestedTransactions: true },
     });
+    onTestFinished(() => consumerPool.close());
 
     let seenPool: Dumbo | undefined;
 
-    const consumer = postgreSQLEventStoreConsumer<GuestCheckedIn>({
+    await using consumer = postgreSQLEventStoreConsumer<GuestCheckedIn>({
       driver: pgEventStoreDriver,
       pool: consumerPool,
       stopWhen: { noMessagesLeft: true },
@@ -102,11 +103,6 @@ void describe('PostgreSQL processor pool', () => {
     await eventStore.appendToStream(`guestStay-${uuid()}`, [
       { type: 'GuestCheckedIn', data: { guestId: uuid() } },
     ]);
-
-    onTestFinished(async () => {
-      await consumer.close();
-      await consumerPool.close();
-    });
 
     await consumer.start();
 
@@ -146,7 +142,7 @@ void describe('PostgreSQL processor pool', () => {
     const orderStreamName = `order-${uuid()}`;
     const committedInConsumerStore: string[] = [];
     let seenPool: Dumbo | undefined;
-    const store = getPostgreSQLEventStore({
+    await using store = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: consumerDatabase.connectionString,
       hooks: {
@@ -162,7 +158,7 @@ void describe('PostgreSQL processor pool', () => {
       { type: 'GuestCheckedIn', data: { guestId } },
     ]);
 
-    const consumer = options.consumer(store);
+    await using consumer = options.consumer(store);
     consumer.reactor<GuestCheckedIn>({
       processorId: uuid(),
       startFrom: 'BEGINNING',
@@ -177,11 +173,6 @@ void describe('PostgreSQL processor pool', () => {
           [{ type: 'GuestCheckedOut', data: message.data }],
         );
       },
-    });
-
-    onTestFinished(async () => {
-      await consumer.close();
-      await store.close();
     });
 
     await consumer.start();
@@ -270,16 +261,12 @@ void describe('PostgreSQL processor pool', () => {
 
     beforeAll(async () => {
       pooledDatabase = await sharedPostgreSQLDatabase('pgbouncer:transaction');
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: pooledDatabase.connectionString,
         schema: { autoMigration: 'CreateOrUpdate' },
       });
-      try {
-        await store.schema.migrate();
-      } finally {
-        await store.close();
-      }
+      await store.schema.migrate();
     });
 
     afterAll(async () => {
@@ -308,19 +295,18 @@ void describe('PostgreSQL processor pool', () => {
           driver: pgDumboDriver,
           connectionString: pooledDatabase.directConnectionString,
         });
-        const consumer = postgreSQLEventStoreConsumer<GuestCheckedIn>({
+        await using consumer = postgreSQLEventStoreConsumer<GuestCheckedIn>({
           driver: pgEventStoreDriver,
           connectionString: pooledUrl,
           pool,
           pulling: { pullingFrequencyInMs: 20 },
         });
         onTestFinished(async () => {
-          await consumer.close();
           await pool.close();
           await directPool.close();
         });
 
-        const store = getPostgreSQLEventStore({
+        await using store = getPostgreSQLEventStore({
           driver: pgEventStoreDriver,
           connectionString: pooledUrl,
           pool,

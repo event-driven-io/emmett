@@ -53,8 +53,8 @@ void describe('ApiSpecification', () => {
       );
   });
 
-  void it('uses worker fetch with an explicit event store', () => {
-    const eventStore = getInMemoryEventStore();
+  void it('uses worker fetch with an explicit event store', async () => {
+    await using eventStore = getInMemoryEventStore();
     const worker = {
       fetch: async (_request: Request) => {
         const { events } = await eventStore.readStream('stream-1');

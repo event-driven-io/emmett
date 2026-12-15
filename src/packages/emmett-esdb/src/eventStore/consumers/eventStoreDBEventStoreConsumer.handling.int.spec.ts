@@ -20,13 +20,14 @@ import {
 import { BACKWARDS, END, EventStoreDBClient } from '@eventstore/db-client';
 import { v4 as uuid } from 'uuid';
 import {
+  afterAll,
   beforeAll,
   beforeEach,
   describe,
   inject,
   it,
-  vi,
   onTestFinished,
+  vi,
 } from 'vitest';
 import {
   getSharedEventStoreDB,
@@ -65,6 +66,8 @@ void describe('EventStoreDB event store started consumer', () => {
     connectionString = eventStoreDB.connectionString;
     eventStore = getEventStoreDBEventStore(eventStoreDB.getClient());
   });
+
+  afterAll(() => eventStore.close());
 
   const consumeFrom: [
     string,
@@ -181,15 +184,18 @@ void describe('EventStoreDB event store started consumer', () => {
           await appendGuestCheckedIn();
         const orderStreamName = `order-${uuid()}`;
         const storeMessageId = uuid();
-        const store = getEventStoreDBEventStore(eventStoreDB.getClient(), {
-          observability: {
-            contextGenerator: testObservabilityContextGenerator({
-              traceIds: 'store-trace',
-              spanIds: 'store-span',
-              messageIds: storeMessageId,
-            }),
+        await using store = getEventStoreDBEventStore(
+          eventStoreDB.getClient(),
+          {
+            observability: {
+              contextGenerator: testObservabilityContextGenerator({
+                traceIds: 'store-trace',
+                spanIds: 'store-span',
+                messageIds: storeMessageId,
+              }),
+            },
           },
-        });
+        );
 
         const consumer = store.consumer({ from: { stream: streamName } });
         consumer.reactor<GuestStayEvent>({
@@ -202,8 +208,6 @@ void describe('EventStoreDB event store started consumer', () => {
             ]);
           },
         });
-
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -221,15 +225,18 @@ void describe('EventStoreDB event store started consumer', () => {
         const orderStreamName = `order-${uuid()}`;
         const storeMessageId = uuid();
         const reactorClient = eventStoreDB.getClient();
-        const store = getEventStoreDBEventStore(eventStoreDB.getClient(), {
-          observability: {
-            contextGenerator: testObservabilityContextGenerator({
-              traceIds: 'store-trace',
-              spanIds: 'store-span',
-              messageIds: storeMessageId,
-            }),
+        await using store = getEventStoreDBEventStore(
+          eventStoreDB.getClient(),
+          {
+            observability: {
+              contextGenerator: testObservabilityContextGenerator({
+                traceIds: 'store-trace',
+                spanIds: 'store-span',
+                messageIds: storeMessageId,
+              }),
+            },
           },
-        });
+        );
 
         const consumer = store.consumer({ from: { stream: streamName } });
         consumer.reactor(
@@ -248,7 +255,6 @@ void describe('EventStoreDB event store started consumer', () => {
         );
 
         onTestFinished(async () => {
-          await consumer.close();
           await reactorClient.dispose();
         });
 
@@ -278,7 +284,7 @@ void describe('EventStoreDB event store started consumer', () => {
 
         onTestFinished(() => outputs.forEach((o) => o.mockRestore()));
 
-        const consumer = eventStoreDBEventStoreConsumer({
+        await using consumer = eventStoreDBEventStoreConsumer({
           connectionString,
           from: { stream: streamName },
         });
@@ -288,7 +294,6 @@ void describe('EventStoreDB event store started consumer', () => {
             event.metadata.globalPosition === lastEventGlobalPosition,
           eachMessage: () => {},
         });
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -532,7 +537,7 @@ void describe('EventStoreDB event store started consumer', () => {
         const streamName = `guestStay-${uuid()}`;
         const handling = pausedAt(1n);
         let storeNow = appendedAt.getTime();
-        const clockedStore = getEventStoreDBEventStore(
+        await using clockedStore = getEventStoreDBEventStore(
           eventStoreDB.getClient(),
           {
             clock: { now: () => storeNow },
@@ -627,14 +632,14 @@ void describe('EventStoreDB event store started consumer', () => {
         const reactorClient = EventStoreDBClient.connectionString(
           inject('otherEventStoreDBServerConnectionString'),
         );
-        const reactorStore = getEventStoreDBEventStore(reactorClient);
+        await using reactorStore = getEventStoreDBEventStore(reactorClient);
         const { streamName, lastEventGlobalPosition } =
           await appendGuestCheckedIn();
         const orderStreamName = `order-${uuid()}`;
 
         onTestFinished(() => reactorClient.dispose());
 
-        const consumer = eventStoreDBEventStoreConsumer({
+        await using consumer = eventStoreDBEventStoreConsumer({
           connectionString,
           from: { stream: streamName },
         });
@@ -652,8 +657,6 @@ void describe('EventStoreDB event store started consumer', () => {
             },
           }),
         );
-
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -693,7 +696,7 @@ void describe('EventStoreDB event store started consumer', () => {
         const result: RecordedMessage<GuestStayEvent>[] = [];
 
         // When
-        const consumer = eventStoreDBEventStoreConsumer({
+        await using consumer = eventStoreDBEventStoreConsumer({
           connectionString,
           from: { stream: '$ce-guestStay', options: { resolveLinkTos: true } },
         });
@@ -711,8 +714,6 @@ void describe('EventStoreDB event store started consumer', () => {
               result.push(event);
           },
         });
-
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -749,7 +750,7 @@ void describe('EventStoreDB event store started consumer', () => {
         const result: GuestStayEvent[] = [];
 
         // When
-        const consumer = eventStoreDBEventStoreConsumer({
+        await using consumer = eventStoreDBEventStoreConsumer({
           connectionString,
           from: { stream: streamName },
         });
@@ -762,8 +763,6 @@ void describe('EventStoreDB event store started consumer', () => {
             result.push(event);
           },
         });
-
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -795,7 +794,7 @@ void describe('EventStoreDB event store started consumer', () => {
       const result: NumberRecorded[] = [];
 
       // When
-      const consumer = eventStoreDBEventStoreConsumer({
+      await using consumer = eventStoreDBEventStoreConsumer({
         connectionString,
         from: { stream: streamName },
       });
@@ -811,8 +810,6 @@ void describe('EventStoreDB event store started consumer', () => {
           result.push(event);
         },
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -856,7 +853,7 @@ void describe('EventStoreDB event store started consumer', () => {
         let shouldThrowRandomError = false;
 
         // When
-        const consumer = eventStoreDBEventStoreConsumer({
+        await using consumer = eventStoreDBEventStoreConsumer({
           connectionString,
           from: { stream: streamName },
         });
@@ -876,8 +873,6 @@ void describe('EventStoreDB event store started consumer', () => {
             return Promise.resolve();
           },
         });
-
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -912,7 +907,7 @@ void describe('EventStoreDB event store started consumer', () => {
         const result: GuestStayEvent[] = [];
 
         // When
-        const consumer = eventStoreDBEventStoreConsumer({
+        await using consumer = eventStoreDBEventStoreConsumer({
           connectionString,
           from: { stream: $all },
         });
@@ -930,8 +925,6 @@ void describe('EventStoreDB event store started consumer', () => {
               result.push(event);
           },
         });
-
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -970,7 +963,7 @@ void describe('EventStoreDB event store started consumer', () => {
         const result: GuestStayEvent[] = [];
 
         // When
-        const consumer = eventStoreDBEventStoreConsumer({
+        await using consumer = eventStoreDBEventStoreConsumer({
           connectionString,
           from: { stream: streamName },
         });
@@ -985,7 +978,6 @@ void describe('EventStoreDB event store started consumer', () => {
         });
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, events);
@@ -1025,7 +1017,7 @@ void describe('EventStoreDB event store started consumer', () => {
         const result: GuestStayEvent[] = [];
 
         // When
-        const consumer = eventStoreDBEventStoreConsumer({
+        await using consumer = eventStoreDBEventStoreConsumer({
           connectionString,
           from: { stream: $all },
         });
@@ -1040,7 +1032,6 @@ void describe('EventStoreDB event store started consumer', () => {
         });
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, events);
@@ -1098,7 +1089,7 @@ void describe('EventStoreDB event store started consumer', () => {
           const result: GuestStayEvent[] = [];
 
           // When
-          const consumer = eventStoreDBEventStoreConsumer({
+          await using consumer = eventStoreDBEventStoreConsumer({
             connectionString,
             from,
           });
@@ -1111,7 +1102,6 @@ void describe('EventStoreDB event store started consumer', () => {
           });
 
           void consumer.start();
-          onTestFinished(() => consumer.close());
           await consumer.whenStarted();
 
           await appendAndWaitForProjection(from, streamName, events);
@@ -1159,7 +1149,7 @@ void describe('EventStoreDB event store started consumer', () => {
             { type: 'GuestCheckedOut', data: { guestId: secondGuestId } },
           ];
           const firstResult: GuestStayEvent[] = [];
-          const firstConsumer = eventStoreDBEventStoreConsumer({
+          await using firstConsumer = eventStoreDBEventStoreConsumer({
             client: firstClient,
             from,
           });
@@ -1170,7 +1160,6 @@ void describe('EventStoreDB event store started consumer', () => {
               firstResult.push(event);
             },
           });
-          onTestFinished(() => firstConsumer.close());
 
           void firstConsumer.start();
           await firstConsumer.whenStarted();
@@ -1196,7 +1185,7 @@ void describe('EventStoreDB event store started consumer', () => {
           await eventStore.appendToStream(streamName, secondBatch);
 
           const secondResult: GuestStayEvent[] = [];
-          const recreatedConsumer = eventStoreDBEventStoreConsumer({
+          await using recreatedConsumer = eventStoreDBEventStoreConsumer({
             client: reuseClient ? firstClient : eventStoreDB.getClient(),
             from,
             until: { caughtUp: true },
@@ -1210,7 +1199,6 @@ void describe('EventStoreDB event store started consumer', () => {
 
           const recreatedConsumerPromise = recreatedConsumer.start();
           onTestFinished(async () => {
-            await recreatedConsumer.close();
             await recreatedConsumerPromise;
           });
           await recreatedConsumer.whenCaughtUp();
@@ -1258,7 +1246,7 @@ void describe('EventStoreDB event store started consumer', () => {
           const firstRun: GuestStayEvent[] = [];
           const secondRun: GuestStayEvent[] = [];
 
-          const firstConsumer = eventStoreDBEventStoreConsumer({
+          await using firstConsumer = eventStoreDBEventStoreConsumer({
             client: eventStoreDB.getClient(),
             from,
           });
@@ -1270,7 +1258,6 @@ void describe('EventStoreDB event store started consumer', () => {
               firstRun.push(event);
             },
           });
-          onTestFinished(() => firstConsumer.close());
 
           void firstConsumer.start();
           await firstConsumer.whenStarted();
@@ -1279,7 +1266,7 @@ void describe('EventStoreDB event store started consumer', () => {
 
           await firstConsumer.close();
 
-          const secondConsumer = eventStoreDBEventStoreConsumer({
+          await using secondConsumer = eventStoreDBEventStoreConsumer({
             client: eventStoreDB.getClient(),
             from,
           });
@@ -1293,7 +1280,6 @@ void describe('EventStoreDB event store started consumer', () => {
           });
 
           void secondConsumer.start();
-          onTestFinished(() => secondConsumer.close());
           await secondConsumer.whenStarted();
           await eventStore.appendToStream(streamName, secondNewEvents);
           await secondConsumer.whenCaughtUp();
@@ -1345,7 +1331,7 @@ void describe('EventStoreDB event store started consumer', () => {
           const fromEnd: GuestStayEvent[] = [];
 
           // When
-          const consumer = eventStoreDBEventStoreConsumer({
+          await using consumer = eventStoreDBEventStoreConsumer({
             connectionString,
             from: { stream: $all },
           });
@@ -1366,7 +1352,6 @@ void describe('EventStoreDB event store started consumer', () => {
           });
 
           void consumer.start();
-          onTestFinished(() => consumer.close());
           await consumer.whenStarted();
 
           await eventStore.appendToStream(streamName, newEvents);
@@ -1407,7 +1392,7 @@ void describe('EventStoreDB event store started consumer', () => {
           const result: GuestStayEvent[] = [];
 
           // When
-          const consumer = eventStoreDBEventStoreConsumer({
+          await using consumer = eventStoreDBEventStoreConsumer({
             connectionString,
             from: from(streamName),
           });
@@ -1420,8 +1405,6 @@ void describe('EventStoreDB event store started consumer', () => {
               if (event.metadata.streamName === streamName) result.push(event);
             },
           });
-
-          onTestFinished(() => consumer.close());
 
           await consumer.start();
 
@@ -1447,7 +1430,7 @@ void describe('EventStoreDB event store started consumer', () => {
           const subscription = from(streamName);
 
           // When
-          const consumer = eventStoreDBEventStoreConsumer({
+          await using consumer = eventStoreDBEventStoreConsumer({
             connectionString,
             from: subscription,
           });
@@ -1464,7 +1447,6 @@ void describe('EventStoreDB event store started consumer', () => {
           ];
 
           void consumer.start();
-          onTestFinished(() => consumer.close());
           await consumer.whenStarted();
 
           await appendAndWaitForProjection(subscription, streamName, events);
@@ -1509,7 +1491,7 @@ void describe('EventStoreDB event store started consumer', () => {
           const result: GuestStayEvent[] = [];
 
           // When
-          const consumer = eventStoreDBEventStoreConsumer({
+          await using consumer = eventStoreDBEventStoreConsumer({
             connectionString,
             from: subscription,
           });
@@ -1522,7 +1504,6 @@ void describe('EventStoreDB event store started consumer', () => {
           });
 
           void consumer.start();
-          onTestFinished(() => consumer.close());
           await consumer.whenStarted();
 
           await appendAndWaitForProjection(subscription, streamName, events);
@@ -1566,7 +1547,7 @@ void describe('EventStoreDB event store started consumer', () => {
           let result: GuestStayEvent[] = [];
 
           // When
-          const consumer = eventStoreDBEventStoreConsumer({
+          await using consumer = eventStoreDBEventStoreConsumer({
             connectionString,
             from: subscription,
           });
@@ -1586,7 +1567,6 @@ void describe('EventStoreDB event store started consumer', () => {
           result = [];
 
           onTestFinished(async () => {
-            await consumer.close();
             await consumerPromise;
           });
 
@@ -1644,11 +1624,10 @@ void describe('EventStoreDB event store started consumer', () => {
             };
 
           // When
-          const consumer = eventStoreDBEventStoreConsumer({
+          await using consumer = eventStoreDBEventStoreConsumer({
             connectionString,
             from: subscription,
           });
-          onTestFinished(() => consumer.close());
 
           consumer.reactor<GuestStayEvent>(processorOptions);
 
@@ -1659,14 +1638,13 @@ void describe('EventStoreDB event store started consumer', () => {
 
           result = [];
 
-          const newConsumer = eventStoreDBEventStoreConsumer({
+          await using newConsumer = eventStoreDBEventStoreConsumer({
             client: eventStoreDB.getClient(),
             from: subscription,
           });
           newConsumer.reactor<GuestStayEvent>(processorOptions);
 
           void newConsumer.start();
-          onTestFinished(() => newConsumer.close());
           await newConsumer.whenStarted();
 
           await appendAndWaitForProjection(subscription, streamName, events);

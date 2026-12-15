@@ -20,7 +20,7 @@ import {
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { v4 as uuid } from 'uuid';
-import { aroundEach, describe, it, onTestFinished } from 'vitest';
+import { aroundEach, describe, it } from 'vitest';
 import { durableObjectEventStoreDriver } from '../..';
 import type {
   ProductItemAdded,
@@ -124,14 +124,13 @@ void describe('SQLite event store started consumer', () => {
           projection: shoppingCartsSummaryProjection,
           connectionOptions: { database },
         });
-        const consumer = sqliteEventStoreConsumer({
+        await using consumer = sqliteEventStoreConsumer({
           driver: durableObjectEventStoreDriver,
           storage,
           processors: [inMemoryProcessor],
         });
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, [
@@ -169,14 +168,13 @@ void describe('SQLite event store started consumer', () => {
           connectionOptions: { database },
           startFrom: { lastCheckpoint: startPosition },
         });
-        const consumer = sqliteEventStoreConsumer({
+        await using consumer = sqliteEventStoreConsumer({
           driver: durableObjectEventStoreDriver,
           storage,
           processors: [inMemoryProcessor],
         });
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, [
@@ -213,14 +211,13 @@ void describe('SQLite event store started consumer', () => {
           connectionOptions: { database },
           startFrom: 'CURRENT',
         });
-        const consumer = sqliteEventStoreConsumer({
+        await using consumer = sqliteEventStoreConsumer({
           driver: durableObjectEventStoreDriver,
           storage,
           processors: [inMemoryProcessor],
         });
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, [
@@ -259,7 +256,7 @@ void describe('SQLite event store started consumer', () => {
           startFrom: 'CURRENT',
           stopAfter: (event) => event.metadata.globalPosition === startPosition,
         });
-        const consumer = sqliteEventStoreConsumer({
+        await using consumer = sqliteEventStoreConsumer({
           driver: durableObjectEventStoreDriver,
           storage,
           processors: [inMemoryProcessor],
@@ -269,7 +266,6 @@ void describe('SQLite event store started consumer', () => {
         await consumer.stop();
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, [
@@ -312,25 +308,23 @@ void describe('SQLite event store started consumer', () => {
               event.metadata.globalPosition === startPosition,
           });
 
-        const consumer = sqliteEventStoreConsumer({
+        await using consumer = sqliteEventStoreConsumer({
           driver: durableObjectEventStoreDriver,
           storage,
           processors: [inMemoryProcessor()],
         });
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
         await consumer.close();
 
-        const newConsumer = sqliteEventStoreConsumer({
+        await using newConsumer = sqliteEventStoreConsumer({
           driver: durableObjectEventStoreDriver,
           storage,
           processors: [inMemoryProcessor()],
         });
 
         void newConsumer.start();
-        onTestFinished(() => newConsumer.close());
         await newConsumer.whenStarted();
 
         await eventStore.appendToStream(streamName, [
@@ -438,7 +432,7 @@ void describe('SQLite event store started consumer', () => {
         ] as ProductItemAdded[],
       );
       const inlineProjected: ReadEvent<ProductItemAdded>[] = [];
-      const storeWithInlineProjection = getSQLiteEventStore({
+      await using storeWithInlineProjection = getSQLiteEventStore({
         driver: durableObjectEventStoreDriver,
         schema: { autoMigration: 'None' },
         storage,

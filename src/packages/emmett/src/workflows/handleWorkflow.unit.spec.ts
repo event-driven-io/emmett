@@ -34,7 +34,7 @@ const input: InitiateGroupCheckout = {
 describe('WorkflowHandler', () => {
   it('skips a message without a workflow id and does not map an empty id to a stream', async () => {
     // Given
-    const eventStore = getInMemoryEventStore();
+    await using eventStore = getInMemoryEventStore();
     const handle = WorkflowHandler({
       ...workflowOptions,
       getWorkflowId: () => null,
@@ -54,7 +54,7 @@ describe('WorkflowHandler', () => {
   it('reports a conflict on the version it read as transient, as handling the input again on fresh state can pass', async () => {
     // Given
     const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
-    const store = WrapEventStore(getInMemoryEventStore(), {
+    await using store = WrapEventStore(getInMemoryEventStore(), {
       behaviours: [conflicts],
     });
     conflicts.times(1);
@@ -74,7 +74,7 @@ describe('WorkflowHandler', () => {
   it('reports a conflict on an explicit expectedStreamVersion as not transient, as it fails the same way on every attempt', async () => {
     // Given
     const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
-    const store = WrapEventStore(getInMemoryEventStore(), {
+    await using store = WrapEventStore(getInMemoryEventStore(), {
       behaviours: [conflicts],
     });
     conflicts.times(1);
@@ -108,7 +108,7 @@ describe('WorkflowHandler', () => {
     it('retries a conflict on the version it read by default, deciding again on fresh state', async () => {
       // Given
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
-      const store = WrapEventStore(getInMemoryEventStore(), {
+      await using store = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [conflicts],
       });
       conflicts.times(1);
@@ -128,7 +128,7 @@ describe('WorkflowHandler', () => {
     it('retries a transient failure of the store by default', async () => {
       // Given
       const failures = EventStoreBehaviours.failsOnTheNextCalls();
-      const store = WrapEventStore(getInMemoryEventStore(), {
+      await using store = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [failures],
       });
       failures.times(1);
@@ -147,7 +147,7 @@ describe('WorkflowHandler', () => {
     it('does not retry a conflict on an explicit expectedStreamVersion by default', async () => {
       // Given
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
-      const store = WrapEventStore(getInMemoryEventStore(), {
+      await using store = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [conflicts],
       });
       conflicts.times(1);
@@ -169,7 +169,7 @@ describe('WorkflowHandler', () => {
 
   it('runs no invocation hooks for a message without a workflow id', async () => {
     // Given
-    const eventStore = getInMemoryEventStore();
+    await using eventStore = getInMemoryEventStore();
     let hooksRun = 0;
     const handle = WorkflowHandler({
       ...workflowOptions,
@@ -209,7 +209,7 @@ describe('WorkflowHandler', () => {
     type PaymentCommand = Command<string, { paymentId: string }>;
     type TimeOutPayment = Command<'TimeOutPayment', { paymentId: string }>;
 
-    const eventStore = getInMemoryEventStore();
+    await using eventStore = getInMemoryEventStore();
     const handle = WorkflowHandler<PaymentCommand, object, TimeOutPayment>({
       workflow: {
         name: 'PaymentTimeout',
@@ -259,7 +259,7 @@ describe('WorkflowHandler', () => {
           >
         | Event<'RetryCapture', { paymentId: string }, { action: string }>;
 
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       const paymentId = randomUUID();
       const streamName = workflowStreamName({
         workflowName: 'payments',

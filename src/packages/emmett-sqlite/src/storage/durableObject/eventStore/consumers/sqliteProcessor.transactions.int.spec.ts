@@ -11,7 +11,7 @@ import {
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { v4 as uuid } from 'uuid';
-import { aroundEach, describe, it, onTestFinished } from 'vitest';
+import { aroundEach, describe, it } from 'vitest';
 import {
   durableObjectEventStoreDriver,
   type DurableObjectEventStoreOptions,
@@ -94,7 +94,7 @@ void describe('SQLite processor transaction handling', () => {
       const guestStayAccountIds = [uuid()];
       const now = Clock.nowDate();
 
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: durableObjectEventStoreDriver,
         storage,
       });
@@ -128,7 +128,6 @@ void describe('SQLite processor transaction handling', () => {
       });
 
       // When
-      onTestFinished(() => consumer.close());
 
       await handleWorkflowWithSeparateInbox(eventStore, {
         type: 'InitiateGroupCheckout',

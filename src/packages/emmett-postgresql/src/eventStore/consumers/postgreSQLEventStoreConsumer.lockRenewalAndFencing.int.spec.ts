@@ -268,15 +268,11 @@ void describe.each(postgreSQLConnectionModes)(
     void it('rejects Replica B while Replica A holds the processor lock, leaving no advisory locks', async () => {
       // Given
       const processorId = `competing-${uuid()}`;
-      const owner = postgreSQLEventStoreConsumer<OrderPlaced>({
+      await using owner = postgreSQLEventStoreConsumer<OrderPlaced>({
         connectionString: database.connectionString,
       });
-      const competitor = postgreSQLEventStoreConsumer<OrderPlaced>({
+      await using competitor = postgreSQLEventStoreConsumer<OrderPlaced>({
         connectionString: database.connectionString,
-      });
-      onTestFinished(async () => {
-        await owner.close();
-        await competitor.close();
       });
       owner.reactor({ processorId, eachMessage: () => {} });
       competitor.reactor({

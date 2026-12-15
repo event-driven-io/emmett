@@ -25,7 +25,7 @@ describe('in-memory event store create spans with OTel', () => {
   afterAll(() => tracing.shutdown());
 
   it('exports a PRODUCER create span for each appended message as a child of the append span, with the in-memory table and partition', async () => {
-    const eventStore = getInMemoryEventStore({
+    await using eventStore = getInMemoryEventStore({
       observability: { tracer: otelTracer('emmett-event-store-test') },
     });
 

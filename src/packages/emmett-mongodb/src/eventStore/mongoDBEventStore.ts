@@ -329,17 +329,20 @@ function addProjectionPrefixToMongoKey(key: string, prefix: string): string {
 }
 
 /**
- * Creates a MongoDB event store on a client you created. The store does not
- * close that client.
+ * Creates a MongoDB event store on a client you created. Close it with
+ * `close()` or `await using`: it closes the consumers it created and leaves
+ * your client open. It also closes on SIGTERM or SIGINT in the `resources`
+ * shutdown step.
  */
 export function getMongoDBEventStore(
   options: MongoDBEventStoreOptions & { client: MongoClient },
-): MongoDBEventStore;
+): MongoDBEventStore & Closeable & AsyncDisposable;
 
 /**
  * Creates a MongoDB event store with its own client for the connection string.
- * Close it with `close()` or `await using`. It also closes on SIGTERM or SIGINT
- * in the `resources` shutdown step.
+ * Close it with `close()` or `await using`: it closes the consumers it created,
+ * then its client. It also closes on SIGTERM or SIGINT in the `resources`
+ * shutdown step.
  */
 export function getMongoDBEventStore(
   options: MongoDBEventStoreOptions & { connectionString: string },
@@ -348,7 +351,7 @@ export function getMongoDBEventStore(
 // Implementation signature covers both, using a union for `options`
 export function getMongoDBEventStore(
   options: MongoDBEventStoreOptions,
-): MongoDBEventStore | (MongoDBEventStore & Closeable & AsyncDisposable) {
+): MongoDBEventStore & Closeable & AsyncDisposable {
   const observability = eventStoreObservability(options);
   const generateMessageId = (input: { streamName: string; message: Message }) =>
     observability.contextGenerator.generateMessageId(input);
@@ -357,6 +360,7 @@ export function getMongoDBEventStore(
   const { client, close: closeClient } = mongoDBClient(options);
   const { hooks } = options;
   let isClosed = false;
+  const consumers = new Set<Closeable>();
 
   const getConnectedClient = async (): Promise<MongoClient> => {
     if (!isClosed) await client.connect();
@@ -789,8 +793,8 @@ export function getMongoDBEventStore(
     streamExists,
     consumer: <ConsumerMessageType extends Message = AnyMessage>(
       consumerOptions?: MongoDBEventStoreConsumerConfig<ConsumerMessageType>,
-    ): MongoDBEventStoreConsumer<ConsumerMessageType> =>
-      mongoDBEventStoreConsumer<ConsumerMessageType>({
+    ): MongoDBEventStoreConsumer<ConsumerMessageType> => {
+      const consumer = mongoDBEventStoreConsumer<ConsumerMessageType>({
         ...consumerOptions,
         clock: consumerOptions?.clock ?? options.clock,
         observability: mergeObservability(
@@ -800,21 +804,25 @@ export function getMongoDBEventStore(
         client,
         storage: options.storage,
         messageStore: eventStore,
-      }),
+      });
+      consumers.add(consumer);
+      return consumer;
+    },
     collectionFor: <EventType extends Event>(
       streamType: StreamType,
     ): Promise<Collection<EventStream<EventType>>> =>
       storage.collectionFor(streamType),
   };
 
-  // If a client is provided externally, we don't want to allow closing it
-  if (options.client) return eventStore;
-
   const { close } = closeable(
     () => {
       isClosed = true;
       return collector.instrumentClose(async (scope) => {
-        await closeClient();
+        try {
+          await Promise.all([...consumers].map((consumer) => consumer.close()));
+        } finally {
+          await closeClient();
+        }
 
         const onClose = hooks?.onClose;
         if (onClose) {
@@ -831,8 +839,8 @@ export function getMongoDBEventStore(
     Object.assign(eventStore, {
       /**
        * Gracefully cleans up managed resources by the MongoDBEventStore.
-       * It closes MongoDB client created for the provided connection string
-       * through event store options.
+       * It closes the consumers it created, then the MongoDB client created
+       * for the provided connection string through event store options.
        *
        * @memberof Closeable
        */

@@ -28,10 +28,9 @@ const startApplication = async (port: number) => {
 
 void describe('startAPI on process shutdown', () => {
   void it('stops the server when the process receives SIGTERM', async () => {
-    const app = await getApplication({});
+    await using app = await getApplication({});
     const closed = asyncAwaiter();
     app.server.on('close', () => closed.resolve());
-    onTestFinished(() => app.close());
     await startAPI(app, { port: 0 });
 
     process.emit('SIGTERM');
@@ -41,8 +40,9 @@ void describe('startAPI on process shutdown', () => {
   });
 
   void it('closes a resource registered for the resources step after the server has stopped', async () => {
-    const { app, readStore } = await startApplication(0);
-    onTestFinished(() => app.close());
+    const started = await startApplication(0);
+    await using app = started.app;
+    const readStore = started.readStore;
     const carts = readStore.db().collection<{ name: string }>('carts');
     await carts.insertOne({ name: 'cart' });
     const resourcesClosing = asyncAwaiter<boolean>();

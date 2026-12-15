@@ -104,7 +104,7 @@ describe('processors observability wiring', () => {
   });
 
   it('the message store on the handler context appends into the handled message flow', async () => {
-    const eventStore = getInMemoryEventStore({
+    await using eventStore = getInMemoryEventStore({
       observability: {
         contextGenerator: testObservabilityContextGenerator({
           traceIds: 'store-trace',
@@ -165,7 +165,7 @@ describe('processors observability wiring', () => {
   });
 
   it('what a reactor appends is caused by the message it handles', async () => {
-    const eventStore = getInMemoryEventStore({
+    await using eventStore = getInMemoryEventStore({
       observability: {
         contextGenerator: testObservabilityContextGenerator({
           traceIds: 'store-trace',
@@ -394,7 +394,7 @@ describe('processors as messaging consumers', () => {
   });
 
   it('gives the message span the correlation id stamped on what the handler appends, when the message has none', async () => {
-    const eventStore = getInMemoryEventStore();
+    await using eventStore = getInMemoryEventStore();
     let appendedCorrelationId: string | undefined;
 
     await given(

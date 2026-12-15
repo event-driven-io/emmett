@@ -17,12 +17,12 @@ const dummyProjection = (name: string) => ({
 
 void describe('rebuildSQLiteProjections', () => {
   void describe('single projection via projection option', () => {
-    void it('should create consumer with single processor', () => {
+    void it('should create consumer with single processor', async () => {
       // Given
       const projectionName = `projection_${uuid()}`;
 
       // When
-      const consumer = rebuildSQLiteProjections({
+      await using consumer = rebuildSQLiteProjections({
         ...connectionOptions,
         projection: dummyProjection(projectionName),
       });
@@ -31,12 +31,12 @@ void describe('rebuildSQLiteProjections', () => {
       assertEqual(1, consumer.processors.length);
     });
 
-    void it('should generate processorId from projection name', () => {
+    void it('should generate processorId from projection name', async () => {
       // Given
       const projectionName = `projection_${uuid()}`;
 
       // When
-      const consumer = rebuildSQLiteProjections({
+      await using consumer = rebuildSQLiteProjections({
         ...connectionOptions,
         projection: dummyProjection(projectionName),
       });
@@ -48,12 +48,12 @@ void describe('rebuildSQLiteProjections', () => {
       );
     });
 
-    void it('should set processor type to projector', () => {
+    void it('should set processor type to projector', async () => {
       // Given
       const projectionName = `projection_${uuid()}`;
 
       // When
-      const consumer = rebuildSQLiteProjections({
+      await using consumer = rebuildSQLiteProjections({
         ...connectionOptions,
         projection: dummyProjection(projectionName),
       });
@@ -64,13 +64,13 @@ void describe('rebuildSQLiteProjections', () => {
   });
 
   void describe('multiple projections via projections option', () => {
-    void it('should create consumer with multiple processors for projection definitions', () => {
+    void it('should create consumer with multiple processors for projection definitions', async () => {
       // Given
       const projection1Name = `projection1_${uuid()}`;
       const projection2Name = `projection2_${uuid()}`;
 
       // When
-      const consumer = rebuildSQLiteProjections({
+      await using consumer = rebuildSQLiteProjections({
         ...connectionOptions,
         projections: [
           dummyProjection(projection1Name),
@@ -90,13 +90,13 @@ void describe('rebuildSQLiteProjections', () => {
       );
     });
 
-    void it('should create consumer with multiple processors for projector options', () => {
+    void it('should create consumer with multiple processors for projector options', async () => {
       // Given
       const projection1Name = `projection1_${uuid()}`;
       const projection2Name = `projection2_${uuid()}`;
 
       // When
-      const consumer = rebuildSQLiteProjections({
+      await using consumer = rebuildSQLiteProjections({
         ...connectionOptions,
         projections: [
           { projection: dummyProjection(projection1Name) },
@@ -116,13 +116,13 @@ void describe('rebuildSQLiteProjections', () => {
       );
     });
 
-    void it('should handle mixed projection definitions and projector options', () => {
+    void it('should handle mixed projection definitions and projector options', async () => {
       // Given
       const projection1Name = `projection1_${uuid()}`;
       const projection2Name = `projection2_${uuid()}`;
 
       // When
-      const consumer = rebuildSQLiteProjections({
+      await using consumer = rebuildSQLiteProjections({
         ...connectionOptions,
         projections: [
           dummyProjection(projection1Name),
@@ -144,13 +144,13 @@ void describe('rebuildSQLiteProjections', () => {
   });
 
   void describe('custom processorId', () => {
-    void it('should use custom processorId when provided in projector options', () => {
+    void it('should use custom processorId when provided in projector options', async () => {
       // Given
       const projectionName = `projection_${uuid()}`;
       const customProcessorId = `custom:processor:${uuid()}`;
 
       // When
-      const consumer = rebuildSQLiteProjections({
+      await using consumer = rebuildSQLiteProjections({
         ...connectionOptions,
         projections: [
           {
@@ -166,12 +166,12 @@ void describe('rebuildSQLiteProjections', () => {
   });
 
   void describe('consumer configuration', () => {
-    void it('should expose projector method on consumer', () => {
+    void it('should expose projector method on consumer', async () => {
       // Given
       const projectionName = `projection_${uuid()}`;
 
       // When
-      const consumer = rebuildSQLiteProjections({
+      await using consumer = rebuildSQLiteProjections({
         ...connectionOptions,
         projection: dummyProjection(projectionName),
       });
@@ -180,12 +180,12 @@ void describe('rebuildSQLiteProjections', () => {
       assertOk(typeof consumer.projector === 'function');
     });
 
-    void it('should expose reactor method on consumer', () => {
+    void it('should expose reactor method on consumer', async () => {
       // Given
       const projectionName = `projection_${uuid()}`;
 
       // When
-      const consumer = rebuildSQLiteProjections({
+      await using consumer = rebuildSQLiteProjections({
         ...connectionOptions,
         projection: dummyProjection(projectionName),
       });
@@ -194,17 +194,17 @@ void describe('rebuildSQLiteProjections', () => {
       assertOk(typeof consumer.reactor === 'function');
     });
 
-    void it('should generate unique consumerId', () => {
+    void it('should generate unique consumerId', async () => {
       // Given
       const projectionName = `projection_${uuid()}`;
 
       // When
-      const consumer1 = rebuildSQLiteProjections({
+      await using consumer1 = rebuildSQLiteProjections({
         ...connectionOptions,
         projection: dummyProjection(projectionName),
       });
 
-      const consumer2 = rebuildSQLiteProjections({
+      await using consumer2 = rebuildSQLiteProjections({
         ...connectionOptions,
         projection: dummyProjection(projectionName),
       });
@@ -217,13 +217,13 @@ void describe('rebuildSQLiteProjections', () => {
       assertOk(consumer1.consumerId !== consumer2.consumerId);
     });
 
-    void it('should use provided consumerId', () => {
+    void it('should use provided consumerId', async () => {
       // Given
       const projectionName = `projection_${uuid()}`;
       const customConsumerId = `consumer_${uuid()}`;
 
       // When
-      const consumer = rebuildSQLiteProjections({
+      await using consumer = rebuildSQLiteProjections({
         ...connectionOptions,
         consumerId: customConsumerId,
         projection: dummyProjection(projectionName),
@@ -235,13 +235,13 @@ void describe('rebuildSQLiteProjections', () => {
   });
 
   void describe('processor instance uniqueness', () => {
-    void it('should generate unique instanceId for each processor', () => {
+    void it('should generate unique instanceId for each processor', async () => {
       // Given
       const projection1Name = `projection_${uuid()}`;
       const projection2Name = `projection_${uuid()}`;
 
       // When
-      const consumer = rebuildSQLiteProjections({
+      await using consumer = rebuildSQLiteProjections({
         ...connectionOptions,
         projections: [
           dummyProjection(projection1Name),

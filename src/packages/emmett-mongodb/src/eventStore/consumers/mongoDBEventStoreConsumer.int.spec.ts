@@ -11,22 +11,12 @@ import {
   type MessageProcessor,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  it,
-  onTestFinished,
-} from 'vitest';
+import { afterAll, beforeAll, describe, it } from 'vitest';
 import {
   sharedMongoDBDatabase,
   type SharedMongoDBDatabase,
 } from '../../testing/sharedMongoDBDatabase';
-import {
-  mongoDBEventStoreConsumer,
-  type MongoDBEventStoreConsumer,
-} from './mongoDBEventStoreConsumer';
+import { mongoDBEventStoreConsumer } from './mongoDBEventStoreConsumer';
 
 const withDeadline = { timeout: 30000 };
 
@@ -57,8 +47,8 @@ void describe('mongoDB event store consumer', () => {
   void it(
     'creates not-started consumer for the specified connection string',
     withDeadline,
-    () => {
-      const consumer = mongoDBEventStoreConsumer({
+    async () => {
+      await using consumer = mongoDBEventStoreConsumer({
         connectionString,
         clientOptions: { directConnection: true },
         processors: [dummyProcessor],
@@ -70,7 +60,7 @@ void describe('mongoDB event store consumer', () => {
 
   void it('runs the init and close hooks it was given', async () => {
     const calls: string[] = [];
-    const consumer = mongoDBEventStoreConsumer({
+    await using consumer = mongoDBEventStoreConsumer({
       connectionString,
       clientOptions: { directConnection: true },
       processors: [dummyProcessor],
@@ -95,9 +85,9 @@ void describe('mongoDB event store consumer', () => {
   void it(
     'creates not-started consumer if connection string targets not existing mongoDB database',
     withDeadline,
-    () => {
+    async () => {
       const connectionStringToNotExistingDB = 'mongodb://not-existing:32792';
-      const consumer = mongoDBEventStoreConsumer({
+      await using consumer = mongoDBEventStoreConsumer({
         connectionString: connectionStringToNotExistingDB,
         clientOptions: { directConnection: true },
         processors: [dummyProcessor],
@@ -107,8 +97,8 @@ void describe('mongoDB event store consumer', () => {
     },
   );
 
-  void it('generates a uuid v7 consumer id', withDeadline, () => {
-    const consumer = mongoDBEventStoreConsumer({
+  void it('generates a uuid v7 consumer id', withDeadline, async () => {
+    await using consumer = mongoDBEventStoreConsumer({
       connectionString,
       clientOptions: { directConnection: true },
       processors: [dummyProcessor],
@@ -150,21 +140,13 @@ void describe('mongoDB event store consumer', () => {
   );
 
   void describe('created consumer', () => {
-    let consumer: MongoDBEventStoreConsumer;
-
-    beforeEach(() => {
-      consumer = mongoDBEventStoreConsumer({
+    void it('subscribes to existing event store', withDeadline, async () => {
+      await using consumer = mongoDBEventStoreConsumer({
         connectionString,
         clientOptions: { directConnection: true },
         processors: [dummyProcessor],
       });
 
-      onTestFinished(() => {
-        return consumer.close();
-      });
-    });
-
-    void it('subscribes to existing event store', withDeadline, () => {
       consumer.start().catch(() => assertFails());
 
       assertTrue(consumer.isRunning);
@@ -176,7 +158,7 @@ void describe('mongoDB event store consumer', () => {
       async () => {
         const retried: unknown[] = [];
         const connectionStringToNotExistingDB = 'mongodb://not-existing:2113';
-        const consumerToNotExistingServer = mongoDBEventStoreConsumer({
+        await using consumerToNotExistingServer = mongoDBEventStoreConsumer({
           connectionString: connectionStringToNotExistingDB,
           clientOptions: {
             directConnection: true,
@@ -205,7 +187,7 @@ void describe('mongoDB event store consumer', () => {
       'fails to start if there are no processors',
       withDeadline,
       async () => {
-        const consumerToNotExistingServer = mongoDBEventStoreConsumer({
+        await using consumerToNotExistingServer = mongoDBEventStoreConsumer({
           connectionString,
           clientOptions: { directConnection: true },
           processors: [],
@@ -266,6 +248,12 @@ void describe('mongoDB event store consumer', () => {
       `stopping not started consumer doesn't fail`,
       withDeadline,
       async () => {
+        await using consumer = mongoDBEventStoreConsumer({
+          connectionString,
+          clientOptions: { directConnection: true },
+          processors: [dummyProcessor],
+        });
+
         await consumer.stop();
 
         assertFalse(consumer.isRunning);
@@ -276,6 +264,12 @@ void describe('mongoDB event store consumer', () => {
       `stopping not started consumer is idempotent`,
       withDeadline,
       async () => {
+        await using consumer = mongoDBEventStoreConsumer({
+          connectionString,
+          clientOptions: { directConnection: true },
+          processors: [dummyProcessor],
+        });
+
         await consumer.stop();
         await consumer.stop();
 
@@ -285,19 +279,13 @@ void describe('mongoDB event store consumer', () => {
   });
 
   void describe('started consumer', withDeadline, () => {
-    let consumer: MongoDBEventStoreConsumer;
-
-    beforeEach(() => {
-      consumer = mongoDBEventStoreConsumer({
+    void it('stops started consumer', withDeadline, async () => {
+      await using consumer = mongoDBEventStoreConsumer({
         connectionString,
         clientOptions: { directConnection: true },
         processors: [dummyProcessor],
       });
 
-      onTestFinished(() => consumer.close());
-    });
-
-    void it('stops started consumer', withDeadline, async () => {
       await consumer.stop();
 
       assertFalse(consumer.isRunning);

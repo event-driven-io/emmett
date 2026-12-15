@@ -131,8 +131,9 @@ void describe('PostgreSQLEventStore', () => {
 
   void it('should use a provided native PostgreSQL pool', async () => {
     const sharedPool = new pg.Pool({ connectionString });
+    onTestFinished(() => sharedPool.end());
 
-    const store = getPostgreSQLEventStore({
+    await using store = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       // Ensure this test cannot pass through a driver registered by imports.
       connectionString: 'provided-by-native-pool',
@@ -143,11 +144,6 @@ void describe('PostgreSQLEventStore', () => {
         pooled: true,
         pool: sharedPool,
       },
-    });
-
-    onTestFinished(async () => {
-      await store?.close();
-      await sharedPool.end();
     });
 
     const result = await store.appendToStream<ShoppingCartEvent>(
@@ -165,7 +161,7 @@ void describe('PostgreSQLEventStore', () => {
   });
 
   void it('keeps appending through a store when another store on the same connection string is closed twice', async () => {
-    const closedTwice = getPostgreSQLEventStore({
+    await using closedTwice = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString,
     });
@@ -195,7 +191,7 @@ void describe('PostgreSQLEventStore', () => {
     });
     onTestFinished(() => pool.close());
 
-    const store = getPostgreSQLEventStore({
+    await using store = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: ownConnectionString,
       pool,
@@ -248,6 +244,32 @@ void describe('PostgreSQLEventStore', () => {
     }
 
     assertEqual(1, closeHookCalls);
+  });
+
+  void it('closes the consumers it created before it closes its pool', async () => {
+    const calls: string[] = [];
+    await using store = getPostgreSQLEventStore({
+      driver: pgEventStoreDriver,
+      connectionString,
+      hooks: {
+        onClose: () => {
+          calls.push('store');
+        },
+      },
+    });
+    const consumer = store.consumer({
+      hooks: {
+        onClose: async () => {
+          await store.streamExists(uuid());
+          calls.push('consumer');
+        },
+      },
+    });
+    await consumer.init();
+
+    await store.close();
+
+    assertDeepEqual(['consumer', 'store'], calls);
   });
 
   void it('should create schema only once with session', async () => {
@@ -338,7 +360,7 @@ void describe('PostgreSQLEventStore', () => {
     onTestFinished(() => pool.close());
 
     await pool.withTransaction(async ({ connection }) => {
-      const transactionalEventStore = getPostgreSQLEventStore({
+      await using transactionalEventStore = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionOptions: { connection },
       });
@@ -382,7 +404,7 @@ void describe('PostgreSQLEventStore', () => {
     await assertThrowsAsync(
       () =>
         pool.withTransaction(async ({ connection }) => {
-          const transactionalEventStore = getPostgreSQLEventStore({
+          await using transactionalEventStore = getPostgreSQLEventStore({
             driver: pgEventStoreDriver,
             connectionOptions: { connection },
           });
@@ -625,7 +647,7 @@ void describe('PostgreSQLEventStore', () => {
     >;
     const projected: RecordedMessage[] = [];
     const hooked: RecordedMessage[] = [];
-    const hookedStore = getPostgreSQLEventStore({
+    await using hookedStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString,
       projections: projections.inline([
@@ -660,8 +682,6 @@ void describe('PostgreSQLEventStore', () => {
       metadata: { clientId: 'metadata', schemaVersion: '2' },
     };
     const streamName = `shopping_cart-${uuid()}`;
-
-    onTestFinished(() => hookedStore.close());
 
     await hookedStore.appendToStream(streamName, [
       versioned,
@@ -1339,9 +1359,8 @@ void describe('PostgreSQLEventStore', () => {
     };
 
     void it('stores the store clock time as the created time and reads it back as the timestamp', async () => {
-      const store = storeAt(appendedAt);
+      await using store = storeAt(appendedAt);
       const streamName = `shopping_cart-${uuid()}`;
-      onTestFinished(() => store.close());
 
       await store.appendToStream(streamName, [
         { type: 'ProductItemAdded', data: { productItem } },
@@ -1361,9 +1380,8 @@ void describe('PostgreSQLEventStore', () => {
 
     void it('stores the timestamp passed in the message metadata as the created time', async () => {
       const passedIn = new Date('2026-12-01T08:00:00Z');
-      const store = storeAt(appendedAt);
+      await using store = storeAt(appendedAt);
       const streamName = `shopping_cart-${uuid()}`;
-      onTestFinished(() => store.close());
 
       await store.appendToStream(streamName, [
         {
@@ -1387,9 +1405,8 @@ void describe('PostgreSQLEventStore', () => {
 
     void it('stores an ISO 8601 string timestamp passed in the message metadata as the created time', async () => {
       const passedIn = new Date('2026-12-01T08:00:00Z');
-      const store = storeAt(appendedAt);
+      await using store = storeAt(appendedAt);
       const streamName = `shopping_cart-${uuid()}`;
-      onTestFinished(() => store.close());
 
       await store.appendToStream(streamName, [
         {
@@ -1412,9 +1429,8 @@ void describe('PostgreSQLEventStore', () => {
     });
 
     void it('stores the store clock time when the timestamp passed in the message metadata is not a date', async () => {
-      const store = storeAt(appendedAt);
+      await using store = storeAt(appendedAt);
       const streamName = `shopping_cart-${uuid()}`;
-      onTestFinished(() => store.close());
 
       await store.appendToStream(streamName, [
         {

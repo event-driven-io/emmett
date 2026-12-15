@@ -8,7 +8,7 @@ import {
 } from '@event-driven-io/emmett';
 import type { Hono } from 'hono';
 import { randomUUID } from 'node:crypto';
-import { beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { getApplication } from '../../application';
 import { HeaderNames, toWeakETag } from '../../etag';
 import {
@@ -26,6 +26,7 @@ void describe('Application logic with optimistic concurrency', () => {
 
   beforeEach(() => {
     eventStore = getInMemoryEventStore();
+    onTestFinished(() => eventStore.close());
     app = getApplication({ apis: [shoppingCartApi(eventStore)] });
   });
 

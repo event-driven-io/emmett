@@ -117,7 +117,7 @@ void describe('truncateTables', () => {
 
   void it('truncates only the event store configured database schema through schema.dangerous.truncate', async () => {
     // Given
-    const first = getSQLiteEventStore({
+    await using first = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName,
       schema: {
@@ -125,18 +125,13 @@ void describe('truncateTables', () => {
         databaseSchemaName: 'events',
       },
     });
-    const second = getSQLiteEventStore({
+    await using second = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName,
       schema: {
         autoMigration: 'CreateOrUpdate',
         databaseSchemaName: 'other_events',
       },
-    });
-
-    onTestFinished(async () => {
-      await first.close();
-      await second.close();
     });
 
     await first.appendToStream(`shopping_cart-${uuid()}`, events);

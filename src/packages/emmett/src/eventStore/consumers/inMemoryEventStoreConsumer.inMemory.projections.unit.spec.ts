@@ -26,6 +26,7 @@ void describe('In-memory event store started consumer', () => {
 
   beforeEach(() => {
     eventStore = getInMemoryEventStore();
+    onTestFinished(() => eventStore.close());
     summaries = database.collection(shoppingCartsSummaryCollectionName);
   });
 
@@ -76,12 +77,11 @@ void describe('In-memory event store started consumer', () => {
           projection: shoppingCartsSummaryProjection,
           connectionOptions: { database },
         });
-        const consumer = eventStore.consumer({
+        await using consumer = eventStore.consumer({
           processors: [inMemoryProcessor],
         });
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, [
@@ -119,12 +119,11 @@ void describe('In-memory event store started consumer', () => {
           connectionOptions: { database },
           startFrom: { lastCheckpoint: startPosition },
         });
-        const consumer = eventStore.consumer({
+        await using consumer = eventStore.consumer({
           processors: [inMemoryProcessor],
         });
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, [
@@ -161,12 +160,11 @@ void describe('In-memory event store started consumer', () => {
           connectionOptions: { database },
           startFrom: 'CURRENT',
         });
-        const consumer = eventStore.consumer({
+        await using consumer = eventStore.consumer({
           processors: [inMemoryProcessor],
         });
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, [
@@ -205,7 +203,7 @@ void describe('In-memory event store started consumer', () => {
           startFrom: 'CURRENT',
           stopAfter: (event) => event.metadata.globalPosition === startPosition,
         });
-        const consumer = eventStore.consumer({
+        await using consumer = eventStore.consumer({
           processors: [inMemoryProcessor],
         });
 
@@ -213,7 +211,6 @@ void describe('In-memory event store started consumer', () => {
         await consumer.stop();
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, [
@@ -256,21 +253,19 @@ void describe('In-memory event store started consumer', () => {
               event.metadata.globalPosition === startPosition,
           });
 
-        const consumer = eventStore.consumer({
+        await using consumer = eventStore.consumer({
           processors: [inMemoryProcessor()],
         });
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
         await consumer.close();
 
-        const newConsumer = eventStore.consumer({
+        await using newConsumer = eventStore.consumer({
           processors: [inMemoryProcessor()],
         });
 
         void newConsumer.start();
-        onTestFinished(() => newConsumer.close());
         await newConsumer.whenStarted();
 
         await eventStore.appendToStream(streamName, [

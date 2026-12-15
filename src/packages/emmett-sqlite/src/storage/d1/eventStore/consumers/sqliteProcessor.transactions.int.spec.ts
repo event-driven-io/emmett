@@ -96,7 +96,7 @@ void describe('SQLite processor transaction handling', () => {
       const guestStayAccountIds = [uuid()];
       const now = Clock.nowDate();
 
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: d1EventStoreDriver,
         database,
       });
@@ -130,7 +130,6 @@ void describe('SQLite processor transaction handling', () => {
       });
 
       // When
-      onTestFinished(() => consumer.close());
 
       await handleWorkflowWithSeparateInbox(eventStore, {
         type: 'InitiateGroupCheckout',

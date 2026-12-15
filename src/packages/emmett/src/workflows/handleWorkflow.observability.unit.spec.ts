@@ -45,7 +45,7 @@ describe('WorkflowHandler observability', () => {
           now: new Date('2026-01-01T00:00:00.000Z'),
         },
       };
-      const store = getInMemoryEventStore();
+      await using store = getInMemoryEventStore();
       const handle = WorkflowHandler({
         ...workflowOptions,
         mapWorkflowId,
@@ -415,7 +415,7 @@ describe('WorkflowHandler observability', () => {
       workflowName: 'GroupCheckoutWorkflow',
       workflowId: groupCheckoutId,
     });
-    const store = getInMemoryEventStore();
+    await using store = getInMemoryEventStore();
     const handle = WorkflowHandler(workflowOptions);
     await handle(store, {
       type: 'InitiateGroupCheckout',
@@ -534,7 +534,7 @@ describe('WorkflowHandler observability', () => {
 
   it('records the stream version after on the workflow span for an input it already processed', async () => {
     const groupCheckoutId = 'group-checkout-duplicate';
-    const store = getInMemoryEventStore();
+    await using store = getInMemoryEventStore();
     const handle = WorkflowHandler(workflowOptions);
     const checkedOut = {
       type: 'GuestCheckedOut' as const,

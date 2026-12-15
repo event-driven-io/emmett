@@ -12,7 +12,7 @@ import {
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { v4 as uuid } from 'uuid';
-import { aroundEach, describe, it, onTestFinished } from 'vitest';
+import { aroundEach, describe, it } from 'vitest';
 import {
   durableObjectEventStoreDriver,
   type DurableObjectEventStoreOptions,
@@ -71,7 +71,7 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
     async () => {
       // Given
       const processed: GuestStayEvent[] = [];
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: durableObjectEventStoreDriver,
         storage,
       });
@@ -90,7 +90,6 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
 
       // When
       void consumer.start();
-      onTestFinished(() => consumer.close());
       await consumer.whenStarted();
 
       await eventStore.appendToStream(`guestStay-${guestId}`, events);
@@ -111,7 +110,7 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
     async () => {
       // Given
       const processed: GuestStayEvent[] = [];
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: durableObjectEventStoreDriver,
         storage,
       });
@@ -130,7 +129,6 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
 
       // When
       void consumer.start();
-      onTestFinished(() => consumer.close());
       await consumer.whenStarted();
 
       const appendResult = await eventStore.appendToStream(
@@ -153,7 +151,7 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
     withDeadline,
     async () => {
       // Given
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: durableObjectEventStoreDriver,
         storage,
       });
@@ -168,7 +166,6 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
       ]);
 
       void consumer.start();
-      onTestFinished(() => consumer.close());
       await consumer.whenStarted();
 
       // When

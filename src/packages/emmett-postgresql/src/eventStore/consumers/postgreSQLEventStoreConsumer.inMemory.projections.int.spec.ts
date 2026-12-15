@@ -12,7 +12,7 @@ import {
   type ReadEvent,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
+import { afterAll, beforeAll, describe, it } from 'vitest';
 import {
   sharedPostgreSQLDatabase,
   type PostgreSQLTestDatabase,
@@ -116,12 +116,11 @@ void describe('PostgreSQL event store started consumer', () => {
           projection: shoppingCartsSummaryProjection,
           connectionOptions: { database },
         });
-        const consumer = postgreSQLEventStoreConsumer<ShoppingCartSummaryEvent>(
-          {
+        await using consumer =
+          postgreSQLEventStoreConsumer<ShoppingCartSummaryEvent>({
             connectionString,
             processors: [inMemoryProcessor],
-          },
-        );
+          });
 
         // When
         const shoppingCartId = `shoppingCart:${uuid()}`;
@@ -140,7 +139,6 @@ void describe('PostgreSQL event store started consumer', () => {
         ];
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, events);
@@ -193,15 +191,13 @@ void describe('PostgreSQL event store started consumer', () => {
           },
         });
 
-        const consumer = postgreSQLEventStoreConsumer<ShoppingCartSummaryEvent>(
-          {
+        await using consumer =
+          postgreSQLEventStoreConsumer<ShoppingCartSummaryEvent>({
             connectionString,
             processors: [inMemoryProcessor],
-          },
-        );
+          });
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, events);
@@ -252,15 +248,13 @@ void describe('PostgreSQL event store started consumer', () => {
           startFrom: 'CURRENT',
         });
 
-        const consumer = postgreSQLEventStoreConsumer<ShoppingCartSummaryEvent>(
-          {
+        await using consumer =
+          postgreSQLEventStoreConsumer<ShoppingCartSummaryEvent>({
             connectionString,
             processors: [inMemoryProcessor],
-          },
-        );
+          });
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, events);
@@ -312,19 +306,17 @@ void describe('PostgreSQL event store started consumer', () => {
           stopAfter: (event) => event.metadata.globalPosition === startPosition,
         });
 
-        const consumer = postgreSQLEventStoreConsumer<ShoppingCartSummaryEvent>(
-          {
+        await using consumer =
+          postgreSQLEventStoreConsumer<ShoppingCartSummaryEvent>({
             connectionString,
             processors: [inMemoryProcessor],
-          },
-        );
+          });
 
         // When
         await consumer.start();
         await consumer.stop();
 
         void consumer.start();
-        onTestFinished(() => consumer.close());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, events);
@@ -376,27 +368,24 @@ void describe('PostgreSQL event store started consumer', () => {
           stopAfter: (event) => event.metadata.globalPosition === startPosition,
         });
 
-        const consumer = postgreSQLEventStoreConsumer<ShoppingCartSummaryEvent>(
-          {
+        await using consumer =
+          postgreSQLEventStoreConsumer<ShoppingCartSummaryEvent>({
             connectionString,
             processors: [inMemoryProcessor],
-          },
-        );
+          });
 
         // When
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
         await consumer.close();
 
-        const newConsumer = postgreSQLEventStoreConsumer({
+        await using newConsumer = postgreSQLEventStoreConsumer({
           connectionString,
           processors: [inMemoryProcessor],
         });
 
         void newConsumer.start();
-        onTestFinished(() => newConsumer.close());
         await newConsumer.whenStarted();
 
         await eventStore.appendToStream(streamName, events);
@@ -506,7 +495,7 @@ void describe('PostgreSQL event store started consumer', () => {
         ] as ProductItemAdded[],
       );
       const inlineProjected: ReadEvent<ProductItemAdded>[] = [];
-      const storeWithInlineProjection = getPostgreSQLEventStore({
+      await using storeWithInlineProjection = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString,
         projections: projections.inline([
@@ -538,11 +527,6 @@ void describe('PostgreSQL event store started consumer', () => {
 
       const consumer = storeWithInlineProjection.consumer({
         processors: [inMemoryProcessor],
-      });
-
-      onTestFinished(async () => {
-        await consumer.close();
-        await storeWithInlineProjection.close();
       });
 
       await consumer.start();

@@ -168,17 +168,13 @@ void describe.each(postgreSQLConnectionModes)(
         .events;
       const checkpoint1: ProcessorCheckpoint = events[0]!.metadata.checkpoint!;
 
-      const firstConsumer = postgreSQLEventStoreConsumer<OrderPlaced>({
+      await using firstConsumer = postgreSQLEventStoreConsumer<OrderPlaced>({
         connectionString,
         pulling: { pullingFrequencyInMs: 20, batchSize: 10 },
       });
-      const secondConsumer = postgreSQLEventStoreConsumer<OrderPlaced>({
+      await using secondConsumer = postgreSQLEventStoreConsumer<OrderPlaced>({
         connectionString,
         pulling: { pullingFrequencyInMs: 20, batchSize: 10 },
-      });
-      onTestFinished(async () => {
-        await firstConsumer.close();
-        await secondConsumer.close();
       });
 
       firstConsumer.reactor<OrderPlaced>({

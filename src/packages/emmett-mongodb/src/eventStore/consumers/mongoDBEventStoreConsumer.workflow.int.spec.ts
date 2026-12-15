@@ -124,21 +124,17 @@ void describe('MongoDB event store workflow processor', () => {
   });
 
   beforeEach(async () => {
-    const client = new MongoClient(connectionString, {
+    await using client = new MongoClient(connectionString, {
       directConnection: true,
     });
     await client.connect();
 
-    try {
-      const db = client.db(database.databaseName);
-      const collections = await db.collections();
+    const db = client.db(database.databaseName);
+    const collections = await db.collections();
 
-      await Promise.all(
-        collections.map((collection) => collection.deleteMany({})),
-      );
-    } finally {
-      await client.close();
-    }
+    await Promise.all(
+      collections.map((collection) => collection.deleteMany({})),
+    );
   });
 
   afterAll(async () => {
@@ -150,7 +146,7 @@ void describe('MongoDB event store workflow processor', () => {
     const guestId = uuid();
     const nonExistentStreamId = uuid();
 
-    const consumer = mongoDBEventStoreConsumer({
+    await using consumer = mongoDBEventStoreConsumer({
       connectionString,
       clientOptions: { directConnection: true },
     });
@@ -163,8 +159,6 @@ void describe('MongoDB event store workflow processor', () => {
       ...workflowProcessorOptions,
       getWorkflowId: () => null,
     });
-
-    onTestFinished(() => consumer.close());
 
     void consumer.start();
 
@@ -192,7 +186,7 @@ void describe('MongoDB event store workflow processor', () => {
       const guestStayAccountIds = [uuid()];
       const now = Clock.nowDate();
 
-      const consumer = mongoDBEventStoreConsumer({
+      await using consumer = mongoDBEventStoreConsumer({
         connectionString,
         clientOptions: { directConnection: true },
       });
@@ -205,8 +199,6 @@ void describe('MongoDB event store workflow processor', () => {
         ...workflowProcessorOptions,
         separateInputInboxFromProcessing: false,
       });
-
-      onTestFinished(() => consumer.close());
 
       void consumer.start();
 
@@ -256,13 +248,11 @@ void describe('MongoDB event store workflow processor', () => {
         workflowId: groupCheckoutId,
       });
       const committed: string[] = [];
-      const client = new MongoClient(connectionString, {
+      await using client = new MongoClient(connectionString, {
         directConnection: true,
       });
 
-      onTestFinished(() => client.close());
-
-      const store = getMongoDBEventStore({
+      await using store = getMongoDBEventStore({
         client,
         hooks: {
           onAfterCommit: (events) => {
@@ -283,8 +273,6 @@ void describe('MongoDB event store workflow processor', () => {
           message.type === 'GroupCheckoutInitiated' &&
           message.data.groupCheckoutId === groupCheckoutId,
       });
-
-      onTestFinished(() => consumer.close());
 
       await handleWorkflowWithSeparateInbox(eventStore, {
         type: 'InitiateGroupCheckout',
@@ -316,23 +304,21 @@ void describe('MongoDB event store workflow processor', () => {
         workflowId: groupCheckoutId,
       });
       const committed: string[] = [];
-      const consumerClient = new MongoClient(connectionString, {
+      await using consumerClient = new MongoClient(connectionString, {
         directConnection: true,
       });
       const workflowDatabase = sharedMongoDBDatabase();
-      const workflowClient = new MongoClient(
+      await using workflowClient = new MongoClient(
         workflowDatabase.connectionString,
         { directConnection: true },
       );
-      const workflowStore = getMongoDBEventStore({ client: workflowClient });
-
-      onTestFinished(async () => {
-        await consumerClient.close();
-        await workflowClient.close();
-        await workflowDatabase.close();
+      await using workflowStore = getMongoDBEventStore({
+        client: workflowClient,
       });
 
-      const store = getMongoDBEventStore({
+      onTestFinished(() => workflowDatabase.close());
+
+      await using store = getMongoDBEventStore({
         client: consumerClient,
         hooks: {
           onAfterCommit: (events) => {
@@ -354,8 +340,6 @@ void describe('MongoDB event store workflow processor', () => {
           message.type === 'GroupCheckoutInitiated' &&
           message.data.groupCheckoutId === groupCheckoutId,
       });
-
-      onTestFinished(() => consumer.close());
 
       await handleWorkflowWithSeparateInbox(eventStore, {
         type: 'InitiateGroupCheckout',
@@ -397,7 +381,7 @@ void describe('MongoDB event store workflow processor', () => {
       const guestStayAccountIds = [uuid(), uuid()];
       const now = Clock.nowDate();
 
-      const consumer = mongoDBEventStoreConsumer({
+      await using consumer = mongoDBEventStoreConsumer({
         connectionString,
         clientOptions: { directConnection: true },
       });
@@ -413,8 +397,6 @@ void describe('MongoDB event store workflow processor', () => {
           message.type === 'GroupCheckoutInitiated' &&
           message.data.groupCheckoutId === groupCheckoutId,
       });
-
-      onTestFinished(() => consumer.close());
 
       await handleWorkflowWithSeparateInbox(eventStore, {
         type: 'InitiateGroupCheckout',
@@ -462,7 +444,7 @@ void describe('MongoDB event store workflow processor', () => {
         metadata: { messageId: uuid() },
       };
 
-      const consumer = mongoDBEventStoreConsumer({
+      await using consumer = mongoDBEventStoreConsumer({
         connectionString,
         clientOptions: { directConnection: true },
       });
@@ -472,8 +454,6 @@ void describe('MongoDB event store workflow processor', () => {
         PaymentCapture,
         CapturePayment
       >(paymentCaptureOptions);
-
-      onTestFinished(() => consumer.close());
 
       void consumer.start();
 
@@ -518,7 +498,7 @@ void describe('MongoDB event store workflow processor', () => {
         metadata: { messageId: uuid() },
       });
 
-      const consumer = mongoDBEventStoreConsumer({
+      await using consumer = mongoDBEventStoreConsumer({
         connectionString,
         clientOptions: { directConnection: true },
       });
@@ -532,8 +512,6 @@ void describe('MongoDB event store workflow processor', () => {
         processorId: uuid(),
         stopAfter: (message) => message.data.paymentId === laterPaymentId,
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -573,7 +551,7 @@ void describe('MongoDB event store workflow processor', () => {
       });
 
       const redelivery = EventStoreBehaviours.deliversTwice();
-      const consumer = mongoDBEventStoreConsumer({
+      await using consumer = mongoDBEventStoreConsumer({
         connectionString,
         clientOptions: { directConnection: true },
         behaviours: [redelivery],
@@ -590,8 +568,6 @@ void describe('MongoDB event store workflow processor', () => {
       });
 
       redelivery.times(1);
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -629,7 +605,7 @@ void describe('MongoDB event store workflow processor', () => {
         EventStoreBehaviours.failsOnTheNextCheckpoints();
 
       const processUntilLaterPayment = async () => {
-        const consumer = mongoDBEventStoreConsumer({
+        await using consumer = mongoDBEventStoreConsumer({
           connectionString,
           clientOptions: { directConnection: true },
           behaviours: [checkpointFailures],
@@ -645,8 +621,6 @@ void describe('MongoDB event store workflow processor', () => {
           processorId,
           stopAfter: (message) => message.data.paymentId === laterPaymentId,
         });
-
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
       };
@@ -678,7 +652,7 @@ void describe('MongoDB event store workflow processor', () => {
       const guestStayAccountId = uuid();
       const now = Clock.nowDate();
 
-      const consumer = mongoDBEventStoreConsumer({
+      await using consumer = mongoDBEventStoreConsumer({
         connectionString,
         clientOptions: { directConnection: true },
       });
@@ -712,8 +686,6 @@ void describe('MongoDB event store workflow processor', () => {
           message.type === 'GroupCheckoutCompleted' &&
           message.data.groupCheckoutId === groupCheckoutId,
       });
-
-      onTestFinished(() => consumer.close());
 
       await handleWorkflow(eventStore, {
         type: 'InitiateGroupCheckout',
@@ -754,7 +726,7 @@ void describe('MongoDB event store workflow processor', () => {
       const guestStayAccountIds = [uuid(), uuid()];
       const now = Clock.nowDate();
 
-      const consumer = mongoDBEventStoreConsumer({
+      await using consumer = mongoDBEventStoreConsumer({
         connectionString,
         clientOptions: { directConnection: true },
       });
@@ -788,8 +760,6 @@ void describe('MongoDB event store workflow processor', () => {
           message.type === 'GroupCheckoutCompleted' &&
           message.data.groupCheckoutId === groupCheckoutId,
       });
-
-      onTestFinished(() => consumer.close());
 
       await handleWorkflow(eventStore, {
         type: 'InitiateGroupCheckout',
@@ -843,7 +813,7 @@ void describe('MongoDB event store workflow processor', () => {
         },
       });
 
-      const consumer = mongoDBEventStoreConsumer({
+      await using consumer = mongoDBEventStoreConsumer({
         connectionString,
         clientOptions: { directConnection: true },
       });
@@ -859,8 +829,6 @@ void describe('MongoDB event store workflow processor', () => {
           message.type === 'GroupCheckoutCompleted' &&
           message.data.groupCheckoutId === groupCheckoutId,
       });
-
-      onTestFinished(() => consumer.close());
 
       await eventStore.appendToStream(`guestStay-${guestId}`, [
         {

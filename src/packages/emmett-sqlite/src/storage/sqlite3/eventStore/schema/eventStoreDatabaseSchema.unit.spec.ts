@@ -32,19 +32,17 @@ void describe('SQLite event store database schemas', () => {
   const describeSQLite = (sql: SQL | SQL[]): string =>
     sqliteFormatter.describe(sql, { serializer: JSONSerializer });
 
-  void it('includes custom migrations in the schema SQL and migration list', () => {
+  void it('includes custom migrations in the schema SQL and migration list', async () => {
     // #region sqlite-custom-migrations
     const migration = sqlMigration('country_codes:create', [
       SQL`CREATE TABLE country_codes (code TEXT PRIMARY KEY, name TEXT)`,
     ]);
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       schema: { autoMigration: 'None', migrations: [migration] },
     });
     // #endregion sqlite-custom-migrations
-
-    onTestFinished(() => eventStore.close());
 
     assertEqual(migration, eventStore.schema.migrations.at(-1));
     assertEqual(migration, eventStore.schema.component.migrations().at(-1));
@@ -53,7 +51,7 @@ void describe('SQLite event store database schemas', () => {
     );
   });
 
-  void it('includes nested schema components before custom SQL migrations in schema inspection', () => {
+  void it('includes nested schema components before custom SQL migrations in schema inspection', async () => {
     const first = sqlMigration('app:first', [
       SQL`CREATE TABLE app_first (id TEXT PRIMARY KEY)`,
     ]);
@@ -71,13 +69,11 @@ void describe('SQLite event store database schemas', () => {
       }),
       schemaComponent('app:second', { migrations: () => [second] }),
     ]);
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       schema: { autoMigration: 'None', components, migrations: [last] },
     });
-
-    onTestFinished(() => eventStore.close());
 
     assertDeepEqual(
       ['app:first', 'app:second', 'app:last'],
@@ -96,14 +92,14 @@ void describe('SQLite event store database schemas', () => {
     );
   });
 
-  void it('lists identical migrations shared by components and custom SQL only once', () => {
+  void it('lists identical migrations shared by components and custom SQL only once', async () => {
     const migration = sqlMigration('app:shared', [
       SQL`CREATE TABLE app_shared (id TEXT PRIMARY KEY)`,
     ]);
     const component = schemaComponent('app:shared', {
       migrations: () => [migration],
     });
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       schema: {
@@ -112,7 +108,6 @@ void describe('SQLite event store database schemas', () => {
         migrations: [migration],
       },
     });
-    onTestFinished(() => eventStore.close());
 
     assertEqual(
       1,
@@ -125,8 +120,8 @@ void describe('SQLite event store database schemas', () => {
     );
   });
 
-  void it('rejects conflicting migration names across components and custom SQL', () => {
-    const eventStore = getSQLiteEventStore({
+  void it('rejects conflicting migration names across components and custom SQL', async () => {
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       schema: {
@@ -147,7 +142,6 @@ void describe('SQLite event store database schemas', () => {
         ],
       },
     });
-    onTestFinished(() => eventStore.close());
 
     assertThrows(
       () => eventStore.schema.migrations,
@@ -346,14 +340,12 @@ void describe('SQLite event store database schemas', () => {
     assertFalse(renderedSQL.includes('CREATE SCHEMA'));
   });
 
-  void it('renders the same configured schema SQL from the event store and migrations', () => {
-    const eventStore = getSQLiteEventStore({
+  void it('renders the same configured schema SQL from the event store and migrations', async () => {
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       schema: { autoMigration: 'None', databaseSchemaName: 'events' },
     });
-
-    onTestFinished(() => void eventStore.close());
 
     assertEqual(
       describeSQLite(eventStoreSchemaSQL({ databaseSchemaName: 'events' })),
@@ -361,8 +353,8 @@ void describe('SQLite event store database schemas', () => {
     );
   });
 
-  void it('prints the schema SQL it describes', () => {
-    const eventStore = getSQLiteEventStore({
+  void it('prints the schema SQL it describes', async () => {
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       schema: { autoMigration: 'None', databaseSchemaName: 'events' },
@@ -373,7 +365,6 @@ void describe('SQLite event store database schemas', () => {
 
     onTestFinished(() => {
       console.log = log;
-      void eventStore.close();
     });
 
     eventStore.schema.print();

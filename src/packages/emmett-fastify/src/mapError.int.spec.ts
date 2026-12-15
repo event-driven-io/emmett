@@ -6,7 +6,7 @@ import {
   ProblemDocument,
 } from '@event-driven-io/emmett';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { describe, it, onTestFinished } from 'vitest';
+import { describe, it } from 'vitest';
 import { getApplication, problemDetailsErrorHandler } from '.';
 
 const applicationThrowing = (error: Error) =>
@@ -238,7 +238,7 @@ void describe('Error thrown in a Fastify route with mapError', () => {
 void describe('problemDetailsErrorHandler set on a Fastify app', () => {
   void it('returns problem details for an error thrown in a route', async () => {
     // #region fastify-problem-details-error-handler
-    const app = Fastify();
+    await using app = Fastify();
     app.setErrorHandler(problemDetailsErrorHandler());
     app.post('/bookings', () => {
       throw new EmmettError({
@@ -247,8 +247,6 @@ void describe('problemDetailsErrorHandler set on a Fastify app', () => {
       });
     });
     // #endregion fastify-problem-details-error-handler
-
-    onTestFinished(() => app.close());
 
     const response = await app.inject({ method: 'POST', url: '/bookings' });
 

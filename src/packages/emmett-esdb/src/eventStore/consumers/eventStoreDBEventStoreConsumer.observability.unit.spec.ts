@@ -30,7 +30,7 @@ describe('EventStoreDB consumer observability', () => {
   it('passes consumer observability to processors registered from it', async () => {
     const tracer = collectingTracer();
     const meter = collectingMeter();
-    const consumer = eventStoreDBEventStoreConsumer({
+    await using consumer = eventStoreDBEventStoreConsumer({
       client: {} as EventStoreDBClient,
       observability: { tracer, meter },
     });
@@ -53,7 +53,7 @@ describe('EventStoreDB consumer observability', () => {
     const consumerTracer = collectingTracer();
     const processorTracer = collectingTracer();
     const meter = collectingMeter();
-    const consumer = eventStoreDBEventStoreConsumer({
+    await using consumer = eventStoreDBEventStoreConsumer({
       client: {} as EventStoreDBClient,
       observability: { tracer: consumerTracer, meter },
     });
@@ -77,7 +77,7 @@ describe('EventStoreDB consumer observability', () => {
   });
 
   it('keeps logging disabled by default', async () => {
-    const consumer = eventStoreDBEventStoreConsumer({
+    await using consumer = eventStoreDBEventStoreConsumer({
       client: {} as EventStoreDBClient,
     });
     const processor = consumer.reactor({

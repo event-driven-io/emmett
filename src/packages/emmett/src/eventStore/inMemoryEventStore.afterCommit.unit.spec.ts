@@ -16,7 +16,7 @@ void describe('InMemoryEventStore onAfterCommit', () => {
   void it('calls onAfterCommit hook after events append', async () => {
     // Given
     const appendedEvents: InMemoryReadEvent[] = [];
-    const eventStore = getInMemoryEventStore({
+    await using eventStore = getInMemoryEventStore({
       hooks: {
         onAfterCommit: (events) => {
           appendedEvents.push(...events);
@@ -48,7 +48,7 @@ void describe('InMemoryEventStore onAfterCommit', () => {
   void it('calls onAfterCommit hook exactly once for each events append', async () => {
     // Given
     const appendedEvents: InMemoryReadEvent[] = [];
-    const eventStore = getInMemoryEventStore({
+    await using eventStore = getInMemoryEventStore({
       hooks: {
         onAfterCommit: (events) => {
           appendedEvents.push(...events);
@@ -93,7 +93,7 @@ void describe('InMemoryEventStore onAfterCommit', () => {
   void it('silently fails when onAfterCommit hook failed but still keeps events', async () => {
     // Given
     const appendedEvents: InMemoryReadEvent[] = [];
-    const eventStore = getInMemoryEventStore({
+    await using eventStore = getInMemoryEventStore({
       hooks: {
         onAfterCommit: (events) => {
           appendedEvents.push(...events);

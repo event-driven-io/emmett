@@ -423,9 +423,7 @@ void describe('SQLite projection schema', () => {
     'creates no projection tables in projector initialization when the consumer skips migrations',
     withDeadline,
     async () => {
-      const store = eventStore({ schema: { autoMigration: 'None' } });
-
-      onTestFinished(() => store.close());
+      await using store = eventStore({ schema: { autoMigration: 'None' } });
 
       await store.schema.migrate();
 
@@ -438,8 +436,6 @@ void describe('SQLite projection schema', () => {
         projection: shoppingCartProjection(collectionName),
       });
 
-      onTestFinished(() => consumer.close());
-
       await consumer.start();
 
       assertFalse(await tableExists(pool.execute, collectionName));
@@ -450,9 +446,7 @@ void describe('SQLite projection schema', () => {
     'creates no projection tables in projector initialization when the event store skips migrations',
     withDeadline,
     async () => {
-      const store = eventStore({ schema: { autoMigration: 'None' } });
-
-      onTestFinished(() => store.close());
+      await using store = eventStore({ schema: { autoMigration: 'None' } });
 
       await store.schema.migrate();
 
@@ -463,8 +457,6 @@ void describe('SQLite projection schema', () => {
         processorId: `processor:${uuid()}`,
         projection: shoppingCartProjection(collectionName),
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -476,9 +468,7 @@ void describe('SQLite projection schema', () => {
     'fails to start the consumer when projection migrations are pending and the consumer ensures migrations',
     withDeadline,
     async () => {
-      const store = eventStore({ schema: { autoMigration: 'None' } });
-
-      onTestFinished(() => store.close());
+      await using store = eventStore({ schema: { autoMigration: 'None' } });
 
       await store.schema.migrate();
 
@@ -490,8 +480,6 @@ void describe('SQLite projection schema', () => {
         processorId: `processor:${uuid()}`,
         projection: shoppingCartProjection(collectionName),
       });
-
-      onTestFinished(() => consumer.close());
 
       await assertRejects(
         consumer.start(),
@@ -539,14 +527,12 @@ void describe('SQLite projection schema', () => {
   void it(
     'rejects registering a projector for an event store async projection that the consumer already includes',
     withDeadline,
-    () => {
+    async () => {
       const projection = shoppingCartProjection(collectionName);
-      const store = eventStore({
+      await using store = eventStore({
         schema: { autoMigration: 'None' },
         projections: [{ type: 'async', projection }],
       });
-
-      onTestFinished(() => store.close());
 
       const consumer = store.consumer<ProductItemAdded>({
         includeAsyncProjections: true,
@@ -562,14 +548,12 @@ void describe('SQLite projection schema', () => {
   void it(
     'rejects creating a consumer that includes the event store async projections and gets a projector for one of them',
     withDeadline,
-    () => {
+    async () => {
       const projection = shoppingCartProjection(collectionName);
-      const store = eventStore({
+      await using store = eventStore({
         schema: { autoMigration: 'None' },
         projections: [{ type: 'async', projection }],
       });
-
-      onTestFinished(() => store.close());
 
       assertThrows(
         () =>
@@ -587,12 +571,10 @@ void describe('SQLite projection schema', () => {
     withDeadline,
     async () => {
       const projection = shoppingCartProjection(collectionName);
-      const store = eventStore({
+      await using store = eventStore({
         schema: { autoMigration: 'None' },
         projections: [{ type: 'async', projection }],
       });
-
-      onTestFinished(() => store.close());
 
       await store.schema.migrate();
       await store.appendToStream(`shopping_cart-${uuid()}`, [
@@ -603,8 +585,6 @@ void describe('SQLite projection schema', () => {
         stopWhen: { noMessagesLeft: true },
       });
       consumer.projector({ projection });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -625,14 +605,12 @@ void describe('SQLite projection schema', () => {
     'does not run the event store async projections when the consumer does not include them',
     withDeadline,
     async () => {
-      const store = eventStore({
+      await using store = eventStore({
         schema: { autoMigration: 'None' },
         projections: [
           { type: 'async', projection: shoppingCartProjection(collectionName) },
         ],
       });
-
-      onTestFinished(() => store.close());
 
       await store.schema.migrate();
       await store.appendToStream(`shopping_cart-${uuid()}`, [
@@ -646,8 +624,6 @@ void describe('SQLite projection schema', () => {
         processorId: `processor:${uuid()}`,
         eachMessage: () => {},
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -894,14 +870,13 @@ void describe('SQLite projection schema', () => {
       'inherits custom migrations when a consumer starts with %s',
       withDeadline,
       async (autoMigration) => {
-        const provisioningStore = eventStore({
+        await using provisioningStore = eventStore({
           schema: { autoMigration: 'None' },
         });
-        onTestFinished(() => provisioningStore.close());
 
         await provisioningStore.schema.migrate();
 
-        const store = eventStore({
+        await using store = eventStore({
           schema: { migrations: [createSettings()] },
         });
         const consumer = store.consumer({
@@ -911,10 +886,6 @@ void describe('SQLite projection schema', () => {
         consumer.reactor<ProductItemAdded>({
           processorId: 'custom-migrations',
           eachMessage: () => {},
-        });
-        onTestFinished(async () => {
-          await consumer.close();
-          await store.close();
         });
 
         if (autoMigration === 'EnsureMigrated') {
@@ -1063,14 +1034,13 @@ void describe('SQLite projection schema', () => {
       'inherits schema components when a consumer starts with %s',
       withDeadline,
       async (autoMigration) => {
-        const provisioningStore = eventStore({
+        await using provisioningStore = eventStore({
           schema: { autoMigration: 'None' },
         });
-        onTestFinished(() => provisioningStore.close());
 
         await provisioningStore.schema.migrate();
 
-        const store = eventStore({
+        await using store = eventStore({
           schema: {
             components: [
               schemaComponent('app:settings', {
@@ -1086,10 +1056,6 @@ void describe('SQLite projection schema', () => {
         consumer.reactor<ProductItemAdded>({
           processorId: 'custom-components',
           eachMessage: () => {},
-        });
-        onTestFinished(async () => {
-          await consumer.close();
-          await store.close();
         });
 
         if (autoMigration === 'EnsureMigrated') {

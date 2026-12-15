@@ -479,7 +479,7 @@ void describe('Rebuilding PostgreSQL Projections', () => {
             },
           );
 
-        const consumer1 = rebuildPostgreSQLProjections({
+        await using consumer1 = rebuildPostgreSQLProjections({
           connectionString,
           projection,
           pulling: { batchSize: 1 },

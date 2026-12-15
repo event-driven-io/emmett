@@ -266,7 +266,7 @@ void describe('SQLiteEventStore', () => {
   });
 
   void it('should automatically create schema', async () => {
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: durableObjectEventStoreDriver,
       schema: {
         autoMigration: 'CreateOrUpdate',
@@ -293,7 +293,7 @@ void describe('SQLiteEventStore', () => {
   });
 
   void it('should not overwrite event store if it exists', async () => {
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       schema: {
         autoMigration: 'CreateOrUpdate',
       },
@@ -317,7 +317,7 @@ void describe('SQLiteEventStore', () => {
 
     assertIsNotNull(events);
     assertEqual(1, events.length);
-    const sameEventStore = getSQLiteEventStore({
+    await using sameEventStore = getSQLiteEventStore({
       driver: durableObjectEventStoreDriver,
       schema: {
         autoMigration: 'CreateOrUpdate',
@@ -333,7 +333,7 @@ void describe('SQLiteEventStore', () => {
 
   void it('should allow events to be processed in the onBeforeCommit hook', async () => {
     const savedEvents = [];
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: durableObjectEventStoreDriver,
       schema: {
         autoMigration: 'CreateOrUpdate',
@@ -363,7 +363,7 @@ void describe('SQLiteEventStore', () => {
 
   void it('should pass the stream positions of the appended events to the onBeforeCommit hook', async () => {
     const streamPositions: bigint[] = [];
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: durableObjectEventStoreDriver,
       schema: {
         autoMigration: 'CreateOrUpdate',
@@ -400,7 +400,7 @@ void describe('SQLiteEventStore', () => {
 
   void it('should pass the stream positions of the appended events to inline projections', async () => {
     const streamPositions: bigint[] = [];
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: durableObjectEventStoreDriver,
       schema: {
         autoMigration: 'CreateOrUpdate',
@@ -848,7 +848,7 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
       { type: 'ProductItemAdded', data: { productItem } },
     ]);
 
-    const consumer = eventStore.consumer<ShoppingCartEvent>({
+    await using consumer = eventStore.consumer<ShoppingCartEvent>({
       stopWhen: { noMessagesLeft: true },
     });
     consumer.reactor({
@@ -856,8 +856,6 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
       canHandle: ['ProductItemAdded'],
       eachMessage: () => {},
     });
-
-    onTestFinished(() => consumer.close());
 
     await consumer.start();
 
@@ -988,7 +986,7 @@ void describe('SQLiteEventStore upcasting', () => {
   );
 
   void it('should upcast ISO string to Date and string to BigInt when aggregating', async () => {
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: durableObjectEventStoreDriver,
       schema: { autoMigration: 'CreateOrUpdate' },
       storage,

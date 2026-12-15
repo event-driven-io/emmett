@@ -509,14 +509,11 @@ void describe('observability', () => {
       apis: [traceApi],
     });
 
-    const server = startAPI(application, {
+    await using server = startAPI(application, {
       port: 0,
       observability: {
         logger: logger({ log: (event) => records.push(event) }),
       },
-    });
-    onTestFinished(() => {
-      server.close();
     });
 
     await once(server, 'listening');
@@ -548,10 +545,7 @@ void describe('observability', () => {
     });
     const application = getApplication({ apis: [traceApi] });
 
-    const server = startAPI(application, { port: 0 });
-    onTestFinished(() => {
-      server.close();
-    });
+    await using server = startAPI(application, { port: 0 });
 
     await once(server, 'listening');
 
@@ -564,10 +558,7 @@ void describe('observability', () => {
   void it('startAPI listens on port 3000 when the port is left out', async () => {
     const application = getApplication({ apis: [traceApi] });
 
-    const server = startAPI(application, { observability: {} });
-    onTestFinished(() => {
-      server.close();
-    });
+    await using server = startAPI(application, { observability: {} });
 
     await once(server, 'listening');
 
@@ -582,9 +573,8 @@ void describe('observability', () => {
     const stderr = vi.spyOn(process.stderr, 'write');
     const application = getApplication({ apis: [traceApi] });
 
-    const server = startAPI(application, { port: 0 });
+    await using server = startAPI(application, { port: 0 });
     onTestFinished(() => {
-      server.close();
       for (const spy of [...consoleSpies, stdout, stderr]) spy.mockRestore();
     });
 

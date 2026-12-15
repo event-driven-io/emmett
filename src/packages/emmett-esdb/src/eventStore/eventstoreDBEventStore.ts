@@ -4,6 +4,7 @@ import {
   STREAM_DOES_NOT_EXIST,
   STREAM_EXISTS,
   assertExpectedVersionMatchesCurrent,
+  asyncDisposable,
   bigIntProcessorCheckpoint,
   eventStoreCollector,
   eventStoreObservability,
@@ -21,6 +22,7 @@ import {
   type AppendToStreamOptions,
   type AppendToStreamResultWithGlobalPosition,
   type Clock,
+  type Closeable,
   type Event,
   type EventStore,
   type EventStoreObservabilityConfig,
@@ -84,7 +86,16 @@ export type EventStoreDBReadEvent<EventType extends Event = Event> = ReadEvent<
   EventStoreDBReadEventMetadata
 >;
 
-export interface EventStoreDBEventStore extends EventStore<EventStoreDBReadEventMetadata> {
+/**
+ * An event store on an EventStoreDB client you created. Close it with
+ * `close()` or `await using` to close the consumers it created. It leaves
+ * your client open.
+ */
+export interface EventStoreDBEventStore
+  extends
+    EventStore<EventStoreDBReadEventMetadata>,
+    Closeable,
+    AsyncDisposable {
   appendToStream<
     EventType extends Event,
     EventPayloadType extends Event = EventType,
@@ -135,8 +146,16 @@ export const getEventStoreDBEventStore = (
     destination: { name: $all },
   });
   const clock = storeOptions?.clock ?? systemClock;
+  const consumers = new Set<Closeable>();
+
+  const storeResource = asyncDisposable({
+    close: async () => {
+      await Promise.all([...consumers].map((consumer) => consumer.close()));
+    },
+  });
 
   const store: EventStoreDBEventStore = {
+    ...storeResource,
     async aggregateStream<
       State,
       EventType extends Event,
@@ -374,8 +393,8 @@ export const getEventStoreDBEventStore = (
 
     consumer: <ConsumerMessageType extends Message = AnyMessage>(
       consumerOptions?: EventStoreDBEventStoreConsumerConfig<ConsumerMessageType>,
-    ): EventStoreDBEventStoreConsumer<ConsumerMessageType> =>
-      eventStoreDBEventStoreConsumer<ConsumerMessageType>({
+    ): EventStoreDBEventStoreConsumer<ConsumerMessageType> => {
+      const consumer = eventStoreDBEventStoreConsumer<ConsumerMessageType>({
         ...(consumerOptions ?? {}),
         clock: consumerOptions?.clock ?? storeOptions?.clock,
         observability: mergeObservability(
@@ -384,7 +403,10 @@ export const getEventStoreDBEventStore = (
         ),
         client: eventStore,
         messageStore: store,
-      }),
+      });
+      consumers.add(consumer);
+      return consumer;
+    },
 
     streamExists: async (streamName: string): Promise<StreamExistsResult> => {
       try {

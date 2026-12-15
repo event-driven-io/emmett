@@ -61,7 +61,7 @@ void describe('PostgreSQL event store used by a database role that cannot create
         await connectionStringOfRoleWithoutCreate(eventSchemaName);
 
       const ddl = await ddlSentBy(runtimeConnectionString, async () => {
-        const store = getPostgreSQLEventStore({
+        await using store = getPostgreSQLEventStore({
           driver: pgEventStoreDriver,
           connectionString: runtimeConnectionString,
           schema: {
@@ -70,11 +70,7 @@ void describe('PostgreSQL event store used by a database role that cannot create
           },
           projections: [{ type: 'async', projection }],
         });
-        try {
-          await projectEvent(store);
-        } finally {
-          await store.close();
-        }
+        await projectEvent(store);
       });
 
       assertDeepEqual([], ddl);
@@ -94,7 +90,7 @@ void describe('PostgreSQL event store used by a database role that cannot create
         await connectionStringOfRoleWithoutCreate(eventSchemaName);
 
       const ddl = await ddlSentBy(runtimeConnectionString, async () => {
-        const store = getPostgreSQLEventStore({
+        await using store = getPostgreSQLEventStore({
           driver: pgEventStoreDriver,
           connectionString: runtimeConnectionString,
           schema: {
@@ -103,11 +99,7 @@ void describe('PostgreSQL event store used by a database role that cannot create
           },
           projections: [{ type: 'async', projection }],
         });
-        try {
-          await projectEvent(store);
-        } finally {
-          await store.close();
-        }
+        await projectEvent(store);
       });
 
       assertDeepEqual([], ddl);
@@ -126,7 +118,7 @@ void describe('PostgreSQL event store used by a database role that cannot create
         await connectionStringOfRoleWithoutCreate(eventSchemaName);
 
       const ddl = await ddlSentBy(runtimeConnectionString, async () => {
-        const store = getPostgreSQLEventStore({
+        await using store = getPostgreSQLEventStore({
           driver: pgEventStoreDriver,
           connectionString: runtimeConnectionString,
           schema: {
@@ -140,16 +132,12 @@ void describe('PostgreSQL event store used by a database role that cannot create
             },
           ],
         });
-        try {
-          await store
-            .consumer<ProductItemAdded>({
-              includeAsyncProjections: true,
-              stopWhen: { noMessagesLeft: true },
-            })
-            .start();
-        } finally {
-          await store.close();
-        }
+        await store
+          .consumer<ProductItemAdded>({
+            includeAsyncProjections: true,
+            stopWhen: { noMessagesLeft: true },
+          })
+          .start();
       });
 
       assertDeepEqual([], ddl);
@@ -170,7 +158,7 @@ void describe('PostgreSQL event store used by a database role that cannot create
         await connectionStringOfRoleWithoutCreate(eventSchemaName);
 
       const ddl = await ddlSentBy(runtimeConnectionString, async () => {
-        const store = getPostgreSQLEventStore({
+        await using store = getPostgreSQLEventStore({
           driver: pgEventStoreDriver,
           connectionString: runtimeConnectionString,
           schema: {
@@ -184,23 +172,19 @@ void describe('PostgreSQL event store used by a database role that cannot create
             },
           ],
         });
-        try {
-          await assertRejects(
-            store
-              .consumer<ProductItemAdded>({
-                includeAsyncProjections: true,
-                stopWhen: { noMessagesLeft: true },
-              })
-              .start(),
-            (error) =>
-              error instanceof PendingMigrationsError &&
-              error.pendingMigrations.some(({ name }) =>
-                name.includes(collectionName),
-              ),
-          );
-        } finally {
-          await store.close();
-        }
+        await assertRejects(
+          store
+            .consumer<ProductItemAdded>({
+              includeAsyncProjections: true,
+              stopWhen: { noMessagesLeft: true },
+            })
+            .start(),
+          (error) =>
+            error instanceof PendingMigrationsError &&
+            error.pendingMigrations.some(({ name }) =>
+              name.includes(collectionName),
+            ),
+        );
       });
 
       assertDeepEqual([], ddl);
@@ -221,7 +205,7 @@ void describe('PostgreSQL event store used by a database role that cannot create
       let pendingMigrationNames: string[] = [];
 
       const ddl = await ddlSentBy(runtimeConnectionString, async () => {
-        const store = getPostgreSQLEventStore({
+        await using store = getPostgreSQLEventStore({
           driver: pgEventStoreDriver,
           connectionString: runtimeConnectionString,
           schema: {
@@ -235,12 +219,8 @@ void describe('PostgreSQL event store used by a database role that cannot create
             },
           ],
         });
-        try {
-          const result = await store.schema.migrate({ dryRun: 'diff' });
-          pendingMigrationNames = result.applied.map(({ name }) => name);
-        } finally {
-          await store.close();
-        }
+        const result = await store.schema.migrate({ dryRun: 'diff' });
+        pendingMigrationNames = result.applied.map(({ name }) => name);
       });
 
       assertDeepEqual([], ddl);
@@ -257,13 +237,12 @@ void describe('PostgreSQL event store used by a database role that cannot create
     eventSchemaName: string,
     projection?: ReturnType<typeof shoppingCartSummaryProjection>,
   ) => {
-    const owner = getPostgreSQLEventStore({
+    await using owner = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString,
       schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
       projections: projection ? [{ type: 'async', projection }] : [],
     });
-    onTestFinished(() => owner.close());
 
     await owner.schema.migrate();
   };
@@ -342,12 +321,11 @@ void describe('PostgreSQL event store used by a database role that cannot create
   const projectEvent = async (
     store: ReturnType<typeof getPostgreSQLEventStore>,
   ) => {
-    const consumer = store.consumer<ProductItemAdded>({
+    await using consumer = store.consumer<ProductItemAdded>({
       includeAsyncProjections: true,
     });
 
     void consumer.start();
-    onTestFinished(() => consumer.close());
 
     await consumer.whenStarted();
 

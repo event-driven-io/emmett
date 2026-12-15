@@ -11,14 +11,7 @@ import {
   getProjectorId,
   MessageProcessorType,
 } from '@event-driven-io/emmett';
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  it,
-  onTestFinished,
-} from 'vitest';
+import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import { v4 as uuid } from 'uuid';
 import {
   postgreSQLConnectionModes,
@@ -31,10 +24,7 @@ import {
 } from '../postgreSQLEventStore';
 import { postgreSQLRawSQLProjection } from '../projections';
 import { readProcessorCheckpoint } from '../schema/readProcessorCheckpoint';
-import {
-  postgreSQLEventStoreConsumer,
-  type PostgreSQLEventStoreConsumer,
-} from './postgreSQLEventStoreConsumer';
+import { postgreSQLEventStoreConsumer } from './postgreSQLEventStoreConsumer';
 import { DefaultConsumerReadRetryOptions } from '@event-driven-io/emmett';
 import type { PostgreSQLProcessor } from './postgreSQLProcessor';
 import { pgEventStoreDriver } from '../../pg';
@@ -80,7 +70,7 @@ void describe('PostgreSQL event store consumer', () => {
     'creates not-started consumer for the specified connection string',
     withDeadline,
     async () => {
-      const consumer = postgreSQLEventStoreConsumer({
+      await using consumer = postgreSQLEventStoreConsumer({
         connectionString,
         processors: [dummyProcessor],
       });
@@ -93,7 +83,7 @@ void describe('PostgreSQL event store consumer', () => {
 
   void it('runs the init and close hooks it was given', async () => {
     const calls: string[] = [];
-    const consumer = postgreSQLEventStoreConsumer({
+    await using consumer = postgreSQLEventStoreConsumer({
       connectionString,
       processors: [dummyProcessor],
       hooks: {
@@ -142,7 +132,7 @@ void describe('PostgreSQL event store consumer', () => {
     async () => {
       const connectionStringToNotExistingDB =
         'postgresql://postgres:postgres@not-existing-database:5432/postgres';
-      const consumer = postgreSQLEventStoreConsumer({
+      await using consumer = postgreSQLEventStoreConsumer({
         connectionString: connectionStringToNotExistingDB,
         processors: [dummyProcessor],
       });
@@ -154,18 +144,12 @@ void describe('PostgreSQL event store consumer', () => {
   );
 
   void describe('created consumer', withDeadline, () => {
-    let consumer: PostgreSQLEventStoreConsumer;
-
-    beforeEach(() => {
-      consumer = postgreSQLEventStoreConsumer({
+    void it('subscribes to existing event store', async () => {
+      await using consumer = postgreSQLEventStoreConsumer({
         connectionString,
         processors: [dummyProcessor],
       });
 
-      onTestFinished(() => consumer.close());
-    });
-
-    void it('subscribes to existing event store', () => {
       consumer.start().catch(() => assertFails());
 
       assertTrue(consumer.isRunning);
@@ -177,7 +161,7 @@ void describe('PostgreSQL event store consumer', () => {
       async () => {
         const connectionStringToNotExistingDB =
           'postgresql://postgres:postgres@not-existing-database:5432/postgres';
-        const consumerToNotExistingServer = postgreSQLEventStoreConsumer({
+        await using consumerToNotExistingServer = postgreSQLEventStoreConsumer({
           connectionString: connectionStringToNotExistingDB,
           processors: [dummyProcessor],
           resilience: {
@@ -209,7 +193,7 @@ void describe('PostgreSQL event store consumer', () => {
       'fails to start if there are no processors',
       withDeadline,
       async () => {
-        const consumerToNotExistingServer = postgreSQLEventStoreConsumer({
+        await using consumerToNotExistingServer = postgreSQLEventStoreConsumer({
           connectionString,
           processors: [],
         });
@@ -269,6 +253,11 @@ void describe('PostgreSQL event store consumer', () => {
       `stopping not started consumer doesn't fail`,
       withDeadline,
       async () => {
+        await using consumer = postgreSQLEventStoreConsumer({
+          connectionString,
+          processors: [dummyProcessor],
+        });
+
         await consumer.stop();
 
         assertFalse(consumer.isRunning);
@@ -279,6 +268,11 @@ void describe('PostgreSQL event store consumer', () => {
       `stopping not started consumer is idempotent`,
       withDeadline,
       async () => {
+        await using consumer = postgreSQLEventStoreConsumer({
+          connectionString,
+          processors: [dummyProcessor],
+        });
+
         await consumer.stop();
         await consumer.stop();
 
@@ -358,19 +352,13 @@ void describe('PostgreSQL event store consumer', () => {
   );
 
   void describe('started consumer', () => {
-    let consumer: PostgreSQLEventStoreConsumer;
-
-    beforeEach(() => {
-      consumer = postgreSQLEventStoreConsumer({
+    void it('stops started consumer', async () => {
+      await using consumer = postgreSQLEventStoreConsumer({
         connectionString,
         processors: [dummyProcessor],
       });
       void consumer.start();
 
-      onTestFinished(() => consumer.close());
-    });
-
-    void it('stops started consumer', async () => {
       await consumer.stop();
 
       assertFalse(consumer.isRunning);
@@ -409,12 +397,11 @@ void describe.each(postgreSQLConnectionModes)(
         const tableName = `orders_${uuid().replaceAll('-', '_')}`;
         const reacted: string[] = [];
 
-        const consumer = postgreSQLEventStoreConsumer<OrderPlaced>({
+        await using consumer = postgreSQLEventStoreConsumer<OrderPlaced>({
           driver: pgEventStoreDriver,
           connectionString: database.connectionString,
           pulling: { pullingFrequencyInMs: 20 },
         });
-        onTestFinished(() => consumer.close());
 
         consumer.reactor<OrderPlaced>({
           processorId: reactorId,

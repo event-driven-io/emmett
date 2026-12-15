@@ -36,8 +36,8 @@ describe('handler observability', () => {
 
   afterEach(() => setupEmmettObservability(undefined));
 
-  it('uses default observability without handler configuration', () => {
-    const eventStore = getInMemoryEventStore();
+  it('uses default observability without handler configuration', async () => {
+    await using eventStore = getInMemoryEventStore();
     const streamId = uuid();
     const context = testObservabilityContextGenerator({
       traceIds: 'generated-trace-1',
@@ -46,7 +46,7 @@ describe('handler observability', () => {
     });
     const expectedCorrelationId = context.generateCorrelationId();
 
-    return given(
+    await given(
       (observability) => {
         setupEmmettObservability(observability);
         return CommandHandler<Cart, ItemAdded>({
@@ -90,8 +90,8 @@ describe('handler observability', () => {
   });
 
   void describe('observability propagation', () => {
-    void it('propagates correlationId and causationId from handle options onto the command and append spans', () => {
-      const eventStore = getInMemoryEventStore();
+    void it('propagates correlationId and causationId from handle options onto the command and append spans', async () => {
+      await using eventStore = getInMemoryEventStore();
       const streamId = uuid();
       const expectedSpanId = 'exp-span-1';
       const expectedTraceId = 'exp-trace-1';
@@ -109,7 +109,7 @@ describe('handler observability', () => {
         data: { productId: 'p1' },
       };
 
-      return given(
+      await given(
         (observability) =>
           CommandHandler<Cart, ItemAdded>({
             evolve: (state) => state,
@@ -205,7 +205,7 @@ describe('handler observability', () => {
     });
 
     void it('propagates provided correlationId and causationId when there is no parent', async () => {
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       const streamId = uuid();
       const context = testObservabilityContextGenerator({
         traceIds: 'generated-trace-3',
@@ -221,7 +221,7 @@ describe('handler observability', () => {
         data: { productId: 'p1' },
       };
 
-      return given(
+      await given(
         (observability) =>
           CommandHandler<Cart, ItemAdded>({
             evolve: (state) => state,
@@ -259,7 +259,7 @@ describe('handler observability', () => {
     });
 
     void it('roots the causationId on the correlationId when not provided', async () => {
-      const eventStore = getInMemoryEventStore();
+      await using eventStore = getInMemoryEventStore();
       const streamId = uuid();
       const context = testObservabilityContextGenerator({
         traceIds: 'generated-trace-4',
@@ -273,7 +273,7 @@ describe('handler observability', () => {
         data: { productId: 'p1' },
       };
 
-      return given(
+      await given(
         (observability) =>
           CommandHandler<Cart, ItemAdded>({
             evolve: (state) => state,
@@ -598,9 +598,9 @@ describe('handler observability', () => {
         });
     });
 
-    void it('keeps retry attempts inside a single command handling span', () => {
+    void it('keeps retry attempts inside a single command handling span', async () => {
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [conflicts],
       });
       const streamId = uuid();
@@ -610,7 +610,7 @@ describe('handler observability', () => {
       };
       conflicts.times(1);
 
-      return given((observability) =>
+      await given((observability) =>
         CommandHandler<Cart, ItemAdded>({
           evolve: (state, _event) => ({ count: state.count + 1 }),
           initialState: () => ({ count: 0 }),
@@ -657,11 +657,11 @@ describe('handler observability', () => {
   });
 
   void describe('decide spans', () => {
-    void it('records a rejected step on its own decide span with status Unset and appends nothing', () => {
-      const eventStore = getInMemoryEventStore();
+    void it('records a rejected step on its own decide span with status Unset and appends nothing', async () => {
+      await using eventStore = getInMemoryEventStore();
       const streamId = uuid();
 
-      return given((observability) =>
+      await given((observability) =>
         CommandHandler<Cart, ItemAdded>({
           evolve: (state) => state,
           initialState: () => ({ count: 0 }),
@@ -797,11 +797,11 @@ describe('handler observability', () => {
           }),
     );
 
-    void it('records a skip from the decision middleware on the decide span and appends nothing for that step', () => {
-      const eventStore = getInMemoryEventStore();
+    void it('records a skip from the decision middleware on the decide span and appends nothing for that step', async () => {
+      await using eventStore = getInMemoryEventStore();
       const streamId = uuid();
 
-      return given((observability) =>
+      await given((observability) =>
         CommandHandler<Cart, ItemAdded>({
           evolve: (state) => state,
           initialState: () => ({ count: 0 }),
@@ -837,11 +837,11 @@ describe('handler observability', () => {
         });
     });
 
-    void it('records append_and_stop on the decide span and appends its events', () => {
-      const eventStore = getInMemoryEventStore();
+    void it('records append_and_stop on the decide span and appends its events', async () => {
+      await using eventStore = getInMemoryEventStore();
       const streamId = uuid();
 
-      return given((observability) =>
+      await given((observability) =>
         CommandHandler<Cart, ItemAdded>({
           evolve: (state) => state,
           initialState: () => ({ count: 0 }),
@@ -878,14 +878,14 @@ describe('handler observability', () => {
         });
     });
 
-    void it('gives each retry attempt its own decide span', () => {
+    void it('gives each retry attempt its own decide span', async () => {
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
-      const eventStore = WrapEventStore(getInMemoryEventStore(), {
+      await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [conflicts],
       });
       conflicts.times(1);
 
-      return given((observability) =>
+      await given((observability) =>
         CommandHandler<Cart, ItemAdded>({
           evolve: (state) => state,
           initialState: () => ({ count: 0 }),
@@ -1060,10 +1060,10 @@ describe('handler observability', () => {
         });
     });
 
-    void it('records duration histogram with failure status when handler throws', () => {
-      const eventStore = getInMemoryEventStore();
+    void it('records duration histogram with failure status when handler throws', async () => {
+      await using eventStore = getInMemoryEventStore();
 
-      return given((observability) =>
+      await given((observability) =>
         CommandHandler<Cart, ItemAdded>({
           evolve: (state) => state,
           initialState: () => ({ count: 0 }),
@@ -1154,11 +1154,11 @@ describe('handler observability', () => {
         });
     });
 
-    void it('a concurrency conflict fails the command span and logs it at debug', () => {
-      const eventStore = getInMemoryEventStore();
+    void it('a concurrency conflict fails the command span and logs it at debug', async () => {
+      await using eventStore = getInMemoryEventStore();
       const streamId = uuid();
 
-      return given((observability) =>
+      await given((observability) =>
         CommandHandler<Cart, ItemAdded>({
           evolve: (state) => state,
           initialState: () => ({ count: 0 }),
@@ -1193,11 +1193,11 @@ describe('handler observability', () => {
         });
     });
 
-    void it('logs an append conflict once, on the command and not on the append', () => {
-      const eventStore = getInMemoryEventStore();
+    void it('logs an append conflict once, on the command and not on the append', async () => {
+      await using eventStore = getInMemoryEventStore();
       const streamId = uuid();
 
-      return given((observability) =>
+      await given((observability) =>
         CommandHandler<Cart, ItemAdded>({
           evolve: (state) => state,
           initialState: () => ({ count: 0 }),
@@ -1248,11 +1248,11 @@ describe('handler observability', () => {
         });
     });
 
-    void it('records failure histogram when infrastructure throws a concurrency error', () => {
-      const eventStore = getInMemoryEventStore();
+    void it('records failure histogram when infrastructure throws a concurrency error', async () => {
+      await using eventStore = getInMemoryEventStore();
       const streamId = uuid();
 
-      return given((observability) =>
+      await given((observability) =>
         CommandHandler<Cart, ItemAdded>({
           evolve: (state) => state,
           initialState: () => ({ count: 0 }),
