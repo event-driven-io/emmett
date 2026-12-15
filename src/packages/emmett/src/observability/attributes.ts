@@ -217,6 +217,10 @@ export const EmmettMetrics = {
   },
 };
 
+/**
+ * Span definitions of Emmett operations, named as `design/telemetry-naming.md`
+ * describes.
+ */
 export const EmmettSpans = {
   command: {
     handle: spanDefinition('emmett.command.handle', { requiresTarget: true }),

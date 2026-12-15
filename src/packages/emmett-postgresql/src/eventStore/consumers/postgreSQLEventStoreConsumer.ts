@@ -76,6 +76,11 @@ export type PostgreSQLEventStoreConsumerConfig<
   } & EventStoreDatabaseSchemaOptions;
 } & JSONSerializationOptions;
 
+/**
+ * Where a PostgreSQL consumer reads from: a driver with connection options, or
+ * a pool. It can also take its own message source and the event store its
+ * processors append to.
+ */
 export type PostgreSQLEventStoreConsumerConnectionOptions<
   ConsumerMessageType extends Message = Message,
   Driver extends AnyPostgreSQLEventStoreDriver = AnyPostgreSQLEventStoreDriver,
@@ -157,6 +162,15 @@ export type PostgreSQLEventStoreConsumer<
   PostgreSQLWorkflowProcessorFactory<ConsumerMessageType, Driver>
 >;
 
+/**
+ * Creates a consumer that polls the PostgreSQL event store and passes messages
+ * to its processors. Closing it closes the pool it created. A started consumer
+ * also closes on SIGTERM or SIGINT in the `work` shutdown step.
+ *
+ * @param options The connection, the processors and the consumer options, such
+ * as `hooks`.
+ * @returns A consumer that is not started yet.
+ */
 export const postgreSQLEventStoreConsumer = <
   ConsumerMessageType extends Message = AnyMessage,
   Driver extends AnyPostgreSQLEventStoreDriver = AnyPostgreSQLEventStoreDriver,

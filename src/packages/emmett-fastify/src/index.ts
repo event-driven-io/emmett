@@ -43,6 +43,14 @@ export interface ApplicationOptions {
   mapError?: ErrorToProblemDetailsMapping;
 }
 
+/**
+ * Creates a Fastify application with the default plugins, the routes that
+ * `registerRoutes` adds and, when observability is set up, the trace id
+ * header. On SIGTERM or SIGINT the application closes in the `entryPoints`
+ * shutdown step.
+ *
+ * @returns The application, not listening yet; start it with {@link startAPI}.
+ */
 export const getApplication = async (options: ApplicationOptions) => {
   const {
     registerRoutes,

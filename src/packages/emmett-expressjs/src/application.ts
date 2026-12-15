@@ -94,6 +94,13 @@ export type StartApiOptions = {
   observability?: Partial<Observability<string>>;
 };
 
+/**
+ * Starts an HTTP server for the application on `port`, 3000 by default. On
+ * SIGTERM or SIGINT the server stops taking requests and finishes the ones in
+ * progress, in the `entryPoints` shutdown step.
+ *
+ * @returns The started HTTP server.
+ */
 export const startAPI = (app: Application, options: StartApiOptions = {}) => {
   const { port = 3000 } = options;
   const server = http.createServer(app);

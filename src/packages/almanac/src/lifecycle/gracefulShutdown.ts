@@ -1,8 +1,26 @@
+/**
+ * A function that runs on SIGTERM or SIGINT, for example one that closes a
+ * server, a consumer or a pool.
+ */
 export type ShutdownHandler = () => void | Promise<void>;
 
+/**
+ * The step of the shutdown in which a handler runs. On SIGTERM or SIGINT the
+ * steps run in this order, each after the one before has finished:
+ *
+ * - `entryPoints`: servers and other entry points stop taking work.
+ * - `work`: consumers and processors finish and store their checkpoints.
+ * - `resources`: event stores, pools and clients close.
+ */
 export type ShutdownStage = 'entryPoints' | 'work' | 'resources';
 
+/**
+ * Options of {@link onShutdown}.
+ */
 export type ShutdownOptions = {
+  /**
+   * The step to run the handler in, `work` by default.
+   */
   stage?: ShutdownStage;
 };
 

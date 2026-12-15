@@ -74,6 +74,11 @@ export type SQLiteEventStoreConsumerConfig<
   } & EventStoreDatabaseSchemaOptions;
 } & JSONSerializationOptions;
 
+/**
+ * Where a SQLite consumer reads from: a driver with connection options, or a
+ * pool. It can also take its own message source and the event store its
+ * processors append to.
+ */
 export type SQLiteEventStoreConsumerConnectionOptions<
   ConsumerMessageType extends Message = Message,
   Driver extends AnySQLiteEventStoreDriver = AnySQLiteEventStoreDriver,
@@ -150,6 +155,15 @@ export type SQLiteEventStoreConsumer<
   SQLiteWorkflowProcessorFactory<ConsumerMessageType, Driver>
 >;
 
+/**
+ * Creates a consumer that polls the SQLite event store and passes messages to
+ * its processors. Closing it closes the pool it created. A started consumer
+ * also closes on SIGTERM or SIGINT in the `work` shutdown step.
+ *
+ * @param options The connection, the processors and the consumer options, such
+ * as `hooks`.
+ * @returns A consumer that is not started yet.
+ */
 export const sqliteEventStoreConsumer = <
   ConsumerMessageType extends Message = AnyMessage,
   Driver extends AnySQLiteEventStoreDriver = AnySQLiteEventStoreDriver,

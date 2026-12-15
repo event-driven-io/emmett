@@ -93,6 +93,11 @@ export type MessageConsumerOptions<
   hooks?: ConsumerHooks;
 };
 
+/**
+ * Reads messages from a source and passes them to its processors. Close it with
+ * `close()` or `await using`. A started consumer also closes on SIGTERM or
+ * SIGINT in the `work` shutdown step.
+ */
 export type MessageConsumer<
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ConsumerMessageType extends Message = any,
@@ -156,8 +161,18 @@ export type MessageConsumerScope<
 export const DefaultConsumerBatchSize = 100;
 export const DefaultConsumerBatchDeadlineInMs = 50;
 
+/**
+ * Hooks that every consumer takes.
+ */
 export type ConsumerHooks = {
+  /**
+   * Called when the consumer initialises, before its processors initialise.
+   */
   onInit?: () => Promise<void>;
+  /**
+   * Called when the consumer closes, after it stops reading and closes its
+   * source, and before it closes the pool or client it created.
+   */
   onClose?: () => Promise<void>;
 };
 
@@ -220,6 +235,12 @@ const splitControlMessages = <
   return { messages: result, caughtUp };
 };
 
+/**
+ * Creates a consumer from a message source and the processor factories a
+ * driver gives. The driver consumers are built with it.
+ *
+ * @returns A consumer that is not started yet.
+ */
 export const consumer = <
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ConsumerMessageType extends Message = any,

@@ -1,5 +1,8 @@
 import { onShutdown, type ShutdownOptions } from './lifecycle';
 
+/**
+ * A resource that releases what it holds when it is closed.
+ */
 export type Closeable = {
   /**
    * Gracefully cleans up managed resources

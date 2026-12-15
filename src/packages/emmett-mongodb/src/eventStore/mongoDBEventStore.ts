@@ -192,6 +192,10 @@ export type MongoDBEventStoreConnectionStringOptions = {
 export type MongoDBEventStoreConnectionOptions =
   MongoDBEventStoreClientOptions | MongoDBEventStoreConnectionStringOptions;
 
+/**
+ * Options of {@link getMongoDBEventStore}: the client or connection string,
+ * inline projections, storage, observability, clock and hooks.
+ */
 export type MongoDBEventStoreOptions = {
   projections?: ProjectionRegistration<
     'inline',
@@ -324,10 +328,19 @@ function addProjectionPrefixToMongoKey(key: string, prefix: string): string {
   return `${prefix}${key.length > 0 ? '.' : ''}${key}`;
 }
 
+/**
+ * Creates a MongoDB event store on a client you created. The store does not
+ * close that client.
+ */
 export function getMongoDBEventStore(
   options: MongoDBEventStoreOptions & { client: MongoClient },
 ): MongoDBEventStore;
 
+/**
+ * Creates a MongoDB event store with its own client for the connection string.
+ * Close it with `close()` or `await using`. It also closes on SIGTERM or SIGINT
+ * in the `resources` shutdown step.
+ */
 export function getMongoDBEventStore(
   options: MongoDBEventStoreOptions & { connectionString: string },
 ): MongoDBEventStore & Closeable & AsyncDisposable;
