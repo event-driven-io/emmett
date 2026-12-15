@@ -1,5 +1,6 @@
 import type { EmmettError } from '@event-driven-io/emmett';
 import {
+  assertDeepEqual,
   assertEqual,
   assertFails,
   assertFalse,
@@ -38,6 +39,7 @@ void describe('mongoDB event store consumer', () => {
     instanceId: uuid(),
     init: () => Promise.resolve(),
     start: () => Promise.resolve('BEGINNING'),
+    [Symbol.asyncDispose]: () => Promise.resolve(),
     close: () => Promise.resolve(),
     handle: () => Promise.resolve(),
     whenProcessed: () => Promise.resolve(),
@@ -65,6 +67,30 @@ void describe('mongoDB event store consumer', () => {
       assertFalse(consumer.isRunning);
     },
   );
+
+  void it('runs the init and close hooks it was given', async () => {
+    const calls: string[] = [];
+    const consumer = mongoDBEventStoreConsumer({
+      connectionString,
+      clientOptions: { directConnection: true },
+      processors: [dummyProcessor],
+      hooks: {
+        onInit: () => {
+          calls.push('init');
+          return Promise.resolve();
+        },
+        onClose: () => {
+          calls.push('close');
+          return Promise.resolve();
+        },
+      },
+    });
+
+    await consumer.init();
+    await consumer.close();
+
+    assertDeepEqual(['init', 'close'], calls);
+  });
 
   void it(
     'creates not-started consumer if connection string targets not existing mongoDB database',
@@ -108,13 +134,11 @@ void describe('mongoDB event store consumer', () => {
         },
       };
 
-      const consumer = mongoDBEventStoreConsumer({
+      await using consumer = mongoDBEventStoreConsumer({
         connectionString,
         clientOptions: { directConnection: true },
         processors: [failingProcessor],
       });
-
-      onTestFinished(() => consumer.close());
 
       await assertThrowsAsync(
         () => consumer.start(),
@@ -202,12 +226,11 @@ void describe('mongoDB event store consumer', () => {
       'started resolves after successful start',
       withDeadline,
       async () => {
-        const startedConsumer = mongoDBEventStoreConsumer({
+        await using startedConsumer = mongoDBEventStoreConsumer({
           connectionString,
           clientOptions: { directConnection: true },
           processors: [dummyProcessor],
         });
-        onTestFinished(() => startedConsumer.close());
 
         void startedConsumer.start();
         await startedConsumer.whenStarted();
@@ -219,12 +242,11 @@ void describe('mongoDB event store consumer', () => {
       'started rejects if there are no processors',
       withDeadline,
       async () => {
-        const consumerWithoutProcessors = mongoDBEventStoreConsumer({
+        await using consumerWithoutProcessors = mongoDBEventStoreConsumer({
           connectionString,
           clientOptions: { directConnection: true },
           processors: [],
         });
-        onTestFinished(() => consumerWithoutProcessors.close());
 
         try {
           consumerWithoutProcessors.start().catch(() => {});

@@ -440,6 +440,48 @@ void describe('SQLiteEventStore', () => {
       });
   });
 
+  void it('closes the store when it leaves an await using block', async () => {
+    let closeHookCalls = 0;
+    {
+      await using _store = getSQLiteEventStore({
+        driver: sqlite3EventStoreDriver,
+        fileName,
+        hooks: {
+          onClose: () => {
+            closeHookCalls++;
+          },
+        },
+      });
+    }
+
+    assertEqual(1, closeHookCalls);
+  });
+
+  void it('runs the init and close hooks given to a consumer it created', async () => {
+    const calls: string[] = [];
+    await using store = getSQLiteEventStore({
+      driver: sqlite3EventStoreDriver,
+      fileName,
+    });
+    const consumer = store.consumer({
+      hooks: {
+        onInit: () => {
+          calls.push('init');
+          return Promise.resolve();
+        },
+        onClose: () => {
+          calls.push('close');
+          return Promise.resolve();
+        },
+      },
+    });
+
+    await consumer.init();
+    await consumer.close();
+
+    assertDeepEqual(['init', 'close'], calls);
+  });
+
   void it('should create the sqlite connection in memory, and not close the connection', async () => {
     const eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,

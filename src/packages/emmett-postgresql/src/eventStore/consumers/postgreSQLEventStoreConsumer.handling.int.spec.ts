@@ -1508,13 +1508,11 @@ void describe.each(postgreSQLConnectionModes)(
         withDeadline,
         async () => {
           const databaseSchemaName = `orders_${uuid().replaceAll('-', '_')}`;
-          const schemaStore = getPostgreSQLEventStore({
+          await using schemaStore = getPostgreSQLEventStore({
             driver: pgEventStoreDriver,
             connectionString,
             schema: { databaseSchemaName },
           });
-
-          onTestFinished(() => schemaStore.close());
 
           const { lastEventGlobalPosition } =
             await schemaStore.appendToStream<GuestStayEvent>(
@@ -2758,13 +2756,11 @@ void describe.each(postgreSQLConnectionModes)(
       async () => {
         const handling = pausedAt(2n);
         const handledUpTo = await appendGuestAt(appendedAt);
-        const clockedStore = getPostgreSQLEventStore({
+        await using clockedStore = getPostgreSQLEventStore({
           driver: pgEventStoreDriver,
           connectionString,
           clock: { now: () => appendedAt.getTime() + 30_000 },
         });
-
-        onTestFinished(() => clockedStore.close());
 
         await given((observability) => {
           const consumer = clockedStore.consumer({

@@ -113,7 +113,7 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
       const eventSchemaName = schemaName('events');
       let migrationTableSchemaName: string | undefined;
       let projectionsDatabaseSchemaName: string | undefined;
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
         schema: {
@@ -139,8 +139,6 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
           },
         ],
       });
-
-      onTestFinished(() => store.close());
 
       await store.appendToStream(`shopping_cart-${uuid()}`, [
         { type: 'ProductItemAdded', data: { productItem } },
@@ -235,7 +233,7 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
       const eventSchemaName = schemaName('events');
       const processorId = `processor:${uuid()}`;
       const projectionName = schemaName('projection');
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
         schema: {
@@ -246,8 +244,6 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
           },
         },
       });
-
-      onTestFinished(() => store.close());
 
       await store.schema.migrate();
 
@@ -401,7 +397,7 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
       const eventSchemaName = schemaName('events');
       const guestId = uuid();
       const streamName = `guestStay-${guestId}`;
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
         schema: {
@@ -409,8 +405,6 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
           databaseSchemaName: eventSchemaName,
         },
       });
-
-      onTestFinished(() => store.close());
 
       await store.withSession(({ eventStore }) =>
         eventStore.appendToStream(streamName, [
@@ -504,13 +498,11 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
       const eventSchemaName = schemaName('events');
       const projectionSchemaName = schemaName('read_models');
       const collectionName = schemaName('shopping_cart_summary');
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
         schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
       });
-
-      onTestFinished(() => store.close());
 
       await store.schema.migrate();
 
@@ -547,13 +539,11 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
       const eventSchemaName = schemaName('events');
       const projectionSchemaName = schemaName('read_models');
       const collectionName = schemaName('shopping_cart_summary');
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
         schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
       });
-
-      onTestFinished(() => store.close());
 
       await store.schema.migrate();
 
@@ -619,13 +609,11 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
     async () => {
       const eventSchemaName = schemaName('events');
       const collectionName = schemaName('shopping_cart_summary');
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
         schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
       });
-
-      onTestFinished(() => store.close());
 
       await store.schema.migrate();
 
@@ -660,13 +648,11 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
     async () => {
       const eventSchemaName = schemaName('events');
       const collectionName = schemaName('shopping_cart_summary');
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
         schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
       });
-
-      onTestFinished(() => store.close());
 
       await store.schema.migrate();
 
@@ -692,13 +678,11 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
     async () => {
       const eventSchemaName = schemaName('events');
       const collectionName = schemaName('shopping_cart_summary');
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
         schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
       });
-
-      onTestFinished(() => store.close());
 
       await store.schema.migrate();
 
@@ -956,7 +940,7 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
     async () => {
       const eventSchemaName = schemaName('events');
       const collectionName = schemaName('shopping_cart_summary');
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
         schema: {
@@ -971,16 +955,13 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         ],
       });
 
-      onTestFinished(() => store.close());
-
       await store.schema.migrate();
       await dropTableWithMigrations(eventSchemaName, collectionName);
 
-      const consumer = store.consumer<ProductItemAdded>({
+      await using consumer = store.consumer<ProductItemAdded>({
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
       });
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -996,7 +977,7 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
     async () => {
       const eventSchemaName = schemaName('events');
       const collectionName = schemaName('shopping_cart_summary');
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
         schema: {
@@ -1011,13 +992,10 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         ],
       });
 
-      onTestFinished(() => store.close());
-
-      const consumer = store.consumer<ProductItemAdded>({
+      await using consumer = store.consumer<ProductItemAdded>({
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
       });
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -1058,12 +1036,11 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
 
       await storeWithoutProjections.schema.migrate();
 
-      const consumer = store.consumer<ProductItemAdded>({
+      await using consumer = store.consumer<ProductItemAdded>({
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
         schema: { autoMigration: 'CreateOrUpdate' },
       });
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -1106,12 +1083,10 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
 
       await storeWithoutProjections.schema.migrate();
 
-      const consumer = store.consumer<ProductItemAdded>({
+      await using consumer = store.consumer<ProductItemAdded>({
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
       });
-
-      onTestFinished(() => consumer.close());
 
       await assertRejects(
         consumer.start(),
@@ -1134,7 +1109,7 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
     async () => {
       const eventSchemaName = schemaName('events');
       const collectionName = schemaName('shopping_cart_summary');
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
         schema: {
@@ -1149,9 +1124,7 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         ],
       });
 
-      onTestFinished(() => store.close());
-
-      const consumer = store.consumer<ProductItemAdded>({
+      await using consumer = store.consumer<ProductItemAdded>({
         stopWhen: { noMessagesLeft: true },
         processors: [
           inMemoryReactor<ProductItemAdded>({
@@ -1160,7 +1133,6 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
           }),
         ],
       });
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -1196,7 +1168,7 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         ] as ProductItemAdded[],
       );
 
-      const consumer = postgreSQLEventStoreConsumer({
+      await using consumer = postgreSQLEventStoreConsumer({
         connectionString,
         schema: { databaseSchemaName: eventSchemaName },
         processors: [
@@ -1216,7 +1188,6 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
           }),
         ],
       });
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 

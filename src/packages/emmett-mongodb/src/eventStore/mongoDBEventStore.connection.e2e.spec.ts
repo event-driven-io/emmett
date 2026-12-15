@@ -24,11 +24,10 @@ void describe('MongoDBEventStore connection', () => {
   afterAll(() => database.close());
 
   void it('connects using connection string', async () => {
-    const eventStore = getMongoDBEventStore({
+    await using eventStore = getMongoDBEventStore({
       connectionString: database.connectionString,
       clientOptions: { directConnection: true },
     });
-    onTestFinished(() => eventStore.close());
 
     await assertCanAppend(eventStore);
   });
@@ -77,11 +76,27 @@ void describe('MongoDBEventStore connection', () => {
       });
   });
 
+  void it('closes the store when it leaves an await using block', async () => {
+    let closeHookCalls = 0;
+    {
+      await using _store = getMongoDBEventStore({
+        connectionString: database.connectionString,
+        clientOptions: { directConnection: true },
+        hooks: {
+          onClose: () => {
+            closeHookCalls++;
+          },
+        },
+      });
+    }
+
+    assertEqual(1, closeHookCalls);
+  });
+
   void it('connects using not-connected client', async () => {
-    const client = new MongoClient(database.connectionString, {
+    await using client = new MongoClient(database.connectionString, {
       directConnection: true,
     });
-    onTestFinished(() => client.close());
 
     const eventStore = getMongoDBEventStore({
       client,

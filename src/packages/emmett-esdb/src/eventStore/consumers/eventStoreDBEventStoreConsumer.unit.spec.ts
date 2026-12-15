@@ -79,6 +79,7 @@ void describe('eventStoreDBEventStoreConsumer client ownership', () => {
       lastHandledCheckpoint: null,
       init: () => Promise.reject(failure),
       start: () => Promise.resolve('BEGINNING'),
+      [Symbol.asyncDispose]: () => Promise.resolve(),
       close: () => {
         closes++;
         return Promise.resolve();

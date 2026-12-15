@@ -1,6 +1,6 @@
 import { assertThatArray } from '@event-driven-io/emmett';
 import type { AddressInfo } from 'node:net';
-import { describe, it, onTestFinished } from 'vitest';
+import { describe, it } from 'vitest';
 import { getApplication, startAPI } from '..';
 
 const listeningAt = (address: AddressInfo | string) =>
@@ -12,13 +12,11 @@ void describe('Server listening E2E', () => {
   void it("logs the listening line through Fastify's logger enabled in serverOptions", async () => {
     const lines: string[] = [];
 
-    const app = await getApplication({
+    await using app = await getApplication({
       serverOptions: {
         logger: { stream: { write: (line: string) => lines.push(line) } },
       },
     });
-
-    onTestFinished(() => app.close());
 
     await startAPI(app, { port: 0 });
 

@@ -9,7 +9,8 @@ import {
   filterProjections,
   isPlainObject,
   mergeObservability,
-  onShutdown,
+  asyncDisposable,
+  closeable,
   prepareMessagesToAppend,
   resolveSchemaVersion,
   tryPublishMessagesAfterCommit,
@@ -329,12 +330,12 @@ export function getMongoDBEventStore(
 
 export function getMongoDBEventStore(
   options: MongoDBEventStoreOptions & { connectionString: string },
-): MongoDBEventStore & Closeable;
+): MongoDBEventStore & Closeable & AsyncDisposable;
 
 // Implementation signature covers both, using a union for `options`
 export function getMongoDBEventStore(
   options: MongoDBEventStoreOptions,
-): MongoDBEventStore | (MongoDBEventStore & Closeable) {
+): MongoDBEventStore | (MongoDBEventStore & Closeable & AsyncDisposable) {
   const observability = eventStoreObservability(options);
   const generateMessageId = (input: { streamName: string; message: Message }) =>
     observability.contextGenerator.generateMessageId(input);
@@ -796,33 +797,35 @@ export function getMongoDBEventStore(
   // If a client is provided externally, we don't want to allow closing it
   if (options.client) return eventStore;
 
-  let closing: Promise<void> | undefined;
-  const close = (): Promise<void> => {
-    stopClosingOnShutdown();
-    isClosed = true;
-    return (closing ??= collector.instrumentClose(async (scope) => {
-      await closeClient();
+  const { close } = closeable(
+    () => {
+      isClosed = true;
+      return collector.instrumentClose(async (scope) => {
+        await closeClient();
 
-      const onClose = hooks?.onClose;
-      if (onClose) {
-        await scope.scope(EmmettSpans.eventStore.hooks.onClose, () =>
-          Promise.resolve(onClose()),
-        );
-      }
-    }));
-  };
-  const stopClosingOnShutdown = onShutdown(close, { stage: 'resources' });
+        const onClose = hooks?.onClose;
+        if (onClose) {
+          await scope.scope(EmmettSpans.eventStore.hooks.onClose, () =>
+            Promise.resolve(onClose()),
+          );
+        }
+      });
+    },
+    { stage: 'resources' },
+  );
 
-  return Object.assign(eventStore, {
-    /**
-     * Gracefully cleans up managed resources by the MongoDBEventStore.
-     * It closes MongoDB client created for the provided connection string
-     * through event store options.
-     *
-     * @memberof Closeable
-     */
-    close,
-  });
+  return asyncDisposable(
+    Object.assign(eventStore, {
+      /**
+       * Gracefully cleans up managed resources by the MongoDBEventStore.
+       * It closes MongoDB client created for the provided connection string
+       * through event store options.
+       *
+       * @memberof Closeable
+       */
+      close,
+    }),
+  );
 }
 
 /**

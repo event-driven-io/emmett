@@ -29,14 +29,13 @@ void describe('PostgreSQLEventStore on process shutdown', () => {
 
   void it('closes the store when the process receives SIGTERM', async () => {
     const closed = asyncAwaiter();
-    const eventStore = getPostgreSQLEventStore({
+    await using eventStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: database.connectionStringFor({
         applicationName: uuid(),
       }),
       hooks: { onClose: () => closed.resolve() },
     });
-    onTestFinished(() => eventStore.close());
     await eventStore.appendToStream(`shopping_cart-${uuid()}`, [
       productItemAdded,
     ]);

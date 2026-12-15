@@ -41,7 +41,7 @@ import type {
   PartialHandlerContext,
   RecordedMessage,
 } from '../typing';
-import { asyncAwaiter, type AsyncAwaiter } from '../utils';
+import { asyncAwaiter, asyncDisposable, type AsyncAwaiter } from '../utils';
 import { onShutdown } from '../utils/lifecycle';
 import type {
   MessageSource,
@@ -90,6 +90,7 @@ export type MessageConsumerOptions<
   resilience?: MessageConsumerResilienceOptions;
   clock?: Clock;
   scheduler?: Scheduler;
+  hooks?: ConsumerHooks;
 };
 
 export type MessageConsumer<
@@ -137,7 +138,8 @@ export type MessageConsumer<
     ? unknown
     : WorkflowProcessorFactory) &
     RegisterMessageProcessor<ConsumerMessageType>;
-}>;
+}> &
+  AsyncDisposable;
 
 /**
  * Wraps everything the consumer does against the store, mirroring
@@ -187,7 +189,6 @@ export type MessageConsumerSetup<
    * them until enough of them arrive to fill a batch.
    */
   batchDeadlineInMs?: number;
-  hooks?: ConsumerHooks;
 };
 
 type SplitBatch<
@@ -463,7 +464,7 @@ export const consumer = <
     ));
   };
 
-  return {
+  return asyncDisposable({
     consumerId,
     get isRunning() {
       return isRunning;
@@ -762,5 +763,5 @@ export const consumer = <
     },
     stop,
     close,
-  };
+  });
 };

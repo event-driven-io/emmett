@@ -182,14 +182,13 @@ void describe.each(postgreSQLConnectionModes)(
           { type: 'OrderPlaced', data: { orderId } },
         ]);
 
-      const replicaA = postgreSQLEventStoreConsumer<OrderPlaced>({
+      await using replicaA = postgreSQLEventStoreConsumer<OrderPlaced>({
         driver: pgEventStoreDriver,
         connectionString: database.connectionString,
         pool,
         clock,
         behaviours: [checkpointPaused],
       });
-      onTestFinished(() => replicaA.close());
       const processorA = replicaA.reactor({
         processorId,
         lock: { timeoutSeconds: lockTimeoutSeconds },
@@ -241,12 +240,11 @@ void describe.each(postgreSQLConnectionModes)(
           { type: 'OrderPlaced', data: { orderId: 'order-1' } },
         ]);
 
-      const consumer = postgreSQLEventStoreConsumer<OrderPlaced>({
+      await using consumer = postgreSQLEventStoreConsumer<OrderPlaced>({
         driver: pgEventStoreDriver,
         connectionString: database.connectionString,
         pool,
       });
-      onTestFinished(() => consumer.close());
       consumer.reactor({
         processorId,
         processorInstanceId: 'custom-lock-instance',

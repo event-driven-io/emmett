@@ -111,13 +111,11 @@ void describe('Rebuilding SQLite projections', () => {
     );
 
     // When
-    const consumer = rebuildSQLiteProjections({
+    await using consumer = rebuildSQLiteProjections({
       driver: d1EventStoreDriver,
       database,
       projection: shoppingCartsSummaryProjectionNew,
     });
-
-    onTestFinished(() => consumer.close());
 
     await consumer.start();
 
@@ -147,7 +145,7 @@ void describe('Rebuilding SQLite projections', () => {
     );
 
     // When
-    const consumer = rebuildSQLiteProjections({
+    await using consumer = rebuildSQLiteProjections({
       driver: d1EventStoreDriver,
       database,
       projections: [
@@ -155,8 +153,6 @@ void describe('Rebuilding SQLite projections', () => {
         otherShoppingCartsSummaryProjectionNew,
       ],
     });
-
-    onTestFinished(() => consumer.close());
 
     await consumer.start();
 
@@ -190,13 +186,11 @@ void describe('Rebuilding SQLite projections', () => {
         await eventStore.appendToStream(streamName, events);
 
       // When
-      const consumer = rebuildSQLiteProjections({
+      await using consumer = rebuildSQLiteProjections({
         driver: d1EventStoreDriver,
         database,
         projection: shoppingCartsSummaryProjectionNew,
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 

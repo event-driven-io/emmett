@@ -19,7 +19,7 @@ const applicationThrowing = (error: Error) =>
 
 void describe('Emmett error thrown in a Fastify route', () => {
   void it('returns its status and its code in the body', async () => {
-    const app = await applicationThrowing(
+    await using app = await applicationThrowing(
       new EmmettError({
         status: 409,
         message: 'Room room-1 is already booked',
@@ -27,8 +27,6 @@ void describe('Emmett error thrown in a Fastify route', () => {
         details: { roomId: 'room-1' },
       }),
     );
-
-    onTestFinished(() => app.close());
 
     const response = await app.inject({ method: 'POST', url: '/bookings' });
 
@@ -45,14 +43,12 @@ void describe('Emmett error thrown in a Fastify route', () => {
   });
 
   void it('returns the status of an error created with the deprecated errorCode', async () => {
-    const app = await applicationThrowing(
+    await using app = await applicationThrowing(
       new EmmettError({
         errorCode: 409,
         message: 'Room room-1 is already booked',
       }),
     );
-
-    onTestFinished(() => app.close());
 
     const response = await app.inject({ method: 'POST', url: '/bookings' });
 
@@ -69,11 +65,9 @@ void describe('Emmett error thrown in a Fastify route', () => {
   });
 
   void it('returns the status and the default code of a built-in Emmett error', async () => {
-    const app = await applicationThrowing(
+    await using app = await applicationThrowing(
       new NotFoundError({ id: 'room-1', type: 'Room' }),
     );
-
-    onTestFinished(() => app.close());
 
     const response = await app.inject({ method: 'POST', url: '/bookings' });
 
@@ -90,7 +84,7 @@ void describe('Emmett error thrown in a Fastify route', () => {
   });
 
   void it('does not return the cause in the body', async () => {
-    const app = await applicationThrowing(
+    await using app = await applicationThrowing(
       new EmmettError({
         status: 409,
         message: 'Room room-1 is already booked',
@@ -98,8 +92,6 @@ void describe('Emmett error thrown in a Fastify route', () => {
         cause: new Error('db connection secret'),
       }),
     );
-
-    onTestFinished(() => app.close());
 
     const response = await app.inject({ method: 'POST', url: '/bookings' });
 
@@ -153,9 +145,7 @@ const applicationWithMapErrorFallingBack = (
 
 void describe('Error thrown in a Fastify route with mapError', () => {
   void it('returns the problem details returned by mapError', async () => {
-    const app = await checkoutApplication();
-
-    onTestFinished(() => app.close());
+    await using app = await checkoutApplication();
 
     const response = await app.inject({ method: 'POST', url: '/charges' });
 
@@ -176,7 +166,7 @@ void describe('Error thrown in a Fastify route with mapError', () => {
   });
 
   void it('returns default problem details without code, details and cause when mapError returns undefined', async () => {
-    const app = await applicationWithMapErrorFallingBack((app) =>
+    await using app = await applicationWithMapErrorFallingBack((app) =>
       app.post('/bookings', () => {
         throw new EmmettError({
           status: 409,
@@ -186,8 +176,6 @@ void describe('Error thrown in a Fastify route with mapError', () => {
         });
       }),
     );
-
-    onTestFinished(() => app.close());
 
     const response = await app.inject({ method: 'POST', url: '/bookings' });
 
@@ -208,7 +196,7 @@ void describe('Error thrown in a Fastify route with mapError', () => {
   });
 
   void it('returns bad request problem details for a Fastify validation error', async () => {
-    const app = await applicationWithMapErrorFallingBack((app) =>
+    await using app = await applicationWithMapErrorFallingBack((app) =>
       app.post(
         '/bookings',
         {
@@ -223,8 +211,6 @@ void describe('Error thrown in a Fastify route with mapError', () => {
         () => ({ booked: true }),
       ),
     );
-
-    onTestFinished(() => app.close());
 
     const response = await app.inject({
       method: 'POST',

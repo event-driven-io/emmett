@@ -480,7 +480,7 @@ void describe('SQLite event store started consumer', () => {
       'records the schema-prefixed messages table on the processor spans of a store with a schema',
       withDeadline,
       async () => {
-        const store = getSQLiteEventStore({
+        await using store = getSQLiteEventStore({
           driver: sqlite3EventStoreDriver,
           fileName,
           schema: {
@@ -488,7 +488,6 @@ void describe('SQLite event store started consumer', () => {
             databaseSchemaName: 'events',
           },
         });
-        onTestFinished(() => store.close());
 
         const { lastEventGlobalPosition } = await appendGuests(store, 1);
 
@@ -682,12 +681,10 @@ void describe('SQLite event store started consumer', () => {
       withDeadline,
       async () => {
         const handledUpTo = await appendGuestAt(appendedAt);
-        const clockedStore = getSQLiteEventStore({
+        await using clockedStore = getSQLiteEventStore({
           ...config,
           clock: { now: () => appendedAt.getTime() + 30_000 },
         });
-
-        onTestFinished(() => clockedStore.close());
 
         const inheritedHandling = pausedAt(2n);
         await given((observability) => {

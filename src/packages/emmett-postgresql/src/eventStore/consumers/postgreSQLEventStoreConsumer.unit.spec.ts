@@ -65,15 +65,13 @@ void describe('PostgreSQL event store consumer', () => {
       });
       const handled: number[] = [];
 
-      const consumer = postgreSQLEventStoreConsumer<Tested>({
+      await using consumer = postgreSQLEventStoreConsumer<Tested>({
         connectionString,
         source,
         processors: [collectingReactor(handled)],
         stopWhen: { noMessagesLeft: true },
         schema: { autoMigration: 'None' },
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 

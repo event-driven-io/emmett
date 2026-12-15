@@ -257,13 +257,11 @@ void describe('SQLite event store consumer schema configuration', () => {
     async () => {
       const guestId = uuid();
       const streamName = `guestStay-${guestId}`;
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: durableObjectEventStoreDriver,
         storage,
         schema: { autoMigration: 'CreateOrUpdate', databaseSchemaName },
       });
-
-      onTestFinished(() => eventStore.close());
 
       await eventStore.withSession(({ eventStore }) =>
         eventStore.appendToStream(streamName, [
@@ -305,7 +303,7 @@ void describe('SQLite event store consumer schema configuration', () => {
       const projectionsDatabaseSchemaName = 'read_models';
       const collectionName = 'shopping_cart_summary';
       const streamName = `shopping_cart-${uuid()}`;
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: durableObjectEventStoreDriver,
         storage,
         schema: {
@@ -321,19 +319,15 @@ void describe('SQLite event store consumer schema configuration', () => {
         ],
       });
 
-      onTestFinished(() => eventStore.close());
-
       await eventStore.schema.migrate();
       await eventStore.appendToStream(streamName, [
         { type: 'GuestCheckedIn', data: { guestId: uuid() } },
       ]);
 
-      const consumer = eventStore.consumer<GuestStayEvent>({
+      await using consumer = eventStore.consumer<GuestStayEvent>({
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -553,7 +547,7 @@ void describe('SQLite event store consumer schema configuration', () => {
     withDeadline,
     async () => {
       const collectionName = 'guest_stay_summary';
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: durableObjectEventStoreDriver,
         storage,
         schema: { autoMigration: 'CreateOrUpdate', databaseSchemaName },
@@ -565,16 +559,13 @@ void describe('SQLite event store consumer schema configuration', () => {
         ],
       });
 
-      onTestFinished(() => eventStore.close());
-
       await eventStore.schema.migrate();
       await dropTableWithMigrations(databaseSchemaName, collectionName);
 
-      const consumer = eventStore.consumer<GuestStayEvent>({
+      await using consumer = eventStore.consumer<GuestStayEvent>({
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
       });
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -592,7 +583,7 @@ void describe('SQLite event store consumer schema configuration', () => {
     withDeadline,
     async () => {
       const collectionName = 'guest_stay_summary';
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: durableObjectEventStoreDriver,
         storage,
         schema: { autoMigration: 'CreateOrUpdate', databaseSchemaName },
@@ -604,13 +595,10 @@ void describe('SQLite event store consumer schema configuration', () => {
         ],
       });
 
-      onTestFinished(() => eventStore.close());
-
-      const consumer = eventStore.consumer<GuestStayEvent>({
+      await using consumer = eventStore.consumer<GuestStayEvent>({
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
       });
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -653,12 +641,11 @@ void describe('SQLite event store consumer schema configuration', () => {
 
       await eventStoreWithoutProjections.schema.migrate();
 
-      const consumer = eventStore.consumer<GuestStayEvent>({
+      await using consumer = eventStore.consumer<GuestStayEvent>({
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
         schema: { autoMigration: 'CreateOrUpdate' },
       });
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -700,11 +687,10 @@ void describe('SQLite event store consumer schema configuration', () => {
 
       await eventStoreWithoutProjections.schema.migrate();
 
-      const consumer = eventStore.consumer<GuestStayEvent>({
+      await using consumer = eventStore.consumer<GuestStayEvent>({
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
       });
-      onTestFinished(() => consumer.close());
 
       await assertRejects(
         consumer.start(),
@@ -729,7 +715,7 @@ void describe('SQLite event store consumer schema configuration', () => {
     withDeadline,
     async () => {
       const collectionName = 'guest_stay_summary';
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: durableObjectEventStoreDriver,
         storage,
         schema: { autoMigration: 'CreateOrUpdate', databaseSchemaName },
@@ -741,9 +727,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         ],
       });
 
-      onTestFinished(() => eventStore.close());
-
-      const consumer = eventStore.consumer<GuestStayEvent>({
+      await using consumer = eventStore.consumer<GuestStayEvent>({
         stopWhen: { noMessagesLeft: true },
         processors: [
           inMemoryReactor<GuestStayEvent>({
@@ -752,7 +736,6 @@ void describe('SQLite event store consumer schema configuration', () => {
           }),
         ],
       });
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 

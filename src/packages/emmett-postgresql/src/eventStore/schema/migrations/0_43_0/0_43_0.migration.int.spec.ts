@@ -356,7 +356,7 @@ void describe('Schema migrations tests', () => {
   void it('leaves the event store tables of another database schema alone when migrating the default schema', async () => {
     // Given
     const otherSchemaName = 'events';
-    const otherSchemaStore = getPostgreSQLEventStore({
+    await using otherSchemaStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: connectionString,
       schema: {
@@ -364,7 +364,6 @@ void describe('Schema migrations tests', () => {
         databaseSchemaName: otherSchemaName,
       },
     });
-    onTestFinished(() => otherSchemaStore.close());
 
     await otherSchemaStore.schema.migrate();
 

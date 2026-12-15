@@ -24,14 +24,7 @@ import {
   type PongoDb,
 } from '@event-driven-io/pongo';
 import { v4 as uuid } from 'uuid';
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  it,
-  onTestFinished,
-} from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 import {
   isolatedPostgreSQLDatabase,
   type PostgreSQLTestDatabase,
@@ -126,7 +119,7 @@ void describe('Rebuilding PostgreSQL Projections', () => {
         const collectionName = schemaName('shopping_cart_summary');
         const shoppingCartId = `shoppingCart:${uuid()}`;
         const streamName = `shopping_cart-${shoppingCartId}`;
-        const schemaStore = getPostgreSQLEventStore({
+        await using schemaStore = getPostgreSQLEventStore({
           driver: pgEventStoreDriver,
           connectionString: connectionString,
           schema: {
@@ -136,14 +129,12 @@ void describe('Rebuilding PostgreSQL Projections', () => {
           },
         });
 
-        onTestFinished(() => schemaStore.close());
-
         await schemaStore.schema.migrate();
         await schemaStore.appendToStream(streamName, [
           { type: 'ProductItemAdded', data: { productItem } },
         ]);
 
-        const consumer = rebuildPostgreSQLProjections({
+        await using consumer = rebuildPostgreSQLProjections({
           connectionString,
           schema: {
             databaseSchemaName: eventSchemaName,
@@ -169,8 +160,6 @@ void describe('Rebuilding PostgreSQL Projections', () => {
             }),
           }),
         });
-
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -227,12 +216,10 @@ void describe('Rebuilding PostgreSQL Projections', () => {
 
       // When
       // #region rebuild-projection
-      const consumer = rebuildPostgreSQLProjections({
+      await using consumer = rebuildPostgreSQLProjections({
         connectionString,
         projection: shoppingCartsSummaryProjectionNew,
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -307,15 +294,13 @@ void describe('Rebuilding PostgreSQL Projections', () => {
       assertDeepEqual(p2OtherSummary, p1OtherSummary);
 
       // When
-      const consumer = rebuildPostgreSQLProjections({
+      await using consumer = rebuildPostgreSQLProjections({
         connectionString,
         projections: [
           shoppingCartsSummaryProjectionNew,
           otherShoppingCartsSummaryProjectionNew,
         ],
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -397,15 +382,13 @@ void describe('Rebuilding PostgreSQL Projections', () => {
         assertDeepEqual(p2OtherSummary, p1OtherSummary);
 
         // When
-        const consumer = rebuildPostgreSQLProjections({
+        await using consumer = rebuildPostgreSQLProjections({
           connectionString,
           projections: [
             shoppingCartsSummaryProjectionV2,
             otherShoppingCartsSummaryProjectionV2,
           ],
         });
-
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -516,12 +499,10 @@ void describe('Rebuilding PostgreSQL Projections', () => {
         reset();
         shouldCrash = false;
 
-        const consumer2 = rebuildPostgreSQLProjections({
+        await using consumer2 = rebuildPostgreSQLProjections({
           connectionString,
           projection,
         });
-
-        onTestFinished(() => consumer2.close());
 
         await consumer2.start();
 
@@ -565,13 +546,12 @@ void describe('Rebuilding PostgreSQL Projections', () => {
             },
           );
 
-        const consumer1 = rebuildPostgreSQLProjections({
+        await using consumer1 = rebuildPostgreSQLProjections({
           connectionString,
           projection,
           pulling: { batchSize: 1 },
         });
 
-        onTestFinished(() => consumer1.close());
         const consumer1Promise = consumer1.start();
 
         await reachedTwo.wait;
@@ -584,12 +564,10 @@ void describe('Rebuilding PostgreSQL Projections', () => {
 
         waitBeforeProcessing.resolve();
 
-        const consumer2 = rebuildPostgreSQLProjections({
+        await using consumer2 = rebuildPostgreSQLProjections({
           connectionString,
           projection,
         });
-
-        onTestFinished(() => consumer2.close());
 
         await consumer2.start();
         await consumer2.close();

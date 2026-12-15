@@ -45,13 +45,11 @@ void describe('Durable Object event store schema migration', () => {
   };
 
   void it('creates the schema under blockConcurrencyWhile before the first append', async () => {
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: durableObjectEventStoreDriver,
       storage,
       schema: { autoMigration: 'None' },
     });
-
-    onTestFinished(() => eventStore.close());
 
     await blockConcurrencyWhile(() => eventStore.schema.migrate());
 
@@ -66,12 +64,10 @@ void describe('Durable Object event store schema migration', () => {
   });
 
   void it('creates the schema lazily on the first append by default', async () => {
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: durableObjectEventStoreDriver,
       storage,
     });
-
-    onTestFinished(() => eventStore.close());
 
     assertFalse(await messagesTableExists());
 
@@ -85,12 +81,10 @@ void describe('Durable Object event store schema migration', () => {
   });
 
   void it('runs a single lazy migration for concurrent first appends', async () => {
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: durableObjectEventStoreDriver,
       storage,
     });
-
-    onTestFinished(() => eventStore.close());
 
     const firstCartId = `shopping_cart-${uuid()}`;
     const secondCartId = `shopping_cart-${uuid()}`;

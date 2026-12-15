@@ -104,13 +104,11 @@ void describe('SQLite event store started consumer', () => {
             appendResult.lastEventGlobalPosition,
         });
 
-        const consumer = sqliteEventStoreConsumer({
+        await using consumer = sqliteEventStoreConsumer({
           driver: d1EventStoreDriver,
           database,
           processors: [inMemoryProcessor],
         });
-
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -391,13 +389,11 @@ void describe('SQLite event store started consumer', () => {
           event.metadata.globalPosition === lastEventGlobalPosition,
       });
 
-      const consumer = sqliteEventStoreConsumer({
+      await using consumer = sqliteEventStoreConsumer({
         driver: d1EventStoreDriver,
         database,
         processors: [inMemoryProcessor],
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -481,11 +477,9 @@ void describe('SQLite event store started consumer', () => {
           event.metadata.globalPosition === lastEventGlobalPosition,
       });
 
-      const consumer = storeWithInlineProjection.consumer({
+      await using consumer = storeWithInlineProjection.consumer({
         processors: [inMemoryProcessor],
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 

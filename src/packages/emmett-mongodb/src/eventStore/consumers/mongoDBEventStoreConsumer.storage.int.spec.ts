@@ -258,7 +258,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
       const orderStreamName = `order-${uuid()}`;
       await appendProductItem(customStore, streamName);
 
-      const consumer = customStore.consumer({
+      await using consumer = customStore.consumer({
         processors: [
           inMemoryReactor<ProductItemAdded>({
             processorId: uuid(),
@@ -274,8 +274,6 @@ void describe('MongoDB event store consumer with a custom database name', () => 
           }),
         ],
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 

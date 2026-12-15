@@ -192,7 +192,14 @@ export const mongoDBEventStoreConsumer = <
         session: { client, messageStore, connectionOptions },
       }),
     hooks: {
-      onClose: closeClient,
+      onInit: options.hooks?.onInit,
+      onClose: async () => {
+        try {
+          if (options.hooks?.onClose) await options.hooks.onClose();
+        } finally {
+          await closeClient();
+        }
+      },
     },
   });
 

@@ -67,19 +67,15 @@ void describe('Postgres event store built through the deprecated positional form
   });
 
   void it('builds its own pool from a connection string alone', async () => {
-    const eventStore = getPostgreSQLEventStore(connectionString);
-
-    onTestFinished(() => eventStore.close());
+    await using eventStore = getPostgreSQLEventStore(connectionString);
 
     await migrateAppendAndRead(eventStore);
   });
 
   void it('honours store options passed as the second argument', async () => {
-    const eventStore = getPostgreSQLEventStore(connectionString, {
+    await using eventStore = getPostgreSQLEventStore(connectionString, {
       schema: { autoMigration: 'None' },
     });
-
-    onTestFinished(() => eventStore.close());
 
     await migrateAppendAndRead(eventStore);
   });
@@ -112,12 +108,10 @@ void describe('Postgres event store built through the deprecated positional form
     });
     onTestFinished(() => pool.close());
 
-    const eventStore = getPostgreSQLEventStore(connectionString, {
+    await using eventStore = getPostgreSQLEventStore(connectionString, {
       schema: { autoMigration: 'None' },
       connectionOptions: { dumbo: pool },
     });
-
-    onTestFinished(() => eventStore.close());
 
     await migrateAppendAndRead(eventStore);
   });
@@ -125,7 +119,7 @@ void describe('Postgres event store built through the deprecated positional form
   void it('reaches the connection string through the handler context', async () => {
     let seenConnectionString: string | null = null;
 
-    const eventStore = getPostgreSQLEventStore(connectionString, {
+    await using eventStore = getPostgreSQLEventStore(connectionString, {
       schema: { autoMigration: 'CreateOrUpdate' },
       hooks: {
         onAfterSchemaCreated: (context) => {
@@ -134,8 +128,6 @@ void describe('Postgres event store built through the deprecated positional form
         },
       },
     });
-
-    onTestFinished(() => eventStore.close());
 
     await eventStore.schema.migrate();
 

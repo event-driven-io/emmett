@@ -230,7 +230,7 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
       const tableName = `driver_rebuild_${uuid().replaceAll('-', '_')}`;
       await appendProductItemAdded(streamName, 2);
 
-      const consumer = rebuildPostgreSQLProjections<ProductItemAdded>({
+      await using consumer = rebuildPostgreSQLProjections<ProductItemAdded>({
         connectionString,
         projection: postgreSQLRawSQLProjection<ProductItemAdded>({
           name: `driver-rebuild-${uuid()}`,
@@ -241,8 +241,6 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
             SQL`INSERT INTO ${SQL.identifier(tableName)} (event_id, quantity) VALUES (${(event as ReadEvent<ProductItemAdded>).metadata.messageId}, ${event.data.productItem.quantity})`,
         }),
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 

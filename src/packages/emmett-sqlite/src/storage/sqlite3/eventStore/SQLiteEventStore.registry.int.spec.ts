@@ -1,6 +1,6 @@
 import { assertEqual, assertTrue } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
+import { afterAll, beforeAll, describe, it } from 'vitest';
 import { sqlite3EventStoreDriver } from '../../../sqlite3';
 import { clearRegisteredDumboDrivers } from '../../../testing/dumboDriverIsolation';
 import type {
@@ -60,26 +60,22 @@ void describe('SQLite event store without registered dumbo drivers', () => {
   });
 
   void it('builds its own pool from the driver it was given', async () => {
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName,
       schema: { autoMigration: 'None' },
     });
-
-    onTestFinished(() => eventStore.close());
 
     await migrateAppendAndRead(eventStore);
   });
 
   void it('connects from driver connection options alone', async () => {
-    const eventStore = getSQLiteEventStore({
+    await using eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,
       fileName,
       schema: { autoMigration: 'None' },
       connectionOptions: { singleton: true },
     });
-
-    onTestFinished(() => eventStore.close());
 
     await migrateAppendAndRead(eventStore);
   });

@@ -237,13 +237,9 @@ When the process receives SIGTERM or SIGINT, Emmett closes the application in th
 2. Work: consumers and processors stop and store their last checkpoints.
 3. Resources: event stores close the connection pools they created.
 
-So a request or a processor that still appends gets a working event store. To close your own resources in the right step, register them with `onShutdown`:
+So a request or a processor that still appends gets a working event store. Emmett event stores, consumers and the Fastify application register themselves. Register your own resources with `onShutdown` once, at startup, right after you create them. Do not call it for each request: each call adds one more handler.
 
-```typescript
-import { onShutdown } from '@event-driven-io/emmett';
-
-onShutdown(() => database.disconnect(), { stage: 'resources' });
-```
+<<< @./../packages/emmett-fastify/src/application.shutdown.int.spec.ts#fastify-graceful-shutdown
 
 ## Testing
 

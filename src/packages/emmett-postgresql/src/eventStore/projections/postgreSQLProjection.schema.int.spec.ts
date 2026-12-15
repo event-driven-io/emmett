@@ -75,7 +75,7 @@ void describe('PostgreSQL projection schema', () => {
         },
       });
       // #region postgresql-schema-components
-      const eventStore = getPostgreSQLEventStore({
+      await using eventStore = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString,
         schema: {
@@ -89,8 +89,6 @@ void describe('PostgreSQL projection schema', () => {
         },
       });
       // #endregion postgresql-schema-components
-
-      onTestFinished(() => eventStore.close());
 
       await eventStore.schema.migrate();
       assertDeepEqual(
@@ -113,7 +111,7 @@ void describe('PostgreSQL projection schema', () => {
     async () => {
       const eventSchemaName = schemaName('events');
       const collectionName = schemaName('shopping_cart_summary');
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString,
         schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
@@ -121,8 +119,6 @@ void describe('PostgreSQL projection schema', () => {
           { type: 'async', projection: shoppingCartProjection(collectionName) },
         ],
       });
-
-      onTestFinished(() => store.close());
 
       await store.schema.migrate();
 
@@ -140,7 +136,7 @@ void describe('PostgreSQL projection schema', () => {
       const collectionName = schemaName('shopping_cart_summary');
       const failure = new Error('Transient failure');
       let attempts = 0;
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString,
         schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
@@ -154,8 +150,6 @@ void describe('PostgreSQL projection schema', () => {
           },
         },
       });
-
-      onTestFinished(() => store.close());
 
       await assertRejects(store.schema.migrate(), failure);
 
@@ -174,7 +168,7 @@ void describe('PostgreSQL projection schema', () => {
       const eventSchemaName = schemaName('events');
       const tableName = schemaName('product_sales');
       const migrationName = `test:${tableName}:create`;
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString,
         schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
@@ -195,8 +189,6 @@ void describe('PostgreSQL projection schema', () => {
         ],
       });
 
-      onTestFinished(() => store.close());
-
       await store.schema.migrate();
 
       assertTrue(await tableExists(pool.execute, tableName, eventSchemaName));
@@ -214,7 +206,7 @@ void describe('PostgreSQL projection schema', () => {
       const projectionSchemaName = schemaName('read_models');
       const salesTableName = schemaName('product_sales');
       const totalsTableName = schemaName('product_totals');
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString,
         schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
@@ -251,8 +243,6 @@ void describe('PostgreSQL projection schema', () => {
         ],
       });
 
-      onTestFinished(() => store.close());
-
       await store.schema.migrate();
 
       assertTrue(
@@ -271,7 +261,7 @@ void describe('PostgreSQL projection schema', () => {
       const eventSchemaName = schemaName('events');
       const projectionSchemaName = schemaName('read_models');
       const salesTableName = schemaName('product_sales');
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString,
         schema: {
@@ -304,8 +294,6 @@ void describe('PostgreSQL projection schema', () => {
           },
         ],
       });
-
-      onTestFinished(() => store.close());
 
       await store.schema.migrate();
 
@@ -346,13 +334,11 @@ void describe('PostgreSQL projection schema', () => {
           ],
         });
 
-      const migrated = storeWith(SQL`id TEXT PRIMARY KEY`);
-      onTestFinished(() => migrated.close());
+      await using migrated = storeWith(SQL`id TEXT PRIMARY KEY`);
 
       await migrated.schema.migrate();
 
-      const changed = storeWith(SQL`id TEXT PRIMARY KEY, total INT`);
-      onTestFinished(() => changed.close());
+      await using changed = storeWith(SQL`id TEXT PRIMARY KEY, total INT`);
 
       await assertRejects(changed.schema.migrate(), (error: Error) =>
         error.message.includes('Migration hash mismatch'),
@@ -388,18 +374,15 @@ void describe('PostgreSQL projection schema', () => {
           ],
         });
 
-      const migrated = storeWith(SQL`id TEXT PRIMARY KEY`);
-      onTestFinished(() => migrated.close());
+      await using migrated = storeWith(SQL`id TEXT PRIMARY KEY`);
 
       await migrated.schema.migrate();
 
-      const overridden = storeWith(SQL`id TEXT PRIMARY KEY, total INT`);
-      onTestFinished(() => overridden.close());
+      await using overridden = storeWith(SQL`id TEXT PRIMARY KEY, total INT`);
 
       await overridden.schema.migrate({ overrideMigrationHashes: true });
 
-      const changed = storeWith(SQL`id TEXT PRIMARY KEY, total INT`);
-      onTestFinished(() => changed.close());
+      await using changed = storeWith(SQL`id TEXT PRIMARY KEY, total INT`);
 
       await changed.schema.migrate();
     },
@@ -411,16 +394,15 @@ void describe('PostgreSQL projection schema', () => {
     async () => {
       const eventSchemaName = schemaName('events');
       const collectionName = schemaName('shopping_cart_summary');
-      const provisioning = getPostgreSQLEventStore({
+      await using provisioning = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString,
         schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
       });
-      onTestFinished(() => provisioning.close());
 
       await provisioning.schema.migrate();
 
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString,
         schema: {
@@ -434,8 +416,6 @@ void describe('PostgreSQL projection schema', () => {
           },
         ],
       });
-
-      onTestFinished(() => store.close());
 
       await assertRejects(
         store.appendToStream(`shopping_cart-${uuid()}`, [
@@ -528,11 +508,10 @@ void describe('PostgreSQL projection schema', () => {
           ],
           evolve: () => SQL`SELECT 1`,
         });
-        const first = eventStore({
+        await using first = eventStore({
           schema: { autoMigration: 'None', migrations: [migration] },
           projections: [{ type: 'inline', projection }],
         });
-        onTestFinished(() => first.close());
 
         const migrated = await first.schema.migrate();
         assertEqual('app:settings:create', migrated.applied.at(-1)?.name);
@@ -540,10 +519,9 @@ void describe('PostgreSQL projection schema', () => {
         const next = sqlMigration('app:settings:next', [
           SQL`INSERT INTO ${settingsTable()} (id, value) VALUES ('next', 'ready')`,
         ]);
-        const reopened = eventStore({
+        await using reopened = eventStore({
           schema: { autoMigration: 'None', migrations: [migration, next] },
         });
-        onTestFinished(() => reopened.close());
 
         const remigrated = await reopened.schema.migrate();
         assertEqual(1, remigrated.applied.length);
@@ -567,17 +545,15 @@ void describe('PostgreSQL projection schema', () => {
       'handles pending custom migrations on the first read with %s',
       withDeadline,
       async (autoMigration) => {
-        const provisioningStore = eventStore({
+        await using provisioningStore = eventStore({
           schema: { autoMigration: 'None' },
         });
-        onTestFinished(() => provisioningStore.close());
 
         await provisioningStore.schema.migrate();
 
-        const store = eventStore({
+        await using store = eventStore({
           schema: { autoMigration, migrations: [createSettings()] },
         });
-        onTestFinished(() => store.close());
 
         if (autoMigration === 'EnsureMigrated') {
           await assertRejects(
@@ -596,10 +572,9 @@ void describe('PostgreSQL projection schema', () => {
       withDeadline,
       async () => {
         const migration = createSettings();
-        const store = eventStore({
+        await using store = eventStore({
           schema: { autoMigration: 'None', migrations: [migration] },
         });
-        onTestFinished(() => store.close());
 
         const pending = await store.schema.migrate({ dryRun: 'diff' });
         assertTrue(pending.applied.some(({ name }) => name === migration.name));
@@ -619,14 +594,13 @@ void describe('PostgreSQL projection schema', () => {
       withDeadline,
       async () => {
         const migration = createSettings();
-        const first = eventStore({
+        await using first = eventStore({
           schema: { autoMigration: 'None', migrations: [migration] },
         });
-        onTestFinished(() => first.close());
 
         await first.schema.migrate();
 
-        const store = eventStore({
+        await using store = eventStore({
           schema: {
             autoMigration: 'None',
             migrations: [
@@ -636,7 +610,6 @@ void describe('PostgreSQL projection schema', () => {
             ],
           },
         });
-        onTestFinished(() => store.close());
 
         await assertRejects(
           store.schema.migrate(),
@@ -651,7 +624,7 @@ void describe('PostgreSQL projection schema', () => {
       'retries a failed custom migration without retaining its partial changes',
       withDeadline,
       async () => {
-        const store = eventStore({
+        await using store = eventStore({
           schema: {
             autoMigration: 'None',
             migrations: [
@@ -662,7 +635,6 @@ void describe('PostgreSQL projection schema', () => {
             ],
           },
         });
-        onTestFinished(() => store.close());
 
         await assertRejects(
           store.schema.migrate(),
@@ -770,8 +742,7 @@ void describe('PostgreSQL projection schema', () => {
           },
           projections: [{ type: 'inline' as const, projection }],
         };
-        const store = eventStore(options);
-        onTestFinished(() => store.close());
+        await using store = eventStore(options);
 
         const pending = await store.schema.migrate({ dryRun: 'diff' });
         assertTrue(pending.applied.some(({ name }) => name === seed.name));
@@ -795,8 +766,7 @@ void describe('PostgreSQL projection schema', () => {
           ).rows[0]?.value,
         );
 
-        const reopened = eventStore(options);
-        onTestFinished(() => reopened.close());
+        await using reopened = eventStore(options);
 
         const result = await reopened.schema.migrate();
         assertEqual(0, result.applied.length);
@@ -811,14 +781,13 @@ void describe('PostgreSQL projection schema', () => {
       'handles pending schema components on the first read with %s',
       withDeadline,
       async (autoMigration) => {
-        const provisioningStore = eventStore({
+        await using provisioningStore = eventStore({
           schema: { autoMigration: 'None' },
         });
-        onTestFinished(() => provisioningStore.close());
 
         await provisioningStore.schema.migrate();
 
-        const store = eventStore({
+        await using store = eventStore({
           schema: {
             autoMigration,
             components: [
@@ -828,7 +797,6 @@ void describe('PostgreSQL projection schema', () => {
             ],
           },
         });
-        onTestFinished(() => store.close());
 
         if (autoMigration === 'EnsureMigrated') {
           await assertRejects(

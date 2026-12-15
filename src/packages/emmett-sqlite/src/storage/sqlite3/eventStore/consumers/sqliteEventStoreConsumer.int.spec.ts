@@ -7,6 +7,7 @@ import {
 } from '@event-driven-io/dumbo/sqlite3';
 import type { EmmettError } from '@event-driven-io/emmett';
 import {
+  assertDeepEqual,
   assertEqual,
   assertFalse,
   assertThrowsAsync,
@@ -35,6 +36,7 @@ void describe('SQLite event store consumer', () => {
     instanceId: uuid(),
     init: () => Promise.resolve(),
     start: () => Promise.resolve('BEGINNING'),
+    [Symbol.asyncDispose]: () => Promise.resolve(),
     close: () => Promise.resolve(),
     handle: () => Promise.resolve(),
     isActive: false,
@@ -72,9 +74,33 @@ void describe('SQLite event store consumer', () => {
     assertFalse(consumer.isRunning);
   });
 
+  void it('runs the init and close hooks it was given', async () => {
+    const calls: string[] = [];
+    const consumer = sqliteEventStoreConsumer({
+      driver: sqlite3EventStoreDriver,
+      fileName: InMemorySQLiteDatabase,
+      processors: [dummyProcessor],
+      hooks: {
+        onInit: () => {
+          calls.push('init');
+          return Promise.resolve();
+        },
+        onClose: () => {
+          calls.push('close');
+          return Promise.resolve();
+        },
+      },
+    });
+
+    await consumer.init();
+    await consumer.close();
+
+    assertDeepEqual(['init', 'close'], calls);
+  });
+
   void it('retries a failed read as its resilience says, then stops with the error', async () => {
     const retried: unknown[] = [];
-    const consumer = sqliteEventStoreConsumer({
+    await using consumer = sqliteEventStoreConsumer({
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       schema: { autoMigration: 'None' },
@@ -88,22 +114,18 @@ void describe('SQLite event store consumer', () => {
       },
     });
 
-    onTestFinished(() => consumer.close());
-
     await assertThrowsAsync(() => consumer.start());
 
     assertEqual(2, retried.length);
   });
 
   void it('stops at once on a read that cannot succeed', async () => {
-    const consumer = sqliteEventStoreConsumer({
+    await using consumer = sqliteEventStoreConsumer({
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       schema: { autoMigration: 'None' },
       processors: [{ ...dummyProcessor, id: uuid(), isActive: true }],
     });
-
-    onTestFinished(() => consumer.close());
 
     await assertThrowsAsync(() => consumer.start());
   });
@@ -114,7 +136,7 @@ void describe('SQLite event store consumer', () => {
     onTestFinished(() => rm(fileName, { force: true }));
 
     const retried: unknown[] = [];
-    const consumer = sqliteEventStoreConsumer({
+    await using consumer = sqliteEventStoreConsumer({
       driver: sqlite3EventStoreDriver,
       fileName,
       schema: { autoMigration: 'None' },
@@ -129,8 +151,6 @@ void describe('SQLite event store consumer', () => {
         },
       },
     });
-
-    onTestFinished(() => consumer.close());
 
     await assertThrowsAsync(() => consumer.start());
 

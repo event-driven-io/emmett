@@ -1,5 +1,6 @@
 import type { EmmettError } from '@event-driven-io/emmett';
 import {
+  assertDeepEqual,
   assertEqual,
   assertFails,
   assertFalse,
@@ -45,6 +46,7 @@ void describe('EventStoreDB event store consumer', () => {
     instanceId: uuid(),
     init: () => Promise.resolve(),
     start: () => Promise.resolve('BEGINNING'),
+    [Symbol.asyncDispose]: () => Promise.resolve(),
     close: () => Promise.resolve(),
     handle: () => Promise.resolve(),
     whenProcessed: () => Promise.resolve(),
@@ -64,6 +66,29 @@ void describe('EventStoreDB event store consumer', () => {
     });
 
     assertFalse(consumer.isRunning);
+  });
+
+  void it('runs the init and close hooks it was given', async () => {
+    const calls: string[] = [];
+    const consumer = eventStoreDBEventStoreConsumer({
+      connectionString,
+      processors: [dummyProcessor],
+      hooks: {
+        onInit: () => {
+          calls.push('init');
+          return Promise.resolve();
+        },
+        onClose: () => {
+          calls.push('close');
+          return Promise.resolve();
+        },
+      },
+    });
+
+    await consumer.init();
+    await consumer.close();
+
+    assertDeepEqual(['init', 'close'], calls);
   });
 
   void it('creates not-started consumer if connection string targets not existing EventStoreDB database', () => {

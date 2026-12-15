@@ -181,13 +181,11 @@ describe('Inline projection lock handling during appends', () => {
       const blocked = summaryProjection();
       const available = summaryProjection();
       const stream = `cart-${randomUUID()}`;
-      const store = await migratedStore({
+      await using store = await migratedStore({
         driver: pgEventStoreDriver,
         connectionString,
         projections: configure(projections.inline([blocked, available])),
       });
-
-      onTestFinished(() => store.close());
 
       // When
       await withExclusiveLock(blocked.name, () =>
@@ -264,7 +262,7 @@ describe('Inline projection lock handling during appends', () => {
         },
       };
       const stream = `cart-${randomUUID()}`;
-      const store = await migratedStore({
+      await using store = await migratedStore({
         driver: pgEventStoreDriver,
         connectionString,
         projections: {
@@ -272,8 +270,6 @@ describe('Inline projection lock handling during appends', () => {
           onInlineProjectionRefused: 'fail',
         },
       });
-
-      onTestFinished(() => store.close());
 
       // When the second projection is blocked
       await withExclusiveLock(blocked.name, () =>
@@ -362,7 +358,7 @@ describe('Inline projection lock handling during appends', () => {
     // Given
     const projection = summaryProjection();
     const stream = `cart-${randomUUID()}`;
-    const store = await migratedStore({
+    await using store = await migratedStore({
       driver: pgEventStoreDriver,
       connectionString,
       projections: {
@@ -370,8 +366,6 @@ describe('Inline projection lock handling during appends', () => {
         onInlineProjectionRefused: 'fail',
       },
     });
-
-    onTestFinished(() => store.close());
 
     await pool.execute.command(
       SQL`UPDATE emt_projections SET status = 'rebuilding' WHERE name = ${projection.name} AND version = 2`,
@@ -426,7 +420,7 @@ describe('Inline projection lock handling during appends', () => {
     // Given
     const projection = summaryProjection();
     const stream = `cart-${randomUUID()}`;
-    const store = await migratedStore({
+    await using store = await migratedStore({
       driver: pgEventStoreDriver,
       connectionString,
       projections: {
@@ -434,8 +428,6 @@ describe('Inline projection lock handling during appends', () => {
         onInlineProjectionRefused: 'skip',
       },
     });
-
-    onTestFinished(() => store.close());
 
     await pool.execute.command(
       SQL`UPDATE emt_projections SET status = 'rebuilding' WHERE name = ${projection.name} AND version = 2`,
@@ -454,7 +446,7 @@ describe('Inline projection lock handling during appends', () => {
     const shoppingCartSummary = summaryProjection();
     const salesReport = summaryProjection();
     // #region postgresql-inline-projection-lock
-    const eventStore = getPostgreSQLEventStore({
+    await using eventStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString,
       projections: {
@@ -466,8 +458,6 @@ describe('Inline projection lock handling during appends', () => {
       },
     });
     // #endregion postgresql-inline-projection-lock
-
-    onTestFinished(() => eventStore.close());
 
     await eventStore.schema.migrate();
 
@@ -497,7 +487,7 @@ describe('Inline projection lock handling during appends', () => {
     // Given
     const projection = summaryProjection();
     const stream = `cart-${randomUUID()}`;
-    const store = await migratedStore({
+    await using store = await migratedStore({
       driver: pgEventStoreDriver,
       connectionString,
       projections: {
@@ -505,8 +495,6 @@ describe('Inline projection lock handling during appends', () => {
         onInlineProjectionRefused: 'fail',
       },
     });
-
-    onTestFinished(() => store.close());
 
     // When
     await withExclusiveLock(projection.name, () =>
@@ -526,9 +514,7 @@ describe('Inline projection lock handling during appends', () => {
         onInlineProjectionRefused: 'fail',
       },
     };
-    const store = getPostgreSQLEventStore(connectionString, options);
-
-    onTestFinished(() => store.close());
+    await using store = getPostgreSQLEventStore(connectionString, options);
 
     await store.schema.migrate();
 
@@ -544,7 +530,7 @@ describe('Inline projection lock handling during appends', () => {
   it('handles unnamed projections through the existing handler', async () => {
     // Given
     const handled: string[] = [];
-    const store = await migratedStore({
+    await using store = await migratedStore({
       driver: pgEventStoreDriver,
       connectionString,
       projections: {
@@ -562,8 +548,6 @@ describe('Inline projection lock handling during appends', () => {
         onInlineProjectionRefused: 'fail',
       },
     });
-
-    onTestFinished(() => store.close());
 
     // When
     await store.appendToStream(`cart-${randomUUID()}`, [event]);
@@ -635,7 +619,7 @@ describe('Inline projection lock handling during appends', () => {
     // Given
     const projection = summaryProjection();
     const stream = `cart-${randomUUID()}`;
-    const store = await migratedStore({
+    await using store = await migratedStore({
       driver: pgEventStoreDriver,
       connectionString,
       projections: {
@@ -643,7 +627,6 @@ describe('Inline projection lock handling during appends', () => {
         onInlineProjectionRefused: 'fail',
       },
     });
-    onTestFinished(() => store.close());
 
     await store.appendToStream(stream, [event]);
     assertDeepEqual(
