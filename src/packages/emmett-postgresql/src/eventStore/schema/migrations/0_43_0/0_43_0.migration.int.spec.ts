@@ -25,7 +25,7 @@ import {
   type Event,
   type ProcessorCheckpoint,
 } from '@event-driven-io/emmett';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import {
   sharedPostgreSQLDatabase,
   type PostgreSQLTestDatabase,
@@ -119,16 +119,16 @@ void describe('Schema migrations tests', () => {
       pool: pool,
       schema: { autoMigration: 'None' },
     });
-  });
 
-  afterEach(async () => {
-    try {
-      await eventStore?.close();
-      await pool?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    onTestFinished(async () => {
+      try {
+        await eventStore?.close();
+        await pool?.close();
+        await database?.close();
+      } catch (error) {
+        console.log(error);
+      }
+    });
   });
 
   for (const { name, databaseSchemaName } of [
@@ -368,11 +368,9 @@ void describe('Schema migrations tests', () => {
         databaseSchemaName: otherSchemaName,
       },
     });
-    try {
-      await otherSchemaStore.schema.migrate();
-    } finally {
-      await otherSchemaStore.close();
-    }
+    onTestFinished(() => otherSchemaStore.close());
+
+    await otherSchemaStore.schema.migrate();
 
     // When
     const { applied } = await runSQLMigrations(pool, migrations_0_43_0);

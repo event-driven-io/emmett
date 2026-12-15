@@ -1,6 +1,6 @@
 import assert from 'assert';
 import { logger, type LogEvent } from '@event-driven-io/almanac';
-import { beforeEach, describe, it, vi } from 'vitest';
+import { beforeEach, describe, it, vi, onTestFinished } from 'vitest';
 import { EmmettError } from '../errors';
 import {
   collectGarbage,
@@ -858,20 +858,19 @@ describe('TaskProcessor observability', () => {
       .spyOn(console, 'error')
       .mockImplementation(() => {});
     const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
-    let calls: number | undefined;
 
-    try {
-      const processor = taskProcessor({ maxActiveTasks: 1, maxQueueSize: 1 });
-
-      await assert.rejects(
-        processor.enqueue(() => Promise.reject(new EmmettError('task failed'))),
-      );
-      await processor.waitForEndOfProcessing();
-      calls = consoleError.mock.calls.length + consoleLog.mock.calls.length;
-    } finally {
+    onTestFinished(() => {
       consoleError.mockRestore();
       consoleLog.mockRestore();
-    }
+    });
+
+    const processor = taskProcessor({ maxActiveTasks: 1, maxQueueSize: 1 });
+
+    await assert.rejects(
+      processor.enqueue(() => Promise.reject(new EmmettError('task failed'))),
+    );
+    await processor.waitForEndOfProcessing();
+    const calls = consoleError.mock.calls.length + consoleLog.mock.calls.length;
 
     assert.strictEqual(calls, 0);
   });

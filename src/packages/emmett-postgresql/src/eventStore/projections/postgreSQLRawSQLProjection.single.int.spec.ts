@@ -9,7 +9,7 @@ import {
   type Event,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import {
   sharedPostgreSQLDatabase,
   type PostgreSQLTestDatabase,
@@ -178,14 +178,14 @@ void describe('PostgreSQL Projections', () => {
       });
       const pool = dumbo({ driver: pgDumboDriver, connectionString });
 
-      try {
-        await store.schema.migrate({ dryRun });
-
-        assertFalse(await tableExists(pool.execute, tableName));
-      } finally {
+      onTestFinished(async () => {
         await store.close();
         await pool.close();
-      }
+      });
+
+      await store.schema.migrate({ dryRun });
+
+      assertFalse(await tableExists(pool.execute, tableName));
     });
   }
 
@@ -222,20 +222,20 @@ void describe('PostgreSQL Projections', () => {
     });
     const pool = dumbo({ driver: pgDumboDriver, connectionString });
 
-    try {
-      await assertRejects(
-        store.schema.migrate(),
-        (error) =>
-          error instanceof Error &&
-          error.message === 'projection init failed on purpose',
-      );
-
-      assertFalse(await tableExists(pool.execute, tableName));
-      assertFalse(await schemaExists(pool.execute, eventSchemaName));
-    } finally {
+    onTestFinished(async () => {
       await store.close();
       await pool.close();
-    }
+    });
+
+    await assertRejects(
+      store.schema.migrate(),
+      (error) =>
+        error instanceof Error &&
+        error.message === 'projection init failed on purpose',
+    );
+
+    assertFalse(await tableExists(pool.execute, tableName));
+    assertFalse(await schemaExists(pool.execute, eventSchemaName));
   });
 
   void it('sums product sales into a table', () => {

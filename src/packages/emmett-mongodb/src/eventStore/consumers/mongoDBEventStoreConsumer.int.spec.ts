@@ -12,11 +12,11 @@ import {
 import { v4 as uuid } from 'uuid';
 import {
   afterAll,
-  afterEach,
   beforeAll,
   beforeEach,
   describe,
   it,
+  onTestFinished,
 } from 'vitest';
 import {
   sharedMongoDBDatabase,
@@ -120,16 +120,14 @@ void describe('mongoDB event store consumer', () => {
         processors: [failingProcessor],
       });
 
-      try {
-        await assertThrowsAsync(
-          () => consumer.start(),
-          (error) => error === failure,
-        );
+      onTestFinished(() => consumer.close());
 
-        assertEqual(1, closes);
-      } finally {
-        await consumer.close();
-      }
+      await assertThrowsAsync(
+        () => consumer.start(),
+        (error) => error === failure,
+      );
+
+      assertEqual(1, closes);
     },
   );
 
@@ -142,9 +140,10 @@ void describe('mongoDB event store consumer', () => {
         clientOptions: { directConnection: true },
         processors: [dummyProcessor],
       });
-    });
-    afterEach(() => {
-      return consumer.close();
+
+      onTestFinished(() => {
+        return consumer.close();
+      });
     });
 
     void it('subscribes to existing event store', withDeadline, () => {
@@ -214,13 +213,11 @@ void describe('mongoDB event store consumer', () => {
           clientOptions: { directConnection: true },
           processors: [dummyProcessor],
         });
-        try {
-          void startedConsumer.start();
-          await startedConsumer.whenStarted();
-          assertTrue(startedConsumer.isRunning);
-        } finally {
-          await startedConsumer.close();
-        }
+        onTestFinished(() => startedConsumer.close());
+
+        void startedConsumer.start();
+        await startedConsumer.whenStarted();
+        assertTrue(startedConsumer.isRunning);
       },
     );
 
@@ -233,21 +230,19 @@ void describe('mongoDB event store consumer', () => {
           clientOptions: { directConnection: true },
           processors: [],
         });
+        onTestFinished(() => consumerWithoutProcessors.close());
+
         try {
-          try {
-            consumerWithoutProcessors.start().catch(() => {});
-          } catch {
-            // start() may throw synchronously on validation failure
-          }
-          await assertThrowsAsync<EmmettError>(
-            () => consumerWithoutProcessors.whenStarted(),
-            (error) =>
-              error.message ===
-              'Cannot start consumer without at least a single processor',
-          );
-        } finally {
-          await consumerWithoutProcessors.close();
+          consumerWithoutProcessors.start().catch(() => {});
+        } catch {
+          // start() may throw synchronously on validation failure
         }
+        await assertThrowsAsync<EmmettError>(
+          () => consumerWithoutProcessors.whenStarted(),
+          (error) =>
+            error.message ===
+            'Cannot start consumer without at least a single processor',
+        );
       },
     );
 
@@ -282,8 +277,9 @@ void describe('mongoDB event store consumer', () => {
         clientOptions: { directConnection: true },
         processors: [dummyProcessor],
       });
+
+      onTestFinished(() => consumer.close());
     });
-    afterEach(() => consumer.close());
 
     void it('stops started consumer', withDeadline, async () => {
       await consumer.stop();

@@ -19,7 +19,14 @@ import {
   type Event,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  it,
+  onTestFinished,
+} from 'vitest';
 import { pgEventStoreDriver } from '../../pg';
 import {
   sharedPostgreSQLDatabase,
@@ -87,22 +94,20 @@ void describe('PostgreSQL projection schema', () => {
       });
       // #endregion postgresql-schema-components
 
-      try {
-        await eventStore.schema.migrate();
-        assertDeepEqual(
-          [
-            { code: 'DE', name: 'Germany' },
-            { code: 'PL', name: 'Poland' },
-          ],
-          (
-            await pool.execute.query<{ code: string; name: string }>(
-              SQL`SELECT code, name FROM country_codes ORDER BY code`,
-            )
-          ).rows,
-        );
-      } finally {
-        await eventStore.close();
-      }
+      onTestFinished(() => eventStore.close());
+
+      await eventStore.schema.migrate();
+      assertDeepEqual(
+        [
+          { code: 'DE', name: 'Germany' },
+          { code: 'PL', name: 'Poland' },
+        ],
+        (
+          await pool.execute.query<{ code: string; name: string }>(
+            SQL`SELECT code, name FROM country_codes ORDER BY code`,
+          )
+        ).rows,
+      );
     },
   );
 
@@ -121,15 +126,13 @@ void describe('PostgreSQL projection schema', () => {
         ],
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        assertTrue(
-          await tableExists(pool.execute, collectionName, eventSchemaName),
-        );
-      } finally {
-        await store.close();
-      }
+      await store.schema.migrate();
+
+      assertTrue(
+        await tableExists(pool.execute, collectionName, eventSchemaName),
+      );
     },
   );
 
@@ -156,17 +159,15 @@ void describe('PostgreSQL projection schema', () => {
         },
       });
 
-      try {
-        await assertRejects(store.schema.migrate(), failure);
+      onTestFinished(() => store.close());
 
-        await store.schema.migrate();
+      await assertRejects(store.schema.migrate(), failure);
 
-        assertTrue(
-          await tableExists(pool.execute, collectionName, eventSchemaName),
-        );
-      } finally {
-        await store.close();
-      }
+      await store.schema.migrate();
+
+      assertTrue(
+        await tableExists(pool.execute, collectionName, eventSchemaName),
+      );
     },
   );
 
@@ -198,16 +199,14 @@ void describe('PostgreSQL projection schema', () => {
         ],
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        assertTrue(await tableExists(pool.execute, tableName, eventSchemaName));
-        assertTrue(
-          (await migrationNames(eventSchemaName)).includes(migrationName),
-        );
-      } finally {
-        await store.close();
-      }
+      await store.schema.migrate();
+
+      assertTrue(await tableExists(pool.execute, tableName, eventSchemaName));
+      assertTrue(
+        (await migrationNames(eventSchemaName)).includes(migrationName),
+      );
     },
   );
 
@@ -256,22 +255,16 @@ void describe('PostgreSQL projection schema', () => {
         ],
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        assertTrue(
-          await tableExists(pool.execute, salesTableName, projectionSchemaName),
-        );
-        assertTrue(
-          await tableExists(
-            pool.execute,
-            totalsTableName,
-            projectionSchemaName,
-          ),
-        );
-      } finally {
-        await store.close();
-      }
+      await store.schema.migrate();
+
+      assertTrue(
+        await tableExists(pool.execute, salesTableName, projectionSchemaName),
+      );
+      assertTrue(
+        await tableExists(pool.execute, totalsTableName, projectionSchemaName),
+      );
     },
   );
 
@@ -316,18 +309,16 @@ void describe('PostgreSQL projection schema', () => {
         ],
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        assertTrue(
-          await tableExists(pool.execute, salesTableName, projectionSchemaName),
-        );
-        assertFalse(
-          await tableExists(pool.execute, salesTableName, eventSchemaName),
-        );
-      } finally {
-        await store.close();
-      }
+      await store.schema.migrate();
+
+      assertTrue(
+        await tableExists(pool.execute, salesTableName, projectionSchemaName),
+      );
+      assertFalse(
+        await tableExists(pool.execute, salesTableName, eventSchemaName),
+      );
     },
   );
 
@@ -367,13 +358,11 @@ void describe('PostgreSQL projection schema', () => {
       }
 
       const changed = storeWith(SQL`id TEXT PRIMARY KEY, total INT`);
-      try {
-        await assertRejects(changed.schema.migrate(), (error: Error) =>
-          error.message.includes('Migration hash mismatch'),
-        );
-      } finally {
-        await changed.close();
-      }
+      onTestFinished(() => changed.close());
+
+      await assertRejects(changed.schema.migrate(), (error: Error) =>
+        error.message.includes('Migration hash mismatch'),
+      );
     },
   );
 
@@ -420,11 +409,9 @@ void describe('PostgreSQL projection schema', () => {
       }
 
       const changed = storeWith(SQL`id TEXT PRIMARY KEY, total INT`);
-      try {
-        await changed.schema.migrate();
-      } finally {
-        await changed.close();
-      }
+      onTestFinished(() => changed.close());
+
+      await changed.schema.migrate();
     },
   );
 
@@ -460,30 +447,28 @@ void describe('PostgreSQL projection schema', () => {
         ],
       });
 
-      try {
-        await assertRejects(
-          store.appendToStream(`shopping_cart-${uuid()}`, [
-            { type: 'ProductItemAdded', data: { quantity: 1 } },
-          ]),
-          (error) =>
-            error instanceof PendingMigrationsError &&
-            error.pendingMigrations.some(({ name }) =>
-              name.includes(collectionName),
-            ),
-        );
-        assertFalse(
-          await tableExists(pool.execute, collectionName, eventSchemaName),
-        );
-      } finally {
-        await store.close();
-      }
+      onTestFinished(() => store.close());
+
+      await assertRejects(
+        store.appendToStream(`shopping_cart-${uuid()}`, [
+          { type: 'ProductItemAdded', data: { quantity: 1 } },
+        ]),
+        (error) =>
+          error instanceof PendingMigrationsError &&
+          error.pendingMigrations.some(({ name }) =>
+            name.includes(collectionName),
+          ),
+      );
+      assertFalse(
+        await tableExists(pool.execute, collectionName, eventSchemaName),
+      );
     },
   );
 
   void it(
     'describes the projection tables in the projection and event store schema SQL',
     withDeadline,
-    async () => {
+    () => {
       const eventSchemaName = schemaName('events');
       const collectionName = schemaName('shopping_cart_summary');
       const projection = shoppingCartProjection(collectionName);
@@ -494,21 +479,19 @@ void describe('PostgreSQL projection schema', () => {
         projections: [{ type: 'async', projection }],
       });
 
-      try {
-        assertTrue(isPostgreSQLProjectionWithSchema(projection));
-        assertTrue(projection.schema.sql().includes(collectionName));
-        assertFalse(projection.schema.sql().includes(eventSchemaName));
-        assertTrue(
-          projection.schema
-            .withDatabaseSchemaName(eventSchemaName)
-            .sql()
-            .includes(eventSchemaName),
-        );
-        assertTrue(store.schema.sql().includes(collectionName));
-        assertTrue(store.schema.sql().includes('emt_messages'));
-      } finally {
-        await store.close();
-      }
+      onTestFinished(() => store.close());
+
+      assertTrue(isPostgreSQLProjectionWithSchema(projection));
+      assertTrue(projection.schema.sql().includes(collectionName));
+      assertFalse(projection.schema.sql().includes(eventSchemaName));
+      assertTrue(
+        projection.schema
+          .withDatabaseSchemaName(eventSchemaName)
+          .sql()
+          .includes(eventSchemaName),
+      );
+      assertTrue(store.schema.sql().includes(collectionName));
+      assertTrue(store.schema.sql().includes('emt_messages'));
     },
   );
 
@@ -574,25 +557,21 @@ void describe('PostgreSQL projection schema', () => {
         const reopened = eventStore({
           schema: { autoMigration: 'None', migrations: [migration, next] },
         });
-        try {
-          const result = await reopened.schema.migrate();
-          assertEqual(1, result.applied.length);
-          assertEqual(next.name, result.applied[0]?.name);
-          assertTrue(
-            result.skipped.some(({ name }) => name === migration.name),
-          );
-          await reopened.schema.ensureMigrated();
-          assertEqual(
-            2,
-            await count(
-              pool.execute.query<{ count: number }>(
-                SQL`SELECT COUNT(*) AS count FROM ${settingsTable()}`,
-              ),
+        onTestFinished(() => reopened.close());
+
+        const result = await reopened.schema.migrate();
+        assertEqual(1, result.applied.length);
+        assertEqual(next.name, result.applied[0]?.name);
+        assertTrue(result.skipped.some(({ name }) => name === migration.name));
+        await reopened.schema.ensureMigrated();
+        assertEqual(
+          2,
+          await count(
+            pool.execute.query<{ count: number }>(
+              SQL`SELECT COUNT(*) AS count FROM ${settingsTable()}`,
             ),
-          );
-        } finally {
-          await reopened.close();
-        }
+          ),
+        );
       },
     );
 
@@ -638,22 +617,18 @@ void describe('PostgreSQL projection schema', () => {
         const store = eventStore({
           schema: { autoMigration: 'None', migrations: [migration] },
         });
-        try {
-          const pending = await store.schema.migrate({ dryRun: 'diff' });
-          assertTrue(
-            pending.applied.some(({ name }) => name === migration.name),
-          );
-          assertFalse(await settingsExist());
-          await assertRejects(
-            store.schema.ensureMigrated(),
-            isCustomMigrationPending,
-          );
-          await store.schema.migrate();
-          await store.schema.ensureMigrated();
-          assertTrue(await settingsExist());
-        } finally {
-          await store.close();
-        }
+        onTestFinished(() => store.close());
+
+        const pending = await store.schema.migrate({ dryRun: 'diff' });
+        assertTrue(pending.applied.some(({ name }) => name === migration.name));
+        assertFalse(await settingsExist());
+        await assertRejects(
+          store.schema.ensureMigrated(),
+          isCustomMigrationPending,
+        );
+        await store.schema.migrate();
+        await store.schema.ensureMigrated();
+        assertTrue(await settingsExist());
       },
     );
 
@@ -680,16 +655,14 @@ void describe('PostgreSQL projection schema', () => {
             ],
           },
         });
-        try {
-          await assertRejects(
-            store.schema.migrate(),
-            (error) =>
-              error instanceof Error &&
-              error.message.includes('Migration hash mismatch'),
-          );
-        } finally {
-          await store.close();
-        }
+        onTestFinished(() => store.close());
+
+        await assertRejects(
+          store.schema.migrate(),
+          (error) =>
+            error instanceof Error &&
+            error.message.includes('Migration hash mismatch'),
+        );
       },
     );
 
@@ -708,25 +681,22 @@ void describe('PostgreSQL projection schema', () => {
             ],
           },
         });
-        try {
-          await assertRejects(
-            store.schema.migrate(),
-            (error) =>
-              error instanceof Error &&
-              error.message.includes('app_dependency'),
-          );
-          assertFalse(await settingsExist());
-          await pool.execute.command(
-            SQL`CREATE TABLE ${dependencyTable()} (id TEXT PRIMARY KEY)`,
-          );
-          const result = await store.schema.migrate();
-          assertTrue(
-            result.applied.some(({ name }) => name === 'app:settings:create'),
-          );
-          assertTrue(await settingsExist());
-        } finally {
-          await store.close();
-        }
+        onTestFinished(() => store.close());
+
+        await assertRejects(
+          store.schema.migrate(),
+          (error) =>
+            error instanceof Error && error.message.includes('app_dependency'),
+        );
+        assertFalse(await settingsExist());
+        await pool.execute.command(
+          SQL`CREATE TABLE ${dependencyTable()} (id TEXT PRIMARY KEY)`,
+        );
+        const result = await store.schema.migrate();
+        assertTrue(
+          result.applied.some(({ name }) => name === 'app:settings:create'),
+        );
+        assertTrue(await settingsExist());
       },
     );
 
@@ -847,16 +817,14 @@ void describe('PostgreSQL projection schema', () => {
           await store.close();
         }
         const reopened = eventStore(options);
-        try {
-          const result = await reopened.schema.migrate();
-          assertEqual(0, result.applied.length);
-          assertTrue(result.skipped.some(({ name }) => name === seed.name));
-          assertTrue(
-            await tableExists(pool.execute, 'settings', applicationSchemaName),
-          );
-        } finally {
-          await reopened.close();
-        }
+        onTestFinished(() => reopened.close());
+
+        const result = await reopened.schema.migrate();
+        assertEqual(0, result.applied.length);
+        assertTrue(result.skipped.some(({ name }) => name === seed.name));
+        assertTrue(
+          await tableExists(pool.execute, 'settings', applicationSchemaName),
+        );
       },
     );
 

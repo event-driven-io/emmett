@@ -1,5 +1,5 @@
 import { v4 as uuid } from 'uuid';
-import { describe, expectTypeOf, it } from 'vitest';
+import { describe, expectTypeOf, it, onTestFinished } from 'vitest';
 import { getProjectorId } from '../../processors';
 import { projections, type ProjectionDefinition } from '../../projections';
 import {
@@ -90,24 +90,21 @@ void describe('In-memory event store async projections', () => {
       const consumer = eventStore.consumer({ includeAsyncProjections: true });
       const { streamName, events } = guestStay();
 
-      const consumerPromise = consumer.start();
-      try {
-        await eventStore.appendToStream(streamName, events);
-        await consumer.whenCaughtUp();
+      void consumer.start();
+      onTestFinished(() => consumer.close());
 
-        const summary = await eventStore.database
-          .collection<GuestSummary>('asyncSummaries')
-          .findOne((d) => d._id === streamName);
-        assertDeepEqual(summary, {
-          _id: streamName,
-          _version: 2n,
-          checkIns: 1,
-          checkOuts: 1,
-        });
-      } finally {
-        await consumer.close();
-        await consumerPromise;
-      }
+      await eventStore.appendToStream(streamName, events);
+      await consumer.whenCaughtUp();
+
+      const summary = await eventStore.database
+        .collection<GuestSummary>('asyncSummaries')
+        .findOne((d) => d._id === streamName);
+      assertDeepEqual(summary, {
+        _id: streamName,
+        _version: 2n,
+        checkIns: 1,
+        checkOuts: 1,
+      });
     },
   );
 
@@ -259,29 +256,26 @@ void describe('In-memory event store async projections', () => {
       const consumer = eventStore.consumer({ includeAsyncProjections: true });
       const { streamName, events } = guestStay();
 
-      const consumerPromise = consumer.start();
-      try {
-        const { lastEventGlobalPosition } = await eventStore.appendToStream(
-          streamName,
-          events,
-        );
-        await consumer.whenCaughtUp();
+      void consumer.start();
+      onTestFinished(() => consumer.close());
 
-        const processorId = getProjectorId({
-          projectionName: 'asyncSummaries',
-        });
-        const checkpoint = await eventStore.database
-          .collection<CheckpointDocument>('emt_processor_checkpoints')
-          .findOne((d) => d._id === processorId);
-        assertDeepEqual(checkpoint, {
-          _id: processorId,
-          lastCheckpoint: lastEventGlobalPosition,
-          _version: 1n,
-        });
-      } finally {
-        await consumer.close();
-        await consumerPromise;
-      }
+      const { lastEventGlobalPosition } = await eventStore.appendToStream(
+        streamName,
+        events,
+      );
+      await consumer.whenCaughtUp();
+
+      const processorId = getProjectorId({
+        projectionName: 'asyncSummaries',
+      });
+      const checkpoint = await eventStore.database
+        .collection<CheckpointDocument>('emt_processor_checkpoints')
+        .findOne((d) => d._id === processorId);
+      assertDeepEqual(checkpoint, {
+        _id: processorId,
+        lastCheckpoint: lastEventGlobalPosition,
+        _version: 1n,
+      });
     },
   );
 });

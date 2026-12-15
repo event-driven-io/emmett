@@ -10,7 +10,7 @@ import {
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { v4 as uuid } from 'uuid';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import {
   sqlite3EventStoreDriver,
   type SQLite3EventStoreDriver,
@@ -54,13 +54,13 @@ void describe('SQLite processor pool', () => {
       fileName: otherFileName,
     });
     await otherEventStore.schema.migrate();
-  });
 
-  afterEach(async () => {
-    await eventStore.close();
-    await otherEventStore.close();
-    deleteSQLiteDatabaseFiles(fileName);
-    deleteSQLiteDatabaseFiles(otherFileName);
+    onTestFinished(async () => {
+      await eventStore.close();
+      await otherEventStore.close();
+      deleteSQLiteDatabaseFiles(fileName);
+      deleteSQLiteDatabaseFiles(otherFileName);
+    });
   });
 
   const poolSeenBy = async (
@@ -226,26 +226,22 @@ void describe('SQLite processor pool', () => {
         transactionOptions: { allowNestedTransactions: true },
       });
 
-      try {
-        const { orderStreamName, committedInConsumerStore, seenPool } =
-          await appendedThroughMessageStore({
-            consumer: (messageStore) =>
-              sqliteEventStoreConsumer<GuestCheckedIn, SQLite3EventStoreDriver>(
-                {
-                  driver: sqlite3EventStoreDriver,
-                  pool: consumerPool,
-                  messageStore,
-                  stopWhen: { noMessagesLeft: true },
-                },
-              ),
-            processorConnection: { pool: consumerPool },
-          });
+      onTestFinished(() => consumerPool.close());
 
-        assertTrue(seenPool === consumerPool);
-        assertDeepEqual(committedInConsumerStore, [orderStreamName]);
-      } finally {
-        await consumerPool.close();
-      }
+      const { orderStreamName, committedInConsumerStore, seenPool } =
+        await appendedThroughMessageStore({
+          consumer: (messageStore) =>
+            sqliteEventStoreConsumer<GuestCheckedIn, SQLite3EventStoreDriver>({
+              driver: sqlite3EventStoreDriver,
+              pool: consumerPool,
+              messageStore,
+              stopWhen: { noMessagesLeft: true },
+            }),
+          processorConnection: { pool: consumerPool },
+        });
+
+      assertTrue(seenPool === consumerPool);
+      assertDeepEqual(committedInConsumerStore, [orderStreamName]);
     },
   );
 
@@ -299,11 +295,9 @@ void describe('SQLite processor pool', () => {
           { type: 'GuestCheckedIn', data: { guestId } },
         ]);
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertEqual(handled.length, guestIds.length);
     },

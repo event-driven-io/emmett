@@ -7,7 +7,7 @@ import {
 } from '@event-driven-io/emmett';
 import pg from 'pg';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import { getPostgreSQLEventStore, type PostgresEventStore } from '.';
 import {
   sharedPostgreSQLDatabase,
@@ -69,11 +69,9 @@ void describe('Postgres event store built through the deprecated positional form
   void it('builds its own pool from a connection string alone', async () => {
     const eventStore = getPostgreSQLEventStore(connectionString);
 
-    try {
-      await migrateAppendAndRead(eventStore);
-    } finally {
-      await eventStore.close();
-    }
+    onTestFinished(() => eventStore.close());
+
+    await migrateAppendAndRead(eventStore);
   });
 
   void it('honours store options passed as the second argument', async () => {
@@ -81,11 +79,9 @@ void describe('Postgres event store built through the deprecated positional form
       schema: { autoMigration: 'None' },
     });
 
-    try {
-      await migrateAppendAndRead(eventStore);
-    } finally {
-      await eventStore.close();
-    }
+    onTestFinished(() => eventStore.close());
+
+    await migrateAppendAndRead(eventStore);
   });
 
   void it('takes a native pg pool through the deprecated connectionOptions', async () => {
@@ -100,12 +96,12 @@ void describe('Postgres event store built through the deprecated positional form
       },
     });
 
-    try {
-      await migrateAppendAndRead(eventStore);
-    } finally {
+    onTestFinished(async () => {
       await eventStore.close();
       await nativePool.end();
-    }
+    });
+
+    await migrateAppendAndRead(eventStore);
   });
 
   void it('takes a Dumbo instance through the deprecated connectionOptions', async () => {
@@ -120,11 +116,9 @@ void describe('Postgres event store built through the deprecated positional form
       },
     });
 
-    try {
-      await migrateAppendAndRead(eventStore);
-    } finally {
-      await eventStore.close();
-    }
+    onTestFinished(() => eventStore.close());
+
+    await migrateAppendAndRead(eventStore);
   });
 
   void it('reaches the connection string through the handler context', async () => {
@@ -140,13 +134,11 @@ void describe('Postgres event store built through the deprecated positional form
       },
     });
 
-    try {
-      await eventStore.schema.migrate();
+    onTestFinished(() => eventStore.close());
 
-      assertIsNotNull(seenConnectionString);
-      assertEqual(connectionString, seenConnectionString);
-    } finally {
-      await eventStore.close();
-    }
+    await eventStore.schema.migrate();
+
+    assertIsNotNull(seenConnectionString);
+    assertEqual(connectionString, seenConnectionString);
   });
 });

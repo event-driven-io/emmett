@@ -16,7 +16,7 @@ import {
   type ReadEvent,
 } from '@event-driven-io/emmett';
 import type { EventStoreDBClient } from '@eventstore/db-client';
-import { afterEach, beforeAll, beforeEach, describe, it } from 'vitest';
+import { beforeAll, beforeEach, describe, it, onTestFinished } from 'vitest';
 import { v4 as uuid } from 'uuid';
 import {
   getSharedEventStoreDB,
@@ -84,9 +84,10 @@ void describe('EventStoreDB event store consumer', () => {
         connectionString,
         processors: [dummyProcessor],
       });
-    });
-    afterEach(() => {
-      return consumer.stop();
+
+      onTestFinished(() => {
+        return consumer.stop();
+      });
     });
 
     void it('subscribes to existing event store', () => {
@@ -140,13 +141,11 @@ void describe('EventStoreDB event store consumer', () => {
         connectionString,
         processors: [dummyProcessor],
       });
-      try {
-        void startedConsumer.start();
-        await startedConsumer.whenStarted();
-        assertTrue(startedConsumer.isRunning);
-      } finally {
-        await startedConsumer.stop();
-      }
+      onTestFinished(() => startedConsumer.stop());
+
+      void startedConsumer.start();
+      await startedConsumer.whenStarted();
+      assertTrue(startedConsumer.isRunning);
     });
 
     void it('started rejects if there are no processors', async () => {
@@ -154,21 +153,19 @@ void describe('EventStoreDB event store consumer', () => {
         connectionString,
         processors: [],
       });
+      onTestFinished(() => consumerWithoutProcessors.stop());
+
       try {
-        try {
-          consumerWithoutProcessors.start().catch(() => {});
-        } catch {
-          // start() may throw synchronously on validation failure
-        }
-        await assertThrowsAsync<EmmettError>(
-          () => consumerWithoutProcessors.whenStarted(),
-          (error) =>
-            error.message ===
-            'Cannot start consumer without at least a single processor',
-        );
-      } finally {
-        await consumerWithoutProcessors.stop();
+        consumerWithoutProcessors.start().catch(() => {});
+      } catch {
+        // start() may throw synchronously on validation failure
       }
+      await assertThrowsAsync<EmmettError>(
+        () => consumerWithoutProcessors.whenStarted(),
+        (error) =>
+          error.message ===
+          'Cannot start consumer without at least a single processor',
+      );
     });
 
     void it(`stopping not started consumer doesn't fail`, async () => {
@@ -193,8 +190,9 @@ void describe('EventStoreDB event store consumer', () => {
         connectionString,
         processors: [dummyProcessor],
       });
+
+      onTestFinished(() => consumer.stop());
     });
-    afterEach(() => consumer.stop());
 
     void it('stops started consumer', async () => {
       await consumer.stop();
@@ -238,17 +236,15 @@ void describe('EventStoreDB event store consumer', () => {
           event.metadata.globalPosition === lastEventGlobalPosition,
       });
 
-      try {
-        await consumer.start();
+      onTestFinished(() => consumer.close());
 
-        assertMatches(await summaries.findOne((d) => d._id === streamName), {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity,
-        });
-      } finally {
-        await consumer.close();
-      }
+      await consumer.start();
+
+      assertMatches(await summaries.findOne((d) => d._id === streamName), {
+        _id: streamName,
+        status: 'confirmed',
+        productItemsCount: productItem.quantity,
+      });
     });
 
     void it('leaves the event store usable after the consumer is closed', async () => {
@@ -289,40 +285,38 @@ void describe('EventStoreDB event store consumer', () => {
       });
 
       let firstPromise: Promise<void> | undefined;
-      let secondPromise: Promise<void> | undefined;
 
-      try {
-        firstPromise = first.start();
-        secondPromise = second.start();
-        await Promise.all([first.whenStarted(), second.whenStarted()]);
-
-        await eventStore.appendToStream(streamName, summaryEvents);
-
-        await Promise.all([first.whenCaughtUp(), second.whenCaughtUp()]);
-
-        assertThatArray(firstHandled).hasSize(summaryEvents.length);
-        assertThatArray(secondHandled).hasSize(summaryEvents.length);
-
-        await first.close();
-        await firstPromise;
-        firstPromise = undefined;
-
-        await eventStore.appendToStream(streamName, [
-          { type: 'ProductItemAdded', data: { productItem } },
-        ]);
-
-        await second.whenCaughtUp();
-
-        assertThatArray(firstHandled).hasSize(summaryEvents.length);
-        assertThatArray(secondHandled).hasSize(summaryEvents.length + 1);
-      } finally {
+      onTestFinished(async () => {
         if (firstPromise) {
           await first.close();
           await firstPromise;
         }
         await second.close();
-        await secondPromise;
-      }
+      });
+
+      firstPromise = first.start();
+      void second.start();
+      await Promise.all([first.whenStarted(), second.whenStarted()]);
+
+      await eventStore.appendToStream(streamName, summaryEvents);
+
+      await Promise.all([first.whenCaughtUp(), second.whenCaughtUp()]);
+
+      assertThatArray(firstHandled).hasSize(summaryEvents.length);
+      assertThatArray(secondHandled).hasSize(summaryEvents.length);
+
+      await first.close();
+      await firstPromise;
+      firstPromise = undefined;
+
+      await eventStore.appendToStream(streamName, [
+        { type: 'ProductItemAdded', data: { productItem } },
+      ]);
+
+      await second.whenCaughtUp();
+
+      assertThatArray(firstHandled).hasSize(summaryEvents.length);
+      assertThatArray(secondHandled).hasSize(summaryEvents.length + 1);
     });
   });
 });

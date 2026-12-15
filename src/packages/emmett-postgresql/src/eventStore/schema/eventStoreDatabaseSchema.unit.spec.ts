@@ -11,7 +11,7 @@ import {
   assertTrue,
   assertThrows,
 } from '@event-driven-io/emmett';
-import { describe, it } from 'vitest';
+import { describe, it, onTestFinished } from 'vitest';
 import {
   eventStoreDatabaseSchema,
   type EventStoreDatabaseSchemaOptions,
@@ -25,7 +25,7 @@ void describe('PostgreSQL event store database schemas', () => {
   const describePostgreSQL = (sql: SQL | SQL[]): string =>
     pgFormatter.describe(sql, { serializer: JSONSerializer });
 
-  void it('includes custom migrations in the schema SQL and migration list', async () => {
+  void it('includes custom migrations in the schema SQL and migration list', () => {
     // #region postgresql-custom-migrations
     const migration = sqlMigration('country_codes:create', [
       SQL`CREATE TABLE country_codes (code TEXT PRIMARY KEY, name TEXT)`,
@@ -37,18 +37,16 @@ void describe('PostgreSQL event store database schemas', () => {
     });
     // #endregion postgresql-custom-migrations
 
-    try {
-      assertEqual(eventStore.schema.migrations.at(-1), migration);
-      assertEqual(eventStore.schema.component.migrations().at(-1), migration);
-      assertTrue(
-        eventStore.schema.sql().endsWith(describePostgreSQL(migration.sqls)),
-      );
-    } finally {
-      await eventStore.close();
-    }
+    onTestFinished(() => eventStore.close());
+
+    assertEqual(eventStore.schema.migrations.at(-1), migration);
+    assertEqual(eventStore.schema.component.migrations().at(-1), migration);
+    assertTrue(
+      eventStore.schema.sql().endsWith(describePostgreSQL(migration.sqls)),
+    );
   });
 
-  void it('includes nested schema components before custom SQL migrations in schema inspection', async () => {
+  void it('includes nested schema components before custom SQL migrations in schema inspection', () => {
     const first = sqlMigration('app:first', [
       SQL`CREATE TABLE app_first (id TEXT PRIMARY KEY)`,
     ]);
@@ -72,28 +70,26 @@ void describe('PostgreSQL event store database schemas', () => {
       schema: { autoMigration: 'None', components, migrations: [last] },
     });
 
-    try {
-      assertDeepEqual(
-        ['app:first', 'app:second', 'app:last'],
-        eventStore.schema.migrations.slice(-3).map(({ name }) => name),
-      );
-      assertDeepEqual(
-        eventStore.schema.migrations,
-        eventStore.schema.component.migrations(),
-      );
-      assertTrue(
-        eventStore.schema
-          .sql()
-          .endsWith(
-            describePostgreSQL([...first.sqls, ...second.sqls, ...last.sqls]),
-          ),
-      );
-    } finally {
-      await eventStore.close();
-    }
+    onTestFinished(() => eventStore.close());
+
+    assertDeepEqual(
+      ['app:first', 'app:second', 'app:last'],
+      eventStore.schema.migrations.slice(-3).map(({ name }) => name),
+    );
+    assertDeepEqual(
+      eventStore.schema.migrations,
+      eventStore.schema.component.migrations(),
+    );
+    assertTrue(
+      eventStore.schema
+        .sql()
+        .endsWith(
+          describePostgreSQL([...first.sqls, ...second.sqls, ...last.sqls]),
+        ),
+    );
   });
 
-  void it('lists identical migrations shared by components and custom SQL only once', async () => {
+  void it('lists identical migrations shared by components and custom SQL only once', () => {
     const migration = sqlMigration('app:shared', [
       SQL`CREATE TABLE app_shared (id TEXT PRIMARY KEY)`,
     ]);
@@ -109,24 +105,20 @@ void describe('PostgreSQL event store database schemas', () => {
         migrations: [migration],
       },
     });
-    try {
-      assertEqual(
-        1,
-        eventStore.schema.migrations.filter(
-          ({ name }) => name === migration.name,
-        ).length,
-      );
-      assertEqual(
-        1,
-        [...eventStore.schema.sql().matchAll(/CREATE TABLE app_shared/g)]
-          .length,
-      );
-    } finally {
-      await eventStore.close();
-    }
+    onTestFinished(() => eventStore.close());
+
+    assertEqual(
+      1,
+      eventStore.schema.migrations.filter(({ name }) => name === migration.name)
+        .length,
+    );
+    assertEqual(
+      1,
+      [...eventStore.schema.sql().matchAll(/CREATE TABLE app_shared/g)].length,
+    );
   });
 
-  void it('rejects conflicting migration names across components and custom SQL', async () => {
+  void it('rejects conflicting migration names across components and custom SQL', () => {
     const eventStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: 'postgresql://localhost/test',
@@ -148,16 +140,14 @@ void describe('PostgreSQL event store database schemas', () => {
         ],
       },
     });
-    try {
-      assertThrows(
-        () => eventStore.schema.migrations,
-        (error) =>
-          error instanceof Error &&
-          error.message.includes('Duplicate migration name'),
-      );
-    } finally {
-      await eventStore.close();
-    }
+    onTestFinished(() => eventStore.close());
+
+    assertThrows(
+      () => eventStore.schema.migrations,
+      (error) =>
+        error instanceof Error &&
+        error.message.includes('Duplicate migration name'),
+    );
   });
 
   void it('uses unqualified objects when the user does not configure database schemas', () => {
@@ -354,16 +344,12 @@ void describe('PostgreSQL event store database schemas', () => {
       schema: { autoMigration: 'None', databaseSchemaName: 'events' },
     });
 
-    try {
-      assertEqual(
-        eventStore.schema.sql(),
-        describePostgreSQL(
-          eventStoreSchemaSQL({ databaseSchemaName: 'events' }),
-        ),
-      );
-    } finally {
-      void eventStore.close();
-    }
+    onTestFinished(() => void eventStore.close());
+
+    assertEqual(
+      eventStore.schema.sql(),
+      describePostgreSQL(eventStoreSchemaSQL({ databaseSchemaName: 'events' })),
+    );
   });
 });
 

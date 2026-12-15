@@ -19,11 +19,11 @@ import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
 import {
   afterAll,
-  afterEach,
   beforeAll,
   beforeEach,
   describe,
   it,
+  onTestFinished,
 } from 'vitest';
 import {
   d1Pool,
@@ -181,10 +181,8 @@ void describe('SQLiteEventStore', () => {
     beforeEach(async () => {
       eventStore = getSQLiteEventStore(config);
       await eventStore.schema.migrate();
-    });
 
-    afterEach(async () => {
-      await eventStore.close();
+      onTestFinished(() => eventStore.close());
     });
 
     void it('should append events', async () => {
@@ -495,10 +493,8 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
       },
       database,
     });
-  });
 
-  afterEach(async () => {
-    await eventStore.close();
+    onTestFinished(() => eventStore.close());
   });
 
   void it('should append and read events from the configured schema', async () => {
@@ -553,17 +549,15 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
 
     const pool = d1Pool({ database });
 
-    try {
-      const { lastProcessedCheckpoint } = await readProcessorCheckpoint(
-        pool.execute,
-        { processorId, databaseSchemaName: 'events' },
-      );
+    onTestFinished(() => pool.close());
 
-      assertIsNotNull(lastProcessedCheckpoint);
-      assertFalse(await tableExists(pool.execute, 'emt_processors'));
-    } finally {
-      await pool.close();
-    }
+    const { lastProcessedCheckpoint } = await readProcessorCheckpoint(
+      pool.execute,
+      { processorId, databaseSchemaName: 'events' },
+    );
+
+    assertIsNotNull(lastProcessedCheckpoint);
+    assertFalse(await tableExists(pool.execute, 'emt_processors'));
   });
 
   void it('should keep the default schema tables uncreated', async () => {
@@ -580,20 +574,18 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
 
     const pool = d1Pool({ database });
 
-    try {
-      assertTrue(
-        await tableExists(
-          pool.execute,
-          sqliteTableName({
-            databaseSchemaName: 'events',
-            tableName: 'emt_messages',
-          }),
-        ),
-      );
-      assertFalse(await tableExists(pool.execute, 'emt_messages'));
-    } finally {
-      await pool.close();
-    }
+    onTestFinished(() => pool.close());
+
+    assertTrue(
+      await tableExists(
+        pool.execute,
+        sqliteTableName({
+          databaseSchemaName: 'events',
+          tableName: 'emt_messages',
+        }),
+      ),
+    );
+    assertFalse(await tableExists(pool.execute, 'emt_messages'));
   });
 });
 

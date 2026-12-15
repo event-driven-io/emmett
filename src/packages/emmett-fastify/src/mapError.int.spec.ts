@@ -6,7 +6,7 @@ import {
   ProblemDocument,
 } from '@event-driven-io/emmett';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { describe, it } from 'vitest';
+import { describe, it, onTestFinished } from 'vitest';
 import { getApplication, problemDetailsErrorHandler } from '.';
 
 const applicationThrowing = (error: Error) =>
@@ -28,19 +28,17 @@ void describe('Emmett error thrown in a Fastify route', () => {
       }),
     );
 
-    try {
-      const response = await app.inject({ method: 'POST', url: '/bookings' });
+    onTestFinished(() => app.close());
 
-      assertEqual(409, response.statusCode);
-      assertDeepEqual(response.json(), {
-        statusCode: 409,
-        code: 'ROOM_ALREADY_BOOKED',
-        error: 'Conflict',
-        message: 'Room room-1 is already booked',
-      });
-    } finally {
-      await app.close();
-    }
+    const response = await app.inject({ method: 'POST', url: '/bookings' });
+
+    assertEqual(409, response.statusCode);
+    assertDeepEqual(response.json(), {
+      statusCode: 409,
+      code: 'ROOM_ALREADY_BOOKED',
+      error: 'Conflict',
+      message: 'Room room-1 is already booked',
+    });
   });
 
   void it('returns the status of an error created with the deprecated errorCode', async () => {
@@ -51,19 +49,17 @@ void describe('Emmett error thrown in a Fastify route', () => {
       }),
     );
 
-    try {
-      const response = await app.inject({ method: 'POST', url: '/bookings' });
+    onTestFinished(() => app.close());
 
-      assertEqual(409, response.statusCode);
-      assertDeepEqual(response.json(), {
-        statusCode: 409,
-        code: 'EMT_ERR_INTERNAL',
-        error: 'Conflict',
-        message: 'Room room-1 is already booked',
-      });
-    } finally {
-      await app.close();
-    }
+    const response = await app.inject({ method: 'POST', url: '/bookings' });
+
+    assertEqual(409, response.statusCode);
+    assertDeepEqual(response.json(), {
+      statusCode: 409,
+      code: 'EMT_ERR_INTERNAL',
+      error: 'Conflict',
+      message: 'Room room-1 is already booked',
+    });
   });
 
   void it('returns the status and the default code of a built-in Emmett error', async () => {
@@ -71,19 +67,17 @@ void describe('Emmett error thrown in a Fastify route', () => {
       new NotFoundError({ id: 'room-1', type: 'Room' }),
     );
 
-    try {
-      const response = await app.inject({ method: 'POST', url: '/bookings' });
+    onTestFinished(() => app.close());
 
-      assertEqual(404, response.statusCode);
-      assertDeepEqual(response.json(), {
-        statusCode: 404,
-        code: 'EMT_ERR_NOT_FOUND',
-        error: 'Not Found',
-        message: 'Room with room-1 was not found during Emmett processing',
-      });
-    } finally {
-      await app.close();
-    }
+    const response = await app.inject({ method: 'POST', url: '/bookings' });
+
+    assertEqual(404, response.statusCode);
+    assertDeepEqual(response.json(), {
+      statusCode: 404,
+      code: 'EMT_ERR_NOT_FOUND',
+      error: 'Not Found',
+      message: 'Room with room-1 was not found during Emmett processing',
+    });
   });
 
   void it('does not return the cause in the body', async () => {
@@ -96,19 +90,17 @@ void describe('Emmett error thrown in a Fastify route', () => {
       }),
     );
 
-    try {
-      const response = await app.inject({ method: 'POST', url: '/bookings' });
+    onTestFinished(() => app.close());
 
-      assertEqual(409, response.statusCode);
-      assertDeepEqual(response.json(), {
-        statusCode: 409,
-        code: 'ROOM_ALREADY_BOOKED',
-        error: 'Conflict',
-        message: 'Room room-1 is already booked',
-      });
-    } finally {
-      await app.close();
-    }
+    const response = await app.inject({ method: 'POST', url: '/bookings' });
+
+    assertEqual(409, response.statusCode);
+    assertDeepEqual(response.json(), {
+      statusCode: 409,
+      code: 'ROOM_ALREADY_BOOKED',
+      error: 'Conflict',
+      message: 'Room room-1 is already booked',
+    });
   });
 });
 
@@ -151,23 +143,21 @@ void describe('Error thrown in a Fastify route with mapError', () => {
   void it('returns the problem details returned by mapError', async () => {
     const app = await checkoutApplication();
 
-    try {
-      const response = await app.inject({ method: 'POST', url: '/charges' });
+    onTestFinished(() => app.close());
 
-      assertEqual(402, response.statusCode);
-      assertEqual(
-        'application/problem+json; charset=utf-8',
-        response.headers['content-type'],
-      );
-      assertDeepEqual(response.json(), {
-        type: 'https://errors.example.com/card-declined',
-        title: 'Card Declined',
-        status: 402,
-        detail: 'Card declined: insufficient_funds',
-      });
-    } finally {
-      await app.close();
-    }
+    const response = await app.inject({ method: 'POST', url: '/charges' });
+
+    assertEqual(402, response.statusCode);
+    assertEqual(
+      'application/problem+json; charset=utf-8',
+      response.headers['content-type'],
+    );
+    assertDeepEqual(response.json(), {
+      type: 'https://errors.example.com/card-declined',
+      title: 'Card Declined',
+      status: 402,
+      detail: 'Card declined: insufficient_funds',
+    });
   });
 
   void it('returns default problem details without code, details and cause when mapError returns undefined', async () => {
@@ -182,23 +172,21 @@ void describe('Error thrown in a Fastify route with mapError', () => {
       }),
     );
 
-    try {
-      const response = await app.inject({ method: 'POST', url: '/bookings' });
+    onTestFinished(() => app.close());
 
-      assertEqual(409, response.statusCode);
-      assertEqual(
-        'application/problem+json; charset=utf-8',
-        response.headers['content-type'],
-      );
-      assertDeepEqual(response.json(), {
-        type: 'about:blank',
-        title: 'Conflict',
-        status: 409,
-        detail: 'Room room-1 is already booked',
-      });
-    } finally {
-      await app.close();
-    }
+    const response = await app.inject({ method: 'POST', url: '/bookings' });
+
+    assertEqual(409, response.statusCode);
+    assertEqual(
+      'application/problem+json; charset=utf-8',
+      response.headers['content-type'],
+    );
+    assertDeepEqual(response.json(), {
+      type: 'about:blank',
+      title: 'Conflict',
+      status: 409,
+      detail: 'Room room-1 is already booked',
+    });
   });
 
   void it('returns bad request problem details for a Fastify validation error', async () => {
@@ -218,27 +206,25 @@ void describe('Error thrown in a Fastify route with mapError', () => {
       ),
     );
 
-    try {
-      const response = await app.inject({
-        method: 'POST',
-        url: '/bookings',
-        payload: {},
-      });
+    onTestFinished(() => app.close());
 
-      assertEqual(400, response.statusCode);
-      assertEqual(
-        'application/problem+json; charset=utf-8',
-        response.headers['content-type'],
-      );
-      assertDeepEqual(response.json(), {
-        type: 'about:blank',
-        title: 'Bad Request',
-        status: 400,
-        detail: "body must have required property 'roomId'",
-      });
-    } finally {
-      await app.close();
-    }
+    const response = await app.inject({
+      method: 'POST',
+      url: '/bookings',
+      payload: {},
+    });
+
+    assertEqual(400, response.statusCode);
+    assertEqual(
+      'application/problem+json; charset=utf-8',
+      response.headers['content-type'],
+    );
+    assertDeepEqual(response.json(), {
+      type: 'about:blank',
+      title: 'Bad Request',
+      status: 400,
+      detail: "body must have required property 'roomId'",
+    });
   });
 });
 
@@ -255,22 +241,20 @@ void describe('problemDetailsErrorHandler set on a Fastify app', () => {
     });
     // #endregion fastify-problem-details-error-handler
 
-    try {
-      const response = await app.inject({ method: 'POST', url: '/bookings' });
+    onTestFinished(() => app.close());
 
-      assertEqual(409, response.statusCode);
-      assertEqual(
-        'application/problem+json; charset=utf-8',
-        response.headers['content-type'],
-      );
-      assertDeepEqual(response.json(), {
-        type: 'about:blank',
-        title: 'Conflict',
-        status: 409,
-        detail: 'Room room-1 is already booked',
-      });
-    } finally {
-      await app.close();
-    }
+    const response = await app.inject({ method: 'POST', url: '/bookings' });
+
+    assertEqual(409, response.statusCode);
+    assertEqual(
+      'application/problem+json; charset=utf-8',
+      response.headers['content-type'],
+    );
+    assertDeepEqual(response.json(), {
+      type: 'about:blank',
+      title: 'Conflict',
+      status: 409,
+      detail: 'Room room-1 is already booked',
+    });
   });
 });

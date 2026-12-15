@@ -12,7 +12,7 @@ import {
 import { pongoClient } from '@event-driven-io/pongo';
 import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { d1EventStoreDriver, type D1EventStoreDriver } from '../..';
 import type {
   ProductItemAdded,
@@ -66,12 +66,12 @@ void describe('SQLite event store started consumer', () => {
         transactionOptions: { mode: 'session_based' },
       }),
     });
-  });
 
-  afterEach(async () => {
-    await eventStore.close();
-    await pool.close();
-    await mf.dispose();
+    onTestFinished(async () => {
+      await eventStore.close();
+      await pool.close();
+      await mf.dispose();
+    });
   });
 
   void describe('eachMessage', () => {
@@ -97,18 +97,16 @@ void describe('SQLite event store started consumer', () => {
             appendResult.lastEventGlobalPosition,
         });
 
-        try {
-          await consumer.start();
+        onTestFinished(() => consumer.close());
 
-          assertDeepEqual(await summaryFor(streamName), {
-            _id: streamName,
-            status: 'confirmed',
-            _version: 1n,
-            productItemsCount: productItem.quantity,
-          });
-        } finally {
-          await consumer.close();
-        }
+        await consumer.start();
+
+        assertDeepEqual(await summaryFor(streamName), {
+          _id: streamName,
+          status: 'confirmed',
+          _version: 1n,
+          productItemsCount: productItem.quantity,
+        });
       },
     );
 
@@ -126,28 +124,23 @@ void describe('SQLite event store started consumer', () => {
           projection: shoppingCartsSummaryProjection,
         });
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, [
-            { type: 'ProductItemAdded', data: { productItem } },
-            { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
-          ] as ShoppingCartSummaryEvent[]);
+        await eventStore.appendToStream(streamName, [
+          { type: 'ProductItemAdded', data: { productItem } },
+          { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
+        ] as ShoppingCartSummaryEvent[]);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          assertDeepEqual(await summaryFor(streamName), {
-            _id: streamName,
-            status: 'confirmed',
-            _version: 1n,
-            productItemsCount: productItem.quantity,
-          });
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        assertDeepEqual(await summaryFor(streamName), {
+          _id: streamName,
+          status: 'confirmed',
+          _version: 1n,
+          productItemsCount: productItem.quantity,
+        });
       },
     );
 
@@ -172,28 +165,23 @@ void describe('SQLite event store started consumer', () => {
           startFrom: { lastCheckpoint: startPosition },
         });
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, [
-            { type: 'ProductItemAdded', data: { productItem } },
-            { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
-          ] as ShoppingCartSummaryEvent[]);
+        await eventStore.appendToStream(streamName, [
+          { type: 'ProductItemAdded', data: { productItem } },
+          { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
+        ] as ShoppingCartSummaryEvent[]);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          assertDeepEqual(await summaryFor(streamName), {
-            _id: streamName,
-            status: 'confirmed',
-            _version: 1n,
-            productItemsCount: productItem.quantity,
-          });
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        assertDeepEqual(await summaryFor(streamName), {
+          _id: streamName,
+          status: 'confirmed',
+          _version: 1n,
+          productItemsCount: productItem.quantity,
+        });
       },
     );
 
@@ -217,29 +205,24 @@ void describe('SQLite event store started consumer', () => {
           startFrom: 'CURRENT',
         });
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, [
-            { type: 'ProductItemAdded', data: { productItem } },
-            { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
-          ] as ShoppingCartSummaryEvent[]);
+        await eventStore.appendToStream(streamName, [
+          { type: 'ProductItemAdded', data: { productItem } },
+          { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
+        ] as ShoppingCartSummaryEvent[]);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          // _version is not asserted here because the pre-existing events and
-          // the ones appended after start may land in one or two poll batches
-          assertMatches(await summaryFor(streamName), {
-            _id: streamName,
-            status: 'confirmed',
-            productItemsCount: productItem.quantity * 3,
-          });
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        // _version is not asserted here because the pre-existing events and
+        // the ones appended after start may land in one or two poll batches
+        assertMatches(await summaryFor(streamName), {
+          _id: streamName,
+          status: 'confirmed',
+          productItemsCount: productItem.quantity * 3,
+        });
       },
     );
 
@@ -268,28 +251,23 @@ void describe('SQLite event store started consumer', () => {
         await consumer.start();
         await consumer.stop();
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, [
-            { type: 'ProductItemAdded', data: { productItem } },
-            { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
-          ] as ShoppingCartSummaryEvent[]);
+        await eventStore.appendToStream(streamName, [
+          { type: 'ProductItemAdded', data: { productItem } },
+          { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
+        ] as ShoppingCartSummaryEvent[]);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          assertDeepEqual(await summaryFor(streamName), {
-            _id: streamName,
-            status: 'confirmed',
-            _version: 2n,
-            productItemsCount: productItem.quantity * 3,
-          });
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        assertDeepEqual(await summaryFor(streamName), {
+          _id: streamName,
+          status: 'confirmed',
+          _version: 2n,
+          productItemsCount: productItem.quantity * 3,
+        });
       },
     );
 
@@ -333,28 +311,23 @@ void describe('SQLite event store started consumer', () => {
         });
         newConsumer.projector<ShoppingCartSummaryEvent>(processorOptions);
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = newConsumer.start();
-          await newConsumer.whenStarted();
+        void newConsumer.start();
+        onTestFinished(() => newConsumer.close());
+        await newConsumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, [
-            { type: 'ProductItemAdded', data: { productItem } },
-            { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
-          ] as ShoppingCartSummaryEvent[]);
+        await eventStore.appendToStream(streamName, [
+          { type: 'ProductItemAdded', data: { productItem } },
+          { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
+        ] as ShoppingCartSummaryEvent[]);
 
-          await newConsumer.whenCaughtUp();
+        await newConsumer.whenCaughtUp();
 
-          assertDeepEqual(await summaryFor(streamName), {
-            _id: streamName,
-            status: 'confirmed',
-            _version: 2n,
-            productItemsCount: productItem.quantity * 3,
-          });
-        } finally {
-          await newConsumer.close();
-          await consumerPromise;
-        }
+        assertDeepEqual(await summaryFor(streamName), {
+          _id: streamName,
+          status: 'confirmed',
+          _version: 2n,
+          productItemsCount: productItem.quantity * 3,
+        });
       },
     );
   });
@@ -378,21 +351,16 @@ void describe('SQLite event store started consumer', () => {
           projection: shoppingCartsSummaryProjection,
         });
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          assertMatches(await summaryFor(streamName), {
-            _id: streamName,
-            status: 'confirmed',
-            productItemsCount: productItem.quantity,
-          });
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        assertMatches(await summaryFor(streamName), {
+          _id: streamName,
+          status: 'confirmed',
+          productItemsCount: productItem.quantity,
+        });
       },
     );
   });

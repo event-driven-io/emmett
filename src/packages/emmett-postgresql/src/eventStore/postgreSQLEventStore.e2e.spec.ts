@@ -101,14 +101,14 @@ void describe('PostgreSQLEventStore', () => {
     clientId = uuid();
     shoppingCartId = `shopping_cart-${clientId}`;
     schemaHookCreationHookCalls = 0;
-  });
 
-  afterEach(async () => {
-    try {
-      await eventStore?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    onTestFinished(async () => {
+      try {
+        await eventStore?.close();
+      } catch (error) {
+        console.log(error);
+      }
+    });
   });
 
   afterAll(async () => {
@@ -141,38 +141,37 @@ void describe('PostgreSQLEventStore', () => {
 
   void it('should use a provided native PostgreSQL pool', async () => {
     const sharedPool = new pg.Pool({ connectionString });
-    let store: PostgresEventStore | undefined;
 
-    try {
-      store = getPostgreSQLEventStore({
-        driver: pgEventStoreDriver,
-        // Ensure this test cannot pass through a driver registered by imports.
-        connectionString: 'provided-by-native-pool',
-        schema: {
-          autoMigration: 'CreateOrUpdate',
-        },
-        connectionOptions: {
-          pooled: true,
-          pool: sharedPool,
-        },
-      });
+    const store = getPostgreSQLEventStore({
+      driver: pgEventStoreDriver,
+      // Ensure this test cannot pass through a driver registered by imports.
+      connectionString: 'provided-by-native-pool',
+      schema: {
+        autoMigration: 'CreateOrUpdate',
+      },
+      connectionOptions: {
+        pooled: true,
+        pool: sharedPool,
+      },
+    });
 
-      const result = await store.appendToStream<ShoppingCartEvent>(
-        shoppingCartId,
-        [
-          {
-            type: 'ProductItemAdded',
-            data: { productItem },
-            metadata: { clientId },
-          },
-        ],
-      );
-
-      assertEqual(1n, result.nextExpectedStreamVersion);
-    } finally {
+    onTestFinished(async () => {
       await store?.close();
       await sharedPool.end();
-    }
+    });
+
+    const result = await store.appendToStream<ShoppingCartEvent>(
+      shoppingCartId,
+      [
+        {
+          type: 'ProductItemAdded',
+          data: { productItem },
+          metadata: { clientId },
+        },
+      ],
+    );
+
+    assertEqual(1n, result.nextExpectedStreamVersion);
   });
 
   void it('should create schema only once with session', async () => {
@@ -260,19 +259,17 @@ void describe('PostgreSQLEventStore', () => {
     };
 
     // When
-    try {
-      await pool.withTransaction(async ({ connection }) => {
-        const transactionalEventStore = getPostgreSQLEventStore({
-          driver: pgEventStoreDriver,
-          connectionOptions: { connection },
-        });
+    onTestFinished(() => pool.close());
 
-        await transactionalEventStore.appendToStream(courseId, [enrolled]);
-        await transactionalEventStore.appendToStream(studentId, [enrolled]);
+    await pool.withTransaction(async ({ connection }) => {
+      const transactionalEventStore = getPostgreSQLEventStore({
+        driver: pgEventStoreDriver,
+        connectionOptions: { connection },
       });
-    } finally {
-      await pool.close();
-    }
+
+      await transactionalEventStore.appendToStream(courseId, [enrolled]);
+      await transactionalEventStore.appendToStream(studentId, [enrolled]);
+    });
 
     // Then
     const courseStream =
@@ -304,25 +301,23 @@ void describe('PostgreSQLEventStore', () => {
     };
 
     // When
-    try {
-      await assertThrowsAsync(
-        () =>
-          pool.withTransaction(async ({ connection }) => {
-            const transactionalEventStore = getPostgreSQLEventStore({
-              driver: pgEventStoreDriver,
-              connectionOptions: { connection },
-            });
+    onTestFinished(() => pool.close());
 
-            await transactionalEventStore.appendToStream(courseId, [enrolled]);
-            await transactionalEventStore.appendToStream(studentId, [enrolled]);
+    await assertThrowsAsync(
+      () =>
+        pool.withTransaction(async ({ connection }) => {
+          const transactionalEventStore = getPostgreSQLEventStore({
+            driver: pgEventStoreDriver,
+            connectionOptions: { connection },
+          });
 
-            throw new EmmettError('You shall not pass!');
-          }),
-        (error) => error.message === 'You shall not pass!',
-      );
-    } finally {
-      await pool.close();
-    }
+          await transactionalEventStore.appendToStream(courseId, [enrolled]);
+          await transactionalEventStore.appendToStream(studentId, [enrolled]);
+
+          throw new EmmettError('You shall not pass!');
+        }),
+      (error) => error.message === 'You shall not pass!',
+    );
 
     // Then
     const courseStream =
@@ -348,17 +343,15 @@ void describe('PostgreSQLEventStore', () => {
     };
 
     // When
-    try {
-      await pool.withTransaction((transaction) =>
-        eventStore.withSession(
-          ({ eventStore: session }) =>
-            session.appendToStream(courseId, [enrolled]),
-          { transaction },
-        ),
-      );
-    } finally {
-      await pool.close();
-    }
+    onTestFinished(() => pool.close());
+
+    await pool.withTransaction((transaction) =>
+      eventStore.withSession(
+        ({ eventStore: session }) =>
+          session.appendToStream(courseId, [enrolled]),
+        { transaction },
+      ),
+    );
 
     // Then
     const courseStream =
@@ -381,23 +374,21 @@ void describe('PostgreSQLEventStore', () => {
     };
 
     // When
-    try {
-      await assertThrowsAsync(
-        () =>
-          pool.withTransaction(async (transaction) => {
-            await eventStore.withSession(
-              ({ eventStore: session }) =>
-                session.appendToStream(courseId, [enrolled]),
-              { transaction },
-            );
+    onTestFinished(() => pool.close());
 
-            throw new EmmettError('You shall not pass!');
-          }),
-        (error) => error.message === 'You shall not pass!',
-      );
-    } finally {
-      await pool.close();
-    }
+    await assertThrowsAsync(
+      () =>
+        pool.withTransaction(async (transaction) => {
+          await eventStore.withSession(
+            ({ eventStore: session }) =>
+              session.appendToStream(courseId, [enrolled]),
+            { transaction },
+          );
+
+          throw new EmmettError('You shall not pass!');
+        }),
+      (error) => error.message === 'You shall not pass!',
+    );
 
     // Then
     const courseStream =
@@ -528,23 +519,21 @@ void describe('PostgreSQLEventStore', () => {
       },
     });
 
-    try {
-      await hookedStore.appendToStream<ShoppingCartEvent>(
-        `shopping_cart-${uuid()}`,
-        [
-          {
-            type: 'ProductItemAdded',
-            data: { productItem },
-            metadata: { clientId },
-          },
-        ],
-      );
+    onTestFinished(() => hookedStore.close());
 
-      assertEqual(savedEvents.length, 1);
-      assertEqual(savedEvents[0]!.type, 'ProductItemAdded');
-    } finally {
-      await hookedStore.close();
-    }
+    await hookedStore.appendToStream<ShoppingCartEvent>(
+      `shopping_cart-${uuid()}`,
+      [
+        {
+          type: 'ProductItemAdded',
+          data: { productItem },
+          metadata: { clientId },
+        },
+      ],
+    );
+
+    assertEqual(savedEvents.length, 1);
+    assertEqual(savedEvents[0]!.type, 'ProductItemAdded');
   });
 
   void it('inline projections and the onBeforeCommit hook receive the appended messages with their top-level schema version', async () => {
@@ -598,30 +587,28 @@ void describe('PostgreSQLEventStore', () => {
     };
     const streamName = `shopping_cart-${uuid()}`;
 
-    try {
-      await hookedStore.appendToStream(streamName, [
-        versioned,
-        unversioned,
-        versionedInMetadata,
-      ]);
-      const { events } = await hookedStore.readStream(streamName);
+    onTestFinished(() => hookedStore.close());
 
-      assertDeepEqual(
-        events.map((event) => event.schemaVersion),
-        [2, 1, 2],
-      );
-      assertTrue(events.every((event) => !('schemaVersion' in event.metadata)));
-      const beforeCommit = events.map(
-        ({ metadata: { checkpoint: _checkpoint, ...metadata }, ...event }) => ({
-          ...event,
-          metadata,
-        }),
-      );
-      assertDeepEqual(projected, beforeCommit);
-      assertDeepEqual(hooked, beforeCommit);
-    } finally {
-      await hookedStore.close();
-    }
+    await hookedStore.appendToStream(streamName, [
+      versioned,
+      unversioned,
+      versionedInMetadata,
+    ]);
+    const { events } = await hookedStore.readStream(streamName);
+
+    assertDeepEqual(
+      events.map((event) => event.schemaVersion),
+      [2, 1, 2],
+    );
+    assertTrue(events.every((event) => !('schemaVersion' in event.metadata)));
+    const beforeCommit = events.map(
+      ({ metadata: { checkpoint: _checkpoint, ...metadata }, ...event }) => ({
+        ...event,
+        metadata,
+      }),
+    );
+    assertDeepEqual(projected, beforeCommit);
+    assertDeepEqual(hooked, beforeCommit);
   });
 
   void it('should record observability while appending', async () => {
@@ -1278,103 +1265,95 @@ void describe('PostgreSQLEventStore', () => {
     void it('stores the store clock time as the created time and reads it back as the timestamp', async () => {
       const store = storeAt(appendedAt);
       const streamName = `shopping_cart-${uuid()}`;
-      try {
-        await store.appendToStream(streamName, [
-          { type: 'ProductItemAdded', data: { productItem } },
-        ]);
+      onTestFinished(() => store.close());
 
-        const { events } = await store.readStream(streamName);
+      await store.appendToStream(streamName, [
+        { type: 'ProductItemAdded', data: { productItem } },
+      ]);
 
-        assertDeepEqual(await storedRows(streamName), [
-          { created: appendedAt, hasMetadataTimestamp: false },
-        ]);
-        assertDeepEqual(
-          events.map((event) => event.metadata.timestamp),
-          [appendedAt],
-        );
-      } finally {
-        await store.close();
-      }
+      const { events } = await store.readStream(streamName);
+
+      assertDeepEqual(await storedRows(streamName), [
+        { created: appendedAt, hasMetadataTimestamp: false },
+      ]);
+      assertDeepEqual(
+        events.map((event) => event.metadata.timestamp),
+        [appendedAt],
+      );
     });
 
     void it('stores the timestamp passed in the message metadata as the created time', async () => {
       const passedIn = new Date('2026-12-01T08:00:00Z');
       const store = storeAt(appendedAt);
       const streamName = `shopping_cart-${uuid()}`;
-      try {
-        await store.appendToStream(streamName, [
-          {
-            type: 'ProductItemAdded',
-            data: { productItem },
-            metadata: { timestamp: passedIn },
-          },
-        ]);
+      onTestFinished(() => store.close());
 
-        const { events } = await store.readStream(streamName);
+      await store.appendToStream(streamName, [
+        {
+          type: 'ProductItemAdded',
+          data: { productItem },
+          metadata: { timestamp: passedIn },
+        },
+      ]);
 
-        assertDeepEqual(await storedRows(streamName), [
-          { created: passedIn, hasMetadataTimestamp: false },
-        ]);
-        assertDeepEqual(
-          events.map((event) => event.metadata.timestamp),
-          [passedIn],
-        );
-      } finally {
-        await store.close();
-      }
+      const { events } = await store.readStream(streamName);
+
+      assertDeepEqual(await storedRows(streamName), [
+        { created: passedIn, hasMetadataTimestamp: false },
+      ]);
+      assertDeepEqual(
+        events.map((event) => event.metadata.timestamp),
+        [passedIn],
+      );
     });
 
     void it('stores an ISO 8601 string timestamp passed in the message metadata as the created time', async () => {
       const passedIn = new Date('2026-12-01T08:00:00Z');
       const store = storeAt(appendedAt);
       const streamName = `shopping_cart-${uuid()}`;
-      try {
-        await store.appendToStream(streamName, [
-          {
-            type: 'ProductItemAdded',
-            data: { productItem },
-            metadata: { timestamp: '2026-12-01T08:00:00.000Z' },
-          },
-        ]);
+      onTestFinished(() => store.close());
 
-        const { events } = await store.readStream(streamName);
+      await store.appendToStream(streamName, [
+        {
+          type: 'ProductItemAdded',
+          data: { productItem },
+          metadata: { timestamp: '2026-12-01T08:00:00.000Z' },
+        },
+      ]);
 
-        assertDeepEqual(await storedRows(streamName), [
-          { created: passedIn, hasMetadataTimestamp: false },
-        ]);
-        assertDeepEqual(
-          events.map((event) => event.metadata.timestamp),
-          [passedIn],
-        );
-      } finally {
-        await store.close();
-      }
+      const { events } = await store.readStream(streamName);
+
+      assertDeepEqual(await storedRows(streamName), [
+        { created: passedIn, hasMetadataTimestamp: false },
+      ]);
+      assertDeepEqual(
+        events.map((event) => event.metadata.timestamp),
+        [passedIn],
+      );
     });
 
     void it('stores the store clock time when the timestamp passed in the message metadata is not a date', async () => {
       const store = storeAt(appendedAt);
       const streamName = `shopping_cart-${uuid()}`;
-      try {
-        await store.appendToStream(streamName, [
-          {
-            type: 'ProductItemAdded',
-            data: { productItem },
-            metadata: { timestamp: 'not a date' },
-          },
-        ]);
+      onTestFinished(() => store.close());
 
-        const { events } = await store.readStream(streamName);
+      await store.appendToStream(streamName, [
+        {
+          type: 'ProductItemAdded',
+          data: { productItem },
+          metadata: { timestamp: 'not a date' },
+        },
+      ]);
 
-        assertDeepEqual(await storedRows(streamName), [
-          { created: appendedAt, hasMetadataTimestamp: false },
-        ]);
-        assertDeepEqual(
-          events.map((event) => event.metadata.timestamp),
-          [appendedAt],
-        );
-      } finally {
-        await store.close();
-      }
+      const { events } = await store.readStream(streamName);
+
+      assertDeepEqual(await storedRows(streamName), [
+        { created: appendedAt, hasMetadataTimestamp: false },
+      ]);
+      assertDeepEqual(
+        events.map((event) => event.metadata.timestamp),
+        [appendedAt],
+      );
     });
   });
 

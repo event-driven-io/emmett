@@ -22,7 +22,7 @@ import {
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { v4 as uuid } from 'uuid';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import {
   sqlite3EventStoreDriver,
   type SQLite3EventStoreOptions,
@@ -86,14 +86,13 @@ void describe('SQLite processor transaction handling', () => {
 
   beforeEach(() => {
     eventStore = getSQLiteEventStore(config);
+    onTestFinished(async () => {
+      await eventStore.close();
+      deleteSQLiteDatabaseFiles(fileName);
+    });
     return createEventStoreSchema({
       pool: sqlite3Pool({ fileName, serializer: JSONSerializer }),
     });
-  });
-
-  afterEach(async () => {
-    await eventStore.close();
-    deleteSQLiteDatabaseFiles(fileName);
   });
 
   void it(
@@ -139,24 +138,22 @@ void describe('SQLite processor transaction handling', () => {
       });
 
       // When
-      try {
-        const consumerPromise = consumer.start();
+      onTestFinished(() => consumer.close());
 
-        await handleWorkflowWithSeparateInbox(eventStore, {
-          type: 'InitiateGroupCheckout',
-          kind: 'Command',
-          data: {
-            groupCheckoutId,
-            clerkId: 'clerk-1',
-            guestStayAccountIds,
-            now,
-          },
-        });
+      const consumerPromise = consumer.start();
 
-        await consumerPromise;
-      } finally {
-        await consumer.close();
-      }
+      await handleWorkflowWithSeparateInbox(eventStore, {
+        type: 'InitiateGroupCheckout',
+        kind: 'Command',
+        data: {
+          groupCheckoutId,
+          clerkId: 'clerk-1',
+          guestStayAccountIds,
+          now,
+        },
+      });
+
+      await consumerPromise;
 
       // Then
       assertEqual(1, reactorMessageStores.length);
@@ -220,22 +217,17 @@ void describe('SQLite processor transaction handling', () => {
       }
 
       // Then
-      try {
-        const checkpoint = await readProcessorCheckpoint(pool.execute, {
-          processorId,
-        });
-        assertEqual(null, checkpoint.lastProcessedCheckpoint);
-        assertEqual(
-          0,
-          (await eventStore.readStream(succeededStream)).events.length,
-        );
-        assertEqual(
-          0,
-          (await eventStore.readStream(failedStream)).events.length,
-        );
-      } finally {
-        await pool.close();
-      }
+      onTestFinished(() => pool.close());
+
+      const checkpoint = await readProcessorCheckpoint(pool.execute, {
+        processorId,
+      });
+      assertEqual(null, checkpoint.lastProcessedCheckpoint);
+      assertEqual(
+        0,
+        (await eventStore.readStream(succeededStream)).events.length,
+      );
+      assertEqual(0, (await eventStore.readStream(failedStream)).events.length);
     },
   );
   void it(
@@ -283,18 +275,16 @@ void describe('SQLite processor transaction handling', () => {
       }
 
       // Then
-      try {
-        const checkpoint = await readProcessorCheckpoint(pool.execute, {
-          processorId,
-        });
-        assertEqual(null, checkpoint.lastProcessedCheckpoint);
-        assertEqual(
-          0,
-          (await eventStore.readStream(sideEffectStream)).events.length,
-        );
-      } finally {
-        await pool.close();
-      }
+      onTestFinished(() => pool.close());
+
+      const checkpoint = await readProcessorCheckpoint(pool.execute, {
+        processorId,
+      });
+      assertEqual(null, checkpoint.lastProcessedCheckpoint);
+      assertEqual(
+        0,
+        (await eventStore.readStream(sideEffectStream)).events.length,
+      );
     },
   );
 
@@ -338,11 +328,9 @@ void describe('SQLite processor transaction handling', () => {
       conflicts.times(1);
 
       // When
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       // Then
       assertEqual(2, attempts);
@@ -395,11 +383,9 @@ void describe('SQLite processor transaction handling', () => {
       conflicts.times(1);
 
       // When
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       // Then
       assertEqual(2, attempts);
@@ -450,12 +436,10 @@ void describe('SQLite processor transaction handling', () => {
       ]);
 
       // When
-      try {
-        await consumer.start();
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
+      await consumer.start();
 
       // Then
       const { events } = await eventStore.readStream(reactionsStream);
@@ -475,7 +459,6 @@ void describe('SQLite processor transaction handling', () => {
       const concurrentStream = `concurrent-${id}`;
       let attempts = 0;
       const firstAttemptStarted = asyncAwaiter();
-      let attemptsWhenConcurrentAppendFinished: number | undefined;
 
       const consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,
@@ -503,24 +486,22 @@ void describe('SQLite processor transaction handling', () => {
       });
 
       // When
-      try {
-        const consuming = consumer.start();
+      onTestFinished(() => consumer.close());
 
-        await eventStore.appendToStream(`trigger-${id}`, [
-          { type: 'Triggered', data: { id } },
-        ]);
+      const consuming = consumer.start();
 
-        await firstAttemptStarted.wait;
+      await eventStore.appendToStream(`trigger-${id}`, [
+        { type: 'Triggered', data: { id } },
+      ]);
 
-        await eventStore.appendToStream(concurrentStream, [
-          { type: 'Concurrent', data: {} },
-        ]);
-        attemptsWhenConcurrentAppendFinished = attempts;
+      await firstAttemptStarted.wait;
 
-        await consuming;
-      } finally {
-        await consumer.close();
-      }
+      await eventStore.appendToStream(concurrentStream, [
+        { type: 'Concurrent', data: {} },
+      ]);
+      const attemptsWhenConcurrentAppendFinished = attempts;
+
+      await consuming;
 
       // Then
       assertEqual(1, attemptsWhenConcurrentAppendFinished);
@@ -578,12 +559,12 @@ void describe('SQLite processor transaction handling', () => {
       ]);
 
       // When
-      try {
-        await consumer.start();
-      } finally {
+      onTestFinished(async () => {
         await consumer.close();
         await store.close();
-      }
+      });
+
+      await consumer.start();
 
       // Then
       assertDeepEqual([id], projected);
@@ -618,12 +599,12 @@ void describe('SQLite processor transaction handling', () => {
       ]);
 
       // When
-      try {
-        await consumer.start();
-      } finally {
+      onTestFinished(async () => {
         await consumer.close();
         await store.close();
-      }
+      });
+
+      await consumer.start();
 
       // Then
       assertThatMetrics(meter)

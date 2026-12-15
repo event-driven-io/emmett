@@ -1,5 +1,5 @@
 import { noopLogger } from '@event-driven-io/almanac';
-import { beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { InProcessLock, type Lock } from '.';
 import {
   flushPendingCallbacks,
@@ -15,14 +15,12 @@ void describe('InProcessLock', () => {
   });
 
   void it('should acquire and release a lock', async () => {
-    let locked: boolean;
-
     await lock.acquire({ lockId: '1' });
-    try {
-      locked = true; // Lock acquired
-    } finally {
+    onTestFinished(async () => {
       await lock.release({ lockId: '1' });
-    }
+    });
+
+    const locked = true; // Lock acquired
 
     assertEqual(locked, true, 'Lock was not acquired correctly');
   });

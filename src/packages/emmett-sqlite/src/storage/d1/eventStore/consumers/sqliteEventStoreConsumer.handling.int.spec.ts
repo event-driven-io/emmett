@@ -13,7 +13,7 @@ import {
 } from '@event-driven-io/emmett';
 import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import {
   d1EventStoreDriver,
   type D1EventStoreDriver,
@@ -74,6 +74,11 @@ void describe('SQLite event store started consumer', () => {
     };
 
     eventStore = getSQLiteEventStore({ ...config, pool });
+    onTestFinished(async () => {
+      await eventStore.close();
+      await pool.close();
+      await mf.dispose();
+    });
     return createEventStoreSchema({
       pool: d1Pool({
         database,
@@ -81,12 +86,6 @@ void describe('SQLite event store started consumer', () => {
         transactionOptions: { mode: 'session_based' },
       }),
     });
-  });
-
-  afterEach(async () => {
-    await eventStore.close();
-    await pool.close();
-    await mf.dispose();
   });
 
   void describe('starting and closing resilience', () => {
@@ -155,19 +154,14 @@ void describe('SQLite event store started consumer', () => {
           projection: collectingProjection(projected, `guestStays-${uuid()}`),
         });
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenCaughtUp();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenCaughtUp();
 
-          // Then
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(projected, stored);
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        // Then
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(projected, stored);
       },
     );
 
@@ -255,50 +249,45 @@ void describe('SQLite event store started consumer', () => {
         ];
 
         let firstPromise: Promise<void> | undefined;
-        let secondPromise: Promise<void> | undefined;
-        try {
-          // When
-          firstPromise = first.start();
-          secondPromise = second.start();
-          await Promise.all([first.whenStarted(), second.whenStarted()]);
-
-          await eventStore.appendToStream(streamName, events);
-
-          await Promise.all([first.whenCaughtUp(), second.whenCaughtUp()]);
-
-          // Then
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(firstResult, stored);
-          assertDeepEqual(secondResult, stored);
-
-          // And closing the first one keeps the second one consuming
-          await first.close();
-          await firstPromise;
-          firstPromise = undefined;
-
-          const otherGuestId = uuid();
-          const newEvents: GuestStayEvent[] = [
-            { type: 'GuestCheckedIn', data: { guestId: otherGuestId } },
-          ];
-          await eventStore.appendToStream(
-            `guestStay-${otherGuestId}`,
-            newEvents,
-          );
-
-          await second.whenCaughtUp();
-
-          const { events: newStored } =
-            await eventStore.readStream<GuestStayEvent>(
-              `guestStay-${otherGuestId}`,
-            );
-          assertDeepEqual(secondResult, [...stored, ...newStored]);
-        } finally {
+        onTestFinished(async () => {
           await first.close();
           await firstPromise;
           await second.close();
-          await secondPromise;
-        }
+        });
+
+        // When
+        firstPromise = first.start();
+        void second.start();
+        await Promise.all([first.whenStarted(), second.whenStarted()]);
+
+        await eventStore.appendToStream(streamName, events);
+
+        await Promise.all([first.whenCaughtUp(), second.whenCaughtUp()]);
+
+        // Then
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(firstResult, stored);
+        assertDeepEqual(secondResult, stored);
+
+        // And closing the first one keeps the second one consuming
+        await first.close();
+        await firstPromise;
+        firstPromise = undefined;
+
+        const otherGuestId = uuid();
+        const newEvents: GuestStayEvent[] = [
+          { type: 'GuestCheckedIn', data: { guestId: otherGuestId } },
+        ];
+        await eventStore.appendToStream(`guestStay-${otherGuestId}`, newEvents);
+
+        await second.whenCaughtUp();
+
+        const { events: newStored } =
+          await eventStore.readStream<GuestStayEvent>(
+            `guestStay-${otherGuestId}`,
+          );
+        assertDeepEqual(secondResult, [...stored, ...newStored]);
       },
     );
   });
@@ -336,14 +325,12 @@ void describe('SQLite event store started consumer', () => {
           },
         });
 
-        try {
-          await consumer.start();
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored);
-        } finally {
-          await consumer.close();
-        }
+        onTestFinished(() => consumer.close());
+
+        await consumer.start();
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(result, stored);
       },
     );
 
@@ -374,22 +361,17 @@ void describe('SQLite event store started consumer', () => {
           { type: 'GuestCheckedOut', data: { guestId } },
         ];
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, events);
+        await eventStore.appendToStream(streamName, events);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored);
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(result, stored);
       },
     );
 
@@ -431,22 +413,17 @@ void describe('SQLite event store started consumer', () => {
           },
         });
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, events);
+        await eventStore.appendToStream(streamName, events);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored.slice(initialEvents.length));
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(result, stored.slice(initialEvents.length));
       },
     );
 
@@ -486,22 +463,17 @@ void describe('SQLite event store started consumer', () => {
           },
         });
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, events);
+        await eventStore.appendToStream(streamName, events);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored);
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(result, stored);
       },
     );
 
@@ -549,25 +521,20 @@ void describe('SQLite event store started consumer', () => {
             },
           });
 
-          let consumerPromise: Promise<void> | undefined;
-          try {
-            consumerPromise = consumer.start();
-            await consumer.whenStarted();
+          void consumer.start();
+          onTestFinished(() => consumer.close());
+          await consumer.whenStarted();
 
-            await eventStore.appendToStream(streamName, newEvents);
+          await eventStore.appendToStream(streamName, newEvents);
 
-            await consumer.whenCaughtUp();
+          await consumer.whenCaughtUp();
 
-            // Then the BEGINNING processor sees the whole history,
-            // while the END processor sees only messages appended after start
-            const { events: stored } =
-              await eventStore.readStream<GuestStayEvent>(streamName);
-            assertDeepEqual(fromBeginning, stored);
-            assertDeepEqual(fromEnd, stored.slice(initialEvents.length));
-          } finally {
-            await consumer.close();
-            await consumerPromise;
-          }
+          // Then the BEGINNING processor sees the whole history,
+          // while the END processor sees only messages appended after start
+          const { events: stored } =
+            await eventStore.readStream<GuestStayEvent>(streamName);
+          assertDeepEqual(fromBeginning, stored);
+          assertDeepEqual(fromEnd, stored.slice(initialEvents.length));
         },
       );
 
@@ -619,26 +586,21 @@ void describe('SQLite event store started consumer', () => {
             },
           });
 
-          let consumerPromise: Promise<void> | undefined;
-          try {
-            consumerPromise = consumer.start();
-            await consumer.whenStarted();
+          void consumer.start();
+          onTestFinished(() => consumer.close());
+          await consumer.whenStarted();
 
-            await eventStore.appendToStream(streamName, newEvents);
+          await eventStore.appendToStream(streamName, newEvents);
 
-            await consumer.whenCaughtUp();
+          await consumer.whenCaughtUp();
 
-            const { events: stored } =
-              await eventStore.readStream<GuestStayEvent>(streamName);
-            assertDeepEqual(fromResuming, stored.slice(initialEvents.length));
-            assertDeepEqual(
-              fromEnd,
-              stored.slice(initialEvents.length + backlogEvents.length),
-            );
-          } finally {
-            await consumer.close();
-            await consumerPromise;
-          }
+          const { events: stored } =
+            await eventStore.readStream<GuestStayEvent>(streamName);
+          assertDeepEqual(fromResuming, stored.slice(initialEvents.length));
+          assertDeepEqual(
+            fromEnd,
+            stored.slice(initialEvents.length + backlogEvents.length),
+          );
         },
       );
 
@@ -682,23 +644,18 @@ void describe('SQLite event store started consumer', () => {
             },
           });
 
-          let consumerPromise: Promise<void> | undefined;
-          try {
-            consumerPromise = consumer.start();
-            await consumer.whenStarted();
+          void consumer.start();
+          onTestFinished(() => consumer.close());
+          await consumer.whenStarted();
 
-            await eventStore.appendToStream(streamName, newEvents);
+          await eventStore.appendToStream(streamName, newEvents);
 
-            await consumer.whenCaughtUp();
+          await consumer.whenCaughtUp();
 
-            const { events: stored } =
-              await eventStore.readStream<GuestStayEvent>(streamName);
-            assertDeepEqual(firstEnd, stored.slice(-newEvents.length));
-            assertDeepEqual(secondEnd, stored.slice(-newEvents.length));
-          } finally {
-            await consumer.close();
-            await consumerPromise;
-          }
+          const { events: stored } =
+            await eventStore.readStream<GuestStayEvent>(streamName);
+          assertDeepEqual(firstEnd, stored.slice(-newEvents.length));
+          assertDeepEqual(secondEnd, stored.slice(-newEvents.length));
         },
       );
     });
@@ -737,26 +694,21 @@ void describe('SQLite event store started consumer', () => {
           },
         });
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, firstAppend);
-          await eventStore.appendToStream(streamName, secondAppend);
+        await eventStore.appendToStream(streamName, firstAppend);
+        await eventStore.appendToStream(streamName, secondAppend);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(
-            fromEnd,
-            stored.slice(-(firstAppend.length + secondAppend.length)),
-          );
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(
+          fromEnd,
+          stored.slice(-(firstAppend.length + secondAppend.length)),
+        );
       },
     );
 
@@ -824,16 +776,12 @@ void describe('SQLite event store started consumer', () => {
               secondRun.push(event);
             },
           });
-          let secondConsumerPromise: Promise<void> | undefined;
-          try {
-            secondConsumerPromise = secondConsumer.start();
-            await secondConsumer.whenStarted();
-            await eventStore.appendToStream(streamName, secondNewEvents);
-            await secondConsumer.whenCaughtUp();
-          } finally {
-            await secondConsumer.close();
-            await secondConsumerPromise;
-          }
+
+          void secondConsumer.start();
+          onTestFinished(() => secondConsumer.close());
+          await secondConsumer.whenStarted();
+          await eventStore.appendToStream(streamName, secondNewEvents);
+          await secondConsumer.whenCaughtUp();
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
@@ -910,16 +858,12 @@ void describe('SQLite event store started consumer', () => {
             checkpoints: 'DISABLED',
             projection: collectingProjection(secondRun, projectionName),
           });
-          let secondConsumerPromise: Promise<void> | undefined;
-          try {
-            secondConsumerPromise = secondConsumer.start();
-            await secondConsumer.whenStarted();
-            await eventStore.appendToStream(streamName, secondNewEvents);
-            await secondConsumer.whenCaughtUp();
-          } finally {
-            await secondConsumer.close();
-            await secondConsumerPromise;
-          }
+
+          void secondConsumer.start();
+          onTestFinished(() => secondConsumer.close());
+          await secondConsumer.whenStarted();
+          await eventStore.appendToStream(streamName, secondNewEvents);
+          await secondConsumer.whenCaughtUp();
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
@@ -979,22 +923,17 @@ void describe('SQLite event store started consumer', () => {
 
         result = [];
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, events);
+        await eventStore.appendToStream(streamName, events);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored.slice(initialEvents.length));
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(result, stored.slice(initialEvents.length));
       },
     );
 
@@ -1055,22 +994,17 @@ void describe('SQLite event store started consumer', () => {
         });
         newConsumer.reactor<GuestStayEvent>(processorOptions);
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = newConsumer.start();
-          await newConsumer.whenStarted();
+        void newConsumer.start();
+        onTestFinished(() => newConsumer.close());
+        await newConsumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, events);
+        await eventStore.appendToStream(streamName, events);
 
-          await newConsumer.whenCaughtUp();
+        await newConsumer.whenCaughtUp();
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored.slice(initialEvents.length));
-        } finally {
-          await newConsumer.close();
-          await consumerPromise;
-        }
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(result, stored.slice(initialEvents.length));
       },
     );
 
@@ -1109,22 +1043,17 @@ void describe('SQLite event store started consumer', () => {
           },
         });
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, events);
+        await eventStore.appendToStream(streamName, events);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored.slice(initialEvents.length));
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(result, stored.slice(initialEvents.length));
       },
     );
 
@@ -1156,22 +1085,17 @@ void describe('SQLite event store started consumer', () => {
           },
         });
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, events);
+        await eventStore.appendToStream(streamName, events);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored);
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(result, stored);
       },
     );
 
@@ -1227,25 +1151,20 @@ void describe('SQLite event store started consumer', () => {
           { type: 'GuestCheckedOut', data: { guestId: thirdGuestId } },
         ];
 
-        let secondConsumerPromise: Promise<void> | undefined;
-        try {
-          secondConsumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, secondBatch);
+        await eventStore.appendToStream(streamName, secondBatch);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(
-            result,
-            stored.slice(initialEvents.length + firstBatch.length),
-          );
-        } finally {
-          await consumer.close();
-          await secondConsumerPromise;
-        }
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(
+          result,
+          stored.slice(initialEvents.length + firstBatch.length),
+        );
       },
     );
 
@@ -1287,32 +1206,26 @@ void describe('SQLite event store started consumer', () => {
           },
         });
 
-        // When
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await Promise.all(
-            guestIds.map((guestId) =>
-              eventStore
-                .appendToStream(`guestStay-${guestId}`, [
-                  { type: 'GuestCheckedIn', data: { guestId } },
-                  { type: 'GuestCheckedOut', data: { guestId } },
-                ])
-                .catch(() => undefined),
-            ),
-          );
+        await Promise.all(
+          guestIds.map((guestId) =>
+            eventStore
+              .appendToStream(`guestStay-${guestId}`, [
+                { type: 'GuestCheckedIn', data: { guestId } },
+                { type: 'GuestCheckedOut', data: { guestId } },
+              ])
+              .catch(() => undefined),
+          ),
+        );
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          // Then
-          assertThatArray(projectionResult).hasSize(expectedCount);
-          assertThatArray(forwarderResult).hasSize(expectedCount);
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        // Then
+        assertThatArray(projectionResult).hasSize(expectedCount);
+        assertThatArray(forwarderResult).hasSize(expectedCount);
       },
     );
   });

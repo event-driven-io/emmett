@@ -20,7 +20,7 @@ import {
   asyncRetry,
   type Event,
 } from '@event-driven-io/emmett';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import {
   sharedPostgreSQLDatabase,
   type PostgreSQLTestDatabase,
@@ -101,15 +101,15 @@ void describe('Numeric message schema version migrations', () => {
       connectionString: database.connectionString,
       transactionOptions: { allowNestedTransactions: true },
     });
-  });
 
-  afterEach(async () => {
-    try {
-      await pool?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    onTestFinished(async () => {
+      try {
+        await pool?.close();
+        await database?.close();
+      } catch (error) {
+        console.log(error);
+      }
+    });
   });
 
   const schemaOf = (databaseSchemaName?: string) =>
@@ -725,23 +725,21 @@ void describe('Numeric message schema version migrations', () => {
         driver: pgDumboDriver,
         connectionString: database.connectionString,
       });
-      try {
-        await locker.withTransaction(async ({ execute }) => {
-          await execute.command(
-            SQL`LOCK TABLE emt_messages IN ACCESS SHARE MODE`,
-          );
-          await assertThrowsAsync(
-            () => migrate({ migrationTimeoutMS: 10 }),
-            (error) =>
-              DumboError.isInstanceOf(error, {
-                errorType: QueryCanceledError.ErrorType,
-              }),
-          );
-          return { success: false, result: undefined };
-        });
-      } finally {
-        await locker.close();
-      }
+      onTestFinished(() => locker.close());
+
+      await locker.withTransaction(async ({ execute }) => {
+        await execute.command(
+          SQL`LOCK TABLE emt_messages IN ACCESS SHARE MODE`,
+        );
+        await assertThrowsAsync(
+          () => migrate({ migrationTimeoutMS: 10 }),
+          (error) =>
+            DumboError.isInstanceOf(error, {
+              errorType: QueryCanceledError.ErrorType,
+            }),
+        );
+        return { success: false, result: undefined };
+      });
 
       assertEqual('text', await readColumnType());
       assertDeepEqual(await readVersions(), ['1', '1', '2', '3']);
@@ -753,23 +751,21 @@ void describe('Numeric message schema version migrations', () => {
         driver: pgDumboDriver,
         connectionString: database.connectionString,
       });
-      try {
-        await locker.withTransaction(async ({ execute }) => {
-          await execute.command(
-            SQL`LOCK TABLE emt_messages IN ACCESS SHARE MODE`,
-          );
-          await assertThrowsAsync(
-            () => migrate({ lockTimeoutMS: 10 }),
-            (error) =>
-              DumboError.isInstanceOf(error, {
-                errorType: LockNotAvailableError.ErrorType,
-              }),
-          );
-          return { success: false, result: undefined };
-        });
-      } finally {
-        await locker.close();
-      }
+      onTestFinished(() => locker.close());
+
+      await locker.withTransaction(async ({ execute }) => {
+        await execute.command(
+          SQL`LOCK TABLE emt_messages IN ACCESS SHARE MODE`,
+        );
+        await assertThrowsAsync(
+          () => migrate({ lockTimeoutMS: 10 }),
+          (error) =>
+            DumboError.isInstanceOf(error, {
+              errorType: LockNotAvailableError.ErrorType,
+            }),
+        );
+        return { success: false, result: undefined };
+      });
 
       assertEqual('text', await readColumnType());
       assertDeepEqual(await readVersions(), ['1', '1', '2', '3']);

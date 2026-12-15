@@ -1,6 +1,6 @@
 import { assertEqual } from '@event-driven-io/emmett';
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import {
   getSharedPostgreSQLTestContainer,
   releaseSharedPostgreSQLTestContainer,
@@ -21,24 +21,22 @@ void describe('PostgreSQL container', () => {
     const first = await getSharedPostgreSQLTestContainer();
     const second = await getSharedPostgreSQLTestContainer();
 
-    try {
-      assertEqual(first.getId(), second.getId());
-    } finally {
+    onTestFinished(async () => {
       await releaseSharedPostgreSQLTestContainer();
       await releaseSharedPostgreSQLTestContainer();
-    }
+    });
+
+    assertEqual(first.getId(), second.getId());
   });
 
   void it('keeps the shared PostgreSQL running until every holder releases it', async () => {
     const container = await getSharedPostgreSQLTestContainer();
     await getSharedPostgreSQLTestContainer();
 
-    try {
-      await releaseSharedPostgreSQLTestContainer();
+    onTestFinished(() => releaseSharedPostgreSQLTestContainer());
 
-      assertEqual(true, await isReady(container));
-    } finally {
-      await releaseSharedPostgreSQLTestContainer();
-    }
+    await releaseSharedPostgreSQLTestContainer();
+
+    assertEqual(true, await isReady(container));
   });
 });

@@ -144,16 +144,14 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         ],
       });
 
-      try {
-        await store.appendToStream(`shopping_cart-${uuid()}`, [
-          { type: 'ProductItemAdded', data: { productItem } },
-        ]);
+      onTestFinished(() => store.close());
 
-        assertEqual(migrationTableSchemaName, eventSchemaName);
-        assertEqual(projectionsDatabaseSchemaName, eventSchemaName);
-      } finally {
-        await store.close();
-      }
+      await store.appendToStream(`shopping_cart-${uuid()}`, [
+        { type: 'ProductItemAdded', data: { productItem } },
+      ]);
+
+      assertEqual(migrationTableSchemaName, eventSchemaName);
+      assertEqual(projectionsDatabaseSchemaName, eventSchemaName);
     },
   );
 
@@ -179,62 +177,58 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         },
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>();
-        consumer.projector({
-          processorId,
-          projection: postgreSQLProjection<ProductItemAdded>({
-            name: projectionName,
-            canHandle: ['ProductItemAdded'],
-            handle: () => {},
-          }),
-        });
+      await store.schema.migrate();
 
-        const { lastEventGlobalPosition } = await store.appendToStream(
-          `shopping_cart-${uuid()}`,
-          [{ type: 'ProductItemAdded', data: { productItem } }],
-        );
-        try {
-          void consumer.start();
-          await consumer.whenProcessed(lastEventGlobalPosition);
-        } finally {
-          await consumer.close();
-        }
-
-        const checkpoint = await readProcessorCheckpoint(pool.execute, {
-          processorId,
-          databaseSchemaName: eventSchemaName,
-        });
-        const registration = await readProjectionInfo(pool.execute, {
-          databaseSchemaName: eventSchemaName,
+      const consumer = store.consumer<ProductItemAdded>();
+      consumer.projector({
+        processorId,
+        projection: postgreSQLProjection<ProductItemAdded>({
           name: projectionName,
-          partition: 'emt:default',
-          version: 1,
-        });
+          canHandle: ['ProductItemAdded'],
+          handle: () => {},
+        }),
+      });
 
-        assertIsNotNull(checkpoint);
-        assertIsNotNull(registration);
-        assertFalse(
-          await tableExists(
-            pool.execute,
-            processorsTable.name,
-            projectionSchemaName,
-          ),
-        );
-        assertFalse(await tableExists(pool.execute, processorsTable.name));
-        assertFalse(
-          await tableExists(
-            pool.execute,
-            projectionsTable.name,
-            projectionSchemaName,
-          ),
-        );
-        assertFalse(await tableExists(pool.execute, projectionsTable.name));
-      } finally {
-        await store.close();
-      }
+      const { lastEventGlobalPosition } = await store.appendToStream(
+        `shopping_cart-${uuid()}`,
+        [{ type: 'ProductItemAdded', data: { productItem } }],
+      );
+      onTestFinished(() => consumer.close());
+
+      void consumer.start();
+      await consumer.whenProcessed(lastEventGlobalPosition);
+
+      const checkpoint = await readProcessorCheckpoint(pool.execute, {
+        processorId,
+        databaseSchemaName: eventSchemaName,
+      });
+      const registration = await readProjectionInfo(pool.execute, {
+        databaseSchemaName: eventSchemaName,
+        name: projectionName,
+        partition: 'emt:default',
+        version: 1,
+      });
+
+      assertIsNotNull(checkpoint);
+      assertIsNotNull(registration);
+      assertFalse(
+        await tableExists(
+          pool.execute,
+          processorsTable.name,
+          projectionSchemaName,
+        ),
+      );
+      assertFalse(await tableExists(pool.execute, processorsTable.name));
+      assertFalse(
+        await tableExists(
+          pool.execute,
+          projectionsTable.name,
+          projectionSchemaName,
+        ),
+      );
+      assertFalse(await tableExists(pool.execute, projectionsTable.name));
     },
   );
 
@@ -257,37 +251,35 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         },
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        let migrationTableSchemaName: string | undefined;
-        let projectionsDatabaseSchemaName: string | undefined;
+      await store.schema.migrate();
 
-        const consumer = store.consumer<ProductItemAdded>({
-          stopWhen: { noMessagesLeft: true },
-        });
-        consumer.projector({
-          processorId,
-          projection: postgreSQLProjection<ProductItemAdded>({
-            name: projectionName,
-            canHandle: ['ProductItemAdded'],
-            handle: () => {},
-            init: ({ context }) => {
-              migrationTableSchemaName =
-                context.migrationOptions?.migrationTable?.schemaName;
-              projectionsDatabaseSchemaName =
-                context.migrationOptions?.projectionsDatabaseSchemaName;
-            },
-          }),
-        });
+      let migrationTableSchemaName: string | undefined;
+      let projectionsDatabaseSchemaName: string | undefined;
 
-        await consumer.start();
+      const consumer = store.consumer<ProductItemAdded>({
+        stopWhen: { noMessagesLeft: true },
+      });
+      consumer.projector({
+        processorId,
+        projection: postgreSQLProjection<ProductItemAdded>({
+          name: projectionName,
+          canHandle: ['ProductItemAdded'],
+          handle: () => {},
+          init: ({ context }) => {
+            migrationTableSchemaName =
+              context.migrationOptions?.migrationTable?.schemaName;
+            projectionsDatabaseSchemaName =
+              context.migrationOptions?.projectionsDatabaseSchemaName;
+          },
+        }),
+      });
 
-        assertEqual(migrationTableSchemaName, eventSchemaName);
-        assertEqual(projectionsDatabaseSchemaName, eventSchemaName);
-      } finally {
-        await store.close();
-      }
+      await consumer.start();
+
+      assertEqual(migrationTableSchemaName, eventSchemaName);
+      assertEqual(projectionsDatabaseSchemaName, eventSchemaName);
     },
   );
 
@@ -308,45 +300,41 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         },
       });
 
-      try {
-        await store.schema.migrate();
-        const consumer = store.consumer<GuestStayEvent>();
-        consumer.reactor({
-          processorId: `processor:${uuid()}`,
-          startFrom: 'CURRENT',
-          canHandle: ['GuestCheckedIn'],
-          eachMessage: async (event, context) => {
-            await context.session.messageStore.appendToStream(
-              reactionStreamName,
-              [
-                {
-                  type: 'GuestCheckedOut',
-                  data: { guestId: event.data.guestId },
-                },
-              ],
-            );
-          },
-        });
+      onTestFinished(() => store.close());
 
-        try {
-          void consumer.start();
-          await consumer.whenStarted();
-          await store.appendToStream(sourceStreamName, [
-            { type: 'GuestCheckedIn', data: { guestId } },
-          ]);
-          await consumer.whenCaughtUp();
-        } finally {
-          await consumer.close();
-        }
+      await store.schema.migrate();
+      const consumer = store.consumer<GuestStayEvent>();
+      consumer.reactor({
+        processorId: `processor:${uuid()}`,
+        startFrom: 'CURRENT',
+        canHandle: ['GuestCheckedIn'],
+        eachMessage: async (event, context) => {
+          await context.session.messageStore.appendToStream(
+            reactionStreamName,
+            [
+              {
+                type: 'GuestCheckedOut',
+                data: { guestId: event.data.guestId },
+              },
+            ],
+          );
+        },
+      });
 
-        assertEqual(
-          1,
-          await messagesInStream(eventSchemaName, reactionStreamName),
-        );
-        assertFalse(await tableExists(pool.execute, messagesTable.name));
-      } finally {
-        await store.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      void consumer.start();
+      await consumer.whenStarted();
+      await store.appendToStream(sourceStreamName, [
+        { type: 'GuestCheckedIn', data: { guestId } },
+      ]);
+      await consumer.whenCaughtUp();
+
+      assertEqual(
+        1,
+        await messagesInStream(eventSchemaName, reactionStreamName),
+      );
+      assertFalse(await tableExists(pool.execute, messagesTable.name));
     },
   );
 
@@ -367,50 +355,46 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         },
       });
 
-      try {
-        await store.schema.migrate();
-        const consumer = postgreSQLEventStoreConsumer<GuestStayEvent>({
-          connectionString,
-          schema: {
-            databaseSchemaName: eventSchemaName,
-          },
-        });
-        consumer.reactor({
-          processorId: `processor:${uuid()}`,
-          startFrom: 'CURRENT',
-          canHandle: ['GuestCheckedIn'],
-          eachMessage: async (event, context) => {
-            await context.session.messageStore.appendToStream(
-              reactionStreamName,
-              [
-                {
-                  type: 'GuestCheckedOut',
-                  data: { guestId: event.data.guestId },
-                },
-              ],
-            );
-          },
-        });
+      onTestFinished(() => store.close());
 
-        try {
-          void consumer.start();
-          await consumer.whenStarted();
-          await store.appendToStream(sourceStreamName, [
-            { type: 'GuestCheckedIn', data: { guestId } },
-          ]);
-          await consumer.whenCaughtUp();
-        } finally {
-          await consumer.close();
-        }
+      await store.schema.migrate();
+      const consumer = postgreSQLEventStoreConsumer<GuestStayEvent>({
+        connectionString,
+        schema: {
+          databaseSchemaName: eventSchemaName,
+        },
+      });
+      consumer.reactor({
+        processorId: `processor:${uuid()}`,
+        startFrom: 'CURRENT',
+        canHandle: ['GuestCheckedIn'],
+        eachMessage: async (event, context) => {
+          await context.session.messageStore.appendToStream(
+            reactionStreamName,
+            [
+              {
+                type: 'GuestCheckedOut',
+                data: { guestId: event.data.guestId },
+              },
+            ],
+          );
+        },
+      });
 
-        assertEqual(
-          1,
-          await messagesInStream(eventSchemaName, reactionStreamName),
-        );
-        assertFalse(await tableExists(pool.execute, messagesTable.name));
-      } finally {
-        await store.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      void consumer.start();
+      await consumer.whenStarted();
+      await store.appendToStream(sourceStreamName, [
+        { type: 'GuestCheckedIn', data: { guestId } },
+      ]);
+      await consumer.whenCaughtUp();
+
+      assertEqual(
+        1,
+        await messagesInStream(eventSchemaName, reactionStreamName),
+      );
+      assertFalse(await tableExists(pool.execute, messagesTable.name));
     },
   );
 
@@ -430,18 +414,16 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         },
       });
 
-      try {
-        await store.withSession(({ eventStore }) =>
-          eventStore.appendToStream(streamName, [
-            { type: 'GuestCheckedIn', data: { guestId } },
-          ]),
-        );
+      onTestFinished(() => store.close());
 
-        assertEqual(1, await messagesInStream(eventSchemaName, streamName));
-        assertFalse(await tableExists(pool.execute, messagesTable.name));
-      } finally {
-        await store.close();
-      }
+      await store.withSession(({ eventStore }) =>
+        eventStore.appendToStream(streamName, [
+          { type: 'GuestCheckedIn', data: { guestId } },
+        ]),
+      );
+
+      assertEqual(1, await messagesInStream(eventSchemaName, streamName));
+      assertFalse(await tableExists(pool.execute, messagesTable.name));
     },
   );
 
@@ -491,35 +473,31 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         projections: [{ type: 'async', projection }],
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>({
-          includeAsyncProjections: true,
-        });
+      await store.schema.migrate();
 
-        void consumer.start();
-        try {
-          await consumer.whenStarted();
+      const consumer = store.consumer<ProductItemAdded>({
+        includeAsyncProjections: true,
+      });
 
-          await store.appendToStream(streamName, [
-            { type: 'ProductItemAdded', data: { productItem } },
-          ]);
+      void consumer.start();
+      onTestFinished(() => consumer.close());
 
-          await consumer.whenCaughtUp();
-        } finally {
-          await consumer.close();
-        }
+      await consumer.whenStarted();
 
-        assertEqual(1, await rowsInTable(projectionSchemaName, collectionName));
-        assertEqual(1, await messagesInStream(eventSchemaName, streamName));
-        assertFalse(
-          await tableExists(pool.execute, collectionName, eventSchemaName),
-        );
-        assertFalse(await tableExists(pool.execute, collectionName));
-      } finally {
-        await store.close();
-      }
+      await store.appendToStream(streamName, [
+        { type: 'ProductItemAdded', data: { productItem } },
+      ]);
+
+      await consumer.whenCaughtUp();
+
+      assertEqual(1, await rowsInTable(projectionSchemaName, collectionName));
+      assertEqual(1, await messagesInStream(eventSchemaName, streamName));
+      assertFalse(
+        await tableExists(pool.execute, collectionName, eventSchemaName),
+      );
+      assertFalse(await tableExists(pool.execute, collectionName));
     },
   );
 
@@ -536,35 +514,33 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>({
-          stopWhen: { noMessagesLeft: true },
-        });
-        consumer.projector({
-          processorId: `processor:${uuid()}`,
-          projection: shoppingCartSummaryProjection(collectionName),
-          migrationOptions: {
-            databaseSchemaName: eventSchemaName,
-            projectionsDatabaseSchemaName: projectionSchemaName,
-            autoMigration: 'CreateOrUpdate',
-          },
-        });
+      await store.schema.migrate();
 
-        await consumer.start();
+      const consumer = store.consumer<ProductItemAdded>({
+        stopWhen: { noMessagesLeft: true },
+      });
+      consumer.projector({
+        processorId: `processor:${uuid()}`,
+        projection: shoppingCartSummaryProjection(collectionName),
+        migrationOptions: {
+          databaseSchemaName: eventSchemaName,
+          projectionsDatabaseSchemaName: projectionSchemaName,
+          autoMigration: 'CreateOrUpdate',
+        },
+      });
 
-        assertTrue(
-          await tableExists(pool.execute, collectionName, projectionSchemaName),
-        );
-        assertTrue(
-          (await migrationNames(eventSchemaName)).some((name) =>
-            name.includes(collectionName),
-          ),
-        );
-      } finally {
-        await store.close();
-      }
+      await consumer.start();
+
+      assertTrue(
+        await tableExists(pool.execute, collectionName, projectionSchemaName),
+      );
+      assertTrue(
+        (await migrationNames(eventSchemaName)).some((name) =>
+          name.includes(collectionName),
+        ),
+      );
     },
   );
 
@@ -581,29 +557,27 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>({
-          stopWhen: { noMessagesLeft: true },
-        });
-        consumer.projector({
-          processorId: `processor:${uuid()}`,
-          projection: shoppingCartSummaryProjection(collectionName),
-          migrationOptions: {
-            databaseSchemaName: eventSchemaName,
-            projectionsDatabaseSchemaName: projectionSchemaName,
-          },
-        });
+      await store.schema.migrate();
 
-        await consumer.start();
+      const consumer = store.consumer<ProductItemAdded>({
+        stopWhen: { noMessagesLeft: true },
+      });
+      consumer.projector({
+        processorId: `processor:${uuid()}`,
+        projection: shoppingCartSummaryProjection(collectionName),
+        migrationOptions: {
+          databaseSchemaName: eventSchemaName,
+          projectionsDatabaseSchemaName: projectionSchemaName,
+        },
+      });
 
-        assertFalse(
-          await tableExists(pool.execute, collectionName, projectionSchemaName),
-        );
-      } finally {
-        await store.close();
-      }
+      await consumer.start();
+
+      assertFalse(
+        await tableExists(pool.execute, collectionName, projectionSchemaName),
+      );
     },
   );
 
@@ -628,11 +602,9 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         },
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertTrue(
         await tableExists(pool.execute, collectionName, projectionSchemaName),
@@ -657,34 +629,32 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>({
-          stopWhen: { noMessagesLeft: true },
-          schema: { autoMigration: 'None' },
-        });
-        consumer.projector({
-          processorId: `processor:${uuid()}`,
-          projection: shoppingCartSummaryProjection(collectionName),
-        });
+      await store.schema.migrate();
 
-        await consumer.start();
+      const consumer = store.consumer<ProductItemAdded>({
+        stopWhen: { noMessagesLeft: true },
+        schema: { autoMigration: 'None' },
+      });
+      consumer.projector({
+        processorId: `processor:${uuid()}`,
+        projection: shoppingCartSummaryProjection(collectionName),
+      });
 
-        assertFalse(
-          await tableExists(pool.execute, collectionName, eventSchemaName),
-        );
-        assertIsNotNull(
-          await readProjectionInfo(pool.execute, {
-            databaseSchemaName: eventSchemaName,
-            name: collectionName,
-            partition: 'emt:default',
-            version: 1,
-          }),
-        );
-      } finally {
-        await store.close();
-      }
+      await consumer.start();
+
+      assertFalse(
+        await tableExists(pool.execute, collectionName, eventSchemaName),
+      );
+      assertIsNotNull(
+        await readProjectionInfo(pool.execute, {
+          databaseSchemaName: eventSchemaName,
+          name: collectionName,
+          partition: 'emt:default',
+          version: 1,
+        }),
+      );
     },
   );
 
@@ -700,25 +670,23 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>({
-          stopWhen: { noMessagesLeft: true },
-        });
-        consumer.projector({
-          processorId: `processor:${uuid()}`,
-          projection: shoppingCartSummaryProjection(collectionName),
-        });
+      await store.schema.migrate();
 
-        await consumer.start();
+      const consumer = store.consumer<ProductItemAdded>({
+        stopWhen: { noMessagesLeft: true },
+      });
+      consumer.projector({
+        processorId: `processor:${uuid()}`,
+        projection: shoppingCartSummaryProjection(collectionName),
+      });
 
-        assertFalse(
-          await tableExists(pool.execute, collectionName, eventSchemaName),
-        );
-      } finally {
-        await store.close();
-      }
+      await consumer.start();
+
+      assertFalse(
+        await tableExists(pool.execute, collectionName, eventSchemaName),
+      );
     },
   );
 
@@ -734,32 +702,30 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>({
-          stopWhen: { noMessagesLeft: true },
-          schema: { autoMigration: 'EnsureMigrated' },
-        });
-        consumer.projector({
-          processorId: `processor:${uuid()}`,
-          projection: shoppingCartSummaryProjection(collectionName),
-        });
+      await store.schema.migrate();
 
-        await assertRejects(
-          consumer.start(),
-          (error) =>
-            error instanceof PendingMigrationsError &&
-            error.pendingMigrations.some(({ name }) =>
-              name.includes(collectionName),
-            ),
-        );
-        assertFalse(
-          await tableExists(pool.execute, collectionName, eventSchemaName),
-        );
-      } finally {
-        await store.close();
-      }
+      const consumer = store.consumer<ProductItemAdded>({
+        stopWhen: { noMessagesLeft: true },
+        schema: { autoMigration: 'EnsureMigrated' },
+      });
+      consumer.projector({
+        processorId: `processor:${uuid()}`,
+        projection: shoppingCartSummaryProjection(collectionName),
+      });
+
+      await assertRejects(
+        consumer.start(),
+        (error) =>
+          error instanceof PendingMigrationsError &&
+          error.pendingMigrations.some(({ name }) =>
+            name.includes(collectionName),
+          ),
+      );
+      assertFalse(
+        await tableExists(pool.execute, collectionName, eventSchemaName),
+      );
     },
   );
 
@@ -777,38 +743,34 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         projections: [{ type: 'async', projection }],
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>({
-          includeAsyncProjections: true,
-          schema: { autoMigration: 'EnsureMigrated' },
-        });
+      await store.schema.migrate();
 
-        void consumer.start();
-        try {
-          await consumer.whenStarted();
+      const consumer = store.consumer<ProductItemAdded>({
+        includeAsyncProjections: true,
+        schema: { autoMigration: 'EnsureMigrated' },
+      });
 
-          await store.appendToStream(`shopping_cart-${uuid()}`, [
-            { type: 'ProductItemAdded', data: { productItem } },
-          ]);
+      void consumer.start();
+      onTestFinished(() => consumer.close());
 
-          await consumer.whenCaughtUp();
-        } finally {
-          await consumer.close();
-        }
+      await consumer.whenStarted();
 
-        assertEqual(1, await rowsInTable(eventSchemaName, collectionName));
-      } finally {
-        await store.close();
-      }
+      await store.appendToStream(`shopping_cart-${uuid()}`, [
+        { type: 'ProductItemAdded', data: { productItem } },
+      ]);
+
+      await consumer.whenCaughtUp();
+
+      assertEqual(1, await rowsInTable(eventSchemaName, collectionName));
     },
   );
 
   void it(
     'rejects registering a projector for an event store async projection that the consumer already includes',
     withDeadline,
-    async () => {
+    () => {
       const projection = shoppingCartSummaryProjection(
         schemaName('shopping_cart_summary'),
       );
@@ -822,25 +784,23 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         projections: [{ type: 'async', projection }],
       });
 
-      try {
-        const consumer = store.consumer<ProductItemAdded>({
-          includeAsyncProjections: true,
-        });
+      onTestFinished(() => store.close());
 
-        assertThrows(
-          () => consumer.projector({ projection }),
-          (error) => error instanceof EmmettError,
-        );
-      } finally {
-        await store.close();
-      }
+      const consumer = store.consumer<ProductItemAdded>({
+        includeAsyncProjections: true,
+      });
+
+      assertThrows(
+        () => consumer.projector({ projection }),
+        (error) => error instanceof EmmettError,
+      );
     },
   );
 
   void it(
     'rejects creating a consumer that includes the event store async projections and gets a projector for one of them',
     withDeadline,
-    async () => {
+    () => {
       const projection = shoppingCartSummaryProjection(
         schemaName('shopping_cart_summary'),
       );
@@ -854,18 +814,16 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         projections: [{ type: 'async', projection }],
       });
 
-      try {
-        assertThrows(
-          () =>
-            store.consumer<ProductItemAdded>({
-              includeAsyncProjections: true,
-              processors: [postgreSQLProjector({ projection })],
-            }),
-          (error) => error instanceof EmmettError,
-        );
-      } finally {
-        await store.close();
-      }
+      onTestFinished(() => store.close());
+
+      assertThrows(
+        () =>
+          store.consumer<ProductItemAdded>({
+            includeAsyncProjections: true,
+            processors: [postgreSQLProjector({ projection })],
+          }),
+        (error) => error instanceof EmmettError,
+      );
     },
   );
 
@@ -883,30 +841,26 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         projections: [{ type: 'async', projection }],
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>();
-        consumer.projector({ projection });
+      await store.schema.migrate();
 
-        void consumer.start();
-        try {
-          await consumer.whenStarted();
+      const consumer = store.consumer<ProductItemAdded>();
+      consumer.projector({ projection });
 
-          await store.appendToStream(`shopping_cart-${uuid()}`, [
-            { type: 'ProductItemAdded', data: { productItem } },
-          ]);
+      void consumer.start();
+      onTestFinished(() => consumer.close());
 
-          await consumer.whenCaughtUp();
-        } finally {
-          await consumer.close();
-        }
+      await consumer.whenStarted();
 
-        assertEqual(1, consumer.processors.length);
-        assertEqual(1, await rowsInTable(eventSchemaName, collectionName));
-      } finally {
-        await store.close();
-      }
+      await store.appendToStream(`shopping_cart-${uuid()}`, [
+        { type: 'ProductItemAdded', data: { productItem } },
+      ]);
+
+      await consumer.whenCaughtUp();
+
+      assertEqual(1, consumer.processors.length);
+      assertEqual(1, await rowsInTable(eventSchemaName, collectionName));
     },
   );
 
@@ -928,32 +882,28 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         ],
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>();
-        consumer.reactor({
-          processorId: `processor:${uuid()}`,
-          eachMessage: () => {},
-        });
+      await store.schema.migrate();
 
-        void consumer.start();
-        try {
-          await consumer.whenStarted();
+      const consumer = store.consumer<ProductItemAdded>();
+      consumer.reactor({
+        processorId: `processor:${uuid()}`,
+        eachMessage: () => {},
+      });
 
-          await store.appendToStream(`shopping_cart-${uuid()}`, [
-            { type: 'ProductItemAdded', data: { productItem } },
-          ]);
+      void consumer.start();
+      onTestFinished(() => consumer.close());
 
-          await consumer.whenCaughtUp();
-        } finally {
-          await consumer.close();
-        }
+      await consumer.whenStarted();
 
-        assertEqual(0, await rowsInTable(eventSchemaName, collectionName));
-      } finally {
-        await store.close();
-      }
+      await store.appendToStream(`shopping_cart-${uuid()}`, [
+        { type: 'ProductItemAdded', data: { productItem } },
+      ]);
+
+      await consumer.whenCaughtUp();
+
+      assertEqual(0, await rowsInTable(eventSchemaName, collectionName));
     },
   );
 
@@ -975,36 +925,32 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         ],
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>({
-          includeAsyncProjections: true,
-          processors: [
-            inMemoryReactor<ProductItemAdded>({
-              processorId: `processor:${uuid()}`,
-              eachMessage: () => {},
-            }),
-          ],
-        });
+      await store.schema.migrate();
 
-        void consumer.start();
-        try {
-          await consumer.whenStarted();
+      const consumer = store.consumer<ProductItemAdded>({
+        includeAsyncProjections: true,
+        processors: [
+          inMemoryReactor<ProductItemAdded>({
+            processorId: `processor:${uuid()}`,
+            eachMessage: () => {},
+          }),
+        ],
+      });
 
-          await store.appendToStream(`shopping_cart-${uuid()}`, [
-            { type: 'ProductItemAdded', data: { productItem } },
-          ]);
+      void consumer.start();
+      onTestFinished(() => consumer.close());
 
-          await consumer.whenCaughtUp();
-        } finally {
-          await consumer.close();
-        }
+      await consumer.whenStarted();
 
-        assertEqual(1, await rowsInTable(eventSchemaName, collectionName));
-      } finally {
-        await store.close();
-      }
+      await store.appendToStream(`shopping_cart-${uuid()}`, [
+        { type: 'ProductItemAdded', data: { productItem } },
+      ]);
+
+      await consumer.whenCaughtUp();
+
+      assertEqual(1, await rowsInTable(eventSchemaName, collectionName));
     },
   );
 
@@ -1029,26 +975,22 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         ],
       });
 
-      try {
-        await store.schema.migrate();
-        await dropTableWithMigrations(eventSchemaName, collectionName);
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>({
-          includeAsyncProjections: true,
-          stopWhen: { noMessagesLeft: true },
-        });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+      await store.schema.migrate();
+      await dropTableWithMigrations(eventSchemaName, collectionName);
 
-        assertFalse(
-          await tableExists(pool.execute, collectionName, eventSchemaName),
-        );
-      } finally {
-        await store.close();
-      }
+      const consumer = store.consumer<ProductItemAdded>({
+        includeAsyncProjections: true,
+        stopWhen: { noMessagesLeft: true },
+      });
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
+
+      assertFalse(
+        await tableExists(pool.execute, collectionName, eventSchemaName),
+      );
     },
   );
 
@@ -1073,24 +1015,22 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         ],
       });
 
-      try {
-        const consumer = store.consumer<ProductItemAdded>({
-          includeAsyncProjections: true,
-          stopWhen: { noMessagesLeft: true },
-        });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+      onTestFinished(() => store.close());
 
-        assertTrue(
-          await tableExists(pool.execute, collectionName, eventSchemaName),
-        );
-        assertDeepEqual((await store.schema.migrate()).applied, []);
+      const consumer = store.consumer<ProductItemAdded>({
+        includeAsyncProjections: true,
+        stopWhen: { noMessagesLeft: true },
+      });
+      try {
+        await consumer.start();
       } finally {
-        await store.close();
+        await consumer.close();
       }
+
+      assertTrue(
+        await tableExists(pool.execute, collectionName, eventSchemaName),
+      );
+      assertDeepEqual((await store.schema.migrate()).applied, []);
     },
   );
 
@@ -1117,27 +1057,25 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         ],
       });
 
-      try {
-        await storeWithoutProjections.schema.migrate();
-
-        const consumer = store.consumer<ProductItemAdded>({
-          includeAsyncProjections: true,
-          stopWhen: { noMessagesLeft: true },
-          schema: { autoMigration: 'CreateOrUpdate' },
-        });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
-
-        assertTrue(
-          await tableExists(pool.execute, collectionName, eventSchemaName),
-        );
-      } finally {
+      onTestFinished(async () => {
         await storeWithoutProjections.close();
         await store.close();
-      }
+      });
+
+      await storeWithoutProjections.schema.migrate();
+
+      const consumer = store.consumer<ProductItemAdded>({
+        includeAsyncProjections: true,
+        stopWhen: { noMessagesLeft: true },
+        schema: { autoMigration: 'CreateOrUpdate' },
+      });
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
+
+      assertTrue(
+        await tableExists(pool.execute, collectionName, eventSchemaName),
+      );
     },
   );
 
@@ -1167,33 +1105,32 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         ],
       });
 
-      try {
-        await storeWithoutProjections.schema.migrate();
-
-        const consumer = store.consumer<ProductItemAdded>({
-          includeAsyncProjections: true,
-          stopWhen: { noMessagesLeft: true },
-        });
-
-        try {
-          await assertRejects(
-            consumer.start(),
-            (error) =>
-              error instanceof PendingMigrationsError &&
-              error.pendingMigrations.some(({ name }) =>
-                name.includes(collectionName),
-              ),
-          );
-        } finally {
-          await consumer.close();
-        }
-        assertFalse(
-          await tableExists(pool.execute, collectionName, eventSchemaName),
-        );
-      } finally {
+      onTestFinished(async () => {
         await storeWithoutProjections.close();
         await store.close();
-      }
+      });
+
+      await storeWithoutProjections.schema.migrate();
+
+      const consumer = store.consumer<ProductItemAdded>({
+        includeAsyncProjections: true,
+        stopWhen: { noMessagesLeft: true },
+      });
+
+      onTestFinished(() => consumer.close());
+
+      await assertRejects(
+        consumer.start(),
+        (error) =>
+          error instanceof PendingMigrationsError &&
+          error.pendingMigrations.some(({ name }) =>
+            name.includes(collectionName),
+          ),
+      );
+
+      assertFalse(
+        await tableExists(pool.execute, collectionName, eventSchemaName),
+      );
     },
   );
 
@@ -1218,29 +1155,27 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         ],
       });
 
-      try {
-        const consumer = store.consumer<ProductItemAdded>({
-          stopWhen: { noMessagesLeft: true },
-          processors: [
-            inMemoryReactor<ProductItemAdded>({
-              processorId: `processor:${uuid()}`,
-              eachMessage: () => {},
-            }),
-          ],
-        });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+      onTestFinished(() => store.close());
 
-        assertTrue(
-          await tableExists(pool.execute, collectionName, eventSchemaName),
-        );
-        assertDeepEqual((await store.schema.migrate()).applied, []);
+      const consumer = store.consumer<ProductItemAdded>({
+        stopWhen: { noMessagesLeft: true },
+        processors: [
+          inMemoryReactor<ProductItemAdded>({
+            processorId: `processor:${uuid()}`,
+            eachMessage: () => {},
+          }),
+        ],
+      });
+      try {
+        await consumer.start();
       } finally {
-        await store.close();
+        await consumer.close();
       }
+
+      assertTrue(
+        await tableExists(pool.execute, collectionName, eventSchemaName),
+      );
+      assertDeepEqual((await store.schema.migrate()).applied, []);
     },
   );
 
@@ -1260,79 +1195,75 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
       const streamName = `shopping_cart-${uuid()}`;
       const orderStreamName = `order-${uuid()}`;
 
-      try {
-        const { lastEventGlobalPosition } = await store.appendToStream(
-          streamName,
-          [
-            { type: 'ProductItemAdded', data: { productItem } },
-          ] as ProductItemAdded[],
-        );
+      onTestFinished(() => store.close());
 
-        const consumer = postgreSQLEventStoreConsumer({
-          connectionString,
-          schema: { databaseSchemaName: eventSchemaName },
-          processors: [
-            inMemoryReactor<ProductItemAdded>({
-              processorId: `processor:${uuid()}`,
-              eachMessage: async (message, context) => {
-                const messageStore = context.session.messageStore;
-                await messageStore.appendToStream(orderStreamName, [
-                  {
-                    type: 'ProductItemAdded',
-                    data: { productItem: message.data.productItem },
-                  },
-                ]);
-              },
-              stopAfter: (event) =>
-                event.metadata.globalPosition === lastEventGlobalPosition,
-            }),
-          ],
-        });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+      const { lastEventGlobalPosition } = await store.appendToStream(
+        streamName,
+        [
+          { type: 'ProductItemAdded', data: { productItem } },
+        ] as ProductItemAdded[],
+      );
 
-        const {
-          events: [handled],
-        } = await store.readStream<ProductItemAdded>(streamName);
-        const { events } =
-          await store.readStream<ProductItemAdded>(orderStreamName);
-        assertOk(handled);
-        assertDeepEqual(
-          events.map(({ type, kind, schemaVersion, data, metadata }) => ({
-            type,
-            kind,
-            schemaVersion,
-            data,
-            streamName: metadata.streamName,
-            streamPosition: metadata.streamPosition,
-            isAfterHandled:
-              metadata.globalPosition > handled.metadata.globalPosition,
-            isCheckpointAtGlobalPosition:
-              metadata.checkpoint === metadata.globalPosition,
-            correlationId: metadata.correlationId,
-            causationId: metadata.causationId,
-          })),
-          [
-            {
-              type: 'ProductItemAdded',
-              kind: 'Event',
-              schemaVersion: 1,
-              data: { productItem },
-              streamName: orderStreamName,
-              streamPosition: 1n,
-              isAfterHandled: true,
-              isCheckpointAtGlobalPosition: true,
-              correlationId: handled.metadata.correlationId,
-              causationId: handled.metadata.messageId,
+      const consumer = postgreSQLEventStoreConsumer({
+        connectionString,
+        schema: { databaseSchemaName: eventSchemaName },
+        processors: [
+          inMemoryReactor<ProductItemAdded>({
+            processorId: `processor:${uuid()}`,
+            eachMessage: async (message, context) => {
+              const messageStore = context.session.messageStore;
+              await messageStore.appendToStream(orderStreamName, [
+                {
+                  type: 'ProductItemAdded',
+                  data: { productItem: message.data.productItem },
+                },
+              ]);
             },
-          ],
-        );
-      } finally {
-        await store.close();
-      }
+            stopAfter: (event) =>
+              event.metadata.globalPosition === lastEventGlobalPosition,
+          }),
+        ],
+      });
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
+
+      const {
+        events: [handled],
+      } = await store.readStream<ProductItemAdded>(streamName);
+      const { events } =
+        await store.readStream<ProductItemAdded>(orderStreamName);
+      assertOk(handled);
+      assertDeepEqual(
+        events.map(({ type, kind, schemaVersion, data, metadata }) => ({
+          type,
+          kind,
+          schemaVersion,
+          data,
+          streamName: metadata.streamName,
+          streamPosition: metadata.streamPosition,
+          isAfterHandled:
+            metadata.globalPosition > handled.metadata.globalPosition,
+          isCheckpointAtGlobalPosition:
+            metadata.checkpoint === metadata.globalPosition,
+          correlationId: metadata.correlationId,
+          causationId: metadata.causationId,
+        })),
+        [
+          {
+            type: 'ProductItemAdded',
+            kind: 'Event',
+            schemaVersion: 1,
+            data: { productItem },
+            streamName: orderStreamName,
+            streamPosition: 1n,
+            isAfterHandled: true,
+            isCheckpointAtGlobalPosition: true,
+            correlationId: handled.metadata.correlationId,
+            causationId: handled.metadata.messageId,
+          },
+        ],
+      );
     },
   );
 
@@ -1352,11 +1283,9 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         projection: shoppingCartSummaryProjection(collectionName),
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertTrue(
         await tableExists(pool.execute, messagesTable.name, eventSchemaName),
@@ -1392,11 +1321,9 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         }),
       });
 
-      try {
-        await assertRejects(consumer.start());
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await assertRejects(consumer.start());
 
       assertFalse(
         await tableExists(pool.execute, messagesTable.name, eventSchemaName),
@@ -1434,11 +1361,9 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         },
       });
 
-      try {
-        await assertRejects(consumer.start());
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await assertRejects(consumer.start());
 
       assertFalse(
         await tableExists(pool.execute, messagesTable.name, eventSchemaName),
@@ -1466,18 +1391,16 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         },
       });
 
-      try {
-        await assertRejects(
-          consumer.start(),
-          (error) =>
-            error instanceof PendingMigrationsError &&
-            error.pendingMigrations.some(({ name }) =>
-              name.includes(collectionName),
-            ),
-        );
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await assertRejects(
+        consumer.start(),
+        (error) =>
+          error instanceof PendingMigrationsError &&
+          error.pendingMigrations.some(({ name }) =>
+            name.includes(collectionName),
+          ),
+      );
 
       assertFalse(
         await tableExists(pool.execute, collectionName, eventSchemaName),
@@ -1499,39 +1422,35 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         projections: [{ type: 'async', projection }],
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        const consumer = postgreSQLEventStoreConsumer<ProductItemAdded>({
-          connectionString,
-          schema: { databaseSchemaName: eventSchemaName },
-        });
-        consumer.projector({
-          processorId: `processor:${uuid()}`,
-          projection,
-          migrationOptions: {
-            databaseSchemaName: eventSchemaName,
-            autoMigration: 'EnsureMigrated',
-          },
-        });
+      await store.schema.migrate();
 
-        void consumer.start();
-        try {
-          await consumer.whenStarted();
+      const consumer = postgreSQLEventStoreConsumer<ProductItemAdded>({
+        connectionString,
+        schema: { databaseSchemaName: eventSchemaName },
+      });
+      consumer.projector({
+        processorId: `processor:${uuid()}`,
+        projection,
+        migrationOptions: {
+          databaseSchemaName: eventSchemaName,
+          autoMigration: 'EnsureMigrated',
+        },
+      });
 
-          await store.appendToStream(`shopping_cart-${uuid()}`, [
-            { type: 'ProductItemAdded', data: { productItem } },
-          ]);
+      void consumer.start();
+      onTestFinished(() => consumer.close());
 
-          await consumer.whenCaughtUp();
-        } finally {
-          await consumer.close();
-        }
+      await consumer.whenStarted();
 
-        assertEqual(1, await rowsInTable(eventSchemaName, collectionName));
-      } finally {
-        await store.close();
-      }
+      await store.appendToStream(`shopping_cart-${uuid()}`, [
+        { type: 'ProductItemAdded', data: { productItem } },
+      ]);
+
+      await consumer.whenCaughtUp();
+
+      assertEqual(1, await rowsInTable(eventSchemaName, collectionName));
     },
   );
 
@@ -1550,23 +1469,19 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         },
       });
 
-      try {
-        const consumer = store.consumer<ProductItemAdded>({
-          stopWhen: { noMessagesLeft: true },
-        });
-        consumer.reactor({
-          processorId: `processor:${uuid()}`,
-          schema: { definition: sentEmailsSchema(tableName) },
-          eachMessage: () => {},
-        });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
-      } finally {
-        await store.close();
-      }
+      onTestFinished(() => store.close());
+
+      const consumer = store.consumer<ProductItemAdded>({
+        stopWhen: { noMessagesLeft: true },
+      });
+      consumer.reactor({
+        processorId: `processor:${uuid()}`,
+        schema: { definition: sentEmailsSchema(tableName) },
+        eachMessage: () => {},
+      });
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertTrue(await tableExists(pool.execute, tableName, eventSchemaName));
       assertFalse(await tableExists(pool.execute, tableName));
@@ -1590,11 +1505,9 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         eachMessage: () => {},
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertTrue(
         await tableExists(pool.execute, messagesTable.name, eventSchemaName),
@@ -1623,11 +1536,9 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         eachMessage: () => {},
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertTrue(await tableExists(pool.execute, tableName, emailsSchemaName));
       assertFalse(await tableExists(pool.execute, tableName, eventSchemaName));
@@ -1656,11 +1567,9 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         eachMessage: () => {},
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertTrue(await tableExists(pool.execute, tableName, eventSchemaName));
       assertTrue(
@@ -1681,26 +1590,22 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>({
-          stopWhen: { noMessagesLeft: true },
-          schema: { autoMigration: 'None' },
-        });
-        consumer.reactor({
-          processorId: `processor:${uuid()}`,
-          schema: { definition: sentEmailsSchema(tableName) },
-          eachMessage: () => {},
-        });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
-      } finally {
-        await store.close();
-      }
+      await store.schema.migrate();
+
+      const consumer = store.consumer<ProductItemAdded>({
+        stopWhen: { noMessagesLeft: true },
+        schema: { autoMigration: 'None' },
+      });
+      consumer.reactor({
+        processorId: `processor:${uuid()}`,
+        schema: { definition: sentEmailsSchema(tableName) },
+        eachMessage: () => {},
+      });
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertFalse(await tableExists(pool.execute, tableName, eventSchemaName));
     },
@@ -1718,29 +1623,25 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>({
-          stopWhen: { noMessagesLeft: true },
-        });
-        consumer.reactor({
-          processorId: `processor:${uuid()}`,
-          schema: { definition: sentEmailsSchema(tableName) },
-          migrationOptions: {
-            databaseSchemaName: eventSchemaName,
-            autoMigration: 'CreateOrUpdate',
-          },
-          eachMessage: () => {},
-        });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
-      } finally {
-        await store.close();
-      }
+      await store.schema.migrate();
+
+      const consumer = store.consumer<ProductItemAdded>({
+        stopWhen: { noMessagesLeft: true },
+      });
+      consumer.reactor({
+        processorId: `processor:${uuid()}`,
+        schema: { definition: sentEmailsSchema(tableName) },
+        migrationOptions: {
+          databaseSchemaName: eventSchemaName,
+          autoMigration: 'CreateOrUpdate',
+        },
+        eachMessage: () => {},
+      });
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertTrue(await tableExists(pool.execute, tableName, eventSchemaName));
     },
@@ -1759,37 +1660,31 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>({
-          stopWhen: { noMessagesLeft: true },
-          schema: { autoMigration: 'EnsureMigrated' },
-        });
-        consumer.reactor({
-          processorId: `processor:${uuid()}`,
-          migrations: [
-            sqlMigration(migrationName, [
-              SQL`CREATE TABLE ${SQLTableReference.from({ databaseSchemaName: eventSchemaName, tableName })} (id TEXT PRIMARY KEY)`,
-            ]),
-          ],
-          eachMessage: () => {},
-        });
-        try {
-          await assertRejects(
-            consumer.start(),
-            (error) =>
-              error instanceof PendingMigrationsError &&
-              error.pendingMigrations.some(
-                ({ name }) => name === migrationName,
-              ),
-          );
-        } finally {
-          await consumer.close();
-        }
-      } finally {
-        await store.close();
-      }
+      await store.schema.migrate();
+
+      const consumer = store.consumer<ProductItemAdded>({
+        stopWhen: { noMessagesLeft: true },
+        schema: { autoMigration: 'EnsureMigrated' },
+      });
+      consumer.reactor({
+        processorId: `processor:${uuid()}`,
+        migrations: [
+          sqlMigration(migrationName, [
+            SQL`CREATE TABLE ${SQLTableReference.from({ databaseSchemaName: eventSchemaName, tableName })} (id TEXT PRIMARY KEY)`,
+          ]),
+        ],
+        eachMessage: () => {},
+      });
+      onTestFinished(() => consumer.close());
+
+      await assertRejects(
+        consumer.start(),
+        (error) =>
+          error instanceof PendingMigrationsError &&
+          error.pendingMigrations.some(({ name }) => name === migrationName),
+      );
 
       assertFalse(await tableExists(pool.execute, tableName, eventSchemaName));
     },
@@ -1816,11 +1711,9 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         eachMessage: () => {},
       });
 
-      try {
-        await assertRejects(consumer.start());
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await assertRejects(consumer.start());
 
       assertFalse(
         await tableExists(pool.execute, messagesTable.name, eventSchemaName),
@@ -1848,11 +1741,9 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         schema: { definition: sentEmailsSchema(tableName) },
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertTrue(
         await tableExists(pool.execute, messagesTable.name, eventSchemaName),
@@ -1873,29 +1764,25 @@ void describe('PostgreSQL event store consumer schema configuration', () => {
         schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
       });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer({
-          stopWhen: { noMessagesLeft: true },
-          schema: { autoMigration: 'None' },
-        });
-        consumer.workflowProcessor<
-          GroupCheckoutInput,
-          GroupCheckout,
-          GroupCheckoutOutput
-        >({
-          ...workflowProcessorOptions,
-          schema: { definition: sentEmailsSchema(tableName) },
-        });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
-      } finally {
-        await store.close();
-      }
+      await store.schema.migrate();
+
+      const consumer = store.consumer({
+        stopWhen: { noMessagesLeft: true },
+        schema: { autoMigration: 'None' },
+      });
+      consumer.workflowProcessor<
+        GroupCheckoutInput,
+        GroupCheckout,
+        GroupCheckoutOutput
+      >({
+        ...workflowProcessorOptions,
+        schema: { definition: sentEmailsSchema(tableName) },
+      });
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertFalse(await tableExists(pool.execute, tableName, eventSchemaName));
     },

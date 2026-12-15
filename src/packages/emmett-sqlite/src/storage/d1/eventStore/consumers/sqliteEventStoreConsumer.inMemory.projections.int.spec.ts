@@ -17,7 +17,7 @@ import {
 } from '@event-driven-io/emmett';
 import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import type { D1Database } from '@cloudflare/workers-types';
 import { d1EventStoreDriver } from '../..';
 import type {
@@ -75,12 +75,12 @@ void describe('SQLite event store started consumer', () => {
         },
       }),
     });
-  });
 
-  afterEach(async () => {
-    await eventStore.close();
-    await pool.close();
-    await mf.dispose();
+    onTestFinished(async () => {
+      await eventStore.close();
+      await pool.close();
+      await mf.dispose();
+    });
   });
 
   void describe('eachMessage', () => {
@@ -109,17 +109,15 @@ void describe('SQLite event store started consumer', () => {
           processors: [inMemoryProcessor],
         });
 
-        try {
-          await consumer.start();
+        onTestFinished(() => consumer.close());
 
-          assertMatches(await summaries.findOne((d) => d._id === streamName), {
-            _id: streamName,
-            status: 'confirmed',
-            productItemsCount: productItem.quantity,
-          });
-        } finally {
-          await consumer.close();
-        }
+        await consumer.start();
+
+        assertMatches(await summaries.findOne((d) => d._id === streamName), {
+          _id: streamName,
+          status: 'confirmed',
+          productItemsCount: productItem.quantity,
+        });
       },
     );
 
@@ -139,27 +137,22 @@ void describe('SQLite event store started consumer', () => {
           processors: [inMemoryProcessor],
         });
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, [
-            { type: 'ProductItemAdded', data: { productItem } },
-            { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
-          ] as ShoppingCartSummaryEvent[]);
+        await eventStore.appendToStream(streamName, [
+          { type: 'ProductItemAdded', data: { productItem } },
+          { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
+        ] as ShoppingCartSummaryEvent[]);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          assertMatches(await summaries.findOne((d) => d._id === streamName), {
-            _id: streamName,
-            status: 'confirmed',
-            productItemsCount: productItem.quantity,
-          });
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        assertMatches(await summaries.findOne((d) => d._id === streamName), {
+          _id: streamName,
+          status: 'confirmed',
+          productItemsCount: productItem.quantity,
+        });
       },
     );
 
@@ -186,27 +179,22 @@ void describe('SQLite event store started consumer', () => {
           processors: [inMemoryProcessor],
         });
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, [
-            { type: 'ProductItemAdded', data: { productItem } },
-            { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
-          ] as ShoppingCartSummaryEvent[]);
+        await eventStore.appendToStream(streamName, [
+          { type: 'ProductItemAdded', data: { productItem } },
+          { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
+        ] as ShoppingCartSummaryEvent[]);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          assertMatches(await summaries.findOne((d) => d._id === streamName), {
-            _id: streamName,
-            status: 'confirmed',
-            productItemsCount: productItem.quantity,
-          });
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        assertMatches(await summaries.findOne((d) => d._id === streamName), {
+          _id: streamName,
+          status: 'confirmed',
+          productItemsCount: productItem.quantity,
+        });
       },
     );
 
@@ -232,27 +220,22 @@ void describe('SQLite event store started consumer', () => {
           processors: [inMemoryProcessor],
         });
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, [
-            { type: 'ProductItemAdded', data: { productItem } },
-            { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
-          ] as ShoppingCartSummaryEvent[]);
+        await eventStore.appendToStream(streamName, [
+          { type: 'ProductItemAdded', data: { productItem } },
+          { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
+        ] as ShoppingCartSummaryEvent[]);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          assertMatches(await summaries.findOne((d) => d._id === streamName), {
-            _id: streamName,
-            status: 'confirmed',
-            productItemsCount: productItem.quantity * 3,
-          });
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        assertMatches(await summaries.findOne((d) => d._id === streamName), {
+          _id: streamName,
+          status: 'confirmed',
+          productItemsCount: productItem.quantity * 3,
+        });
       },
     );
 
@@ -283,27 +266,22 @@ void describe('SQLite event store started consumer', () => {
         await consumer.start();
         await consumer.stop();
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, [
-            { type: 'ProductItemAdded', data: { productItem } },
-            { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
-          ] as ShoppingCartSummaryEvent[]);
+        await eventStore.appendToStream(streamName, [
+          { type: 'ProductItemAdded', data: { productItem } },
+          { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
+        ] as ShoppingCartSummaryEvent[]);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          assertMatches(await summaries.findOne((d) => d._id === streamName), {
-            _id: streamName,
-            status: 'confirmed',
-            productItemsCount: productItem.quantity * 3,
-          });
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        assertMatches(await summaries.findOne((d) => d._id === streamName), {
+          _id: streamName,
+          status: 'confirmed',
+          productItemsCount: productItem.quantity * 3,
+        });
       },
     );
 
@@ -346,27 +324,22 @@ void describe('SQLite event store started consumer', () => {
           processors: [inMemoryProcessor()],
         });
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = newConsumer.start();
-          await newConsumer.whenStarted();
+        void newConsumer.start();
+        onTestFinished(() => newConsumer.close());
+        await newConsumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, [
-            { type: 'ProductItemAdded', data: { productItem } },
-            { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
-          ] as ShoppingCartSummaryEvent[]);
+        await eventStore.appendToStream(streamName, [
+          { type: 'ProductItemAdded', data: { productItem } },
+          { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
+        ] as ShoppingCartSummaryEvent[]);
 
-          await newConsumer.whenCaughtUp();
+        await newConsumer.whenCaughtUp();
 
-          assertMatches(await summaries.findOne((d) => d._id === streamName), {
-            _id: streamName,
-            status: 'confirmed',
-            productItemsCount: productItem.quantity * 3,
-          });
-        } finally {
-          await newConsumer.close();
-          await consumerPromise;
-        }
+        assertMatches(await summaries.findOne((d) => d._id === streamName), {
+          _id: streamName,
+          status: 'confirmed',
+          productItemsCount: productItem.quantity * 3,
+        });
       },
     );
   });
@@ -405,11 +378,9 @@ void describe('SQLite event store started consumer', () => {
         processors: [inMemoryProcessor],
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       const {
         events: [handled],
@@ -495,11 +466,9 @@ void describe('SQLite event store started consumer', () => {
         processors: [inMemoryProcessor],
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       const {
         events: [stored],

@@ -613,11 +613,8 @@ void describe('consumer', () => {
       });
       // #endregion processor-defaults-retry
 
-      const consuming = consumer.start();
-      onTestFinished(async () => {
-        await consumer.close();
-        await consuming;
-      });
+      void consumer.start();
+      onTestFinished(() => consumer.close());
       await consumer.whenStarted();
 
       // When
@@ -960,11 +957,9 @@ void describe('consumer', () => {
     });
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
 
-    try {
-      await assertRejects(messageConsumer.start(), failure);
-    } finally {
-      log.mockRestore();
-    }
+    onTestFinished(() => log.mockRestore());
+
+    await assertRejects(messageConsumer.start(), failure);
 
     assertEqual(state.closes, 1);
   });
@@ -1903,38 +1898,35 @@ void describe('consumer observability', () => {
     const { processor } = testProcessor('a');
     processor.init = () => Promise.reject(failure);
     const stdout = vi.spyOn(console, 'log');
-    let stdoutCalls: number | undefined;
 
-    try {
-      await given((config) =>
-        testConsumer({
-          consumerId: 'orders-consumer',
-          source: testSource([]).source,
-          processors: [processor],
-          observability: config,
-        }),
-      )
-        .when((consumer) => consumer.start().catch((error: unknown) => error))
-        .then(({ result: error, spans }) => {
-          assertDeepEqual(error, failure);
-          spans.loggedCount(1);
-          spans
-            .hasSingleSpanNamed(S.consumer.start.operation)
-            .hasError(failure)
-            .noLogs();
-          spans
-            .hasSingleSpanNamed(S.consumer.stop.operation)
-            .logged('error', 'emmett.consumer.stop.completed', {
-              attributes: {
-                [A.consumer.id]: 'orders-consumer',
-                [A.processor.id]: 'a',
-              },
-            });
-        });
-      stdoutCalls = stdout.mock.calls.length;
-    } finally {
-      stdout.mockRestore();
-    }
+    onTestFinished(() => stdout.mockRestore());
+
+    await given((config) =>
+      testConsumer({
+        consumerId: 'orders-consumer',
+        source: testSource([]).source,
+        processors: [processor],
+        observability: config,
+      }),
+    )
+      .when((consumer) => consumer.start().catch((error: unknown) => error))
+      .then(({ result: error, spans }) => {
+        assertDeepEqual(error, failure);
+        spans.loggedCount(1);
+        spans
+          .hasSingleSpanNamed(S.consumer.start.operation)
+          .hasError(failure)
+          .noLogs();
+        spans
+          .hasSingleSpanNamed(S.consumer.stop.operation)
+          .logged('error', 'emmett.consumer.stop.completed', {
+            attributes: {
+              [A.consumer.id]: 'orders-consumer',
+              [A.processor.id]: 'a',
+            },
+          });
+      });
+    const stdoutCalls = stdout.mock.calls.length;
 
     assertEqual(stdoutCalls, 0);
   });

@@ -11,7 +11,7 @@ import {
   type ReadEvent,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import {
   sharedPostgreSQLDatabase,
   type PostgreSQLTestDatabase,
@@ -93,21 +93,19 @@ void describe('PostgreSQL event store started consumer', () => {
           },
         );
 
-        try {
-          await consumer.start();
+        onTestFinished(() => consumer.close());
 
-          const summary = await summaries.findOne((d) => d._id === streamName);
+        await consumer.start();
 
-          assertMatches(summary, {
-            _id: streamName,
-            status: 'confirmed',
-            // TODO: ensure that _version and _id works like in Pongo
-            //_version: 2n,
-            productItemsCount: productItem.quantity,
-          });
-        } finally {
-          await consumer.close();
-        }
+        const summary = await summaries.findOne((d) => d._id === streamName);
+
+        assertMatches(summary, {
+          _id: streamName,
+          status: 'confirmed',
+          // TODO: ensure that _version and _id works like in Pongo
+          //_version: 2n,
+          productItemsCount: productItem.quantity,
+        });
       },
     );
 
@@ -144,27 +142,22 @@ void describe('PostgreSQL event store started consumer', () => {
           },
         ];
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, events);
+        await eventStore.appendToStream(streamName, events);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          const summary = await summaries.findOne((d) => d._id === streamName);
+        const summary = await summaries.findOne((d) => d._id === streamName);
 
-          assertMatches(summary, {
-            _id: streamName,
-            status: 'confirmed',
-            //_version: 2n,
-            productItemsCount: productItem.quantity,
-          });
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        assertMatches(summary, {
+          _id: streamName,
+          status: 'confirmed',
+          //_version: 2n,
+          productItemsCount: productItem.quantity,
+        });
       },
     );
 
@@ -207,28 +200,22 @@ void describe('PostgreSQL event store started consumer', () => {
           },
         );
 
-        // When
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, events);
+        await eventStore.appendToStream(streamName, events);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          const summary = await summaries.findOne((d) => d._id === streamName);
+        const summary = await summaries.findOne((d) => d._id === streamName);
 
-          assertMatches(summary, {
-            _id: streamName,
-            status: 'confirmed',
-            //_version: 2n,
-            productItemsCount: productItem.quantity,
-          });
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        assertMatches(summary, {
+          _id: streamName,
+          status: 'confirmed',
+          //_version: 2n,
+          productItemsCount: productItem.quantity,
+        });
       },
     );
 
@@ -269,29 +256,22 @@ void describe('PostgreSQL event store started consumer', () => {
           },
         );
 
-        // When
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        await eventStore.appendToStream(streamName, events);
 
-          await eventStore.appendToStream(streamName, events);
+        await consumer.whenCaughtUp();
 
-          await consumer.whenCaughtUp();
+        const summary = await summaries.findOne((d) => d._id === streamName);
 
-          const summary = await summaries.findOne((d) => d._id === streamName);
-
-          assertMatches(summary, {
-            _id: streamName,
-            status: 'confirmed',
-            // _version: 4n,
-            productItemsCount: productItem.quantity * 3,
-          });
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        assertMatches(summary, {
+          _id: streamName,
+          status: 'confirmed',
+          // _version: 4n,
+          productItemsCount: productItem.quantity * 3,
+        });
       },
     );
 
@@ -337,27 +317,22 @@ void describe('PostgreSQL event store started consumer', () => {
         await consumer.start();
         await consumer.stop();
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, events);
+        await eventStore.appendToStream(streamName, events);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          const summary = await summaries.findOne((d) => d._id === streamName);
+        const summary = await summaries.findOne((d) => d._id === streamName);
 
-          assertMatches(summary, {
-            _id: streamName,
-            status: 'confirmed',
-            //_version: 4n,
-            productItemsCount: productItem.quantity * 3,
-          });
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        assertMatches(summary, {
+          _id: streamName,
+          status: 'confirmed',
+          //_version: 4n,
+          productItemsCount: productItem.quantity * 3,
+        });
       },
     );
 
@@ -411,27 +386,22 @@ void describe('PostgreSQL event store started consumer', () => {
           processors: [inMemoryProcessor],
         });
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = newConsumer.start();
-          await newConsumer.whenStarted();
+        void newConsumer.start();
+        onTestFinished(() => newConsumer.close());
+        await newConsumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, events);
+        await eventStore.appendToStream(streamName, events);
 
-          await newConsumer.whenCaughtUp();
+        await newConsumer.whenCaughtUp();
 
-          const summary = await summaries.findOne((d) => d._id === streamName);
+        const summary = await summaries.findOne((d) => d._id === streamName);
 
-          assertMatches(summary, {
-            _id: streamName,
-            status: 'confirmed',
-            _version: 4n,
-            productItemsCount: productItem.quantity * 3,
-          });
-        } finally {
-          await newConsumer.close();
-          await consumerPromise;
-        }
+        assertMatches(summary, {
+          _id: streamName,
+          status: 'confirmed',
+          _version: 4n,
+          productItemsCount: productItem.quantity * 3,
+        });
       },
     );
   });
@@ -471,11 +441,9 @@ void describe('PostgreSQL event store started consumer', () => {
         processors: [inMemoryProcessor],
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       const {
         events: [handled],
@@ -562,12 +530,12 @@ void describe('PostgreSQL event store started consumer', () => {
         processors: [inMemoryProcessor],
       });
 
-      try {
-        await consumer.start();
-      } finally {
+      onTestFinished(async () => {
         await consumer.close();
         await storeWithInlineProjection.close();
-      }
+      });
+
+      await consumer.start();
 
       const {
         events: [stored],

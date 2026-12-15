@@ -1,6 +1,6 @@
 import { assertIsNotNull, assertThrowsAsync } from '@event-driven-io/emmett';
 import { MongoClient, MongoNotConnectedError } from 'mongodb';
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import { getMongoDBEventStore, toStreamCollectionName } from '.';
 import { assertCanAppend, ShoppingCartStreamType } from '../testing';
 import {
@@ -28,11 +28,9 @@ void describe('MongoDBEventStore connection', () => {
       connectionString: database.connectionString,
       clientOptions: { directConnection: true },
     });
-    try {
-      await assertCanAppend(eventStore);
-    } finally {
-      await eventStore.close();
-    }
+    onTestFinished(() => eventStore.close());
+
+    await assertCanAppend(eventStore);
   });
 
   void it('disconnects on close', async () => {
@@ -58,22 +56,20 @@ void describe('MongoDBEventStore connection', () => {
     const client = new MongoClient(database.connectionString, {
       directConnection: true,
     });
-    try {
-      const eventStore = getMongoDBEventStore({
-        client,
-      });
+    onTestFinished(() => client.close());
 
-      await assertCanAppend(eventStore);
+    const eventStore = getMongoDBEventStore({
+      client,
+    });
 
-      // this should succeed as event store should call connect internally
-      const stream = await client
-        .db()
-        .collection(toStreamCollectionName(ShoppingCartStreamType))
-        .findOne();
-      assertIsNotNull(stream);
-    } finally {
-      await client.close();
-    }
+    await assertCanAppend(eventStore);
+
+    // this should succeed as event store should call connect internally
+    const stream = await client
+      .db()
+      .collection(toStreamCollectionName(ShoppingCartStreamType))
+      .findOne();
+    assertIsNotNull(stream);
   });
 
   void it('connects using connected client', async () => {
@@ -82,14 +78,12 @@ void describe('MongoDBEventStore connection', () => {
     });
 
     await client.connect();
-    try {
-      const eventStore = getMongoDBEventStore({
-        client,
-      });
+    onTestFinished(() => client.close());
 
-      await assertCanAppend(eventStore);
-    } finally {
-      await client.close();
-    }
+    const eventStore = getMongoDBEventStore({
+      client,
+    });
+
+    await assertCanAppend(eventStore);
   });
 });

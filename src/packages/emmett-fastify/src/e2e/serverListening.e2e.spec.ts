@@ -1,6 +1,6 @@
 import { assertThatArray } from '@event-driven-io/emmett';
 import type { AddressInfo } from 'node:net';
-import { describe, it } from 'vitest';
+import { describe, it, onTestFinished } from 'vitest';
 import { getApplication, startAPI } from '..';
 
 const listeningAt = (address: AddressInfo | string) =>
@@ -18,22 +18,20 @@ void describe('Server listening E2E', () => {
       },
     });
 
-    try {
-      await startAPI(app, { port: 0 });
+    onTestFinished(() => app.close());
 
-      assertThatArray(
-        lines
-          .map((line) => JSON.parse(line) as { level: number; msg: string })
-          .filter(({ msg }) => msg.startsWith('Server listening'))
-          .map(({ level, msg }) => ({ level, msg })),
-      ).containsExactlyInAnyOrder(
-        app.addresses().map((address) => ({
-          level: 30,
-          msg: `Server listening at ${listeningAt(address)}`,
-        })),
-      );
-    } finally {
-      await app.close();
-    }
+    await startAPI(app, { port: 0 });
+
+    assertThatArray(
+      lines
+        .map((line) => JSON.parse(line) as { level: number; msg: string })
+        .filter(({ msg }) => msg.startsWith('Server listening'))
+        .map(({ level, msg }) => ({ level, msg })),
+    ).containsExactlyInAnyOrder(
+      app.addresses().map((address) => ({
+        level: 30,
+        msg: `Server listening at ${listeningAt(address)}`,
+      })),
+    );
   });
 });

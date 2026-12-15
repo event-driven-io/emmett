@@ -28,7 +28,7 @@ import {
 } from '@event-driven-io/emmett';
 import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { d1EventStoreDriver } from '../..';
 import {
   GroupCheckoutWorkflow,
@@ -100,11 +100,11 @@ void describe('SQLite event store consumer schema configuration', () => {
         mode: 'session_based',
       },
     });
-  });
 
-  afterEach(async () => {
-    await pool.close();
-    await mf.dispose();
+    onTestFinished(async () => {
+      await pool.close();
+      await mf.dispose();
+    });
   });
 
   void it(
@@ -129,12 +129,12 @@ void describe('SQLite event store consumer schema configuration', () => {
       await eventStore.appendToStream(`guestStay-${uuid()}`, [
         { type: 'GuestCheckedIn', data: { guestId: uuid() } },
       ]);
-      try {
-        await consumer.start();
-      } finally {
+      onTestFinished(async () => {
         await consumer.close();
         await eventStore.close();
-      }
+      });
+
+      await consumer.start();
 
       const { lastProcessedCheckpoint } = await readProcessorCheckpoint(
         pool.execute,
@@ -175,12 +175,12 @@ void describe('SQLite event store consumer schema configuration', () => {
           message.data.groupCheckoutId === groupCheckoutId,
       });
 
-      try {
-        await consumer.start();
-      } finally {
+      onTestFinished(async () => {
         await consumer.close();
         await eventStore.close();
-      }
+      });
+
+      await consumer.start();
 
       assertDeepEqual(
         await messageTypesInStream(workflowStream(groupCheckoutId)),
@@ -228,12 +228,12 @@ void describe('SQLite event store consumer schema configuration', () => {
           message.data.groupCheckoutId === groupCheckoutId,
       });
 
-      try {
-        await consumer.start();
-      } finally {
+      onTestFinished(async () => {
         await consumer.close();
         await eventStore.close();
-      }
+      });
+
+      await consumer.start();
 
       assertDeepEqual(
         await messageTypesInStream(workflowStream(groupCheckoutId)),
@@ -260,15 +260,13 @@ void describe('SQLite event store consumer schema configuration', () => {
         schema: { autoMigration: 'CreateOrUpdate', databaseSchemaName },
       });
 
-      try {
-        await eventStore.withSession(({ eventStore }) =>
-          eventStore.appendToStream(streamName, [
-            { type: 'GuestCheckedIn', data: { guestId } },
-          ]),
-        );
-      } finally {
-        await eventStore.close();
-      }
+      onTestFinished(() => eventStore.close());
+
+      await eventStore.withSession(({ eventStore }) =>
+        eventStore.appendToStream(streamName, [
+          { type: 'GuestCheckedIn', data: { guestId } },
+        ]),
+      );
 
       assertEqual(1, await messagesInStream(streamName));
       assertFalse(await tableExists(pool.execute, messagesTable.name));
@@ -320,25 +318,21 @@ void describe('SQLite event store consumer schema configuration', () => {
         ],
       });
 
-      try {
-        await eventStore.schema.migrate();
-        await eventStore.appendToStream(streamName, [
-          { type: 'GuestCheckedIn', data: { guestId: uuid() } },
-        ]);
+      onTestFinished(() => eventStore.close());
 
-        const consumer = eventStore.consumer<GuestStayEvent>({
-          includeAsyncProjections: true,
-          stopWhen: { noMessagesLeft: true },
-        });
+      await eventStore.schema.migrate();
+      await eventStore.appendToStream(streamName, [
+        { type: 'GuestCheckedIn', data: { guestId: uuid() } },
+      ]);
 
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
-      } finally {
-        await eventStore.close();
-      }
+      const consumer = eventStore.consumer<GuestStayEvent>({
+        includeAsyncProjections: true,
+        stopWhen: { noMessagesLeft: true },
+      });
+
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertDeepEqual(
         await summaryIn(
@@ -370,30 +364,26 @@ void describe('SQLite event store consumer schema configuration', () => {
         schema: { autoMigration: 'None', databaseSchemaName },
       });
 
-      try {
-        await eventStore.schema.migrate();
+      onTestFinished(() => eventStore.close());
 
-        const consumer = eventStore.consumer<GuestStayEvent>({
-          stopWhen: { noMessagesLeft: true },
-        });
-        consumer.projector({
-          processorId: `processor:${uuid()}`,
-          projection: guestStaySummaryProjection(collectionName),
-          migrationOptions: {
-            databaseSchemaName,
-            projectionsDatabaseSchemaName,
-            autoMigration: 'CreateOrUpdate',
-          },
-        });
+      await eventStore.schema.migrate();
 
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
-      } finally {
-        await eventStore.close();
-      }
+      const consumer = eventStore.consumer<GuestStayEvent>({
+        stopWhen: { noMessagesLeft: true },
+      });
+      consumer.projector({
+        processorId: `processor:${uuid()}`,
+        projection: guestStaySummaryProjection(collectionName),
+        migrationOptions: {
+          databaseSchemaName,
+          projectionsDatabaseSchemaName,
+          autoMigration: 'CreateOrUpdate',
+        },
+      });
+
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -424,29 +414,25 @@ void describe('SQLite event store consumer schema configuration', () => {
         schema: { autoMigration: 'None', databaseSchemaName },
       });
 
-      try {
-        await eventStore.schema.migrate();
+      onTestFinished(() => eventStore.close());
 
-        const consumer = eventStore.consumer<GuestStayEvent>({
-          stopWhen: { noMessagesLeft: true },
-        });
-        consumer.projector({
-          processorId: `processor:${uuid()}`,
-          projection: guestStaySummaryProjection(collectionName),
-          migrationOptions: {
-            databaseSchemaName,
-            projectionsDatabaseSchemaName,
-          },
-        });
+      await eventStore.schema.migrate();
 
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
-      } finally {
-        await eventStore.close();
-      }
+      const consumer = eventStore.consumer<GuestStayEvent>({
+        stopWhen: { noMessagesLeft: true },
+      });
+      consumer.projector({
+        processorId: `processor:${uuid()}`,
+        projection: guestStaySummaryProjection(collectionName),
+        migrationOptions: {
+          databaseSchemaName,
+          projectionsDatabaseSchemaName,
+        },
+      });
+
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertFalse(
         await tableExists(
@@ -481,11 +467,9 @@ void describe('SQLite event store consumer schema configuration', () => {
         },
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -578,29 +562,25 @@ void describe('SQLite event store consumer schema configuration', () => {
         ],
       });
 
-      try {
-        await eventStore.schema.migrate();
-        await dropTableWithMigrations(databaseSchemaName, collectionName);
+      onTestFinished(() => eventStore.close());
 
-        const consumer = eventStore.consumer<GuestStayEvent>({
-          includeAsyncProjections: true,
-          stopWhen: { noMessagesLeft: true },
-        });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+      await eventStore.schema.migrate();
+      await dropTableWithMigrations(databaseSchemaName, collectionName);
 
-        assertFalse(
-          await tableExists(
-            pool.execute,
-            sqliteTableName({ databaseSchemaName, tableName: collectionName }),
-          ),
-        );
-      } finally {
-        await eventStore.close();
-      }
+      const consumer = eventStore.consumer<GuestStayEvent>({
+        includeAsyncProjections: true,
+        stopWhen: { noMessagesLeft: true },
+      });
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
+
+      assertFalse(
+        await tableExists(
+          pool.execute,
+          sqliteTableName({ databaseSchemaName, tableName: collectionName }),
+        ),
+      );
     },
   );
 
@@ -621,27 +601,25 @@ void describe('SQLite event store consumer schema configuration', () => {
         ],
       });
 
-      try {
-        const consumer = eventStore.consumer<GuestStayEvent>({
-          includeAsyncProjections: true,
-          stopWhen: { noMessagesLeft: true },
-        });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+      onTestFinished(() => eventStore.close());
 
-        assertTrue(
-          await tableExists(
-            pool.execute,
-            sqliteTableName({ databaseSchemaName, tableName: collectionName }),
-          ),
-        );
-        assertDeepEqual((await eventStore.schema.migrate()).applied, []);
+      const consumer = eventStore.consumer<GuestStayEvent>({
+        includeAsyncProjections: true,
+        stopWhen: { noMessagesLeft: true },
+      });
+      try {
+        await consumer.start();
       } finally {
-        await eventStore.close();
+        await consumer.close();
       }
+
+      assertTrue(
+        await tableExists(
+          pool.execute,
+          sqliteTableName({ databaseSchemaName, tableName: collectionName }),
+        ),
+      );
+      assertDeepEqual((await eventStore.schema.migrate()).applied, []);
     },
   );
 
@@ -667,23 +645,21 @@ void describe('SQLite event store consumer schema configuration', () => {
         ],
       });
 
-      try {
-        await eventStoreWithoutProjections.schema.migrate();
-
-        const consumer = eventStore.consumer<GuestStayEvent>({
-          includeAsyncProjections: true,
-          stopWhen: { noMessagesLeft: true },
-          schema: { autoMigration: 'CreateOrUpdate' },
-        });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
-      } finally {
+      onTestFinished(async () => {
         await eventStoreWithoutProjections.close();
         await eventStore.close();
-      }
+      });
+
+      await eventStoreWithoutProjections.schema.migrate();
+
+      const consumer = eventStore.consumer<GuestStayEvent>({
+        includeAsyncProjections: true,
+        stopWhen: { noMessagesLeft: true },
+        schema: { autoMigration: 'CreateOrUpdate' },
+      });
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -716,29 +692,27 @@ void describe('SQLite event store consumer schema configuration', () => {
         ],
       });
 
-      try {
-        await eventStoreWithoutProjections.schema.migrate();
-
-        const consumer = eventStore.consumer<GuestStayEvent>({
-          includeAsyncProjections: true,
-          stopWhen: { noMessagesLeft: true },
-        });
-        try {
-          await assertRejects(
-            consumer.start(),
-            (error) =>
-              error instanceof PendingMigrationsError &&
-              error.pendingMigrations.some(({ name }) =>
-                name.includes(collectionName),
-              ),
-          );
-        } finally {
-          await consumer.close();
-        }
-      } finally {
+      onTestFinished(async () => {
         await eventStoreWithoutProjections.close();
         await eventStore.close();
-      }
+      });
+
+      await eventStoreWithoutProjections.schema.migrate();
+
+      const consumer = eventStore.consumer<GuestStayEvent>({
+        includeAsyncProjections: true,
+        stopWhen: { noMessagesLeft: true },
+      });
+      onTestFinished(() => consumer.close());
+
+      await assertRejects(
+        consumer.start(),
+        (error) =>
+          error instanceof PendingMigrationsError &&
+          error.pendingMigrations.some(({ name }) =>
+            name.includes(collectionName),
+          ),
+      );
 
       assertFalse(
         await tableExists(
@@ -766,32 +740,30 @@ void describe('SQLite event store consumer schema configuration', () => {
         ],
       });
 
-      try {
-        const consumer = eventStore.consumer<GuestStayEvent>({
-          stopWhen: { noMessagesLeft: true },
-          processors: [
-            inMemoryReactor<GuestStayEvent>({
-              processorId: `processor:${uuid()}`,
-              eachMessage: () => {},
-            }),
-          ],
-        });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+      onTestFinished(() => eventStore.close());
 
-        assertTrue(
-          await tableExists(
-            pool.execute,
-            sqliteTableName({ databaseSchemaName, tableName: collectionName }),
-          ),
-        );
-        assertDeepEqual((await eventStore.schema.migrate()).applied, []);
+      const consumer = eventStore.consumer<GuestStayEvent>({
+        stopWhen: { noMessagesLeft: true },
+        processors: [
+          inMemoryReactor<GuestStayEvent>({
+            processorId: `processor:${uuid()}`,
+            eachMessage: () => {},
+          }),
+        ],
+      });
+      try {
+        await consumer.start();
       } finally {
-        await eventStore.close();
+        await consumer.close();
       }
+
+      assertTrue(
+        await tableExists(
+          pool.execute,
+          sqliteTableName({ databaseSchemaName, tableName: collectionName }),
+        ),
+      );
+      assertDeepEqual((await eventStore.schema.migrate()).applied, []);
     },
   );
 
@@ -811,11 +783,9 @@ void describe('SQLite event store consumer schema configuration', () => {
         projection: guestStaySummaryProjection(collectionName),
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -855,18 +825,16 @@ void describe('SQLite event store consumer schema configuration', () => {
         },
       });
 
-      try {
-        await assertRejects(
-          consumer.start(),
-          (error) =>
-            error instanceof PendingMigrationsError &&
-            error.pendingMigrations.some(({ name }) =>
-              name.includes(collectionName),
-            ),
-        );
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await assertRejects(
+        consumer.start(),
+        (error) =>
+          error instanceof PendingMigrationsError &&
+          error.pendingMigrations.some(({ name }) =>
+            name.includes(collectionName),
+          ),
+      );
 
       assertFalse(
         await tableExists(
@@ -890,40 +858,36 @@ void describe('SQLite event store consumer schema configuration', () => {
         projections: [{ type: 'async', projection }],
       });
 
-      try {
-        await eventStore.schema.migrate();
+      onTestFinished(() => eventStore.close());
 
-        const consumer = sqliteEventStoreConsumer({
-          driver: d1EventStoreDriver,
-          database,
-          schema: { databaseSchemaName },
-        });
-        consumer.projector({
-          processorId: `processor:${uuid()}`,
-          projection,
-          migrationOptions: {
-            databaseSchemaName,
-            autoMigration: 'EnsureMigrated',
-          },
-        });
+      await eventStore.schema.migrate();
 
-        void consumer.start();
-        try {
-          await consumer.whenStarted();
+      const consumer = sqliteEventStoreConsumer({
+        driver: d1EventStoreDriver,
+        database,
+        schema: { databaseSchemaName },
+      });
+      consumer.projector({
+        processorId: `processor:${uuid()}`,
+        projection,
+        migrationOptions: {
+          databaseSchemaName,
+          autoMigration: 'EnsureMigrated',
+        },
+      });
 
-          await eventStore.appendToStream(`guestStay-${uuid()}`, [
-            { type: 'GuestCheckedIn', data: { guestId: uuid() } },
-          ]);
+      void consumer.start();
+      onTestFinished(() => consumer.close());
 
-          await consumer.whenCaughtUp();
-        } finally {
-          await consumer.close();
-        }
+      await consumer.whenStarted();
 
-        assertEqual(1, await rowsInTable(databaseSchemaName, collectionName));
-      } finally {
-        await eventStore.close();
-      }
+      await eventStore.appendToStream(`guestStay-${uuid()}`, [
+        { type: 'GuestCheckedIn', data: { guestId: uuid() } },
+      ]);
+
+      await consumer.whenCaughtUp();
+
+      assertEqual(1, await rowsInTable(databaseSchemaName, collectionName));
     },
   );
 
@@ -938,23 +902,19 @@ void describe('SQLite event store consumer schema configuration', () => {
         schema: { autoMigration: 'CreateOrUpdate', databaseSchemaName },
       });
 
-      try {
-        const consumer = eventStore.consumer<GuestStayEvent>({
-          stopWhen: { noMessagesLeft: true },
-        });
-        consumer.reactor({
-          processorId: `processor:${uuid()}`,
-          schema: { definition: sentEmailsSchema(tableName) },
-          eachMessage: () => {},
-        });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
-      } finally {
-        await eventStore.close();
-      }
+      onTestFinished(() => eventStore.close());
+
+      const consumer = eventStore.consumer<GuestStayEvent>({
+        stopWhen: { noMessagesLeft: true },
+      });
+      consumer.reactor({
+        processorId: `processor:${uuid()}`,
+        schema: { definition: sentEmailsSchema(tableName) },
+        eachMessage: () => {},
+      });
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -983,11 +943,9 @@ void describe('SQLite event store consumer schema configuration', () => {
         eachMessage: () => {},
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -1027,11 +985,9 @@ void describe('SQLite event store consumer schema configuration', () => {
         eachMessage: () => {},
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -1070,11 +1026,9 @@ void describe('SQLite event store consumer schema configuration', () => {
         eachMessage: () => {},
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -1099,26 +1053,22 @@ void describe('SQLite event store consumer schema configuration', () => {
         schema: { autoMigration: 'None', databaseSchemaName },
       });
 
-      try {
-        await eventStore.schema.migrate();
+      onTestFinished(() => eventStore.close());
 
-        const consumer = eventStore.consumer<GuestStayEvent>({
-          stopWhen: { noMessagesLeft: true },
-          schema: { autoMigration: 'None' },
-        });
-        consumer.reactor({
-          processorId: `processor:${uuid()}`,
-          schema: { definition: sentEmailsSchema(tableName) },
-          eachMessage: () => {},
-        });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
-      } finally {
-        await eventStore.close();
-      }
+      await eventStore.schema.migrate();
+
+      const consumer = eventStore.consumer<GuestStayEvent>({
+        stopWhen: { noMessagesLeft: true },
+        schema: { autoMigration: 'None' },
+      });
+      consumer.reactor({
+        processorId: `processor:${uuid()}`,
+        schema: { definition: sentEmailsSchema(tableName) },
+        eachMessage: () => {},
+      });
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertFalse(
         await tableExists(
@@ -1140,29 +1090,25 @@ void describe('SQLite event store consumer schema configuration', () => {
         schema: { autoMigration: 'None', databaseSchemaName },
       });
 
-      try {
-        await eventStore.schema.migrate();
+      onTestFinished(() => eventStore.close());
 
-        const consumer = eventStore.consumer<GuestStayEvent>({
-          stopWhen: { noMessagesLeft: true },
-        });
-        consumer.reactor({
-          processorId: `processor:${uuid()}`,
-          schema: { definition: sentEmailsSchema(tableName) },
-          migrationOptions: {
-            databaseSchemaName,
-            autoMigration: 'CreateOrUpdate',
-          },
-          eachMessage: () => {},
-        });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
-      } finally {
-        await eventStore.close();
-      }
+      await eventStore.schema.migrate();
+
+      const consumer = eventStore.consumer<GuestStayEvent>({
+        stopWhen: { noMessagesLeft: true },
+      });
+      consumer.reactor({
+        processorId: `processor:${uuid()}`,
+        schema: { definition: sentEmailsSchema(tableName) },
+        migrationOptions: {
+          databaseSchemaName,
+          autoMigration: 'CreateOrUpdate',
+        },
+        eachMessage: () => {},
+      });
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -1185,37 +1131,31 @@ void describe('SQLite event store consumer schema configuration', () => {
         schema: { autoMigration: 'None', databaseSchemaName },
       });
 
-      try {
-        await eventStore.schema.migrate();
+      onTestFinished(() => eventStore.close());
 
-        const consumer = eventStore.consumer<GuestStayEvent>({
-          stopWhen: { noMessagesLeft: true },
-          schema: { autoMigration: 'EnsureMigrated' },
-        });
-        consumer.reactor({
-          processorId: `processor:${uuid()}`,
-          migrations: [
-            sqlMigration(migrationName, [
-              SQL`CREATE TABLE ${SQLTableReference.from({ databaseSchemaName, tableName })} (id TEXT PRIMARY KEY)`,
-            ]),
-          ],
-          eachMessage: () => {},
-        });
-        try {
-          await assertRejects(
-            consumer.start(),
-            (error) =>
-              error instanceof PendingMigrationsError &&
-              error.pendingMigrations.some(
-                ({ name }) => name === migrationName,
-              ),
-          );
-        } finally {
-          await consumer.close();
-        }
-      } finally {
-        await eventStore.close();
-      }
+      await eventStore.schema.migrate();
+
+      const consumer = eventStore.consumer<GuestStayEvent>({
+        stopWhen: { noMessagesLeft: true },
+        schema: { autoMigration: 'EnsureMigrated' },
+      });
+      consumer.reactor({
+        processorId: `processor:${uuid()}`,
+        migrations: [
+          sqlMigration(migrationName, [
+            SQL`CREATE TABLE ${SQLTableReference.from({ databaseSchemaName, tableName })} (id TEXT PRIMARY KEY)`,
+          ]),
+        ],
+        eachMessage: () => {},
+      });
+      onTestFinished(() => consumer.close());
+
+      await assertRejects(
+        consumer.start(),
+        (error) =>
+          error instanceof PendingMigrationsError &&
+          error.pendingMigrations.some(({ name }) => name === migrationName),
+      );
 
       assertFalse(
         await tableExists(
@@ -1246,11 +1186,9 @@ void describe('SQLite event store consumer schema configuration', () => {
         schema: { definition: sentEmailsSchema(tableName) },
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -1281,29 +1219,25 @@ void describe('SQLite event store consumer schema configuration', () => {
         schema: { autoMigration: 'None', databaseSchemaName },
       });
 
-      try {
-        await eventStore.schema.migrate();
+      onTestFinished(() => eventStore.close());
 
-        const consumer = eventStore.consumer({
-          stopWhen: { noMessagesLeft: true },
-          schema: { autoMigration: 'None' },
-        });
-        consumer.workflowProcessor<
-          GroupCheckoutInput,
-          GroupCheckout,
-          GroupCheckoutOutput
-        >({
-          ...workflowProcessorOptions,
-          schema: { definition: sentEmailsSchema(tableName) },
-        });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
-      } finally {
-        await eventStore.close();
-      }
+      await eventStore.schema.migrate();
+
+      const consumer = eventStore.consumer({
+        stopWhen: { noMessagesLeft: true },
+        schema: { autoMigration: 'None' },
+      });
+      consumer.workflowProcessor<
+        GroupCheckoutInput,
+        GroupCheckout,
+        GroupCheckoutOutput
+      >({
+        ...workflowProcessorOptions,
+        schema: { definition: sentEmailsSchema(tableName) },
+      });
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertFalse(
         await tableExists(

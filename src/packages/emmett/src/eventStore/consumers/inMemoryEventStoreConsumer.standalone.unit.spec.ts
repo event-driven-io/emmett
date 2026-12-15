@@ -3,7 +3,7 @@ import {
   testObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
 import { v4 as uuid } from 'uuid';
-import { describe, expectTypeOf, it } from 'vitest';
+import { describe, expectTypeOf, it, onTestFinished } from 'vitest';
 import { inMemoryMessageSource } from '../../consumers';
 import type { MessageSource } from '../../consumers';
 import { getInMemoryDatabase, type InMemoryDatabase } from '../../database';
@@ -145,15 +145,12 @@ void describe('In-memory event store consumer with injected message source', () 
       },
     });
 
-    const consumerPromise = consumer.start();
-    try {
-      await consumer.whenCaughtUp();
+    void consumer.start();
+    onTestFinished(() => consumer.close());
 
-      assertDeepEqual(result, messages);
-    } finally {
-      await consumer.close();
-      await consumerPromise;
-    }
+    await consumer.whenCaughtUp();
+
+    assertDeepEqual(result, messages);
   });
 
   void it('does NOT close the injected source when consumer is closed', async () => {
@@ -254,25 +251,22 @@ void describe('In-memory event store consumer with injected message source', () 
       }),
     });
 
-    const consumerPromise = consumer.start();
-    try {
-      await consumer.whenCaughtUp();
+    void consumer.start();
+    onTestFinished(() => consumer.close());
 
-      const summary = await messageStore.database
-        .collection('guestSummaries')
-        .findOne((d) => d._id === streamName);
-      assertDeepEqual(summary, { _id: streamName, _version: 2n, events: 2 });
+    await consumer.whenCaughtUp();
 
-      const checkpoint = await checkpointIn(messageStore.database, processorId);
-      assertDeepEqual(checkpoint, {
-        _id: processorId,
-        lastCheckpoint,
-        _version: 1n,
-      });
-    } finally {
-      await consumer.close();
-      await consumerPromise;
-    }
+    const summary = await messageStore.database
+      .collection('guestSummaries')
+      .findOne((d) => d._id === streamName);
+    assertDeepEqual(summary, { _id: streamName, _version: 2n, events: 2 });
+
+    const checkpoint = await checkpointIn(messageStore.database, processorId);
+    assertDeepEqual(checkpoint, {
+      _id: processorId,
+      lastCheckpoint,
+      _version: 1n,
+    });
   });
 
   void it('reactor with its own database keeps it', async () => {
@@ -291,20 +285,17 @@ void describe('In-memory event store consumer with injected message source', () 
       eachMessage: () => {},
     });
 
-    const consumerPromise = consumer.start();
-    try {
-      await consumer.whenCaughtUp();
+    void consumer.start();
+    onTestFinished(() => consumer.close());
 
-      assertDeepEqual(await checkpointIn(ownDatabase, processorId), {
-        _id: processorId,
-        lastCheckpoint,
-        _version: 1n,
-      });
-      assertEqual(await checkpointIn(messageStore.database, processorId), null);
-    } finally {
-      await consumer.close();
-      await consumerPromise;
-    }
+    await consumer.whenCaughtUp();
+
+    assertDeepEqual(await checkpointIn(ownDatabase, processorId), {
+      _id: processorId,
+      lastCheckpoint,
+      _version: 1n,
+    });
+    assertEqual(await checkpointIn(messageStore.database, processorId), null);
   });
 
   void it('non in-memory messageStore leaves reactors on their own fresh database', async () => {
@@ -320,19 +311,16 @@ void describe('In-memory event store consumer with injected message source', () 
       eachMessage: () => {},
     });
 
-    const consumerPromise = consumer.start();
-    try {
-      await consumer.whenCaughtUp();
+    void consumer.start();
+    onTestFinished(() => consumer.close());
 
-      assertDeepEqual(await checkpointIn(processor.database, processorId), {
-        _id: processorId,
-        lastCheckpoint,
-        _version: 1n,
-      });
-    } finally {
-      await consumer.close();
-      await consumerPromise;
-    }
+    await consumer.whenCaughtUp();
+
+    assertDeepEqual(await checkpointIn(processor.database, processorId), {
+      _id: processorId,
+      lastCheckpoint,
+      _version: 1n,
+    });
   });
 
   void it('built processor keeps its own storage and sees the session message store', async () => {
@@ -378,46 +366,43 @@ void describe('In-memory event store consumer with injected message source', () 
     });
     consumer.reactor(processor);
 
-    const consumerPromise = consumer.start();
-    try {
-      await consumer.whenCaughtUp();
+    void consumer.start();
+    onTestFinished(() => consumer.close());
 
-      assertDeepEqual(await checkpointIn(processor.database, processorId), {
-        _id: processorId,
-        lastCheckpoint,
-        _version: 1n,
-      });
-      assertEqual(await checkpointIn(messageStore.database, processorId), null);
+    await consumer.whenCaughtUp();
 
-      const { events: forwarded } =
-        await messageStore.readStream<GuestStayEvent>(forwardedStreamName);
-      assertDeepEqual(
-        forwarded,
-        events.map((event, index) => {
-          const position = BigInt(index + 1);
-          return {
-            ...event,
-            kind: 'Event' as const,
-            schemaVersion: 1 as const,
-            metadata: {
-              streamName: forwardedStreamName,
-              messageId: forwardedMessageIds[index]!,
-              streamPosition: position,
-              globalPosition: bigIntProcessorCheckpoint(position),
-              checkpoint: bigIntProcessorCheckpoint(position),
-              correlationId,
-              causationId: messages[index]!.metadata.messageId,
-              traceId,
-              spanId,
-              timestamp: appendedAt,
-            },
-          };
-        }),
-      );
-    } finally {
-      await consumer.close();
-      await consumerPromise;
-    }
+    assertDeepEqual(await checkpointIn(processor.database, processorId), {
+      _id: processorId,
+      lastCheckpoint,
+      _version: 1n,
+    });
+    assertEqual(await checkpointIn(messageStore.database, processorId), null);
+
+    const { events: forwarded } =
+      await messageStore.readStream<GuestStayEvent>(forwardedStreamName);
+    assertDeepEqual(
+      forwarded,
+      events.map((event, index) => {
+        const position = BigInt(index + 1);
+        return {
+          ...event,
+          kind: 'Event' as const,
+          schemaVersion: 1 as const,
+          metadata: {
+            streamName: forwardedStreamName,
+            messageId: forwardedMessageIds[index]!,
+            streamPosition: position,
+            globalPosition: bigIntProcessorCheckpoint(position),
+            checkpoint: bigIntProcessorCheckpoint(position),
+            correlationId,
+            causationId: messages[index]!.metadata.messageId,
+            traceId,
+            spanId,
+            timestamp: appendedAt,
+          },
+        };
+      }),
+    );
   });
 
   void it('treats a message store with a database member as an in-memory store', async () => {
@@ -434,19 +419,16 @@ void describe('In-memory event store consumer with injected message source', () 
       eachMessage: () => {},
     });
 
-    const consumerPromise = consumer.start();
-    try {
-      await consumer.whenCaughtUp();
+    void consumer.start();
+    onTestFinished(() => consumer.close());
 
-      assertDeepEqual(await checkpointIn(database, processorId), {
-        _id: processorId,
-        lastCheckpoint,
-        _version: 1n,
-      });
-    } finally {
-      await consumer.close();
-      await consumerPromise;
-    }
+    await consumer.whenCaughtUp();
+
+    assertDeepEqual(await checkpointIn(database, processorId), {
+      _id: processorId,
+      lastCheckpoint,
+      _version: 1n,
+    });
   });
 
   void describe('workflow processor', () => {
@@ -517,82 +499,78 @@ void describe('In-memory event store consumer with injected message source', () 
         },
       });
 
-      const consumerPromise = consumer.start();
-      try {
-        await consumer.whenCaughtUp();
+      void consumer.start();
+      onTestFinished(() => consumer.close());
 
-        const workflowStream = workflowStreamName({
-          workflowName: GroupCheckoutWorkflow.name,
-          workflowId: groupCheckoutId,
-        });
-        const { events: output } =
-          await messageStore.readStream(workflowStream);
+      await consumer.whenCaughtUp();
 
-        const stored = (
-          index: number,
-          type: string,
-          kind: 'Command' | 'Event',
-          data: unknown,
-          metadata: Record<string, unknown>,
-        ) => {
-          const position = BigInt(index + 1);
-          return {
-            type,
-            data,
-            kind,
-            schemaVersion: 1,
-            metadata: {
-              ...metadata,
-              streamName: workflowStream,
-              messageId: outputMessageIds[index],
-              streamPosition: position,
-              globalPosition: bigIntProcessorCheckpoint(position),
-              checkpoint: bigIntProcessorCheckpoint(position),
-              correlationId,
-              causationId: input.metadata.messageId,
-              traceId,
-              spanId,
-              timestamp: appendedAt,
-            },
-          };
+      const workflowStream = workflowStreamName({
+        workflowName: GroupCheckoutWorkflow.name,
+        workflowId: groupCheckoutId,
+      });
+      const { events: output } = await messageStore.readStream(workflowStream);
+
+      const stored = (
+        index: number,
+        type: string,
+        kind: 'Command' | 'Event',
+        data: unknown,
+        metadata: Record<string, unknown>,
+      ) => {
+        const position = BigInt(index + 1);
+        return {
+          type,
+          data,
+          kind,
+          schemaVersion: 1,
+          metadata: {
+            ...metadata,
+            streamName: workflowStream,
+            messageId: outputMessageIds[index],
+            streamPosition: position,
+            globalPosition: bigIntProcessorCheckpoint(position),
+            checkpoint: bigIntProcessorCheckpoint(position),
+            correlationId,
+            causationId: input.metadata.messageId,
+            traceId,
+            spanId,
+            timestamp: appendedAt,
+          },
         };
+      };
 
-        assertDeepEqual<unknown>(output, [
-          stored(
-            0,
-            'GroupCheckoutWorkflow:InitiateGroupCheckout',
-            'Command',
-            initiate.data,
-            {
-              originalMessageId: input.metadata.messageId,
-              input: true,
-              action: 'InitiatedBy',
-            },
-          ),
-          stored(
-            1,
-            'GroupCheckoutInitiated',
-            'Event',
-            {
-              groupCheckoutId,
-              guestStayAccountIds: [guestStayAccountId],
-              initiatedAt: now,
-              clerkId: 'clerk-1',
-            },
-            { action: 'Published' },
-          ),
-          stored(
-            2,
-            'CheckOut',
-            'Command',
-            { guestStayAccountId, groupCheckoutId },
-            { now, action: 'Sent' },
-          ),
-        ]);
-      } finally {
-        await consumer.close();
-        await consumerPromise;
-      }
+      assertDeepEqual<unknown>(output, [
+        stored(
+          0,
+          'GroupCheckoutWorkflow:InitiateGroupCheckout',
+          'Command',
+          initiate.data,
+          {
+            originalMessageId: input.metadata.messageId,
+            input: true,
+            action: 'InitiatedBy',
+          },
+        ),
+        stored(
+          1,
+          'GroupCheckoutInitiated',
+          'Event',
+          {
+            groupCheckoutId,
+            guestStayAccountIds: [guestStayAccountId],
+            initiatedAt: now,
+            clerkId: 'clerk-1',
+          },
+          { action: 'Published' },
+        ),
+        stored(
+          2,
+          'CheckOut',
+          'Command',
+          { guestStayAccountId, groupCheckoutId },
+          { now, action: 'Sent' },
+        ),
+      ]);
     });
 
     void it('workflow checkpoint is in messageStore.database', async () => {
@@ -608,24 +586,18 @@ void describe('In-memory event store consumer with injected message source', () 
         GroupCheckoutOutput
       >({ ...workflowOptions, processorId });
 
-      const consumerPromise = consumer.start();
-      try {
-        await consumer.whenCaughtUp();
+      void consumer.start();
+      onTestFinished(() => consumer.close());
 
-        const checkpoint = await checkpointIn(
-          messageStore.database,
-          processorId,
-        );
-        assertOk(checkpoint);
-        assertDeepEqual(checkpoint, {
-          _id: processorId,
-          lastCheckpoint: bigIntProcessorCheckpoint(1n),
-          _version: 1n,
-        });
-      } finally {
-        await consumer.close();
-        await consumerPromise;
-      }
+      await consumer.whenCaughtUp();
+
+      const checkpoint = await checkpointIn(messageStore.database, processorId);
+      assertOk(checkpoint);
+      assertDeepEqual(checkpoint, {
+        _id: processorId,
+        lastCheckpoint: bigIntProcessorCheckpoint(1n),
+        _version: 1n,
+      });
     });
   });
 });

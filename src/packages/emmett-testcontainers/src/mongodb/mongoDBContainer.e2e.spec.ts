@@ -1,6 +1,6 @@
 import { assertEqual, assertOk } from '@event-driven-io/emmett';
 import type { StartedMongoDBContainer } from '@testcontainers/mongodb';
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import {
   getMongoDBStartedContainer,
   getSharedMongoDBTestContainer,
@@ -38,25 +38,23 @@ void describe('MongoDB container', () => {
       const first = await getSharedMongoDBTestContainer();
       const second = await getSharedMongoDBTestContainer();
 
-      try {
-        assertEqual(first.getId(), second.getId());
-      } finally {
+      onTestFinished(async () => {
         await releaseSharedMongoDBTestContainer();
         await releaseSharedMongoDBTestContainer();
-      }
+      });
+
+      assertEqual(first.getId(), second.getId());
     });
 
     void it('keeps the shared MongoDB running until every holder releases it', async () => {
       const container = await getSharedMongoDBTestContainer();
       await getSharedMongoDBTestContainer();
 
-      try {
-        await releaseSharedMongoDBTestContainer();
+      onTestFinished(() => releaseSharedMongoDBTestContainer());
 
-        assertOk((await mongoDBVersion(container)).length > 0);
-      } finally {
-        await releaseSharedMongoDBTestContainer();
-      }
+      await releaseSharedMongoDBTestContainer();
+
+      assertOk((await mongoDBVersion(container)).length > 0);
     });
   });
 });

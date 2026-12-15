@@ -10,7 +10,7 @@ import {
   type RecordedMessage,
 } from '@event-driven-io/emmett';
 import { EventStoreDBClient } from '@eventstore/db-client';
-import { describe, expectTypeOf, it, vi } from 'vitest';
+import { describe, expectTypeOf, it, vi, onTestFinished } from 'vitest';
 import {
   getEventStoreDBEventStore,
   type EventStoreDBEventStore,
@@ -46,17 +46,15 @@ void describe('eventStoreDBEventStoreConsumer client ownership', () => {
       .spyOn(EventStoreDBClient, 'connectionString')
       .mockReturnValue(client);
 
-    try {
-      const consumer = eventStoreDBEventStoreConsumer({
-        connectionString: 'esdb://localhost:2113?tls=false',
-      });
+    onTestFinished(() => connectionString.mockRestore());
 
-      await consumer.close();
+    const consumer = eventStoreDBEventStoreConsumer({
+      connectionString: 'esdb://localhost:2113?tls=false',
+    });
 
-      assertEqual(1, disposals());
-    } finally {
-      connectionString.mockRestore();
-    }
+    await consumer.close();
+
+    assertEqual(1, disposals());
   });
 
   void it('leaves a client it was given to its owner', async () => {
@@ -94,12 +92,10 @@ void describe('eventStoreDBEventStoreConsumer client ownership', () => {
     });
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
 
-    try {
-      await assertRejects(consumer.start(), failure);
-      await consumer.close();
-    } finally {
-      log.mockRestore();
-    }
+    onTestFinished(() => log.mockRestore());
+
+    await assertRejects(consumer.start(), failure);
+    await consumer.close();
 
     assertEqual(1, closes);
   });
@@ -173,11 +169,9 @@ void describe('eventStoreDBEventStoreConsumer injected message source', () => {
       },
     });
 
-    try {
-      await consumer.start();
-    } finally {
-      await consumer.close();
-    }
+    onTestFinished(() => consumer.close());
+
+    await consumer.start();
 
     assertEqual(2, handled.length);
     assertEqual('GuestCheckedIn', handled[0]!.type);

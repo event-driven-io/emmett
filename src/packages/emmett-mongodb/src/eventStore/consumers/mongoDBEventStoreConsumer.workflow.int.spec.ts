@@ -13,7 +13,14 @@ import {
   type WorkflowOptions,
 } from '@event-driven-io/emmett';
 import { MongoClient } from 'mongodb';
-import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  it,
+  onTestFinished,
+} from 'vitest';
 import { v4 as uuid } from 'uuid';
 import {
   sharedMongoDBDatabase,
@@ -163,26 +170,24 @@ void describe('MongoDB event store workflow processor', () => {
         message.data.guestStayAccountId === guestId,
     });
 
-    try {
-      const consumerPromise = consumer.start();
+    onTestFinished(() => consumer.close());
 
-      await eventStore.appendToStream(`guestStay-${guestId}`, [
-        {
-          type: 'GuestCheckedOut',
-          data: {
-            guestStayAccountId: guestId,
-            checkedOutAt: new Date(),
-          },
+    const consumerPromise = consumer.start();
+
+    await eventStore.appendToStream(`guestStay-${guestId}`, [
+      {
+        type: 'GuestCheckedOut',
+        data: {
+          guestStayAccountId: guestId,
+          checkedOutAt: new Date(),
         },
-      ]);
+      },
+    ]);
 
-      await consumerPromise;
+    await consumerPromise;
 
-      const { events } = await eventStore.readStream(nonExistentStreamId);
-      assertThatArray(events).isEmpty();
-    } finally {
-      await consumer.close();
-    }
+    const { events } = await eventStore.readStream(nonExistentStreamId);
+    assertThatArray(events).isEmpty();
   });
 
   void it(
@@ -210,45 +215,43 @@ void describe('MongoDB event store workflow processor', () => {
           message.data.groupCheckoutId === groupCheckoutId,
       });
 
-      try {
-        const consumerPromise = consumer.start();
+      onTestFinished(() => consumer.close());
 
-        await eventStore.appendToStream(`groupCheckout-${groupCheckoutId}`, [
-          {
-            type: 'InitiateGroupCheckout',
-            kind: 'Command',
-            data: {
-              groupCheckoutId,
-              clerkId: 'clerk-1',
-              guestStayAccountIds,
-              now,
-            },
+      const consumerPromise = consumer.start();
+
+      await eventStore.appendToStream(`groupCheckout-${groupCheckoutId}`, [
+        {
+          type: 'InitiateGroupCheckout',
+          kind: 'Command',
+          data: {
+            groupCheckoutId,
+            clerkId: 'clerk-1',
+            guestStayAccountIds,
+            now,
           },
-        ] as unknown as Event[]);
+        },
+      ] as unknown as Event[]);
 
-        await consumerPromise;
+      await consumerPromise;
 
-        const { events } = await eventStore.readStream(
-          workflowStreamName({
-            workflowName: 'GroupCheckoutWorkflow',
-            workflowId: groupCheckoutId,
-          }),
-        );
+      const { events } = await eventStore.readStream(
+        workflowStreamName({
+          workflowName: 'GroupCheckoutWorkflow',
+          workflowId: groupCheckoutId,
+        }),
+      );
 
-        assertThatArray(events).isNotEmpty();
-        assertEqual(
-          events[0]!.type,
-          'GroupCheckoutWorkflow:InitiateGroupCheckout',
-        );
-        assertEqual(events[0]!.kind, 'Command');
-        assertEqual(events[1]!.type, 'GroupCheckoutInitiated');
-        assertEqual(events[1]!.kind, 'Event');
-        assertEqual(events[2]!.type, 'CheckOut');
-        assertEqual(events[2]!.kind, 'Command');
-        assertThatArray(events).hasSize(3);
-      } finally {
-        await consumer.close();
-      }
+      assertThatArray(events).isNotEmpty();
+      assertEqual(
+        events[0]!.type,
+        'GroupCheckoutWorkflow:InitiateGroupCheckout',
+      );
+      assertEqual(events[0]!.kind, 'Command');
+      assertEqual(events[1]!.type, 'GroupCheckoutInitiated');
+      assertEqual(events[1]!.kind, 'Event');
+      assertEqual(events[2]!.type, 'CheckOut');
+      assertEqual(events[2]!.kind, 'Command');
+      assertThatArray(events).hasSize(3);
     },
   );
 
@@ -266,57 +269,51 @@ void describe('MongoDB event store workflow processor', () => {
         directConnection: true,
       });
 
-      try {
-        const store = getMongoDBEventStore({
-          client,
-          hooks: {
-            onAfterCommit: (events) => {
-              committed.push(
-                ...events.map((event) => event.metadata.streamName),
-              );
-            },
+      onTestFinished(() => client.close());
+
+      const store = getMongoDBEventStore({
+        client,
+        hooks: {
+          onAfterCommit: (events) => {
+            committed.push(...events.map((event) => event.metadata.streamName));
           },
-        });
+        },
+      });
 
-        const consumer = store.consumer();
-        consumer.workflowProcessor<
-          GroupCheckoutInput,
-          GroupCheckout,
-          GroupCheckoutOutput
-        >({
-          ...workflowProcessorOptions,
-          separateInputInboxFromProcessing: true,
-          stopAfter: (message) =>
-            message.type === 'GroupCheckoutInitiated' &&
-            message.data.groupCheckoutId === groupCheckoutId,
-        });
+      const consumer = store.consumer();
+      consumer.workflowProcessor<
+        GroupCheckoutInput,
+        GroupCheckout,
+        GroupCheckoutOutput
+      >({
+        ...workflowProcessorOptions,
+        separateInputInboxFromProcessing: true,
+        stopAfter: (message) =>
+          message.type === 'GroupCheckoutInitiated' &&
+          message.data.groupCheckoutId === groupCheckoutId,
+      });
 
-        try {
-          const consumerPromise = consumer.start();
+      onTestFinished(() => consumer.close());
 
-          await handleWorkflowWithSeparateInbox(eventStore, {
-            type: 'InitiateGroupCheckout',
-            kind: 'Command',
-            data: {
-              groupCheckoutId,
-              clerkId: 'clerk-1',
-              guestStayAccountIds: [uuid()],
-              now: new Date(),
-            },
-          });
+      const consumerPromise = consumer.start();
 
-          await consumerPromise;
-        } finally {
-          await consumer.close();
-        }
+      await handleWorkflowWithSeparateInbox(eventStore, {
+        type: 'InitiateGroupCheckout',
+        kind: 'Command',
+        data: {
+          groupCheckoutId,
+          clerkId: 'clerk-1',
+          guestStayAccountIds: [uuid()],
+          now: new Date(),
+        },
+      });
 
-        assertDeepEqual(
-          committed.filter((streamName) => streamName === workflowStream),
-          [workflowStream, workflowStream],
-        );
-      } finally {
-        await client.close();
-      }
+      await consumerPromise;
+
+      assertDeepEqual(
+        committed.filter((streamName) => streamName === workflowStream),
+        [workflowStream, workflowStream],
+      );
     },
   );
 
@@ -340,72 +337,68 @@ void describe('MongoDB event store workflow processor', () => {
       );
       const workflowStore = getMongoDBEventStore({ client: workflowClient });
 
-      try {
-        const store = getMongoDBEventStore({
-          client: consumerClient,
-          hooks: {
-            onAfterCommit: (events) => {
-              committed.push(
-                ...events.map((event) => event.metadata.streamName),
-              );
-            },
-          },
-        });
-
-        const consumer = store.consumer();
-        consumer.workflowProcessor<
-          GroupCheckoutInput,
-          GroupCheckout,
-          GroupCheckoutOutput
-        >({
-          ...workflowProcessorOptions,
-          connectionOptions: { client: workflowClient },
-          separateInputInboxFromProcessing: true,
-          stopAfter: (message) =>
-            message.type === 'GroupCheckoutInitiated' &&
-            message.data.groupCheckoutId === groupCheckoutId,
-        });
-
-        try {
-          const consumerPromise = consumer.start();
-
-          await handleWorkflowWithSeparateInbox(eventStore, {
-            type: 'InitiateGroupCheckout',
-            kind: 'Command',
-            data: {
-              groupCheckoutId,
-              clerkId: 'clerk-1',
-              guestStayAccountIds: [uuid()],
-              now: new Date(),
-            },
-          });
-
-          await consumerPromise;
-        } finally {
-          await consumer.close();
-        }
-
-        const { events: inConsumerDatabase } =
-          await eventStore.readStream(workflowStream);
-        const { events: inWorkflowDatabase } =
-          await workflowStore.readStream(workflowStream);
-        assertDeepEqual(
-          committed.filter((streamName) => streamName === workflowStream),
-          [],
-        );
-        assertDeepEqual(
-          inConsumerDatabase.map(({ type }) => type),
-          ['GroupCheckoutWorkflow:InitiateGroupCheckout'],
-        );
-        assertDeepEqual(
-          inWorkflowDatabase.map(({ type }) => type),
-          ['GroupCheckoutInitiated', 'CheckOut'],
-        );
-      } finally {
+      onTestFinished(async () => {
         await consumerClient.close();
         await workflowClient.close();
         await workflowDatabase.close();
-      }
+      });
+
+      const store = getMongoDBEventStore({
+        client: consumerClient,
+        hooks: {
+          onAfterCommit: (events) => {
+            committed.push(...events.map((event) => event.metadata.streamName));
+          },
+        },
+      });
+
+      const consumer = store.consumer();
+      consumer.workflowProcessor<
+        GroupCheckoutInput,
+        GroupCheckout,
+        GroupCheckoutOutput
+      >({
+        ...workflowProcessorOptions,
+        connectionOptions: { client: workflowClient },
+        separateInputInboxFromProcessing: true,
+        stopAfter: (message) =>
+          message.type === 'GroupCheckoutInitiated' &&
+          message.data.groupCheckoutId === groupCheckoutId,
+      });
+
+      onTestFinished(() => consumer.close());
+
+      const consumerPromise = consumer.start();
+
+      await handleWorkflowWithSeparateInbox(eventStore, {
+        type: 'InitiateGroupCheckout',
+        kind: 'Command',
+        data: {
+          groupCheckoutId,
+          clerkId: 'clerk-1',
+          guestStayAccountIds: [uuid()],
+          now: new Date(),
+        },
+      });
+
+      await consumerPromise;
+
+      const { events: inConsumerDatabase } =
+        await eventStore.readStream(workflowStream);
+      const { events: inWorkflowDatabase } =
+        await workflowStore.readStream(workflowStream);
+      assertDeepEqual(
+        committed.filter((streamName) => streamName === workflowStream),
+        [],
+      );
+      assertDeepEqual(
+        inConsumerDatabase.map(({ type }) => type),
+        ['GroupCheckoutWorkflow:InitiateGroupCheckout'],
+      );
+      assertDeepEqual(
+        inWorkflowDatabase.map(({ type }) => type),
+        ['GroupCheckoutInitiated', 'CheckOut'],
+      );
     },
   );
 
@@ -434,44 +427,42 @@ void describe('MongoDB event store workflow processor', () => {
           message.data.groupCheckoutId === groupCheckoutId,
       });
 
-      try {
-        const consumerPromise = consumer.start();
+      onTestFinished(() => consumer.close());
 
-        await handleWorkflowWithSeparateInbox(eventStore, {
-          type: 'InitiateGroupCheckout',
-          kind: 'Command',
-          data: {
-            groupCheckoutId,
-            clerkId: 'clerk-1',
-            guestStayAccountIds,
-            now,
-          },
-        });
+      const consumerPromise = consumer.start();
 
-        await consumerPromise;
+      await handleWorkflowWithSeparateInbox(eventStore, {
+        type: 'InitiateGroupCheckout',
+        kind: 'Command',
+        data: {
+          groupCheckoutId,
+          clerkId: 'clerk-1',
+          guestStayAccountIds,
+          now,
+        },
+      });
 
-        const { events } = await eventStore.readStream(
-          workflowStreamName({
-            workflowName: 'GroupCheckoutWorkflow',
-            workflowId: groupCheckoutId,
-          }),
-        );
+      await consumerPromise;
 
-        assertThatArray(events).isNotEmpty();
-        assertEqual(
-          events[0]!.type,
-          'GroupCheckoutWorkflow:InitiateGroupCheckout',
-        );
-        assertEqual(events[0]!.kind, 'Command');
-        assertEqual(events[1]!.type, 'GroupCheckoutInitiated');
-        assertEqual(events[1]!.kind, 'Event');
-        assertEqual(events[2]!.type, 'CheckOut');
-        assertEqual(events[2]!.kind, 'Command');
-        assertEqual(events[3]!.type, 'CheckOut');
-        assertEqual(events[3]!.kind, 'Command');
-      } finally {
-        await consumer.close();
-      }
+      const { events } = await eventStore.readStream(
+        workflowStreamName({
+          workflowName: 'GroupCheckoutWorkflow',
+          workflowId: groupCheckoutId,
+        }),
+      );
+
+      assertThatArray(events).isNotEmpty();
+      assertEqual(
+        events[0]!.type,
+        'GroupCheckoutWorkflow:InitiateGroupCheckout',
+      );
+      assertEqual(events[0]!.kind, 'Command');
+      assertEqual(events[1]!.type, 'GroupCheckoutInitiated');
+      assertEqual(events[1]!.kind, 'Event');
+      assertEqual(events[2]!.type, 'CheckOut');
+      assertEqual(events[2]!.kind, 'Command');
+      assertEqual(events[3]!.type, 'CheckOut');
+      assertEqual(events[3]!.kind, 'Command');
     },
   );
 
@@ -501,33 +492,28 @@ void describe('MongoDB event store workflow processor', () => {
         stopAfter: (message) => message.data.paymentId === laterPaymentId,
       });
 
-      try {
-        const consumerPromise = consumer.start();
+      onTestFinished(() => consumer.close());
 
-        await handlePaymentCapture(eventStore, paymentAuthorized);
-        await handlePaymentCapture(eventStore, paymentAuthorized);
-        await handlePaymentCapture(eventStore, {
-          type: 'PaymentAuthorized',
-          data: { paymentId: laterPaymentId, amount: 100 },
-          metadata: { messageId: uuid() },
-        });
+      const consumerPromise = consumer.start();
 
-        await consumerPromise;
+      await handlePaymentCapture(eventStore, paymentAuthorized);
+      await handlePaymentCapture(eventStore, paymentAuthorized);
+      await handlePaymentCapture(eventStore, {
+        type: 'PaymentAuthorized',
+        data: { paymentId: laterPaymentId, amount: 100 },
+        metadata: { messageId: uuid() },
+      });
 
-        const { events } = await eventStore.readStream(
-          workflowStreamName({
-            workflowName: 'PaymentCaptureWorkflow',
-            workflowId: paymentId,
-          }),
-        );
+      await consumerPromise;
 
-        assertEqual(
-          1,
-          events.filter((e) => e.type === 'CapturePayment').length,
-        );
-      } finally {
-        await consumer.close();
-      }
+      const { events } = await eventStore.readStream(
+        workflowStreamName({
+          workflowName: 'PaymentCaptureWorkflow',
+          workflowId: paymentId,
+        }),
+      );
+
+      assertEqual(1, events.filter((e) => e.type === 'CapturePayment').length);
     },
   );
 
@@ -571,11 +557,9 @@ void describe('MongoDB event store workflow processor', () => {
         stopAfter: (message) => message.data.paymentId === laterPaymentId,
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -631,11 +615,9 @@ void describe('MongoDB event store workflow processor', () => {
 
       redelivery.times(1);
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -757,40 +739,38 @@ void describe('MongoDB event store workflow processor', () => {
           message.data.groupCheckoutId === groupCheckoutId,
       });
 
-      try {
-        const consumerPromise = consumer.start();
+      onTestFinished(() => consumer.close());
 
-        await handleWorkflow(eventStore, {
-          type: 'InitiateGroupCheckout',
-          kind: 'Command',
-          data: {
-            groupCheckoutId,
-            clerkId: 'clerk-1',
-            guestStayAccountIds: [guestStayAccountId],
-            now,
-          },
-        });
+      const consumerPromise = consumer.start();
 
-        await consumerPromise;
+      await handleWorkflow(eventStore, {
+        type: 'InitiateGroupCheckout',
+        kind: 'Command',
+        data: {
+          groupCheckoutId,
+          clerkId: 'clerk-1',
+          guestStayAccountIds: [guestStayAccountId],
+          now,
+        },
+      });
 
-        const { events } = await eventStore.readStream(
-          workflowStreamName({
-            workflowName: 'GroupCheckoutWorkflow',
-            workflowId: groupCheckoutId,
-          }),
-        );
+      await consumerPromise;
 
-        const eventTypes = events.map((e) => e.type);
-        assertThatArray(eventTypes).containsExactlyElementsOf([
-          'GroupCheckoutWorkflow:InitiateGroupCheckout',
-          'GroupCheckoutInitiated',
-          'CheckOut',
-          'GuestCheckedOut',
-          'GroupCheckoutCompleted',
-        ]);
-      } finally {
-        await consumer.close();
-      }
+      const { events } = await eventStore.readStream(
+        workflowStreamName({
+          workflowName: 'GroupCheckoutWorkflow',
+          workflowId: groupCheckoutId,
+        }),
+      );
+
+      const eventTypes = events.map((e) => e.type);
+      assertThatArray(eventTypes).containsExactlyElementsOf([
+        'GroupCheckoutWorkflow:InitiateGroupCheckout',
+        'GroupCheckoutInitiated',
+        'CheckOut',
+        'GuestCheckedOut',
+        'GroupCheckoutCompleted',
+      ]);
     },
   );
 
@@ -837,42 +817,40 @@ void describe('MongoDB event store workflow processor', () => {
           message.data.groupCheckoutId === groupCheckoutId,
       });
 
-      try {
-        const consumerPromise = consumer.start();
+      onTestFinished(() => consumer.close());
 
-        await handleWorkflow(eventStore, {
-          type: 'InitiateGroupCheckout',
-          kind: 'Command',
-          data: {
-            groupCheckoutId,
-            clerkId: 'clerk-1',
-            guestStayAccountIds,
-            now,
-          },
-        });
+      const consumerPromise = consumer.start();
 
-        await consumerPromise;
+      await handleWorkflow(eventStore, {
+        type: 'InitiateGroupCheckout',
+        kind: 'Command',
+        data: {
+          groupCheckoutId,
+          clerkId: 'clerk-1',
+          guestStayAccountIds,
+          now,
+        },
+      });
 
-        const { events } = await eventStore.readStream(
-          workflowStreamName({
-            workflowName: 'GroupCheckoutWorkflow',
-            workflowId: groupCheckoutId,
-          }),
-        );
+      await consumerPromise;
 
-        const eventTypes = events.map((e) => e.type);
-        assertThatArray(eventTypes).containsExactlyInAnyOrder([
-          'GroupCheckoutWorkflow:InitiateGroupCheckout',
-          'GroupCheckoutInitiated',
-          'CheckOut',
-          'CheckOut',
-          'GuestCheckedOut',
-          'GuestCheckedOut',
-          'GroupCheckoutCompleted',
-        ]);
-      } finally {
-        await consumer.close();
-      }
+      const { events } = await eventStore.readStream(
+        workflowStreamName({
+          workflowName: 'GroupCheckoutWorkflow',
+          workflowId: groupCheckoutId,
+        }),
+      );
+
+      const eventTypes = events.map((e) => e.type);
+      assertThatArray(eventTypes).containsExactlyInAnyOrder([
+        'GroupCheckoutWorkflow:InitiateGroupCheckout',
+        'GroupCheckoutInitiated',
+        'CheckOut',
+        'CheckOut',
+        'GuestCheckedOut',
+        'GuestCheckedOut',
+        'GroupCheckoutCompleted',
+      ]);
     },
   );
 
@@ -912,59 +890,57 @@ void describe('MongoDB event store workflow processor', () => {
           message.data.groupCheckoutId === groupCheckoutId,
       });
 
-      try {
-        const consumerPromise = consumer.start();
+      onTestFinished(() => consumer.close());
 
-        await eventStore.appendToStream(`guestStay-${guestId}`, [
-          {
-            type: 'GuestCheckedOut',
-            data: {
-              guestStayAccountId: guestId,
-              checkedOutAt: now,
-              groupCheckoutId,
-            },
+      const consumerPromise = consumer.start();
+
+      await eventStore.appendToStream(`guestStay-${guestId}`, [
+        {
+          type: 'GuestCheckedOut',
+          data: {
+            guestStayAccountId: guestId,
+            checkedOutAt: now,
+            groupCheckoutId,
           },
-        ]);
+        },
+      ]);
 
-        await consumerPromise;
+      await consumerPromise;
 
-        const { events } = await eventStore.readStream(
-          workflowStreamName({
-            workflowName: 'GroupCheckoutWorkflow',
-            workflowId: groupCheckoutId,
-          }),
-        );
+      const { events } = await eventStore.readStream(
+        workflowStreamName({
+          workflowName: 'GroupCheckoutWorkflow',
+          workflowId: groupCheckoutId,
+        }),
+      );
 
-        const eventTypes = events.map((e) => e.type);
-        assertThatArray(eventTypes).containsElements([
-          'GroupCheckoutWorkflow:InitiateGroupCheckout',
-          'GroupCheckoutInitiated',
-          'GroupCheckoutWorkflow:GuestCheckedOut',
-          'GroupCheckoutCompleted',
-        ]);
+      const eventTypes = events.map((e) => e.type);
+      assertThatArray(eventTypes).containsElements([
+        'GroupCheckoutWorkflow:InitiateGroupCheckout',
+        'GroupCheckoutInitiated',
+        'GroupCheckoutWorkflow:GuestCheckedOut',
+        'GroupCheckoutCompleted',
+      ]);
 
-        const initiateIndex = eventTypes.indexOf(
-          'GroupCheckoutWorkflow:InitiateGroupCheckout',
-        );
-        const initiatedIndex = eventTypes.indexOf('GroupCheckoutInitiated');
-        assertEqual(
-          initiateIndex < initiatedIndex,
-          true,
-          'Prefixed input should appear before its output',
-        );
+      const initiateIndex = eventTypes.indexOf(
+        'GroupCheckoutWorkflow:InitiateGroupCheckout',
+      );
+      const initiatedIndex = eventTypes.indexOf('GroupCheckoutInitiated');
+      assertEqual(
+        initiateIndex < initiatedIndex,
+        true,
+        'Prefixed input should appear before its output',
+      );
 
-        const guestCheckedOutIndex = eventTypes.indexOf(
-          'GroupCheckoutWorkflow:GuestCheckedOut',
-        );
-        const completedIndex = eventTypes.indexOf('GroupCheckoutCompleted');
-        assertEqual(
-          guestCheckedOutIndex < completedIndex,
-          true,
-          'Prefixed external input should appear before completion output',
-        );
-      } finally {
-        await consumer.close();
-      }
+      const guestCheckedOutIndex = eventTypes.indexOf(
+        'GroupCheckoutWorkflow:GuestCheckedOut',
+      );
+      const completedIndex = eventTypes.indexOf('GroupCheckoutCompleted');
+      assertEqual(
+        guestCheckedOutIndex < completedIndex,
+        true,
+        'Prefixed external input should appear before completion output',
+      );
     },
   );
 });

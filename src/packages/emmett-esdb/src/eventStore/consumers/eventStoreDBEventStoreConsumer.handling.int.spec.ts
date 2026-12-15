@@ -19,7 +19,15 @@ import {
 } from '@event-driven-io/emmett';
 import { BACKWARDS, END, EventStoreDBClient } from '@eventstore/db-client';
 import { v4 as uuid } from 'uuid';
-import { beforeAll, beforeEach, describe, inject, it, vi } from 'vitest';
+import {
+  beforeAll,
+  beforeEach,
+  describe,
+  inject,
+  it,
+  vi,
+  onTestFinished,
+} from 'vitest';
 import {
   getSharedEventStoreDB,
   type SharedEventStoreDB,
@@ -195,11 +203,9 @@ void describe('EventStoreDB event store started consumer', () => {
           },
         });
 
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+        onTestFinished(() => consumer.close());
+
+        await consumer.start();
 
         const { events } = await eventStore.readStream(orderStreamName);
         assertEqual(storeMessageId, events[0]?.metadata.messageId);
@@ -241,12 +247,12 @@ void describe('EventStoreDB event store started consumer', () => {
           }),
         );
 
-        try {
-          await consumer.start();
-        } finally {
+        onTestFinished(async () => {
           await consumer.close();
           await reactorClient.dispose();
-        }
+        });
+
+        await consumer.start();
 
         const { events } = await eventStore.readStream(orderStreamName);
         assertEqual(1, events.length);
@@ -269,28 +275,24 @@ void describe('EventStoreDB event store started consumer', () => {
           vi.spyOn(process.stdout, 'write').mockImplementation(() => true),
           vi.spyOn(process.stderr, 'write').mockImplementation(() => true),
         ];
-        let calls: number | undefined;
 
-        try {
-          const consumer = eventStoreDBEventStoreConsumer({
-            connectionString,
-            from: { stream: streamName },
-          });
-          consumer.reactor<GuestStayEvent>({
-            processorId: uuid(),
-            stopAfter: (event) =>
-              event.metadata.globalPosition === lastEventGlobalPosition,
-            eachMessage: () => {},
-          });
-          try {
-            await consumer.start();
-          } finally {
-            await consumer.close();
-          }
-          calls = outputs.reduce((sum, o) => sum + o.mock.calls.length, 0);
-        } finally {
-          outputs.forEach((o) => o.mockRestore());
-        }
+        onTestFinished(() => outputs.forEach((o) => o.mockRestore()));
+
+        const consumer = eventStoreDBEventStoreConsumer({
+          connectionString,
+          from: { stream: streamName },
+        });
+        consumer.reactor<GuestStayEvent>({
+          processorId: uuid(),
+          stopAfter: (event) =>
+            event.metadata.globalPosition === lastEventGlobalPosition,
+          eachMessage: () => {},
+        });
+        onTestFinished(() => consumer.close());
+
+        await consumer.start();
+
+        const calls = outputs.reduce((sum, o) => sum + o.mock.calls.length, 0);
 
         assertEqual(calls, 0);
       },
@@ -634,44 +636,40 @@ void describe('EventStoreDB event store started consumer', () => {
           await appendGuestCheckedIn();
         const orderStreamName = `order-${uuid()}`;
 
-        try {
-          const consumer = eventStoreDBEventStoreConsumer({
-            connectionString,
-            from: { stream: streamName },
-          });
-          consumer.reactor(
-            eventStoreDBReactor<GuestStayEvent>({
-              processorId: uuid(),
-              client: reactorClient,
-              stopAfter: (event) =>
-                event.metadata.globalPosition === lastEventGlobalPosition,
-              eachMessage: async (event, context) => {
-                await context.session.messageStore.appendToStream(
-                  orderStreamName,
-                  [{ type: 'GuestCheckedOut', data: event.data }],
-                );
-              },
-            }),
-          );
+        onTestFinished(() => reactorClient.dispose());
 
-          try {
-            await consumer.start();
-          } finally {
-            await consumer.close();
-          }
+        const consumer = eventStoreDBEventStoreConsumer({
+          connectionString,
+          from: { stream: streamName },
+        });
+        consumer.reactor(
+          eventStoreDBReactor<GuestStayEvent>({
+            processorId: uuid(),
+            client: reactorClient,
+            stopAfter: (event) =>
+              event.metadata.globalPosition === lastEventGlobalPosition,
+            eachMessage: async (event, context) => {
+              await context.session.messageStore.appendToStream(
+                orderStreamName,
+                [{ type: 'GuestCheckedOut', data: event.data }],
+              );
+            },
+          }),
+        );
 
-          const { events: onConsumerServer } =
-            await eventStore.readStream(orderStreamName);
-          const { events: onReactorServer } =
-            await reactorStore.readStream(orderStreamName);
-          assertDeepEqual(onConsumerServer, []);
-          assertDeepEqual(
-            onReactorServer.map(({ type }) => type),
-            ['GuestCheckedOut'],
-          );
-        } finally {
-          await reactorClient.dispose();
-        }
+        onTestFinished(() => consumer.close());
+
+        await consumer.start();
+
+        const { events: onConsumerServer } =
+          await eventStore.readStream(orderStreamName);
+        const { events: onReactorServer } =
+          await reactorStore.readStream(orderStreamName);
+        assertDeepEqual(onConsumerServer, []);
+        assertDeepEqual(
+          onReactorServer.map(({ type }) => type),
+          ['GuestCheckedOut'],
+        );
       },
     );
   });
@@ -718,20 +716,18 @@ void describe('EventStoreDB event store started consumer', () => {
           },
         });
 
-        try {
-          await consumer.start();
+        onTestFinished(() => consumer.close());
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          const { events: otherStored } =
-            await eventStore.readStream<GuestStayEvent>(otherStreamName);
-          assertDeepEqual(
-            withoutSubscriptionCheckpoint(result),
-            withoutSubscriptionCheckpoint([...stored, ...otherStored]),
-          );
-        } finally {
-          await consumer.close();
-        }
+        await consumer.start();
+
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        const { events: otherStored } =
+          await eventStore.readStream<GuestStayEvent>(otherStreamName);
+        assertDeepEqual(
+          withoutSubscriptionCheckpoint(result),
+          withoutSubscriptionCheckpoint([...stored, ...otherStored]),
+        );
       },
     );
 
@@ -771,18 +767,16 @@ void describe('EventStoreDB event store started consumer', () => {
           },
         });
 
-        try {
-          await consumer.start();
+        onTestFinished(() => consumer.close());
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(
-            withoutSubscriptionCheckpoint(result),
-            withoutSubscriptionCheckpoint(stored),
-          );
-        } finally {
-          await consumer.close();
-        }
+        await consumer.start();
+
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(
+          withoutSubscriptionCheckpoint(result),
+          withoutSubscriptionCheckpoint(stored),
+        );
       },
     );
 
@@ -822,18 +816,16 @@ void describe('EventStoreDB event store started consumer', () => {
         },
       });
 
-      try {
-        await consumer.start();
+      onTestFinished(() => consumer.close());
 
-        const { events: stored } =
-          await eventStore.readStream<NumberRecorded>(streamName);
-        assertDeepEqual(
-          withoutSubscriptionCheckpoint(result),
-          withoutSubscriptionCheckpoint(stored),
-        );
-      } finally {
-        await consumer.close();
-      }
+      await consumer.start();
+
+      const { events: stored } =
+        await eventStore.readStream<NumberRecorded>(streamName);
+      assertDeepEqual(
+        withoutSubscriptionCheckpoint(result),
+        withoutSubscriptionCheckpoint(stored),
+      );
     });
 
     void it(
@@ -889,18 +881,16 @@ void describe('EventStoreDB event store started consumer', () => {
           },
         });
 
-        try {
-          await consumer.start();
+        onTestFinished(() => consumer.close());
 
-          const { events: stored } =
-            await eventStore.readStream<NumberRecorded>(streamName);
-          assertDeepEqual(
-            withoutSubscriptionCheckpoint(result),
-            withoutSubscriptionCheckpoint(stored.slice(0, 1)),
-          );
-        } finally {
-          await consumer.close();
-        }
+        await consumer.start();
+
+        const { events: stored } =
+          await eventStore.readStream<NumberRecorded>(streamName);
+        assertDeepEqual(
+          withoutSubscriptionCheckpoint(result),
+          withoutSubscriptionCheckpoint(stored.slice(0, 1)),
+        );
       },
     );
 
@@ -945,20 +935,18 @@ void describe('EventStoreDB event store started consumer', () => {
           },
         });
 
-        try {
-          await consumer.start();
+        onTestFinished(() => consumer.close());
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          const { events: otherStored } =
-            await eventStore.readStream<GuestStayEvent>(otherStreamName);
-          assertDeepEqual(
-            withoutSubscriptionCheckpoint(result),
-            withoutSubscriptionCheckpoint([...stored, ...otherStored]),
-          );
-        } finally {
-          await consumer.close();
-        }
+        await consumer.start();
+
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        const { events: otherStored } =
+          await eventStore.readStream<GuestStayEvent>(otherStreamName);
+        assertDeepEqual(
+          withoutSubscriptionCheckpoint(result),
+          withoutSubscriptionCheckpoint([...stored, ...otherStored]),
+        );
       },
     );
 
@@ -1000,25 +988,20 @@ void describe('EventStoreDB event store started consumer', () => {
           },
         });
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, events);
+        await eventStore.appendToStream(streamName, events);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(
-            withoutSubscriptionCheckpoint(result),
-            withoutSubscriptionCheckpoint(stored.slice(initialEvents.length)),
-          );
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(
+          withoutSubscriptionCheckpoint(result),
+          withoutSubscriptionCheckpoint(stored.slice(initialEvents.length)),
+        );
       },
     );
 
@@ -1060,25 +1043,20 @@ void describe('EventStoreDB event store started consumer', () => {
           },
         });
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, events);
+        await eventStore.appendToStream(streamName, events);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(
-            withoutSubscriptionCheckpoint(result),
-            withoutSubscriptionCheckpoint(stored.slice(initialEvents.length)),
-          );
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(
+          withoutSubscriptionCheckpoint(result),
+          withoutSubscriptionCheckpoint(stored.slice(initialEvents.length)),
+        );
       },
     );
 
@@ -1136,27 +1114,22 @@ void describe('EventStoreDB event store started consumer', () => {
             },
           });
 
-          let consumerPromise: Promise<void> | undefined;
-          try {
-            consumerPromise = consumer.start();
-            await consumer.whenStarted();
+          void consumer.start();
+          onTestFinished(() => consumer.close());
+          await consumer.whenStarted();
 
-            await appendAndWaitForProjection(from, streamName, events);
+          await appendAndWaitForProjection(from, streamName, events);
 
-            await consumer.whenCaughtUp();
+          await consumer.whenCaughtUp();
 
-            const { events: stored } =
-              await eventStore.readStream<GuestStayEvent>(streamName);
-            assertDeepEqual(
-              withoutSubscriptionCheckpoint(result),
-              withoutSubscriptionCheckpoint(
-                expectedEvents(stored.slice(initialEvents.length)),
-              ),
-            );
-          } finally {
-            await consumer.close();
-            await consumerPromise;
-          }
+          const { events: stored } =
+            await eventStore.readStream<GuestStayEvent>(streamName);
+          assertDeepEqual(
+            withoutSubscriptionCheckpoint(result),
+            withoutSubscriptionCheckpoint(
+              expectedEvents(stored.slice(initialEvents.length)),
+            ),
+          );
         },
       );
     });
@@ -1240,24 +1213,22 @@ void describe('EventStoreDB event store started consumer', () => {
             },
           });
 
-          let recreatedConsumerPromise: Promise<void> | undefined;
-          try {
-            recreatedConsumerPromise = recreatedConsumer.start();
-            await recreatedConsumer.whenCaughtUp();
-            await recreatedConsumerPromise;
-
-            const { events: stored } =
-              await eventStore.readStream<GuestStayEvent>(streamName);
-            assertDeepEqual(
-              withoutSubscriptionCheckpoint(secondResult),
-              withoutSubscriptionCheckpoint(
-                stored.slice(initialEvents.length + firstBatch.length),
-              ),
-            );
-          } finally {
+          const recreatedConsumerPromise = recreatedConsumer.start();
+          onTestFinished(async () => {
             await recreatedConsumer.close();
             await recreatedConsumerPromise;
-          }
+          });
+          await recreatedConsumer.whenCaughtUp();
+          await recreatedConsumerPromise;
+
+          const { events: stored } =
+            await eventStore.readStream<GuestStayEvent>(streamName);
+          assertDeepEqual(
+            withoutSubscriptionCheckpoint(secondResult),
+            withoutSubscriptionCheckpoint(
+              stored.slice(initialEvents.length + firstBatch.length),
+            ),
+          );
         },
       );
     });
@@ -1329,16 +1300,11 @@ void describe('EventStoreDB event store started consumer', () => {
             },
           });
 
-          let secondConsumerPromise: Promise<void> | undefined;
-          try {
-            secondConsumerPromise = secondConsumer.start();
-            await secondConsumer.whenStarted();
-            await eventStore.appendToStream(streamName, secondNewEvents);
-            await secondConsumer.whenCaughtUp();
-          } finally {
-            await secondConsumer.close();
-            await secondConsumerPromise;
-          }
+          void secondConsumer.start();
+          onTestFinished(() => secondConsumer.close());
+          await secondConsumer.whenStarted();
+          await eventStore.appendToStream(streamName, secondNewEvents);
+          await secondConsumer.whenCaughtUp();
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1407,29 +1373,24 @@ void describe('EventStoreDB event store started consumer', () => {
             },
           });
 
-          let consumerPromise: Promise<void> | undefined;
-          try {
-            consumerPromise = consumer.start();
-            await consumer.whenStarted();
+          void consumer.start();
+          onTestFinished(() => consumer.close());
+          await consumer.whenStarted();
 
-            await eventStore.appendToStream(streamName, newEvents);
+          await eventStore.appendToStream(streamName, newEvents);
 
-            await consumer.whenCaughtUp();
+          await consumer.whenCaughtUp();
 
-            const { events: stored } =
-              await eventStore.readStream<GuestStayEvent>(streamName);
-            assertDeepEqual(
-              withoutSubscriptionCheckpoint(fromBeginning),
-              withoutSubscriptionCheckpoint(stored),
-            );
-            assertDeepEqual(
-              withoutSubscriptionCheckpoint(fromEnd),
-              withoutSubscriptionCheckpoint(stored.slice(initialEvents.length)),
-            );
-          } finally {
-            await consumer.close();
-            await consumerPromise;
-          }
+          const { events: stored } =
+            await eventStore.readStream<GuestStayEvent>(streamName);
+          assertDeepEqual(
+            withoutSubscriptionCheckpoint(fromBeginning),
+            withoutSubscriptionCheckpoint(stored),
+          );
+          assertDeepEqual(
+            withoutSubscriptionCheckpoint(fromEnd),
+            withoutSubscriptionCheckpoint(stored.slice(initialEvents.length)),
+          );
         },
       );
     });
@@ -1468,18 +1429,16 @@ void describe('EventStoreDB event store started consumer', () => {
             },
           });
 
-          try {
-            await consumer.start();
+          onTestFinished(() => consumer.close());
 
-            const { events: stored } =
-              await eventStore.readStream<GuestStayEvent>(streamName);
-            assertDeepEqual(
-              withoutSubscriptionCheckpoint(result),
-              withoutSubscriptionCheckpoint(stored),
-            );
-          } finally {
-            await consumer.close();
-          }
+          await consumer.start();
+
+          const { events: stored } =
+            await eventStore.readStream<GuestStayEvent>(streamName);
+          assertDeepEqual(
+            withoutSubscriptionCheckpoint(result),
+            withoutSubscriptionCheckpoint(stored),
+          );
         },
       );
 
@@ -1512,25 +1471,20 @@ void describe('EventStoreDB event store started consumer', () => {
             { type: 'GuestCheckedOut', data: { guestId } },
           ];
 
-          let consumerPromise: Promise<void> | undefined;
-          try {
-            consumerPromise = consumer.start();
-            await consumer.whenStarted();
+          void consumer.start();
+          onTestFinished(() => consumer.close());
+          await consumer.whenStarted();
 
-            await appendAndWaitForProjection(subscription, streamName, events);
+          await appendAndWaitForProjection(subscription, streamName, events);
 
-            await consumer.whenCaughtUp();
+          await consumer.whenCaughtUp();
 
-            const { events: stored } =
-              await eventStore.readStream<GuestStayEvent>(streamName);
-            assertDeepEqual(
-              withoutSubscriptionCheckpoint(result),
-              withoutSubscriptionCheckpoint(stored),
-            );
-          } finally {
-            await consumer.close();
-            await consumerPromise;
-          }
+          const { events: stored } =
+            await eventStore.readStream<GuestStayEvent>(streamName);
+          assertDeepEqual(
+            withoutSubscriptionCheckpoint(result),
+            withoutSubscriptionCheckpoint(stored),
+          );
         },
       );
 
@@ -1575,25 +1529,20 @@ void describe('EventStoreDB event store started consumer', () => {
             },
           });
 
-          let consumerPromise: Promise<void> | undefined;
-          try {
-            consumerPromise = consumer.start();
-            await consumer.whenStarted();
+          void consumer.start();
+          onTestFinished(() => consumer.close());
+          await consumer.whenStarted();
 
-            await appendAndWaitForProjection(subscription, streamName, events);
+          await appendAndWaitForProjection(subscription, streamName, events);
 
-            await consumer.whenCaughtUp();
+          await consumer.whenCaughtUp();
 
-            const { events: stored } =
-              await eventStore.readStream<GuestStayEvent>(streamName);
-            assertDeepEqual(
-              withoutSubscriptionCheckpoint(result),
-              withoutSubscriptionCheckpoint(stored),
-            );
-          } finally {
-            await consumer.close();
-            await consumerPromise;
-          }
+          const { events: stored } =
+            await eventStore.readStream<GuestStayEvent>(streamName);
+          assertDeepEqual(
+            withoutSubscriptionCheckpoint(result),
+            withoutSubscriptionCheckpoint(stored),
+          );
         },
       );
 
@@ -1644,24 +1593,24 @@ void describe('EventStoreDB event store started consumer', () => {
 
           result = [];
 
-          try {
-            consumerPromise = consumer.start();
-            await consumer.whenStarted();
-
-            await appendAndWaitForProjection(subscription, streamName, events);
-
-            await consumer.whenCaughtUp();
-
-            const { events: stored } =
-              await eventStore.readStream<GuestStayEvent>(streamName);
-            assertDeepEqual(
-              withoutSubscriptionCheckpoint(result),
-              withoutSubscriptionCheckpoint(stored.slice(initialEvents.length)),
-            );
-          } finally {
+          onTestFinished(async () => {
             await consumer.close();
             await consumerPromise;
-          }
+          });
+
+          consumerPromise = consumer.start();
+          await consumer.whenStarted();
+
+          await appendAndWaitForProjection(subscription, streamName, events);
+
+          await consumer.whenCaughtUp();
+
+          const { events: stored } =
+            await eventStore.readStream<GuestStayEvent>(streamName);
+          assertDeepEqual(
+            withoutSubscriptionCheckpoint(result),
+            withoutSubscriptionCheckpoint(stored.slice(initialEvents.length)),
+          );
         },
       );
 
@@ -1726,25 +1675,20 @@ void describe('EventStoreDB event store started consumer', () => {
           });
           newConsumer.reactor<GuestStayEvent>(processorOptions);
 
-          let newConsumerPromise: Promise<void> | undefined;
-          try {
-            newConsumerPromise = newConsumer.start();
-            await newConsumer.whenStarted();
+          void newConsumer.start();
+          onTestFinished(() => newConsumer.close());
+          await newConsumer.whenStarted();
 
-            await appendAndWaitForProjection(subscription, streamName, events);
+          await appendAndWaitForProjection(subscription, streamName, events);
 
-            await newConsumer.whenCaughtUp();
+          await newConsumer.whenCaughtUp();
 
-            const { events: stored } =
-              await eventStore.readStream<GuestStayEvent>(streamName);
-            assertDeepEqual(
-              withoutSubscriptionCheckpoint(result),
-              withoutSubscriptionCheckpoint(stored.slice(initialEvents.length)),
-            );
-          } finally {
-            await newConsumer.close();
-            await newConsumerPromise;
-          }
+          const { events: stored } =
+            await eventStore.readStream<GuestStayEvent>(streamName);
+          assertDeepEqual(
+            withoutSubscriptionCheckpoint(result),
+            withoutSubscriptionCheckpoint(stored.slice(initialEvents.length)),
+          );
         },
       );
     });
