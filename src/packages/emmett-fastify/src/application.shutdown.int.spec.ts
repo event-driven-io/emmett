@@ -3,6 +3,7 @@ import {
   assertFalse,
   assertRejects,
   asyncAwaiter,
+  exitOnShutdown,
   onShutdown,
 } from '@event-driven-io/emmett';
 import { pongoClient } from '@event-driven-io/pongo';
@@ -58,5 +59,15 @@ void describe('startAPI on process shutdown', () => {
     await assertRejects(carts.findOne({}), (error: Error) =>
       error.message.includes('pool has been closed'),
     );
+  });
+
+  // Skipped because process.exit would end the Vitest worker. It still compiles, so the documented call follows API changes.
+  void it.skip('exits the process after the shutdown steps', async () => {
+    // #region fastify-exit-on-shutdown
+    exitOnShutdown({ timeoutInMs: 10_000 });
+
+    const app = await getApplication({});
+    await startAPI(app, { port: 3000 });
+    // #endregion fastify-exit-on-shutdown
   });
 });
