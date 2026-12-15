@@ -16,7 +16,7 @@ import {
 import { getPostgreSQLStartedContainer } from '@event-driven-io/emmett-testcontainers/postgresql';
 import type { Readable } from 'stream';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import { pgEventStoreDriver } from '../pg';
 import { tableExists } from '../testing/schemaObjects';
 import type { ProductItemAdded } from '../testing/shoppingCart.domain';
@@ -267,11 +267,9 @@ void describe('PostgreSQL event store used by a database role that cannot create
       schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
       projections: projection ? [{ type: 'async', projection }] : [],
     });
-    try {
-      await owner.schema.migrate();
-    } finally {
-      await owner.close();
-    }
+    onTestFinished(() => owner.close());
+
+    await owner.schema.migrate();
   };
 
   const connectionStringOfRoleWithoutCreate = async (
@@ -323,13 +321,11 @@ void describe('PostgreSQL event store used by a database role that cannot create
       connectionString: roleConnectionString,
       driver: pgDumboDriver,
     });
-    try {
-      await role.execute.query(SQL`SELECT ${SQL.literal(startMarker)}`);
-      await action();
-      await role.execute.query(SQL`SELECT ${SQL.literal(endMarker)}`);
-    } finally {
-      await role.close();
-    }
+    onTestFinished(() => role.close());
+
+    await role.execute.query(SQL`SELECT ${SQL.literal(startMarker)}`);
+    await action();
+    await role.execute.query(SQL`SELECT ${SQL.literal(endMarker)}`);
 
     await serverLogged(endMarker);
 
@@ -355,17 +351,15 @@ void describe('PostgreSQL event store used by a database role that cannot create
     });
 
     void consumer.start();
-    try {
-      await consumer.whenStarted();
+    onTestFinished(() => consumer.close());
 
-      await store.appendToStream(`shopping_cart-${uuid()}`, [
-        { type: 'ProductItemAdded', data: { productItem } },
-      ]);
+    await consumer.whenStarted();
 
-      await consumer.whenCaughtUp();
-    } finally {
-      await consumer.close();
-    }
+    await store.appendToStream(`shopping_cart-${uuid()}`, [
+      { type: 'ProductItemAdded', data: { productItem } },
+    ]);
+
+    await consumer.whenCaughtUp();
   };
 
   const rowsInTable = (

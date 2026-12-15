@@ -830,22 +830,20 @@ void describe('createEventStoreSchema sharing a database with a configured schem
       },
     });
 
-    try {
-      await configuredStore.appendToStream(streamName, [
-        {
-          type: 'ProductItemAdded',
-          data: {
-            productItem: {
-              productId: 'sku-configured',
-              quantity: 1,
-              price: 10,
-            },
+    onTestFinished(() => configuredStore.close());
+
+    await configuredStore.appendToStream(streamName, [
+      {
+        type: 'ProductItemAdded',
+        data: {
+          productItem: {
+            productId: 'sku-configured',
+            quantity: 1,
+            price: 10,
           },
         },
-      ]);
-    } finally {
-      await configuredStore.close();
-    }
+      },
+    ]);
 
     const defaultStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,

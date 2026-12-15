@@ -52,14 +52,12 @@ void describe('Pongo projection sharing the event store transaction', () => {
       const collectionName = uniqueCollectionName();
 
       const migratingStore = storeWith(collectionName, []);
-      try {
-        await migratingStore.appendToStream<ProductItemAdded>(
-          `shopping_cart:${uuid()}`,
-          [{ type: 'ProductItemAdded', data: { quantity: 1 } }],
-        );
-      } finally {
-        await migratingStore.close();
-      }
+      onTestFinished(() => migratingStore.close());
+
+      await migratingStore.appendToStream<ProductItemAdded>(
+        `shopping_cart:${uuid()}`,
+        [{ type: 'ProductItemAdded', data: { quantity: 1 } }],
+      );
 
       const store = storeWith(collectionName, [failingProjection()]);
       onTestFinished(() => store.close());
@@ -182,14 +180,12 @@ void describe('Pongo projection sharing the event store transaction', () => {
       database,
     });
 
-    try {
-      return await pongo
-        .db()
-        .collection<ShoppingCartSummary>(collectionName)
-        .findOne({ _id: streamName });
-    } finally {
-      await pongo.close();
-    }
+    onTestFinished(() => pongo.close());
+
+    return await pongo
+      .db()
+      .collection<ShoppingCartSummary>(collectionName)
+      .findOne({ _id: streamName });
   };
 });
 

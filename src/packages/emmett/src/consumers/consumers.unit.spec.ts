@@ -987,6 +987,30 @@ void describe('consumer', () => {
     assertEqual(closeHookCalls, 1);
   });
 
+  void it('closes the source and runs the close hook once when closed twice', async () => {
+    const { source, state: sourceState } = testSource([]);
+    const { processor } = testProcessor('a');
+
+    let closeHookCalls = 0;
+
+    const messageConsumer = testConsumer({
+      source,
+      processors: [processor],
+      hooks: {
+        onClose: () => {
+          closeHookCalls++;
+          return Promise.resolve();
+        },
+      },
+    });
+
+    await messageConsumer.close();
+    await messageConsumer.close();
+
+    assertEqual(1, sourceState.closed);
+    assertEqual(1, closeHookCalls);
+  });
+
   void it('runs the init hook once before the processors initialise', async () => {
     const { source } = testSource([caughtUpAt('0')]);
     const { processor } = testProcessor('a');
@@ -1036,12 +1060,9 @@ void describe('consumer', () => {
       },
     });
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    onTestFinished(() => log.mockRestore());
 
-    try {
-      await assertRejects(messageConsumer.start(), failure);
-    } finally {
-      log.mockRestore();
-    }
+    await assertRejects(messageConsumer.start(), failure);
 
     await messageConsumer.start();
 
@@ -1182,11 +1203,10 @@ void describe('consumer reading the source again', () => {
       },
     });
 
-    const started = consumer.start();
+    void consumer.start();
     await firstReadFailed.wait;
 
     await consumer.stop();
-    await started;
 
     assertEqual(reads.length, 1);
   });
@@ -1435,11 +1455,10 @@ void describe('consumer observability', () => {
       }),
     )
       .when(async (consumer, { meter }) => {
-        const running = consumer.start();
+        void consumer.start();
         await consumer.whenStarted();
         await meter.collect();
         await consumer.stop();
-        await running;
         return meter.gauges.map(({ name }) => name);
       })
       .then(({ result: gauges }) =>
@@ -1467,11 +1486,10 @@ void describe('consumer observability', () => {
       }),
     )
       .when(async (consumer, { meter }) => {
-        const running = consumer.start();
+        void consumer.start();
         await consumer.whenProcessed(ProcessorCheckpoint('1'));
         await meter.collect();
         await consumer.stop();
-        await running;
         return meter.gauges.map(({ name, value }) => ({ name, value }));
       })
       .then(({ result }) =>
@@ -1512,11 +1530,10 @@ void describe('consumer observability', () => {
       }),
     )
       .when(async (consumer, { meter }) => {
-        const running = consumer.start();
+        void consumer.start();
         await consumer.whenProcessed(ProcessorCheckpoint('1'));
         await meter.collect();
         await consumer.stop();
-        await running;
         return meter.gauges
           .filter(({ name }) => name === EmmettMetrics.processor.lag.count.name)
           .map(({ value, attributes }) => ({
@@ -1558,11 +1575,10 @@ void describe('consumer observability', () => {
       }),
     )
       .when(async (consumer, { meter }) => {
-        const running = consumer.start();
+        void consumer.start();
         await consumer.whenProcessed(ProcessorCheckpoint('1'));
         await meter.collect();
         await consumer.stop();
-        await running;
         return meter.gauges
           .filter(({ name }) => name === EmmettMetrics.processor.lag.count.name)
           .map(({ value }) => value);

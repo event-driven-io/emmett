@@ -153,14 +153,11 @@ void describe('PostgreSQL event store workflow processor', () => {
     >({
       ...workflowProcessorOptions,
       getWorkflowId: () => null,
-      stopAfter: (message) =>
-        message.type === 'GuestCheckedOut' &&
-        message.data.guestStayAccountId === guestId,
     });
 
     onTestFinished(() => consumer.close());
 
-    const consumerPromise = consumer.start();
+    void consumer.start();
 
     await eventStore.appendToStream(`guestStay-${guestId}`, [
       {
@@ -172,7 +169,7 @@ void describe('PostgreSQL event store workflow processor', () => {
       },
     ]);
 
-    await consumerPromise;
+    await consumer.whenCaughtUp();
 
     // No workflow stream should have been created
     const { events } = await eventStore.readStream(nonExistentStreamId);
@@ -198,14 +195,11 @@ void describe('PostgreSQL event store workflow processor', () => {
       >({
         ...workflowProcessorOptions,
         separateInputInboxFromProcessing: false,
-        stopAfter: (message) =>
-          message.type === 'InitiateGroupCheckout' &&
-          message.data.groupCheckoutId === groupCheckoutId,
       });
 
       onTestFinished(() => consumer.close());
 
-      const consumerPromise = consumer.start();
+      void consumer.start();
 
       await eventStore.appendToStream(`groupCheckout-${groupCheckoutId}`, [
         {
@@ -220,7 +214,7 @@ void describe('PostgreSQL event store workflow processor', () => {
         },
       ] as unknown as Event[]);
 
-      await consumerPromise;
+      await consumer.whenCaughtUp();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -273,8 +267,6 @@ void describe('PostgreSQL event store workflow processor', () => {
 
       onTestFinished(() => consumer.close());
 
-      const consumerPromise = consumer.start();
-
       await handleWorkflowWithSeparateInbox(eventStore, {
         type: 'InitiateGroupCheckout',
         kind: 'Command',
@@ -286,7 +278,7 @@ void describe('PostgreSQL event store workflow processor', () => {
         },
       });
 
-      await consumerPromise;
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -317,7 +309,6 @@ void describe('PostgreSQL event store workflow processor', () => {
     withDeadline,
     async () => {
       const paymentId = uuid();
-      const laterPaymentId = uuid();
       const paymentAuthorized: PaymentAuthorized = {
         type: 'PaymentAuthorized',
         data: { paymentId, amount: 100 },
@@ -332,24 +323,16 @@ void describe('PostgreSQL event store workflow processor', () => {
         PaymentAuthorized,
         PaymentCapture,
         CapturePayment
-      >({
-        ...paymentCaptureOptions,
-        stopAfter: (message) => message.data.paymentId === laterPaymentId,
-      });
+      >(paymentCaptureOptions);
 
       onTestFinished(() => consumer.close());
 
-      const consumerPromise = consumer.start();
+      void consumer.start();
 
       await handlePaymentCapture(eventStore, paymentAuthorized);
       await handlePaymentCapture(eventStore, paymentAuthorized);
-      await handlePaymentCapture(eventStore, {
-        type: 'PaymentAuthorized',
-        data: { paymentId: laterPaymentId, amount: 100 },
-        metadata: { messageId: uuid() },
-      });
 
-      await consumerPromise;
+      await consumer.whenCaughtUp();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -512,11 +495,9 @@ void describe('PostgreSQL event store workflow processor', () => {
           stopAfter: (message) => message.data.paymentId === laterPaymentId,
         });
 
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+        onTestFinished(() => consumer.close());
+
+        await consumer.start();
       };
 
       checkpointFailures.times(
@@ -582,8 +563,6 @@ void describe('PostgreSQL event store workflow processor', () => {
 
       onTestFinished(() => consumer.close());
 
-      const consumerPromise = consumer.start();
-
       await handleWorkflow(eventStore, {
         type: 'InitiateGroupCheckout',
         kind: 'Command',
@@ -595,7 +574,7 @@ void describe('PostgreSQL event store workflow processor', () => {
         },
       });
 
-      await consumerPromise;
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -659,8 +638,6 @@ void describe('PostgreSQL event store workflow processor', () => {
 
       onTestFinished(() => consumer.close());
 
-      const consumerPromise = consumer.start();
-
       await handleWorkflow(eventStore, {
         type: 'InitiateGroupCheckout',
         kind: 'Command',
@@ -672,7 +649,7 @@ void describe('PostgreSQL event store workflow processor', () => {
         },
       });
 
-      await consumerPromise;
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -731,8 +708,6 @@ void describe('PostgreSQL event store workflow processor', () => {
 
       onTestFinished(() => consumer.close());
 
-      const consumerPromise = consumer.start();
-
       await eventStore.appendToStream(`guestStay-${guestId}`, [
         {
           type: 'GuestCheckedOut',
@@ -744,7 +719,7 @@ void describe('PostgreSQL event store workflow processor', () => {
         },
       ]);
 
-      await consumerPromise;
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({

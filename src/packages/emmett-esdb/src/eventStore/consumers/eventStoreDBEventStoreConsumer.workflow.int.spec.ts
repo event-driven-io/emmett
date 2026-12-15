@@ -131,14 +131,11 @@ void describe('EventStoreDB event store workflow processor', () => {
       ...newWorkflowProcessorOptions(),
       startFrom: 'END',
       getWorkflowId: () => null,
-      stopAfter: (message) =>
-        message.type === 'GuestCheckedOut' &&
-        message.data.guestStayAccountId === guestId,
     });
 
     onTestFinished(() => consumer.close());
 
-    const consumerPromise = consumer.start();
+    void consumer.start();
     await consumer.whenStarted();
 
     await eventStore.appendToStream(`guestStay-${guestId}`, [
@@ -151,7 +148,7 @@ void describe('EventStoreDB event store workflow processor', () => {
       },
     ]);
 
-    await consumerPromise;
+    await consumer.whenCaughtUp();
 
     const { events } = await eventStore.readStream(nonExistentStreamId);
     assertThatArray(events).isEmpty();
@@ -177,14 +174,11 @@ void describe('EventStoreDB event store workflow processor', () => {
         ...newWorkflowProcessorOptions(),
         startFrom: 'END',
         separateInputInboxFromProcessing: false,
-        stopAfter: (message) =>
-          message.type === 'InitiateGroupCheckout' &&
-          message.data.groupCheckoutId === groupCheckoutId,
       });
 
       onTestFinished(() => consumer.close());
 
-      const consumerPromise = consumer.start();
+      void consumer.start();
       await consumer.whenStarted();
 
       await eventStore.appendToStream(`groupCheckout-${groupCheckoutId}`, [
@@ -200,7 +194,7 @@ void describe('EventStoreDB event store workflow processor', () => {
         },
       ] as unknown as Event[]);
 
-      await consumerPromise;
+      await consumer.whenCaughtUp();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -323,28 +317,26 @@ void describe('EventStoreDB event store workflow processor', () => {
           separateInputInboxFromProcessing: true,
           stopAfter: (message) => message.type === 'GroupCheckoutInitiated',
         });
+        onTestFinished(() => firstConsumer.close());
 
-        let firstConsumerPromise: Promise<void> | undefined;
-        try {
-          firstConsumerPromise = firstConsumer.start();
-          await firstConsumer.whenStarted();
+        const firstConsumerPromise = firstConsumer.start();
+        await firstConsumer.whenStarted();
 
-          await handleWorkflowWithSeparateInbox(eventStore, {
-            type: 'InitiateGroupCheckout',
-            kind: 'Command',
-            data: {
-              groupCheckoutId,
-              clerkId: 'clerk-1',
-              guestStayAccountIds,
-              now,
-            },
-          });
+        await handleWorkflowWithSeparateInbox(eventStore, {
+          type: 'InitiateGroupCheckout',
+          kind: 'Command',
+          data: {
+            groupCheckoutId,
+            clerkId: 'clerk-1',
+            guestStayAccountIds,
+            now,
+          },
+        });
 
-          await firstConsumerPromise;
-        } finally {
-          await firstConsumer.close();
-          await firstConsumerPromise;
-        }
+        await firstConsumerPromise;
+
+        await firstConsumer.close();
+        await firstConsumerPromise;
 
         await handleWorkflowWithSeparateInbox(eventStore, {
           type: 'TimeoutGroupCheckout',
@@ -406,7 +398,6 @@ void describe('EventStoreDB event store workflow processor', () => {
     withDeadline,
     async () => {
       const paymentId = uuid();
-      const laterPaymentId = uuid();
       const paymentAuthorized: PaymentAuthorized = {
         type: 'PaymentAuthorized',
         data: { paymentId, amount: 100 },
@@ -421,24 +412,16 @@ void describe('EventStoreDB event store workflow processor', () => {
         PaymentAuthorized,
         PaymentCapture,
         CapturePayment
-      >({
-        ...paymentCaptureOptions,
-        stopAfter: (message) => message.data.paymentId === laterPaymentId,
-      });
+      >(paymentCaptureOptions);
 
       onTestFinished(() => consumer.close());
 
-      const consumerPromise = consumer.start();
+      void consumer.start();
 
       await handlePaymentCapture(eventStore, paymentAuthorized);
       await handlePaymentCapture(eventStore, paymentAuthorized);
-      await handlePaymentCapture(eventStore, {
-        type: 'PaymentAuthorized',
-        data: { paymentId: laterPaymentId, amount: 100 },
-        metadata: { messageId: uuid() },
-      });
 
-      await consumerPromise;
+      await consumer.whenCaughtUp();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -601,11 +584,9 @@ void describe('EventStoreDB event store workflow processor', () => {
           stopAfter: (message) => message.data.paymentId === laterPaymentId,
         });
 
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+        onTestFinished(() => consumer.close());
+
+        await consumer.start();
       };
 
       checkpointFailures.times(

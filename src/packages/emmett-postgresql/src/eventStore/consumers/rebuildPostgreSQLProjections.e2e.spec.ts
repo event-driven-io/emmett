@@ -184,11 +184,11 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
             pulling: { batchSize: 1 },
           });
 
-          try {
-            await consumer1.start();
-          } finally {
-            await consumer1.close();
-          }
+          onTestFinished(() => consumer1.close());
+
+          await consumer1.start();
+
+          await consumer1.close();
 
           assertDeepEqual(processedCount(), 5);
           assertDeepEqual(await rowCount(pool), 5);

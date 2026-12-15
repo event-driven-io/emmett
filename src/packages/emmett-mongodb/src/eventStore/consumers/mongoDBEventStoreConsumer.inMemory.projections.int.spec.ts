@@ -184,15 +184,12 @@ void describe('mongoDB event store started consumer', () => {
             }),
           ],
         });
+        onTestFinished(() => capturingConsumer.close());
 
-        let capturingPromise: Promise<void> | undefined;
-        try {
-          capturingPromise = capturingConsumer.start();
-          await capturingConsumer.whenCaughtUp();
-        } finally {
-          await capturingConsumer.close();
-          await capturingPromise;
-        }
+        void capturingConsumer.start();
+        await capturingConsumer.whenCaughtUp();
+
+        await capturingConsumer.close();
 
         const events: ShoppingCartSummaryEvent[] = [
           { type: 'ProductItemAdded', data: { productItem } },
@@ -378,11 +375,11 @@ void describe('mongoDB event store started consumer', () => {
           clientOptions: { directConnection: true },
           processors: [inMemoryProcessor],
         });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+        onTestFinished(() => consumer.close());
+
+        await consumer.start();
+
+        await consumer.close();
 
         const newInMemoryProcessor =
           inMemoryProjector<ShoppingCartSummaryEvent>({

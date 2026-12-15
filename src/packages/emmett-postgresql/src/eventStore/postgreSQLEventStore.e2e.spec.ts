@@ -174,6 +174,29 @@ void describe('PostgreSQLEventStore', () => {
     assertEqual(1n, result.nextExpectedStreamVersion);
   });
 
+  void it('keeps appending through a store when another store on the same connection string is closed twice', async () => {
+    const closedTwice = getPostgreSQLEventStore({
+      driver: pgEventStoreDriver,
+      connectionString,
+    });
+
+    await closedTwice.close();
+    await closedTwice.close();
+
+    const result = await eventStore.appendToStream<ShoppingCartEvent>(
+      shoppingCartId,
+      [
+        {
+          type: 'ProductItemAdded',
+          data: { productItem },
+          metadata: { clientId },
+        },
+      ],
+    );
+
+    assertEqual(1n, result.nextExpectedStreamVersion);
+  });
+
   void it('should create schema only once with session', async () => {
     await eventStore.appendToStream<ShoppingCartEvent>(shoppingCartId, [
       {
@@ -1245,21 +1268,19 @@ void describe('PostgreSQLEventStore', () => {
 
     const storedRows = async (streamName: string) => {
       const pool = dumbo({ connectionString, driver: pgDumboDriver });
-      try {
-        return (
-          await pool.execute.query<{
-            created: Date;
-            message_metadata: Record<string, unknown>;
-          }>(
-            SQL`SELECT created, message_metadata FROM emt_messages WHERE stream_id = ${streamName} ORDER BY stream_position`,
-          )
-        ).rows.map(({ created, message_metadata }) => ({
-          created: new Date(created),
-          hasMetadataTimestamp: 'timestamp' in message_metadata,
-        }));
-      } finally {
-        await pool.close();
-      }
+      onTestFinished(() => pool.close());
+
+      return (
+        await pool.execute.query<{
+          created: Date;
+          message_metadata: Record<string, unknown>;
+        }>(
+          SQL`SELECT created, message_metadata FROM emt_messages WHERE stream_id = ${streamName} ORDER BY stream_position`,
+        )
+      ).rows.map(({ created, message_metadata }) => ({
+        created: new Date(created),
+        hasMetadataTimestamp: 'timestamp' in message_metadata,
+      }));
     };
 
     void it('stores the store clock time as the created time and reads it back as the timestamp', async () => {

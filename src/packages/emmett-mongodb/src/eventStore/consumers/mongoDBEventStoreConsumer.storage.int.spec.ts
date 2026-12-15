@@ -203,16 +203,15 @@ void describe('MongoDB event store consumer with a custom database name', () => 
           if (message.metadata.streamName === streamName)
             received.push(message);
         },
-        stopAfter: isHandledEvent(streamName),
       });
 
       onTestFinished(() => consumer.close());
 
-      const consumerPromise = consumer.start();
+      void consumer.start();
 
       await appendProductItem(customStore, streamName);
 
-      await consumerPromise;
+      await consumer.whenCaughtUp();
 
       await assertReceivedFromCustomDatabase(received, streamName);
     },
@@ -316,8 +315,6 @@ void describe('MongoDB event store consumer with a custom database name', () => 
 
       onTestFinished(() => consumer.close());
 
-      const consumerPromise = consumer.start();
-
       await handleWorkflowWithSeparateInbox(customStore, {
         type: 'InitiateGroupCheckout',
         kind: 'Command',
@@ -329,7 +326,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         },
       });
 
-      await consumerPromise;
+      await consumer.start();
 
       const { events } = await customStore.readStream(
         workflowStreamName({
@@ -426,11 +423,11 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         stopAfter: isHandledEvent(streamName),
       });
 
-      try {
-        await initialConsumer.start();
-      } finally {
-        await initialConsumer.close();
-      }
+      onTestFinished(() => initialConsumer.close());
+
+      await initialConsumer.start();
+
+      await initialConsumer.close();
 
       await appendProductItem(customStore, streamName);
 
@@ -557,8 +554,6 @@ void describe('MongoDB event store consumer with a custom database name', () => 
 
       onTestFinished(() => consumer.close());
 
-      const consumerPromise = consumer.start();
-
       await handleWorkflowWithSeparateInbox(customStore, {
         type: 'InitiateGroupCheckout',
         kind: 'Command',
@@ -570,7 +565,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         },
       });
 
-      await consumerPromise;
+      await consumer.start();
 
       const inCustomDatabase = await readProcessorCheckpoint(client, {
         processorId,
@@ -612,16 +607,15 @@ void describe('MongoDB event store consumer with a custom database name', () => 
             [{ type: 'ProductItemAdded', data: message.data }],
           );
         },
-        stopAfter: isHandledEvent(streamName),
       });
 
       onTestFinished(() => consumer.close());
 
-      const consumerPromise = consumer.start();
+      void consumer.start();
 
       await appendProductItem(customStore, streamName);
 
-      await consumerPromise;
+      await consumer.whenCaughtUp();
 
       const { actual, expected } = await appendedEvents(
         customStore,
@@ -825,8 +819,6 @@ void describe('MongoDB event store consumer with a custom database name', () => 
 
       onTestFinished(() => consumer.close());
 
-      const consumerPromise = consumer.start();
-
       await handleWorkflowWithSeparateInbox(customStore, {
         type: 'InitiateGroupCheckout',
         kind: 'Command',
@@ -838,7 +830,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         },
       });
 
-      await consumerPromise;
+      await consumer.start();
 
       const { events } = await otherStore.readStream(workflowStream);
       const { events: inCustomDatabase } =

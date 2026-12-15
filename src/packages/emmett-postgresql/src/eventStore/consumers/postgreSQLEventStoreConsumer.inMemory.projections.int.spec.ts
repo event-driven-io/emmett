@@ -375,11 +375,11 @@ void describe('PostgreSQL event store started consumer', () => {
         );
 
         // When
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+        onTestFinished(() => consumer.close());
+
+        await consumer.start();
+
+        await consumer.close();
 
         const newConsumer = postgreSQLEventStoreConsumer({
           connectionString,

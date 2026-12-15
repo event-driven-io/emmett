@@ -129,8 +129,6 @@ void describe('SQLite processor transaction handling', () => {
       // When
       onTestFinished(() => consumer.close());
 
-      const consumerPromise = consumer.start();
-
       await handleWorkflowWithSeparateInbox(eventStore, {
         type: 'InitiateGroupCheckout',
         kind: 'Command',
@@ -142,7 +140,7 @@ void describe('SQLite processor transaction handling', () => {
         },
       });
 
-      await consumerPromise;
+      await consumer.start();
 
       // Then
       assertEqual(1, reactorMessageStores.length);

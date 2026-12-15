@@ -541,11 +541,9 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
       eachMessage: () => {},
     });
 
-    try {
-      await consumer.start();
-    } finally {
-      await consumer.close();
-    }
+    onTestFinished(() => consumer.close());
+
+    await consumer.start();
 
     const pool = d1Pool({ database });
 

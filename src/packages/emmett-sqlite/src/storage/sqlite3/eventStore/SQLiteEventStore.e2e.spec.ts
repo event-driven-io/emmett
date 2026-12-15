@@ -1239,22 +1239,20 @@ void describe('SQLiteEventStore', () => {
 
     const storedRows = async (streamName: string) => {
       const pool = sqlite3Pool({ fileName });
-      try {
-        return (
-          await pool.execute.query<{
-            created: string;
-            message_metadata: string;
-          }>(
-            SQL`SELECT created, message_metadata FROM emt_messages WHERE stream_id = ${streamName} ORDER BY stream_position`,
-          )
-        ).rows.map(({ created, message_metadata }) => ({
-          created,
-          hasMetadataTimestamp:
-            'timestamp' in (JSON.parse(message_metadata) as object),
-        }));
-      } finally {
-        await pool.close();
-      }
+      onTestFinished(() => pool.close());
+
+      return (
+        await pool.execute.query<{
+          created: string;
+          message_metadata: string;
+        }>(
+          SQL`SELECT created, message_metadata FROM emt_messages WHERE stream_id = ${streamName} ORDER BY stream_position`,
+        )
+      ).rows.map(({ created, message_metadata }) => ({
+        created,
+        hasMetadataTimestamp:
+          'timestamp' in (JSON.parse(message_metadata) as object),
+      }));
     };
 
     const storeRow = async (
@@ -1263,14 +1261,12 @@ void describe('SQLiteEventStore', () => {
       created: string,
     ) => {
       const pool = sqlite3Pool({ fileName });
-      try {
-        await pool.execute.command(
-          SQL`INSERT INTO emt_messages (stream_id, stream_position, partition, message_kind, message_data, message_metadata, message_schema_version, message_type, message_id, is_archived, created)
+      onTestFinished(() => pool.close());
+
+      await pool.execute.command(
+        SQL`INSERT INTO emt_messages (stream_id, stream_position, partition, message_kind, message_data, message_metadata, message_schema_version, message_type, message_id, is_archived, created)
               VALUES (${streamName}, 1, 'emt:default', 'E', ${JSON.stringify({ productItem })}, ${JSON.stringify(metadata)}, 1, 'ProductItemAdded', ${uuid()}, false, ${created})`,
-        );
-      } finally {
-        await pool.close();
-      }
+      );
     };
 
     const appendAndRead = async (
@@ -1278,39 +1274,35 @@ void describe('SQLiteEventStore', () => {
     ) => {
       const store = storeAt(appendedAt);
       const streamName = `shopping_cart-${uuid()}`;
-      try {
-        await store.appendToStream(streamName, [
-          {
-            type: 'ProductItemAdded',
-            data: { productItem },
-            ...(metadata ? { metadata } : {}),
-          },
-        ]);
-        const { events } = await store.readStream(streamName);
-        const { messages } = await readAllMessages();
-        return {
-          rows: await storedRows(streamName),
-          timestamps: events.map((event) => event.metadata.timestamp),
-          batchTimestamps: messages
-            .filter((message) => message.metadata.streamName === streamName)
-            .map((message) => message.metadata.timestamp),
-        };
-      } finally {
-        await store.close();
-      }
+      onTestFinished(() => store.close());
+
+      await store.appendToStream(streamName, [
+        {
+          type: 'ProductItemAdded',
+          data: { productItem },
+          ...(metadata ? { metadata } : {}),
+        },
+      ]);
+      const { events } = await store.readStream(streamName);
+      const { messages } = await readAllMessages();
+      return {
+        rows: await storedRows(streamName),
+        timestamps: events.map((event) => event.metadata.timestamp),
+        batchTimestamps: messages
+          .filter((message) => message.metadata.streamName === streamName)
+          .map((message) => message.metadata.timestamp),
+      };
     };
 
     const readAllMessages = async () => {
       const pool = sqlite3Pool({ fileName });
-      try {
-        return await readMessagesBatch(pool.execute, {
-          from: 0n,
-          batchSize: 100,
-          serializer: JSONSerializer.from({}),
-        });
-      } finally {
-        await pool.close();
-      }
+      onTestFinished(() => pool.close());
+
+      return await readMessagesBatch(pool.execute, {
+        from: 0n,
+        batchSize: 100,
+        serializer: JSONSerializer.from({}),
+      });
     };
 
     void it('stores the store clock time as the created time and reads it back as the timestamp', async () => {

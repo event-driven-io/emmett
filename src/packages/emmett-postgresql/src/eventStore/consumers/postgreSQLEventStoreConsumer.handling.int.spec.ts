@@ -390,13 +390,13 @@ void describe.each(postgreSQLConnectionModes)(
           const consumer = postgreSQLEventStoreConsumer({
             connectionString,
           });
-          try {
-            consumer.reactor<GuestStayEvent>(processorOptions);
+          onTestFinished(() => consumer.close());
 
-            await consumer.start();
-          } finally {
-            await consumer.close();
-          }
+          consumer.reactor<GuestStayEvent>(processorOptions);
+
+          await consumer.start();
+
+          await consumer.close();
 
           result = [];
 
@@ -543,7 +543,7 @@ void describe.each(postgreSQLConnectionModes)(
           });
 
           // Run 1: process first batch appended after END start
-          const firstConsumerPromise = consumer.start();
+          void consumer.start();
           await consumer.whenStarted();
 
           await eventStore.appendToStream(streamName, firstBatch);
@@ -555,7 +555,6 @@ void describe.each(postgreSQLConnectionModes)(
             storedAfterFirstRun.slice(initialEvents.length),
           );
           await consumer.stop();
-          await firstConsumerPromise;
 
           // Run 2: process events appended while stopped
           result = [];
@@ -634,22 +633,21 @@ void describe.each(postgreSQLConnectionModes)(
           firstConsumer.reactor<GuestStayEvent>(reactorDefinition);
 
           // Run 1: process first batch appended after END start
-          const firstConsumerPromise = firstConsumer.start();
-          try {
-            await firstConsumer.whenStarted();
+          void firstConsumer.start();
+          onTestFinished(() => firstConsumer.close());
 
-            await eventStore.appendToStream(streamName, firstBatch);
-            await firstConsumer.whenCaughtUp();
-            const { events: storedAfterFirstRun } =
-              await eventStore.readStream<GuestStayEvent>(streamName);
-            assertDeepEqual(
-              result,
-              storedAfterFirstRun.slice(initialEvents.length),
-            );
-          } finally {
-            await firstConsumer.close();
-            await firstConsumerPromise;
-          }
+          await firstConsumer.whenStarted();
+
+          await eventStore.appendToStream(streamName, firstBatch);
+          await firstConsumer.whenCaughtUp();
+          const { events: storedAfterFirstRun } =
+            await eventStore.readStream<GuestStayEvent>(streamName);
+          assertDeepEqual(
+            result,
+            storedAfterFirstRun.slice(initialEvents.length),
+          );
+
+          await firstConsumer.close();
 
           // Run 2: process events appended while stopped
           const secondConsumer = postgreSQLEventStoreConsumer({
@@ -668,27 +666,22 @@ void describe.each(postgreSQLConnectionModes)(
             { type: 'GuestCheckedIn', data: { guestId: liveGuestId } },
             { type: 'GuestCheckedOut', data: { guestId: liveGuestId } },
           ];
+          onTestFinished(() => secondConsumer.close());
 
-          let secondConsumerPromise: Promise<void> | undefined;
-          try {
-            await eventStore.appendToStream(streamName, secondBatch);
+          await eventStore.appendToStream(streamName, secondBatch);
 
-            secondConsumerPromise = secondConsumer.start();
-            await secondConsumer.whenStarted();
+          void secondConsumer.start();
+          await secondConsumer.whenStarted();
 
-            await eventStore.appendToStream(streamName, liveBatch);
-            await secondConsumer.whenCaughtUp();
+          await eventStore.appendToStream(streamName, liveBatch);
+          await secondConsumer.whenCaughtUp();
 
-            const { events: stored } =
-              await eventStore.readStream<GuestStayEvent>(streamName);
-            assertDeepEqual(
-              result,
-              stored.slice(initialEvents.length + firstBatch.length),
-            );
-          } finally {
-            await secondConsumer.close();
-            await secondConsumerPromise;
-          }
+          const { events: stored } =
+            await eventStore.readStream<GuestStayEvent>(streamName);
+          assertDeepEqual(
+            result,
+            stored.slice(initialEvents.length + firstBatch.length),
+          );
         },
       );
 
@@ -962,16 +955,14 @@ void describe.each(postgreSQLConnectionModes)(
                 firstRun.push(event);
               },
             });
-            let firstConsumerPromise: Promise<void> | undefined;
-            try {
-              firstConsumerPromise = firstConsumer.start();
-              await firstConsumer.whenStarted();
-              await eventStore.appendToStream(streamName, firstNewEvents);
-              await firstConsumer.whenCaughtUp();
-            } finally {
-              await firstConsumer.close();
-              await firstConsumerPromise;
-            }
+            onTestFinished(() => firstConsumer.close());
+
+            void firstConsumer.start();
+            await firstConsumer.whenStarted();
+            await eventStore.appendToStream(streamName, firstNewEvents);
+            await firstConsumer.whenCaughtUp();
+
+            await firstConsumer.close();
 
             const secondConsumer = postgreSQLEventStoreConsumer({
               connectionString,
@@ -1044,16 +1035,14 @@ void describe.each(postgreSQLConnectionModes)(
               checkpoints: 'DISABLED',
               projection: collectingProjection(firstRun, projectionName),
             });
-            let firstConsumerPromise: Promise<void> | undefined;
-            try {
-              firstConsumerPromise = firstConsumer.start();
-              await firstConsumer.whenStarted();
-              await eventStore.appendToStream(streamName, firstNewEvents);
-              await firstConsumer.whenCaughtUp();
-            } finally {
-              await firstConsumer.close();
-              await firstConsumerPromise;
-            }
+            onTestFinished(() => firstConsumer.close());
+
+            void firstConsumer.start();
+            await firstConsumer.whenStarted();
+            await eventStore.appendToStream(streamName, firstNewEvents);
+            await firstConsumer.whenCaughtUp();
+
+            await firstConsumer.close();
 
             const secondConsumer = postgreSQLEventStoreConsumer({
               connectionString,
@@ -1112,9 +1101,6 @@ void describe.each(postgreSQLConnectionModes)(
             processorId: uuid(),
             startFrom: 'CURRENT',
             canHandle: ['GuestCheckedIn'], // Only handle check-in events
-            stopAfter: (event) =>
-              event.type === 'GuestCheckedIn' &&
-              event.data.guestId === otherGuestId,
             eachMessage: (event) => {
               result.push(event);
             },
@@ -1122,11 +1108,11 @@ void describe.each(postgreSQLConnectionModes)(
 
           onTestFinished(() => consumer.close());
 
-          const consumerPromise = consumer.start();
+          void consumer.start();
 
           await eventStore.appendToStream(streamName, events);
 
-          await consumerPromise;
+          await consumer.whenCaughtUp();
 
           // Then - should only have GuestCheckedIn events, not GuestCheckedOut
           const { events: stored } =
@@ -1760,11 +1746,10 @@ void describe.each(postgreSQLConnectionModes)(
             return consumer;
           })
             .when(async (consumer, { meter }) => {
-              const running = consumer.start();
+              void consumer.start();
               await consumer.whenProcessed(lastEventGlobalPosition);
               await meter.collect();
               await consumer.stop();
-              await running;
             })
             .then(({ spans, metrics }) => {
               spans.haveSpansNamed(S.consumer.poll.operation).hasCount(0);
@@ -2052,11 +2037,11 @@ void describe.each(postgreSQLConnectionModes)(
               event.metadata.globalPosition === lastEventGlobalPosition,
             eachMessage: () => {},
           });
-          try {
-            await consumer1.start();
-          } finally {
-            await consumer1.close();
-          }
+          onTestFinished(() => consumer1.close());
+
+          await consumer1.start();
+
+          await consumer1.close();
 
           const nextEvent: GuestStayEvent = {
             type: 'GuestCheckedOut',
@@ -2106,11 +2091,11 @@ void describe.each(postgreSQLConnectionModes)(
               event.metadata.globalPosition === firstPosition,
             eachMessage: () => {},
           });
-          try {
-            await consumer1.start();
-          } finally {
-            await consumer1.close();
-          }
+          onTestFinished(() => consumer1.close());
+
+          await consumer1.start();
+
+          await consumer1.close();
 
           const { lastEventGlobalPosition: secondPosition } =
             await eventStore.appendToStream(streamName, [
@@ -2375,16 +2360,14 @@ void describe.each(postgreSQLConnectionModes)(
         connectionString,
         clock: { now: () => time.getTime() },
       });
-      try {
-        const guestId = uuid();
-        const { lastEventGlobalPosition } = await clockedStore.appendToStream(
-          `guestStay-${guestId}`,
-          [{ type: 'GuestCheckedIn', data: { guestId } }],
-        );
-        return lastEventGlobalPosition;
-      } finally {
-        await clockedStore.close();
-      }
+      onTestFinished(() => clockedStore.close());
+
+      const guestId = uuid();
+      const { lastEventGlobalPosition } = await clockedStore.appendToStream(
+        `guestStay-${guestId}`,
+        [{ type: 'GuestCheckedIn', data: { guestId } }],
+      );
+      return lastEventGlobalPosition;
     };
 
     const isAt = (event: RecordedMessage, position: bigint) =>
@@ -2434,14 +2417,13 @@ void describe.each(postgreSQLConnectionModes)(
           return consumer;
         })
           .when(async (consumer, { meter }) => {
-            const running = consumer.start();
+            void consumer.start();
             await consumer.whenProcessed(handledUpTo);
             await appendGuests(4);
             await handling.reached;
             await meter.collect();
             handling.release();
             await consumer.stop();
-            await running;
           })
           .then(({ metrics }) =>
             metrics
@@ -2474,7 +2456,7 @@ void describe.each(postgreSQLConnectionModes)(
           return consumer;
         })
           .when(async (consumer, { meter }) => {
-            const running = consumer.start();
+            void consumer.start();
             await consumer.whenProcessed(handledUpTo);
             const last = await appendGuests(4);
             await handling.reached;
@@ -2483,7 +2465,6 @@ void describe.each(postgreSQLConnectionModes)(
             await consumer.whenProcessed(last);
             await meter.collect();
             await consumer.stop();
-            await running;
             return lagValues(meter, 'cart-summary');
           })
           .then(({ result }) => assertDeepEqual(result, [4, 0]));
@@ -2510,14 +2491,13 @@ void describe.each(postgreSQLConnectionModes)(
           return consumer;
         })
           .when(async (consumer, { meter }) => {
-            const running = consumer.start();
+            void consumer.start();
             await consumer.whenProcessed(handledUpTo);
             await appendGuests(4);
             await handling.reached;
             await meter.collect();
             handling.release();
             await consumer.stop();
-            await running;
             return lagValues(meter, 'cart-summary');
           })
           .then(({ result }) => assertDeepEqual(result, [4]));
@@ -2550,14 +2530,13 @@ void describe.each(postgreSQLConnectionModes)(
           return consumer;
         })
           .when(async (consumer, { meter }) => {
-            const running = consumer.start();
+            void consumer.start();
             await consumer.whenProcessed(handledUpTo);
             await appendGuests(4);
             await handling.reached;
             await meter.collect();
             handling.release();
             await consumer.stop();
-            await running;
             return lagValues(meter, 'failing');
           })
           .then(({ result }) => assertDeepEqual(result, [4]));
@@ -2583,12 +2562,11 @@ void describe.each(postgreSQLConnectionModes)(
           return consumer;
         })
           .when(async (consumer, { meter }) => {
-            const running = consumer.start();
+            void consumer.start();
             await consumer.whenStarted();
             await meter.collect();
             release.resolve();
             await consumer.stop();
-            await running;
             return lagValues(meter, 'cart-summary');
           })
           .then(({ result }) => assertDeepEqual(result, [6]));
@@ -2623,12 +2601,11 @@ void describe.each(postgreSQLConnectionModes)(
           return consumer;
         })
           .when(async (consumer, { meter }) => {
-            const running = consumer.start();
+            void consumer.start();
             await consumer.whenStarted();
             await meter.collect();
             release.resolve();
             await consumer.stop();
-            await running;
             return lagValues(meter, 'cart-summary');
           })
           .then(({ result }) => assertDeepEqual(result, [4]));
@@ -2681,7 +2658,7 @@ void describe.each(postgreSQLConnectionModes)(
           return consumer;
         })
           .when(async (consumer, { meter }) => {
-            const running = consumer.start();
+            void consumer.start();
             await consumer.whenProcessed(handledUpTo);
             await appendGuests(5);
             await appendToTenant(3);
@@ -2689,7 +2666,6 @@ void describe.each(postgreSQLConnectionModes)(
             await meter.collect();
             release.resolve();
             await consumer.stop();
-            await running;
             return lagValues(meter, 'cart-summary');
           })
           .then(({ result }) => assertDeepEqual(result, [3]));
@@ -2716,7 +2692,7 @@ void describe.each(postgreSQLConnectionModes)(
           return consumer;
         })
           .when(async (consumer, { meter }) => {
-            const running = consumer.start();
+            void consumer.start();
             await consumer.whenProcessed(handledUpTo);
             const openTransaction = pool.withConnection(async (connection) => {
               await connection.execute.command(SQL`BEGIN`);
@@ -2731,7 +2707,6 @@ void describe.each(postgreSQLConnectionModes)(
             closeOpenTransaction.resolve();
             await openTransaction;
             await consumer.stop();
-            await running;
             return lagValues(meter, 'cart-summary');
           })
           .then(({ result }) => assertDeepEqual(result, [0]));
@@ -2758,14 +2733,13 @@ void describe.each(postgreSQLConnectionModes)(
           return consumer;
         })
           .when(async (consumer, { meter }) => {
-            const running = consumer.start();
+            void consumer.start();
             await consumer.whenProcessed(handledUpTo);
             await appendGuests(2);
             await handling.reached;
             await meter.collect();
             handling.release();
             await consumer.stop();
-            await running;
           })
           .then(({ metrics }) =>
             metrics
@@ -2805,14 +2779,13 @@ void describe.each(postgreSQLConnectionModes)(
           return consumer;
         })
           .when(async (consumer, { meter }) => {
-            const running = consumer.start();
+            void consumer.start();
             await consumer.whenProcessed(handledUpTo);
             await appendGuests(2);
             await handling.reached;
             await meter.collect();
             handling.release();
             await consumer.stop();
-            await running;
           })
           .then(({ metrics }) =>
             metrics
@@ -2846,7 +2819,7 @@ void describe.each(postgreSQLConnectionModes)(
           return consumer;
         })
           .when(async (consumer, { meter }) => {
-            const running = consumer.start();
+            void consumer.start();
             await consumer.whenProcessed(handledUpTo);
             const last = await appendGuests(2);
             await handling.reached;
@@ -2855,7 +2828,6 @@ void describe.each(postgreSQLConnectionModes)(
             await consumer.whenProcessed(last);
             await meter.collect();
             await consumer.stop();
-            await running;
             return meter.gauges
               .filter((gauge) => gauge.name === lagDuration)
               .map((gauge) => gauge.value);

@@ -245,11 +245,11 @@ void describe('In-memory event store started consumer', () => {
         const consumer = eventStore.consumer({
           processors: [inMemoryProcessor()],
         });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+        onTestFinished(() => consumer.close());
+
+        await consumer.start();
+
+        await consumer.close();
 
         const newConsumer = eventStore.consumer({
           processors: [inMemoryProcessor()],

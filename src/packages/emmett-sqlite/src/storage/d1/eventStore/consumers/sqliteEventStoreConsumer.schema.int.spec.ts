@@ -607,11 +607,9 @@ void describe('SQLite event store consumer schema configuration', () => {
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
       });
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -751,11 +749,9 @@ void describe('SQLite event store consumer schema configuration', () => {
           }),
         ],
       });
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertTrue(
         await tableExists(

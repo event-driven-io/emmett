@@ -534,11 +534,9 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
         });
 
       const migrated = eventStore();
-      try {
-        await migrated.schema.migrate();
-      } finally {
-        await migrated.close();
-      }
+      onTestFinished(() => migrated.close());
+
+      await migrated.schema.migrate();
 
       await changeCollectionMigrationHash(
         migrationSchemaName,
@@ -547,13 +545,11 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
       );
 
       const rejecting = eventStore();
-      try {
-        await assertRejects(rejecting.schema.migrate(), (error: Error) =>
-          error.message.includes('Migration hash mismatch'),
-        );
-      } finally {
-        await rejecting.close();
-      }
+      onTestFinished(() => rejecting.close());
+
+      await assertRejects(rejecting.schema.migrate(), (error: Error) =>
+        error.message.includes('Migration hash mismatch'),
+      );
 
       const ignoring = eventStore();
       onTestFinished(() => ignoring.close());
@@ -598,13 +594,11 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
         transactionOptions: { allowNestedTransactions: true },
       },
     });
-    try {
-      return await handle(
-        pongo.db().collection<ShoppingCartSummary>(collectionName),
-      );
-    } finally {
-      await pongo.close();
-    }
+    onTestFinished(() => pongo.close());
+
+    return await handle(
+      pongo.db().collection<ShoppingCartSummary>(collectionName),
+    );
   };
 
   const summaryIn = (

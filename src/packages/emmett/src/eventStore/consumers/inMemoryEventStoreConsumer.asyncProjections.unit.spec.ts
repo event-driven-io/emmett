@@ -197,14 +197,12 @@ void describe('In-memory event store async projections', () => {
       }
 
       const consumer = eventStore.consumer({ includeAsyncProjections: true });
-      const consumerPromise = consumer.start();
-      try {
-        await eventStore.appendToStream(streamName, events);
-        await consumer.whenCaughtUp();
-      } finally {
-        await consumer.close();
-        await consumerPromise;
-      }
+      void consumer.start();
+      onTestFinished(() => consumer.close());
+
+      await eventStore.appendToStream(streamName, events);
+      await consumer.whenCaughtUp();
+
       return eventStore;
     };
 

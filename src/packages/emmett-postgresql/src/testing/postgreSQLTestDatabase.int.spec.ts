@@ -19,15 +19,15 @@ describe('sharedPostgreSQLDatabase', () => {
       client.release();
 
       // When & Then
-      try {
-        await assertThrowsAsync(
-          () => database.close(),
-          (error) => /being accessed by other users/.test(error.message),
-        );
-      } finally {
+      onTestFinished(async () => {
         await endPgPool({ connectionString: database.connectionString });
         await database.close();
-      }
+      });
+
+      await assertThrowsAsync(
+        () => database.close(),
+        (error) => /being accessed by other users/.test(error.message),
+      );
     },
   );
 

@@ -448,22 +448,18 @@ void describe('SQLite Pongo projection schema configuration', () => {
         });
 
       const migrated = eventStore();
-      try {
-        await migrated.schema.migrate();
-      } finally {
-        await migrated.close();
-      }
+      onTestFinished(() => migrated.close());
+
+      await migrated.schema.migrate();
 
       await changeCollectionMigrationHash();
 
       const rejecting = eventStore();
-      try {
-        await assertRejects(rejecting.schema.migrate(), (error: Error) =>
-          error.message.includes('Migration hash mismatch'),
-        );
-      } finally {
-        await rejecting.close();
-      }
+      onTestFinished(() => rejecting.close());
+
+      await assertRejects(rejecting.schema.migrate(), (error: Error) =>
+        error.message.includes('Migration hash mismatch'),
+      );
 
       const ignoring = eventStore();
       onTestFinished(() => ignoring.close());

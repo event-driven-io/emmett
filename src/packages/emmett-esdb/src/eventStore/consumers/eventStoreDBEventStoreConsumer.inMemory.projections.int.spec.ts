@@ -356,16 +356,13 @@ void describe('EventStoreDB event store started consumer', () => {
             connectionString,
             processors: [inMemoryProcessor],
           });
+        onTestFinished(() => consumer.close());
 
         // When
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenCaughtUp();
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        void consumer.start();
+        await consumer.whenCaughtUp();
+
+        await consumer.close();
 
         const newConsumer = eventStoreDBEventStoreConsumer({
           connectionString,

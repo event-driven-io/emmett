@@ -303,11 +303,11 @@ void describe('SQLite event store started consumer', () => {
           fileName,
           processors: [inMemoryProcessor()],
         });
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+        onTestFinished(() => consumer.close());
+
+        await consumer.start();
+
+        await consumer.close();
 
         const newConsumer = sqliteEventStoreConsumer({
           driver: sqlite3EventStoreDriver,
