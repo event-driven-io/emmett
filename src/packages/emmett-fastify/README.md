@@ -9,7 +9,7 @@ This package provides seamless integration between the Emmett event sourcing lib
 ## Key Concepts
 
 - **Application Factory**: Create pre-configured Fastify instances with essential plugins
-- **Graceful Shutdown**: Automatic cleanup via `close-with-grace` when the server stops
+- **Graceful Shutdown**: Closes the server on SIGTERM or SIGINT, before Emmett closes consumers and event stores
 - **Plugin System**: Extensible architecture using Fastify's plugin ecosystem
 - **Decider Pattern**: Works seamlessly with Emmett's decider-based command handling
 
@@ -22,7 +22,7 @@ npm install @event-driven-io/emmett-fastify
 Since this package uses peer dependencies, you also need to install:
 
 ```bash
-npm install @event-driven-io/emmett fastify @fastify/compress @fastify/etag @fastify/formbody close-with-grace
+npm install @event-driven-io/emmett fastify @fastify/compress @fastify/etag @fastify/formbody
 ```
 
 ## Quick Start
@@ -381,11 +381,7 @@ The package registers these plugins by default:
 
 ### Graceful Shutdown
 
-The application automatically handles graceful shutdown using `close-with-grace`:
-
-- Waits 500ms before forcing shutdown
-- Logs any errors during shutdown
-- Cleans up listeners when the application closes
+The application closes itself when the process receives SIGTERM or SIGINT. It registers with Emmett's `onShutdown` in the `entryPoints` stage, so the server stops taking requests and finishes the ones in progress before Emmett closes consumers and processors, and then event stores. Closing the application yourself removes that registration.
 
 ### Integration with Emmett Core
 
@@ -412,4 +408,3 @@ Fastify Route -> Command -> DeciderCommandHandler -> EventStore -> Events
 | `@fastify/compress`       | `^7.0.3`  | Response compression        |
 | `@fastify/etag`           | `^5.2.0`  | ETag support                |
 | `@fastify/formbody`       | `^7.4.0`  | Form body parsing           |
-| `close-with-grace`        | `^2.1.0`  | Graceful shutdown           |

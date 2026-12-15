@@ -2,6 +2,7 @@ import {
   currentDefaultObservability,
   LogEvent,
   noopLogger,
+  onShutdown,
   type Observability,
   type ProblemDocument,
 } from '@event-driven-io/emmett';
@@ -98,7 +99,7 @@ export const startAPI = (
     currentDefaultObservability()?.logger ??
     noopLogger;
 
-  return serve(
+  const server = serve(
     {
       fetch: app.fetch,
       port,
@@ -111,4 +112,14 @@ export const startAPI = (
         }),
       ),
   );
+  const stopClosingOnShutdown = onShutdown(
+    () =>
+      new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      ),
+    { stage: 'entryPoints' },
+  );
+  server.on('close', stopClosingOnShutdown);
+
+  return server;
 };

@@ -1,37 +1,63 @@
 export type ShutdownHandler = () => void | Promise<void>;
 
-const processShutdownHandlers = new Set<ShutdownHandler>();
+export type ShutdownStage = 'entryPoints' | 'work' | 'resources';
 
-const callProcessShutdownHandlers = () => {
-  for (const handler of [...processShutdownHandlers]) void handler();
+export type ShutdownOptions = {
+  stage?: ShutdownStage;
 };
 
-/**
- * Registers handlers for OS signals to enable graceful shutdown.
- * Handles SIGTERM and SIGINT by default.
- * Works in Node.js, Bun, and Deno. Safely no-ops in Browser/Cloudflare Workers.
- *
- * @param handler - Function to call when shutdown signal is received
- * @returns Cleanup function to unregister the handlers
- */
-export const onShutdown = (handler: ShutdownHandler): (() => void) => {
-  const signals = ['SIGTERM', 'SIGINT'] as const;
+type ShutdownRegistration = {
+  handler: ShutdownHandler;
+  stage: ShutdownStage;
+};
 
+type SignalTarget = {
+  listen: (listener: () => void) => void;
+  stopListening: (listener: () => void) => void;
+};
+
+const signals = ['SIGTERM', 'SIGINT'] as const;
+
+const shutdownStages: ShutdownStage[] = ['entryPoints', 'work', 'resources'];
+
+const shutdownRegistrations = new Set<ShutdownRegistration>();
+
+const runHandler = async (handler: ShutdownHandler): Promise<void> => {
+  await handler();
+};
+
+const runShutdownStages = async (): Promise<void> => {
+  const registrations = [...shutdownRegistrations];
+
+  for (const stage of shutdownStages) {
+    const handlers = registrations
+      .filter(
+        (registration) =>
+          registration.stage === stage &&
+          shutdownRegistrations.has(registration),
+      )
+      .map(({ handler }) => handler);
+
+    if (handlers.length === 0) continue;
+
+    await Promise.allSettled(handlers.map(runHandler));
+  }
+};
+
+const callShutdownHandlers = () => {
+  void runShutdownStages();
+};
+
+const signalTarget = (): SignalTarget | undefined => {
   // Node.js/Bun
   if (typeof process !== 'undefined' && typeof process.on === 'function') {
-    if (processShutdownHandlers.size === 0)
-      for (const signal of signals) {
-        process.on(signal, callProcessShutdownHandlers);
-      }
-    processShutdownHandlers.add(handler);
-
-    return () => {
-      if (!processShutdownHandlers.delete(handler)) return;
-      if (processShutdownHandlers.size > 0) return;
-
-      for (const signal of signals) {
-        process.off(signal, callProcessShutdownHandlers);
-      }
+    return {
+      listen: (listener) => {
+        for (const signal of signals) process.on(signal, listener);
+      },
+      stopListening: (listener) => {
+        for (const signal of signals) process.off(signal, listener);
+      },
     };
   }
 
@@ -40,18 +66,60 @@ export const onShutdown = (handler: ShutdownHandler): (() => void) => {
   const deno = (globalThis as any).Deno;
   // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
   if (deno && typeof deno.addSignalListener === 'function') {
-    for (const signal of signals) {
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-      deno.addSignalListener(signal, handler);
-    }
-    return () => {
-      for (const signal of signals) {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-        deno.removeSignalListener(signal, handler);
-      }
+    return {
+      listen: (listener) => {
+        for (const signal of signals) {
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
+          deno.addSignalListener(signal, listener);
+        }
+      },
+      stopListening: (listener) => {
+        for (const signal of signals) {
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
+          deno.removeSignalListener(signal, listener);
+        }
+      },
     };
   }
 
   // Browser/Cloudflare Workers: no-op
-  return () => {};
+  return undefined;
+};
+
+/**
+ * Registers handlers for OS signals to enable graceful shutdown.
+ * Handles SIGTERM and SIGINT by default.
+ * Works in Node.js, Bun, and Deno. Safely no-ops in Browser/Cloudflare Workers.
+ *
+ * On a signal, handlers run stage by stage: `entryPoints` (such as HTTP
+ * servers), then `work` (such as consumers and processors), then `resources`
+ * (such as event stores and connection pools). Each stage starts after every
+ * handler of the stage before has finished, also when one of them failed.
+ *
+ * @param handler - Function to call when shutdown signal is received
+ * @param options - The stage to run the handler in, `work` by default
+ * @returns Cleanup function to unregister the handlers
+ */
+export const onShutdown = (
+  handler: ShutdownHandler,
+  options: ShutdownOptions = {},
+): (() => void) => {
+  const target = signalTarget();
+
+  if (target === undefined) return () => {};
+
+  const registration: ShutdownRegistration = {
+    handler,
+    stage: options.stage ?? 'work',
+  };
+
+  if (shutdownRegistrations.size === 0) target.listen(callShutdownHandlers);
+  shutdownRegistrations.add(registration);
+
+  return () => {
+    if (!shutdownRegistrations.delete(registration)) return;
+    if (shutdownRegistrations.size > 0) return;
+
+    target.stopListening(callShutdownHandlers);
+  };
 };

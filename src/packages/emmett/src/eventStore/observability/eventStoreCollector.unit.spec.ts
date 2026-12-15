@@ -992,3 +992,28 @@ describe('store operation observability options', () => {
     );
   });
 });
+
+describe('eventStoreCollector instrumentClose', () => {
+  it('records closing the store as an event store close span', async () => {
+    await given((config) => eventStoreCollector(config))
+      .when((collector) => collector.instrumentClose(() => Promise.resolve()))
+      .then(({ spans }) =>
+        spans.hasSingleSpanNamed('emmett.event_store.close').hasStatus('unset'),
+      );
+  });
+
+  it('marks a failed close with status error and error.type', async () => {
+    await given((config) => eventStoreCollector(config))
+      .when((collector) =>
+        collector.instrumentClose(() =>
+          Promise.reject(new Error('pool close failed')),
+        ),
+      )
+      .thenThrows(({ spans }) =>
+        spans
+          .hasSingleSpanNamed('emmett.event_store.close')
+          .hasStatus('error')
+          .hasAttribute('error.type', 'Error'),
+      );
+  });
+});

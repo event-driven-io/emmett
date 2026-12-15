@@ -209,6 +209,30 @@ void describe('PostgreSQLEventStore', () => {
     assertDeepEqual([{ one: 1 }], rows);
   });
 
+  void it('runs the close hook within the store close span when it is closed', async () => {
+    let closeHookCalls = 0;
+
+    await given((observability) =>
+      getPostgreSQLEventStore({
+        driver: pgEventStoreDriver,
+        connectionString,
+        observability,
+        hooks: {
+          onClose: () => {
+            closeHookCalls++;
+          },
+        },
+      }),
+    )
+      .when((store) => store.close())
+      .then(({ spans }) => {
+        assertEqual(1, closeHookCalls);
+        spans
+          .hasSingleSpanNamed('emmett.event_store.close')
+          .hasChildNamed('emmett.event_store.hooks.on_close');
+      });
+  });
+
   void it('should create schema only once with session', async () => {
     await eventStore.appendToStream<ShoppingCartEvent>(shoppingCartId, [
       {

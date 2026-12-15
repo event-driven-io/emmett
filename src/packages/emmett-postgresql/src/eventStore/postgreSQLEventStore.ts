@@ -24,12 +24,14 @@ import { pgEventStoreDriver, type PgEventStoreDriver } from '../pg';
 import {
   assertExpectedVersionMatchesCurrent,
   defaultTag,
+  EmmettSpans,
   eventStoreCollector,
   eventStoreObservability,
   ExpectedVersionConflictError,
   mergeObservability,
   NO_CONCURRENCY_CHECK,
   noopScope,
+  onShutdown,
   prepareMessagesToAppend,
   unknownTag,
   withOperationScope,
@@ -280,6 +282,10 @@ export type PostgresEventStoreOptions<
     onAfterSchemaCreated?: (
       context: PostgreSQLProjectionHandlerContext<Driver>,
     ) => Promise<void> | void;
+    /**
+     * This hook will be called **AFTER** the event store has closed its connection pool
+     */
+    onClose?: () => Promise<void> | void;
   };
 } & PoolOrConnectionOptions<Driver> &
   JSONSerializationOptions;
@@ -330,6 +336,10 @@ export type PostgresEventStoreConnectionStringOptions = {
     onAfterSchemaCreated?: (
       context: PostgreSQLProjectionHandlerContext<PgEventStoreDriver>,
     ) => Promise<void> | void;
+    /**
+     * This hook will be called **AFTER** the event store has closed its connection pool
+     */
+    onClose?: () => Promise<void> | void;
   };
   connectionOptions?: PostgresEventStoreConnectionOptions;
 } & JSONSerializationOptions;
@@ -462,6 +472,21 @@ export function getPostgreSQLEventStore(
     },
   });
   const clock = options.clock ?? systemClock;
+
+  const close = (): Promise<void> => {
+    stopClosingOnShutdown();
+    return (closing ??= collector.instrumentClose(async (scope) => {
+      if (isOwnPool) await pool.close();
+
+      const onClose = options.hooks?.onClose;
+      if (onClose) {
+        await scope.scope(EmmettSpans.eventStore.hooks.onClose, () =>
+          Promise.resolve(onClose()),
+        );
+      }
+    }));
+  };
+  const stopClosingOnShutdown = onShutdown(close, { stage: 'resources' });
 
   const migrate = async (
     migrationOptions?: Omit<SchemaComponentMigrateOptions, 'execute'>,
@@ -839,7 +864,7 @@ export function getPostgreSQLEventStore(
       return consumer;
     },
 
-    close: () => (closing ??= isOwnPool ? pool.close() : Promise.resolve()),
+    close,
 
     async withSession<T = unknown>(
       callback: (session: EventStoreSession<PostgresEventStore>) => Promise<T>,

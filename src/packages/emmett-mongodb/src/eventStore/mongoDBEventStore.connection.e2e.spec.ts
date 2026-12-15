@@ -1,4 +1,10 @@
-import { assertIsNotNull, assertThrowsAsync } from '@event-driven-io/emmett';
+import {
+  assertEqual,
+  assertIsNotNull,
+  assertThrowsAsync,
+  EmmettTelemetryNaming,
+  ObservabilitySpec,
+} from '@event-driven-io/emmett';
 import { MongoClient, MongoNotConnectedError } from 'mongodb';
 import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import { getMongoDBEventStore, toStreamCollectionName } from '.';
@@ -44,6 +50,31 @@ void describe('MongoDBEventStore connection', () => {
       () => assertCanAppend(eventStore),
       (error) => error instanceof MongoNotConnectedError,
     );
+  });
+
+  void it('runs the close hook within the store close span when it is closed', async () => {
+    let closeHookCalls = 0;
+
+    await ObservabilitySpec.for({ naming: EmmettTelemetryNaming })(
+      (observability) =>
+        getMongoDBEventStore({
+          connectionString: database.connectionString,
+          clientOptions: { directConnection: true },
+          observability,
+          hooks: {
+            onClose: () => {
+              closeHookCalls++;
+            },
+          },
+        }),
+    )
+      .when((eventStore) => eventStore.close())
+      .then(({ spans }) => {
+        assertEqual(1, closeHookCalls);
+        spans
+          .hasSingleSpanNamed('emmett.event_store.close')
+          .hasChildNamed('emmett.event_store.hooks.on_close');
+      });
   });
 
   void it('connects using not-connected client', async () => {

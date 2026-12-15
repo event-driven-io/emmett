@@ -16,6 +16,7 @@ import {
   assertExpectedVersionMatchesCurrent,
   bigIntProcessorCheckpoint,
   handleInlineProjections,
+  EmmettSpans,
   eventStoreCollector,
   eventStoreObservability,
   ExpectedVersionConflictError,
@@ -23,6 +24,7 @@ import {
   mergeObservability,
   NO_CONCURRENCY_CHECK,
   noopScope,
+  onShutdown,
   prepareMessagesToAppend,
   systemClock,
   withOperationScope,
@@ -199,6 +201,10 @@ export type SQLiteEventStoreHooks<
   onAfterSchemaCreated?: (
     context: SQLiteProjectionHandlerContext<EventStoreDriver>,
   ) => Promise<void> | void;
+  /**
+   * This hook will be called **AFTER** the event store has closed its connection pool
+   */
+  onClose?: () => Promise<void> | void;
 };
 
 export type SQLiteEventStoreOptions<
@@ -238,6 +244,7 @@ export const getSQLiteEventStore = <
     ...options.driver.mapToDumboOptions(options),
   } as InferDumboOptionsFromEventStoreDriver<Driver>;
 
+  const isOwnPool = !options.pool;
   const pool: InferPoolFromEventStoreDriver<Driver> =
     options.pool ?? dumbo<Driver['dumboDriver']>(dumboOptions);
 
@@ -286,6 +293,22 @@ export const getSQLiteEventStore = <
     },
   });
   const clock = options.clock ?? systemClock;
+
+  let closing: Promise<void> | undefined;
+  const close = (): Promise<void> => {
+    stopClosingOnShutdown();
+    return (closing ??= collector.instrumentClose(async (scope) => {
+      if (isOwnPool) await pool.close();
+
+      const onClose = options.hooks?.onClose;
+      if (onClose) {
+        await scope.scope(EmmettSpans.eventStore.hooks.onClose, () =>
+          Promise.resolve(onClose()),
+        );
+      }
+    }));
+  };
+  const stopClosingOnShutdown = onShutdown(close, { stage: 'resources' });
 
   const onBeforeCommitHook = options.hooks?.onBeforeCommit;
 
@@ -689,7 +712,7 @@ export const getSQLiteEventStore = <
       );
     },
 
-    close: () => pool.close(),
+    close,
     schema: {
       component: schemaMigrator.component,
       get migrations() {

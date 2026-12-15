@@ -1,5 +1,6 @@
-import { describe, it } from 'vitest';
-import { assertEqual, assertOk } from '../../testing';
+import { describe, it, onTestFinished } from 'vitest';
+import { assertDeepEqual, assertEqual, assertOk } from '../../testing';
+import { asyncAwaiter } from '../promises';
 import { onShutdown } from './gracefulShutdown';
 
 void describe('onGracefulShutdown', () => {
@@ -135,5 +136,141 @@ void describe('onGracefulShutdown', () => {
 
     assertEqual(sigtermListeners, process.listenerCount('SIGTERM'));
     assertEqual(sigintListeners, process.listenerCount('SIGINT'));
+  });
+  void it('closes entry points, then work, then resources, each after the step before has finished', async () => {
+    const calls: string[] = [];
+    const entryPointsClosed = asyncAwaiter();
+    const workStarted = asyncAwaiter();
+    const workClosed = asyncAwaiter();
+    const resourcesClosed = asyncAwaiter();
+
+    const cleanups = [
+      onShutdown(
+        () => {
+          calls.push('resources');
+          resourcesClosed.resolve();
+        },
+        { stage: 'resources' },
+      ),
+      onShutdown(
+        async () => {
+          calls.push('work');
+          workStarted.resolve();
+          await workClosed.wait;
+        },
+        { stage: 'work' },
+      ),
+      onShutdown(
+        async () => {
+          calls.push('entryPoints');
+          await entryPointsClosed.wait;
+        },
+        { stage: 'entryPoints' },
+      ),
+    ];
+    onTestFinished(() => cleanups.forEach((cleanup) => cleanup()));
+
+    process.emit('SIGTERM');
+    assertDeepEqual(['entryPoints'], calls);
+
+    entryPointsClosed.resolve();
+    await workStarted.wait;
+    assertDeepEqual(['entryPoints', 'work'], calls);
+
+    workClosed.resolve();
+    await resourcesClosed.wait;
+    assertDeepEqual(['entryPoints', 'work', 'resources'], calls);
+  });
+
+  void it('runs a handler registered without a stage after entry points and before resources', async () => {
+    const calls: string[] = [];
+    const resourcesClosed = asyncAwaiter();
+
+    const cleanups = [
+      onShutdown(
+        () => {
+          calls.push('resources');
+          resourcesClosed.resolve();
+        },
+        { stage: 'resources' },
+      ),
+      onShutdown(() => {
+        calls.push('without stage');
+      }),
+      onShutdown(
+        () => {
+          calls.push('entryPoints');
+        },
+        { stage: 'entryPoints' },
+      ),
+    ];
+    onTestFinished(() => cleanups.forEach((cleanup) => cleanup()));
+
+    process.emit('SIGTERM');
+    await resourcesClosed.wait;
+
+    assertDeepEqual(['entryPoints', 'without stage', 'resources'], calls);
+  });
+
+  void it('closes resources when a handler of an earlier step rejects', async () => {
+    const resourcesClosed = asyncAwaiter();
+
+    const cleanups = [
+      onShutdown(() => Promise.reject(new Error('close failed'))),
+      onShutdown(() => resourcesClosed.resolve(), { stage: 'resources' }),
+    ];
+    onTestFinished(() => cleanups.forEach((cleanup) => cleanup()));
+
+    process.emit('SIGTERM');
+
+    await resourcesClosed.wait;
+  });
+
+  void it('closes resources when a handler of an earlier step throws', async () => {
+    const resourcesClosed = asyncAwaiter();
+
+    const cleanups = [
+      onShutdown(() => {
+        throw new Error('close failed');
+      }),
+      onShutdown(() => resourcesClosed.resolve(), { stage: 'resources' }),
+    ];
+    onTestFinished(() => cleanups.forEach((cleanup) => cleanup()));
+
+    process.emit('SIGTERM');
+
+    await resourcesClosed.wait;
+  });
+
+  void it('skips a handler that was unregistered while an earlier step ran', async () => {
+    const calls: string[] = [];
+    const resourcesClosed = asyncAwaiter();
+
+    const stopClosingPool = onShutdown(
+      () => {
+        calls.push('pool');
+      },
+      { stage: 'resources' },
+    );
+    const cleanups = [
+      stopClosingPool,
+      onShutdown(() => {
+        calls.push('consumer');
+        stopClosingPool();
+      }),
+      onShutdown(
+        () => {
+          calls.push('store');
+          resourcesClosed.resolve();
+        },
+        { stage: 'resources' },
+      ),
+    ];
+    onTestFinished(() => cleanups.forEach((cleanup) => cleanup()));
+
+    process.emit('SIGTERM');
+    await resourcesClosed.wait;
+
+    assertDeepEqual(['consumer', 'store'], calls);
   });
 });

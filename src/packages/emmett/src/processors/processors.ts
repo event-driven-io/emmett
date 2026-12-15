@@ -1041,6 +1041,7 @@ export const reactor = <
   let lastHandledCheckpoint: ProcessorCheckpoint | null = null;
   let lastHandledTimestamp: Date | undefined = undefined;
   let closeSignal: (() => void) | null = null;
+  let closing: Promise<void> | undefined;
 
   const checkpointWaiters = new Set<{
     target: ProcessorCheckpoint;
@@ -1115,10 +1116,10 @@ export const reactor = <
     }, initOptions);
   };
 
-  const close = async (
+  const close = (
     closeOptions: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
   ): Promise<void> =>
-    collector.lifecycleScope(
+    (closing ??= collector.lifecycleScope(
       EmmettSpans.processor.close,
       { processorId, instanceId, type },
       async (closeScope) => {
@@ -1165,7 +1166,7 @@ export const reactor = <
         );
       },
       closeOptions.observabilityScope,
-    );
+    ));
 
   const attemptBatch = async (
     messages: RecordedMessage<MessageType, MessageMetadataType>[],
@@ -1518,6 +1519,7 @@ export const reactor = <
 
           isActive = true;
           isClosed = false;
+          closing = undefined;
 
           if (closeSignal) closeSignal();
           closeSignal = onShutdown(() => close(callerOptions));

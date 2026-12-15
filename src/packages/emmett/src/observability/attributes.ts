@@ -288,8 +288,10 @@ export const EmmettSpans = {
     },
   },
   eventStore: {
+    close: spanDefinition('emmett.event_store.close'),
     hooks: {
       onAfterCommit: spanDefinition('emmett.event_store.hooks.on_after_commit'),
+      onClose: spanDefinition('emmett.event_store.hooks.on_close'),
     },
   },
 };

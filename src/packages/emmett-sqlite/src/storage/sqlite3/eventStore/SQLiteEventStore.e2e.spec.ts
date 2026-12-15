@@ -398,6 +398,48 @@ void describe('SQLiteEventStore', () => {
     assertEqual(1, events.length);
   });
 
+  void it('leaves a pool it was given open when it is closed', async () => {
+    const pool = sqlite3Pool({ fileName });
+    onTestFinished(() => pool.close());
+
+    const store = getSQLiteEventStore({
+      driver: sqlite3EventStoreDriver,
+      fileName,
+      pool,
+    });
+
+    await store.close();
+
+    const { rows } = await pool.execute.query<{ one: number }>(
+      SQL`SELECT 1 AS one`,
+    );
+    assertDeepEqual([{ one: 1 }], rows);
+  });
+
+  void it('runs the close hook within the store close span when it is closed', async () => {
+    let closeHookCalls = 0;
+
+    await given((observability) =>
+      getSQLiteEventStore({
+        driver: sqlite3EventStoreDriver,
+        fileName,
+        observability,
+        hooks: {
+          onClose: () => {
+            closeHookCalls++;
+          },
+        },
+      }),
+    )
+      .when((store) => store.close())
+      .then(({ spans }) => {
+        assertEqual(1, closeHookCalls);
+        spans
+          .hasSingleSpanNamed('emmett.event_store.close')
+          .hasChildNamed('emmett.event_store.hooks.on_close');
+      });
+  });
+
   void it('should create the sqlite connection in memory, and not close the connection', async () => {
     const eventStore = getSQLiteEventStore({
       driver: sqlite3EventStoreDriver,

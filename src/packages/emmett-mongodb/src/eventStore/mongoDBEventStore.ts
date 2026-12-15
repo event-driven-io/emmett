@@ -1,6 +1,7 @@
 import {
   assertExpectedVersionMatchesCurrent,
   Clock,
+  EmmettSpans,
   handleInlineProjections,
   eventStoreCollector,
   eventStoreObservability,
@@ -8,6 +9,7 @@ import {
   filterProjections,
   isPlainObject,
   mergeObservability,
+  onShutdown,
   prepareMessagesToAppend,
   resolveSchemaVersion,
   tryPublishMessagesAfterCommit,
@@ -198,6 +200,12 @@ export type MongoDBEventStoreOptions = {
   storage?: MongoDBEventStoreStorageOptions;
   observability?: EventStoreObservabilityConfig;
   clock?: Clock;
+  hooks?: {
+    /**
+     * This hook will be called **AFTER** the event store has closed the MongoDB client it created
+     */
+    onClose?: () => Promise<void> | void;
+  };
 } & MongoDBEventStoreConnectionOptions &
   DefaultEventStoreOptions<MongoDBEventStore>;
 
@@ -788,6 +796,23 @@ export function getMongoDBEventStore(
   // If a client is provided externally, we don't want to allow closing it
   if (options.client) return eventStore;
 
+  let closing: Promise<void> | undefined;
+  const close = (): Promise<void> => {
+    stopClosingOnShutdown();
+    isClosed = true;
+    return (closing ??= collector.instrumentClose(async (scope) => {
+      await closeClient();
+
+      const onClose = hooks?.onClose;
+      if (onClose) {
+        await scope.scope(EmmettSpans.eventStore.hooks.onClose, () =>
+          Promise.resolve(onClose()),
+        );
+      }
+    }));
+  };
+  const stopClosingOnShutdown = onShutdown(close, { stage: 'resources' });
+
   return Object.assign(eventStore, {
     /**
      * Gracefully cleans up managed resources by the MongoDBEventStore.
@@ -796,13 +821,7 @@ export function getMongoDBEventStore(
      *
      * @memberof Closeable
      */
-    close: (): Promise<void> => {
-      if (isClosed) return Promise.resolve();
-
-      isClosed = true;
-
-      return closeClient();
-    },
+    close,
   });
 }
 
