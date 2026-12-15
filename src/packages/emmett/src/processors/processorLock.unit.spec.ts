@@ -32,7 +32,6 @@ import {
   defaultProcessingMessageProcessingScope,
   MessageProcessor,
   reactor,
-  type MessageProcessingScope,
 } from './processors';
 
 type TestEvent = Event<'test', { counter: number }>;
@@ -561,87 +560,46 @@ void describe('Processor lock', () => {
 
       const run = runningConsumer.start();
       await vi.advanceTimersByTimeAsync(1_000);
+      assertFalse(processor.isActive);
+
+      await vi.runAllTimersAsync();
       await run;
 
-      assertFalse(processor.isActive);
       assertFalse(runningConsumer.isRunning);
     });
 
-    void it('does not commit the batch and stops without retrying when storing the checkpoint reports TAKEN_OVER', async () => {
-      const processorId = uuid();
-      const instanceA = `${processorId}:a`;
-      let owner = instanceA;
-      let storedCheckpoint: ProcessorCheckpoint | null = null;
-      let committedRows: number[] = [];
-      let pendingRows: number[] = [];
+    void it('rolls back the batch and stops without retrying when storing the checkpoint reports TAKEN_OVER', async () => {
       let handlerCalls = 0;
-      const handlerStarted = asyncAwaiter<void>();
-      const finishHandler = asyncAwaiter<void>();
-
-      const processingScope: MessageProcessingScope = async (
-        handler,
-        partialContext,
-      ) => {
-        pendingRows = [...committedRows];
-        const result = await defaultProcessingMessageProcessingScope(
-          handler,
-          partialContext,
-        );
-        if (!MessageProcessor.result.isError(result))
-          committedRows = [...pendingRows];
-        return result;
-      };
-
-      const fencingCheckpointer: Checkpointer<TestEvent, TestMetadata> = {
-        read: () => Promise.resolve({ lastCheckpoint: storedCheckpoint }),
-        store: (options) => {
-          if (options.processorInstanceId !== owner)
-            return Promise.resolve({ success: false, reason: 'TAKEN_OVER' });
-          storedCheckpoint = options.message.metadata.checkpoint;
-          return Promise.resolve({
-            success: true,
-            newCheckpoint: storedCheckpoint,
-          });
+      let rolledBack = false;
+      const processor = reactor<TestEvent, TestMetadata>({
+        processorId: uuid(),
+        checkpoints: {
+          read: () => Promise.resolve({ lastCheckpoint: null }),
+          store: () =>
+            Promise.resolve({ success: false, reason: 'TAKEN_OVER' }),
+          reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
         },
-        reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
-      };
-
-      const processorA = reactor({
-        processorId,
-        processorInstanceId: instanceA,
-        checkpoints: fencingCheckpointer,
-        lock: {
-          lock: {
-            processorInstanceId: instanceA,
-            tryAcquire: () => Promise.resolve(true),
-            release: () => Promise.resolve(),
-          },
+        processingScope: async (handler, partialContext) => {
+          const result = await defaultProcessingMessageProcessingScope(
+            handler,
+            partialContext,
+          );
+          rolledBack = MessageProcessor.result.isError(result);
+          return result;
         },
-        processingScope,
         retry: { retries: 3, minTimeout: 0 },
-        eachMessage: async (
-          message: RecordedMessage<TestEvent, TestMetadata>,
-        ) => {
+        eachMessage: () => {
           handlerCalls++;
-          pendingRows.push(message.data.counter);
-          handlerStarted.resolve();
-          await finishHandler.wait;
         },
       });
 
-      await processorA.start();
-      const handling = processorA.handle([testMessage(1)], {});
-      await handlerStarted.wait;
+      await processor.start();
+      const result = await processor.handle([testMessage(1)], {});
 
-      owner = `${processorId}:b`;
-      storedCheckpoint = bigIntProcessorCheckpoint(10n);
-      finishHandler.resolve();
-
-      assertDeepEqual(await handling, { type: 'STOP', reason: 'TAKEN_OVER' });
+      assertDeepEqual(result, { type: 'STOP', reason: 'TAKEN_OVER' });
+      assertTrue(rolledBack);
       assertEqual(1, handlerCalls);
-      assertDeepEqual(committedRows, []);
-      assertEqual(bigIntProcessorCheckpoint(10n), storedCheckpoint);
-      assertFalse(processorA.isActive);
+      assertFalse(processor.isActive);
     });
 
     void it('retries a transient renewal error and stays active once renewal succeeds', async () => {
@@ -993,7 +951,7 @@ void describe('Processor lock', () => {
       assertEqual(0, lock.renewCalls);
     });
 
-    void it('acquires a lock without renew again when the processor restarts after close', async () => {
+    void it('acquires a lock that has no renew again when the processor restarts after close', async () => {
       const lock = inMemoryProcessorLock();
       const processor = reactor<TestEvent, TestMetadata>({
         processorId: uuid(),

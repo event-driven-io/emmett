@@ -1571,7 +1571,7 @@ void describe('PostgreSQLEventStore', () => {
       await pooledDatabase?.close();
     });
 
-    void it('handles concurrent appends with optimistic concurrency and updates an inline SQL projection', async () => {
+    void it('accepts one of 8 concurrent appends that expect a new stream, rejects the other 7 with a version conflict, and projects only the accepted one', async () => {
       // Given
       const streamId = `shopping_cart-race-${uuid()}`;
       const racePrefix = `race-${uuid()}`;
@@ -1615,9 +1615,9 @@ void describe('PostgreSQLEventStore', () => {
         SQL`SELECT product_id FROM ${SQL.identifier(inlineTable)} WHERE product_id LIKE ${`${racePrefix}-%`}`,
       );
 
-      assertEqual(winners.length, 1);
-      assertEqual(conflicts.length, 7);
-      assertEqual(projectedRows.rows.length, 1);
+      assertEqual(1, winners.length);
+      assertEqual(7, conflicts.length);
+      assertEqual(1, projectedRows.rows.length);
     });
 
     void it('rolls back a failed nested savepoint without aborting the outer withSession transaction', async () => {

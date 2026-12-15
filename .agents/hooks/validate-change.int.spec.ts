@@ -169,7 +169,7 @@ describe.concurrent('validate-change hook script', () => {
     expect(await checkRuns(root)).toBe(0);
   });
 
-  it('returns JSON continue with exit code 0 when Antigravity check fails, and allow once it passes', async () => {
+  it('returns JSON continue with exit code 0 when the Antigravity check fails after edits', async () => {
     const root = await createRepository(1);
     const agyEditInput = JSON.stringify({
       cwd: root,
@@ -198,7 +198,9 @@ describe.concurrent('validate-change hook script', () => {
     expect(payload.reason).toContain('`npm run agent:check` failed.');
     expect(payload.reason).toContain('check output');
     expect(await checkRuns(root)).toBe(1);
+  });
 
+  it('returns JSON allow when the Antigravity check passes after edits', async () => {
     const passingRoot = await createRepository(0);
     await runHook(
       recordEditScript,

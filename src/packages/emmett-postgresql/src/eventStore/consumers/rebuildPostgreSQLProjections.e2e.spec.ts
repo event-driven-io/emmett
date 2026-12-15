@@ -142,8 +142,8 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
             productIds.sort(),
           );
           assertEqual(
-            await countAdvisoryLocks(database.directConnectionString),
             0,
+            await countAdvisoryLocks(database.directConnectionString),
           );
         },
       );
@@ -222,8 +222,8 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
             productIds.sort(),
           );
           assertEqual(
-            await countAdvisoryLocks(database.directConnectionString),
             0,
+            await countAdvisoryLocks(database.directConnectionString),
           );
         },
       );
@@ -231,7 +231,7 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
 
     void describe('Inline projection and rebuild coordination', () => {
       void it(
-        'enforces skip and fail inline projection policies during rebuild and reactivates after rebuild',
+        'skips or rejects inline projection appends while a rebuild runs, as onInlineProjectionRefused says, and projects appends again after the rebuild',
         withDeadline,
         async () => {
           // Given
@@ -242,6 +242,10 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
           const skippedProductId = `rebuild-skip-${uuid()}`;
           const failedProductId = `rebuild-fail-${uuid()}`;
           const afterProductId = `rebuild-after-${uuid()}`;
+          const productItemAdded = (productId: string): ProductItemAdded => ({
+            type: 'ProductItemAdded',
+            data: { productItem: { productId, quantity: 1, price: 10 } },
+          });
 
           const rebuildEntered = asyncAwaiter<void>();
           const releaseRebuild = asyncAwaiter<void>();
@@ -299,16 +303,7 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
           });
 
           await eventStore.appendToStream<ProductItemAdded>(streamName, [
-            {
-              type: 'ProductItemAdded',
-              data: {
-                productItem: {
-                  productId: initialProductId,
-                  quantity: 1,
-                  price: 10,
-                },
-              },
-            },
+            productItemAdded(initialProductId),
           ]);
 
           const rebuildRun = rebuildConsumer.start();
@@ -316,29 +311,11 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
 
           // When
           await skipStore.appendToStream<ProductItemAdded>(streamName, [
-            {
-              type: 'ProductItemAdded',
-              data: {
-                productItem: {
-                  productId: skippedProductId,
-                  quantity: 1,
-                  price: 10,
-                },
-              },
-            },
+            productItemAdded(skippedProductId),
           ]);
           await assertRejects(
             failStore.appendToStream<ProductItemAdded>(streamName, [
-              {
-                type: 'ProductItemAdded',
-                data: {
-                  productItem: {
-                    productId: failedProductId,
-                    quantity: 1,
-                    price: 10,
-                  },
-                },
-              },
+              productItemAdded(failedProductId),
             ]),
             (error: Error) => isInlineProjectionNotActiveError(error),
           );
@@ -347,16 +324,7 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
           await rebuildRun;
 
           await failStore.appendToStream<ProductItemAdded>(streamName, [
-            {
-              type: 'ProductItemAdded',
-              data: {
-                productItem: {
-                  productId: afterProductId,
-                  quantity: 1,
-                  price: 10,
-                },
-              },
-            },
+            productItemAdded(afterProductId),
           ]);
 
           // Then
@@ -366,14 +334,14 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
             ),
           );
 
-          assertEqual(statusAfterRebuild.status, 'active');
+          assertEqual('active', statusAfterRebuild.status);
           assertDeepEqual(
             (await rebuildProjection.getProductIds(pool)).sort(),
             [initialProductId, afterProductId].sort(),
           );
           assertEqual(
-            await countAdvisoryLocks(database.directConnectionString),
             0,
+            await countAdvisoryLocks(database.directConnectionString),
           );
         },
       );

@@ -4,10 +4,8 @@ import {
   assertEqual,
   assertFalse,
   assertTrue,
-  asyncAwaiter,
   bigIntProcessorCheckpoint,
   defaultTag,
-  pollingMessageSource,
   type Event,
   type ProcessorCheckpoint,
   type ReadEventMetadataWithGlobalPosition,
@@ -110,8 +108,8 @@ export const registerSQLiteCheckpointResetTests = <
 
     assertDeepEqual(resetResult, { success: true, newCheckpoint: cp1 });
     assertDeepEqual(afterReset, { lastCheckpoint: cp1 });
-    assertEqual(row.rows[0]?.processor_instance_id, instanceId);
-    assertEqual(row.rows[0]?.status, 'running');
+    assertEqual(instanceId, row.rows[0]?.processor_instance_id);
+    assertEqual('running', row.rows[0]?.status);
   });
 
   void it.each([
@@ -288,121 +286,65 @@ export const registerSQLiteCheckpointResetTests = <
     assertDeepEqual(storedAfter, { lastCheckpoint: cp1 });
   });
 
-  void it('rolls back the in-flight batch and stops without retrying on live checkpoint reset', async () => {
+  void it('rolls back the next batch and stops the consumer without retrying when its checkpoint was reset while it ran', async () => {
     const pool = fixture.getPool();
     const driver = fixture.getDriver();
     const eventStore = fixture.getEventStore();
     const checkpointer = sqliteCheckpointer<OrderPlaced, Driver>();
     const processorId = 'sqlite-live-reset-rollback';
     const streamId = `orders-${processorId}`;
+    let m4Attempts = 0;
 
     await pool.execute.command(
       SQL`CREATE TABLE IF NOT EXISTS test_reset_projections (id INTEGER PRIMARY KEY AUTOINCREMENT, processor_id TEXT NOT NULL, seq INTEGER NOT NULL)`,
     );
-
     await eventStore.appendToStream<OrderPlaced>(streamId, [
       { type: 'OrderPlaced', data: { seq: 1 } },
       { type: 'OrderPlaced', data: { seq: 2 } },
       { type: 'OrderPlaced', data: { seq: 3 } },
     ]);
-
-    const firstThree = (await eventStore.readStream<OrderPlaced>(streamId))
+    const firstEvents = (await eventStore.readStream<OrderPlaced>(streamId))
       .events;
-    const checkpoint1 = firstThree[0]!.metadata.checkpoint!;
-    const checkpoint3 = firstThree[2]!.metadata.checkpoint!;
+    const checkpoint1 = firstEvents[0]!.metadata.checkpoint!;
+    const checkpoint3 = firstEvents[2]!.metadata.checkpoint!;
 
-    const secondBatchReady = asyncAwaiter<void>();
-    const releaseSecondBatch = asyncAwaiter<void>();
-    let secondBatchEvents: typeof firstThree = [];
-    let pollStep = 0;
-
-    const source = pollingMessageSource<OrderPlaced>({
-      pullingFrequencyInMs: 1,
-      backoff: { initialInMs: 1, maxInMs: 1 },
-      readBatch: async () => {
-        if (pollStep === 0) {
-          pollStep = 1;
-          return {
-            messages: firstThree,
-            currentCheckpoint: checkpoint3,
-            areMessagesLeft: false,
-          };
-        }
-        if (pollStep === 1) {
-          pollStep = 2;
-          await secondBatchReady.wait;
-          await releaseSecondBatch.wait;
-          return {
-            messages: secondBatchEvents,
-            currentCheckpoint:
-              secondBatchEvents[secondBatchEvents.length - 1]!.metadata
-                .checkpoint ?? null,
-            areMessagesLeft: false,
-          };
-        }
-        return {
-          messages: [],
-          currentCheckpoint: null,
-          areMessagesLeft: false,
-        };
-      },
-      readLastMessageCheckpoint: () =>
-        secondBatchEvents[secondBatchEvents.length - 1]?.metadata.checkpoint ??
-        checkpoint3,
-    });
-
-    let secondBatchAttempts = 0;
     const consumer = sqliteEventStoreConsumer<OrderPlaced, Driver>({
       driver,
       pool,
       ...fixture.getConsumerConnectionOptions(),
-      source,
       pulling: { batchSize: 10, batchDeadlineInMs: 0 },
       schema: { autoMigration: 'None' },
     } as never);
-
     const processor = consumer.reactor({
       processorId,
       lock: { timeoutSeconds: 30 },
-      retry: { retries: 3, minTimeout: 1, maxTimeout: 5 },
+      retry: { retries: 3, minTimeout: 0 },
       eachMessage: async (message, ctx) => {
-        if (message.data.seq === 4) secondBatchAttempts++;
+        if (message.data.seq === 4) m4Attempts++;
         await ctx.execute.command(
           SQL`INSERT INTO test_reset_projections (processor_id, seq) VALUES (${processorId}, ${message.data.seq})`,
         );
       },
     });
-
     const run = consumer.start();
-    await consumer.whenStarted();
-    await processor.whenProcessed(checkpoint3, { timeout: 5_000 });
+    await consumer.whenProcessed(checkpoint3);
 
-    await eventStore.appendToStream<OrderPlaced>(streamId, [
-      { type: 'OrderPlaced', data: { seq: 4 } },
-      { type: 'OrderPlaced', data: { seq: 5 } },
-    ]);
-    secondBatchEvents = (
-      await eventStore.readStream<OrderPlaced>(streamId, { from: 4n })
-    ).events;
-
-    secondBatchReady.resolve();
     await checkpointer.reset(
       { processorId, toPosition: checkpoint1 },
       checkpointerContext(),
     );
-    releaseSecondBatch.resolve();
-
+    await eventStore.appendToStream<OrderPlaced>(streamId, [
+      { type: 'OrderPlaced', data: { seq: 4 } },
+      { type: 'OrderPlaced', data: { seq: 5 } },
+    ]);
     await run;
-    await consumer.close();
 
-    const storedAfter = await checkpointer.read(
-      { processorId },
-      checkpointerContext(),
-    );
-    assertEqual(secondBatchAttempts, 1);
+    assertEqual(1, m4Attempts);
     assertFalse(processor.isActive);
-    assertDeepEqual(storedAfter, { lastCheckpoint: checkpoint1 });
-
+    assertDeepEqual(
+      await checkpointer.read({ processorId }, checkpointerContext()),
+      { lastCheckpoint: checkpoint1 },
+    );
     if (fixture.supportsTransactionRollback) {
       const rows = await pool.execute.query<{ seq: number }>(
         SQL`SELECT seq FROM test_reset_projections WHERE processor_id = ${processorId} ORDER BY id ASC`,
@@ -414,7 +356,7 @@ export const registerSQLiteCheckpointResetTests = <
     }
   });
 
-  void it('replays events after the reset position when restarted', async () => {
+  void it('replays the events after the reset position when the consumer restarts', async () => {
     const pool = fixture.getPool();
     const driver = fixture.getDriver();
     const eventStore = fixture.getEventStore();

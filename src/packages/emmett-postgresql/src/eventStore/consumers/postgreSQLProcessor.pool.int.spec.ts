@@ -361,11 +361,10 @@ void describe('PostgreSQL processor pool', () => {
         ]);
         await store.readStream<GuestCheckedIn>(streamName);
 
-        const run = consumer.start();
+        void consumer.start();
         await consumer.whenStarted();
         await consumer.whenCaughtUp();
         await consumer.stop();
-        await run;
 
         const allEntered = asyncAwaiter<void>();
         let enteredCount = 0;
@@ -388,18 +387,18 @@ void describe('PostgreSQL processor pool', () => {
 
         // Then
         assertEqual(
-          new Set(inspectedBackends.map((backend) => backend.pid)).size,
           poolSize,
+          new Set(inspectedBackends.map((backend) => backend.pid)).size,
         );
         for (const backend of inspectedBackends) {
-          assertEqual(backend.preparedCount, 0);
-          assertEqual(backend.listeningCount, 0);
-          assertEqual(backend.sessionGucCount, 0);
+          assertEqual(0, backend.preparedCount);
+          assertEqual(0, backend.listeningCount);
+          assertEqual(0, backend.sessionGucCount);
         }
-        assertEqual(Number(tempTableCount), 0);
+        assertEqual(0, Number(tempTableCount));
         assertEqual(
-          await countAdvisoryLocks(pooledDatabase.directConnectionString),
           0,
+          await countAdvisoryLocks(pooledDatabase.directConnectionString),
         );
       },
     );

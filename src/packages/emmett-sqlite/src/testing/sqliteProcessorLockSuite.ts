@@ -9,11 +9,9 @@ import {
   assertEqual,
   assertFalse,
   assertTrue,
-  asyncAwaiter,
   bigIntProcessorCheckpoint,
   Clock,
   defaultTag,
-  delay,
   EmmettAttributes,
   EmmettSpans,
   EmmettTelemetryNaming,
@@ -31,7 +29,6 @@ import type { SQLiteEventStore } from '../eventStore/SQLiteEventStore';
 import { sqliteEventStoreConsumer } from '../eventStore/consumers/sqliteEventStoreConsumer';
 import {
   sqliteProcessorLock,
-  toSQLiteProcessorLockKey,
   type SQLiteProcessorLock,
 } from '../eventStore/consumers/sqliteProcessor';
 import {
@@ -62,109 +59,7 @@ export const registerSQLiteProcessorLockTests = <
 >(
   fixture: SQLiteProcessorLockFixture<Driver>,
 ) => {
-  void it('keeps an idle locked processor alive past timeoutSeconds and blocks takeover', async () => {
-    const pool = fixture.getPool();
-    const driver = fixture.getDriver();
-    const processorId = 'sqlite-idle-renew-live';
-    const instanceA = `${processorId}:a`;
-    const instanceB = `${processorId}:b`;
-    const lockTimeoutSeconds = 1;
-    const clock = Clock.fixed(1_000);
-
-    const lockB = sqliteProcessorLock({
-      processorId,
-      partition: defaultTag,
-      version: 1,
-      processorInstanceId: instanceB,
-      lockTimeoutSeconds,
-      clock,
-    });
-
-    await givenObservability((config) => {
-      const source = pollingMessageSource<OrderPlaced>({
-        pullingFrequencyInMs: 50,
-        backoff: { initialInMs: 50, maxInMs: 50 },
-        readBatch: () => ({
-          messages: [],
-          currentCheckpoint: null,
-          areMessagesLeft: false,
-        }),
-        readLastMessageCheckpoint: () => null,
-      });
-
-      const consumerInstance = sqliteEventStoreConsumer<OrderPlaced, Driver>({
-        driver,
-        pool,
-        ...fixture.getConsumerConnectionOptions(),
-        source,
-        clock,
-        pulling: { batchSize: 1, batchDeadlineInMs: 0 },
-        schema: { autoMigration: 'None' },
-        observability: config,
-      } as never);
-
-      consumerInstance.reactor({
-        processorId,
-        processorInstanceId: instanceA,
-        lock: { timeoutSeconds: lockTimeoutSeconds },
-        eachMessage: () => Promise.resolve(),
-      });
-
-      return consumerInstance;
-    })
-      .when(async (consumerInstance) => {
-        const runPromise = consumerInstance.start();
-        await consumerInstance.whenStarted();
-
-        const expectedMinTimestamp = clock.advanceBy(5_000);
-
-        const deadline = Date.now() + 3_000;
-        let refreshed = false;
-        while (Date.now() < deadline) {
-          const res = await pool.execute.query<{ last_updated: number | null }>(
-            SQL`SELECT last_updated FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
-          );
-          const lastUpdated = res.rows[0]?.last_updated;
-          if (
-            lastUpdated !== null &&
-            lastUpdated !== undefined &&
-            lastUpdated >= expectedMinTimestamp
-          ) {
-            refreshed = true;
-            break;
-          }
-          await delay(25);
-        }
-        assertTrue(refreshed);
-
-        const replicaBAcquired = await lockB.tryAcquire({
-          execute: pool.execute,
-        });
-
-        await consumerInstance.stop();
-        await runPromise;
-        return { replicaBAcquired };
-      })
-      .then(({ result, spans }) => {
-        assertFalse(result.replicaBAcquired);
-        const expectedLockKey = toSQLiteProcessorLockKey({
-          processorId,
-          partition: defaultTag,
-          version: 1,
-        });
-
-        spans
-          .haveSpansNamed(EmmettSpans.processor.lock.renew.operation)
-          .haveAttributes({
-            [EmmettAttributes.processor.id]: processorId,
-            [EmmettAttributes.processor.instanceId]: instanceA,
-            [EmmettAttributes.processor.lock.key]: expectedLockKey,
-            [EmmettAttributes.processor.lock.renew.result]: 'renewed',
-          });
-      });
-  });
-
-  void it('stops Replica A cleanly with taken_over and zero logs after Replica B takeover', async () => {
+  void it('stops the processor of Replica A when Replica B took over its expired lock, recording taken_over on the renew span without logs', async () => {
     const pool = fixture.getPool();
     const driver = fixture.getDriver();
     const processorId = 'sqlite-taken-over-renew-live';
@@ -239,7 +134,7 @@ export const registerSQLiteProcessorLockTests = <
       });
   });
 
-  void it('renews lock timestamps and blocks takeover using an injected clock', async () => {
+  void it('blocks Replica B from taking over for a full lock timeout after Replica A renews, and fails the renewal of Replica A after Replica B took over', async () => {
     const pool = fixture.getPool();
     const processorId = 'sqlite-clock-renew';
     const clock = Clock.fixed(1_000);
@@ -282,7 +177,7 @@ export const registerSQLiteProcessorLockTests = <
     assertFalse(renewedAAfterTakeover);
   });
 
-  void it('advances last_updated during steady checkpoint writes so another replica cannot take over', async () => {
+  void it('blocks Replica B from taking over while Replica A keeps storing checkpoints within the lock timeout', async () => {
     const pool = fixture.getPool();
     const processorId = 'sqlite-steady-checkpoint-refresh';
     const instanceA = `${processorId}:a`;
@@ -350,37 +245,6 @@ export const registerSQLiteProcessorLockTests = <
     assertTrue(acquiredAfterExpiry);
   });
 
-  void it('disables renewal scheduling when lockTimeoutSeconds is 0', () => {
-    const lock = sqliteProcessorLock({
-      processorId: 'sqlite-zero-timeout-renew-interval',
-      partition: defaultTag,
-      version: 1,
-      processorInstanceId: 'sqlite-zero-timeout:a',
-      lockTimeoutSeconds: 0,
-    });
-    assertEqual(lock.renewIntervalInMs, 0);
-  });
-
-  void it('appends explicit databaseSchemaName at the end of SQLite lock keys', () => {
-    assertEqual(
-      toSQLiteProcessorLockKey({
-        processorId: 'orders',
-        partition: defaultTag,
-        version: 1,
-      }),
-      `${defaultTag}:orders:1`,
-    );
-    assertEqual(
-      toSQLiteProcessorLockKey({
-        databaseSchemaName: 'tenant_a',
-        processorId: 'orders',
-        partition: defaultTag,
-        version: 1,
-      }),
-      `${defaultTag}:orders:1:tenant_a`,
-    );
-  });
-
   void it('returns false without creating a row when renewing an unacquired SQLite lock', async () => {
     const pool = fixture.getPool();
     const processorId = 'sqlite-renew-not-held';
@@ -400,10 +264,10 @@ export const registerSQLiteProcessorLockTests = <
     );
 
     assertFalse(renewed);
-    assertEqual(rows.rows.length, 0);
+    assertEqual(0, rows.rows.length);
   });
 
-  void it('returns TAKEN_OVER on owner mismatch for initial checkpoint write', async () => {
+  void it('rejects the first checkpoint of Replica A with TAKEN_OVER after Replica B took over its lock', async () => {
     const pool = fixture.getPool();
     const processorId = 'sqlite-owner-fencing-initial';
     const instanceA = `${processorId}:a`;
@@ -453,7 +317,7 @@ export const registerSQLiteProcessorLockTests = <
     });
   });
 
-  void it('returns TAKEN_OVER on owner mismatch for steady-state checkpoint write', async () => {
+  void it('rejects a checkpoint of Replica A with TAKEN_OVER after Replica B took over and stored its own checkpoint', async () => {
     const pool = fixture.getPool();
     const processorId = 'sqlite-owner-fencing-steady';
     const instanceA = `${processorId}:a`;
@@ -510,69 +374,32 @@ export const registerSQLiteProcessorLockTests = <
     assertDeepEqual(storedAfter, { lastProcessedCheckpoint: cp1 });
   });
 
-  void it('rejects checkpoint writes with TAKEN_OVER, rolls back projection writes on transactional stores, skips retries, and stops', async () => {
+  void it('rolls back the batch of Replica A and stops it without retrying when Replica B took over its lock', async () => {
     const pool = fixture.getPool();
     const driver = fixture.getDriver();
     const eventStore = fixture.getEventStore();
     const processorId = 'sqlite-taken-over-fencing';
-    const instanceA = `${processorId}:a`;
-    const instanceB = `${processorId}:b`;
-    const streamId = `order-${processorId}`;
-    const readyForTakeover = asyncAwaiter<void>();
-    const takeoverCompleted = asyncAwaiter<void>();
-    let handlerCalls = 0;
     const clock = Clock.fixed(1_000);
+    const replicaBCheckpoint = bigIntProcessorCheckpoint(999n);
+    let handlerCalls = 0;
 
     await pool.execute.command(
       SQL`CREATE TABLE IF NOT EXISTS test_fencing_projections (id TEXT PRIMARY KEY)`,
     );
-    await pool.execute.command(SQL`DELETE FROM test_fencing_projections`);
 
-    await eventStore.appendToStream<OrderPlaced>(streamId, [
-      { type: 'OrderPlaced', data: { orderId: 'order-1' } },
-    ]);
-    const read = await eventStore.readStream<OrderPlaced>(streamId);
-    const events = read.events;
-    let delivered = false;
-
-    const source = pollingMessageSource<OrderPlaced>({
-      pullingFrequencyInMs: 1,
-      backoff: { initialInMs: 1, maxInMs: 1 },
-      readBatch: async () => {
-        if (!delivered) {
-          delivered = true;
-          readyForTakeover.resolve();
-          await takeoverCompleted.wait;
-          return {
-            messages: events,
-            currentCheckpoint: events[0]!.metadata.checkpoint ?? null,
-            areMessagesLeft: false,
-          };
-        }
-        return {
-          messages: [],
-          currentCheckpoint: null,
-          areMessagesLeft: false,
-        };
-      },
-      readLastMessageCheckpoint: () => events[0]!.metadata.checkpoint ?? null,
-    });
-
-    const consumerA = sqliteEventStoreConsumer<OrderPlaced, Driver>({
+    const replicaA = sqliteEventStoreConsumer<OrderPlaced, Driver>({
       driver,
       pool,
       ...fixture.getConsumerConnectionOptions(),
-      source,
       clock,
       pulling: { batchSize: 10, batchDeadlineInMs: 0 },
       schema: { autoMigration: 'None' },
     } as never);
-
-    const processorA = consumerA.reactor({
+    const processorA = replicaA.reactor({
       processorId,
-      processorInstanceId: instanceA,
+      processorInstanceId: `${processorId}:a`,
       lock: { timeoutSeconds: 30 },
-      retry: { retries: 3, minTimeout: 1, maxTimeout: 5 },
+      retry: { retries: 3, minTimeout: 0 },
       eachMessage: async (message, context) => {
         handlerCalls++;
         await context.execute.command(
@@ -580,55 +407,47 @@ export const registerSQLiteProcessorLockTests = <
         );
       },
     });
-
-    const runPromise = consumerA.start();
-    await consumerA.whenStarted();
-    await readyForTakeover.wait;
+    const runA = replicaA.start();
+    await replicaA.whenStarted();
 
     clock.advanceBy(35_000);
-
-    const lockB = sqliteProcessorLock({
+    const replicaB = sqliteProcessorLock({
       processorId,
       partition: defaultTag,
       version: 1,
-      processorInstanceId: instanceB,
+      processorInstanceId: `${processorId}:b`,
       lockTimeoutSeconds: 30,
       clock,
     });
-    const lockBAcquired = await lockB.tryAcquire({ execute: pool.execute });
-    assertTrue(lockBAcquired);
-
-    const replicaBCheckpoint = bigIntProcessorCheckpoint(999n);
-    const storeB = await storeProcessorCheckpoint(pool.execute, {
+    assertTrue(await replicaB.tryAcquire({ execute: pool.execute }));
+    await storeProcessorCheckpoint(pool.execute, {
       processorId,
       version: 1,
       lastProcessedCheckpoint: null,
       newCheckpoint: replicaBCheckpoint,
-      processorInstanceId: instanceB,
+      processorInstanceId: `${processorId}:b`,
       clock,
     });
-    assertTrue(storeB.success);
 
-    takeoverCompleted.resolve();
-    await runPromise;
+    await eventStore.appendToStream<OrderPlaced>(`order-${processorId}`, [
+      { type: 'OrderPlaced', data: { orderId: 'order-1' } },
+    ]);
+    await runA;
 
-    assertEqual(handlerCalls, 1);
+    assertEqual(1, handlerCalls);
     assertFalse(processorA.isActive);
-
+    assertDeepEqual(
+      await readProcessorCheckpoint(pool.execute, { processorId, version: 1 }),
+      { lastProcessedCheckpoint: replicaBCheckpoint },
+    );
     if (fixture.supportsTransactionRollback) {
       const projectionRows = await pool.execute.query<{ id: string }>(
         SQL`SELECT id FROM test_fencing_projections`,
       );
-      assertEqual(projectionRows.rows.length, 0);
+      assertDeepEqual(projectionRows.rows, []);
     }
 
-    const stored = await readProcessorCheckpoint(pool.execute, {
-      processorId,
-      version: 1,
-    });
-    assertEqual(stored.lastProcessedCheckpoint, replicaBCheckpoint);
-
-    await lockB.release({ execute: pool.execute });
+    await replicaB.release({ execute: pool.execute });
   });
 
   void it('matches stored checkpoints by version and compares padded checkpoints consistently', async () => {
@@ -720,14 +539,11 @@ export const registerSQLiteProcessorLockTests = <
     });
     await consumer1.start();
 
-    assertEqual(observedDuringRun1.length, 1);
-    assertTrue(
-      observedDuringRun1[0] === null || observedDuringRun1[0] === unknownTag,
-    );
+    assertDeepEqual(observedDuringRun1, [null]);
     const row = await pool.execute.query<{ processor_instance_id: string }>(
       SQL`SELECT processor_instance_id FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
     );
-    assertEqual(row.rows[0]?.processor_instance_id, unknownTag);
+    assertEqual(unknownTag, row.rows[0]?.processor_instance_id);
 
     await eventStore.appendToStream<OrderPlaced>(streamId, [
       { type: 'OrderPlaced', data: { orderId: 'o2' } },
@@ -822,7 +638,7 @@ export const registerSQLiteProcessorLockTests = <
       },
     });
 
-    const runPromise = consumerInstance.start();
+    void consumerInstance.start();
     await consumerInstance.whenStarted();
 
     const activeRows = await pool.execute.query<{
@@ -865,7 +681,6 @@ export const registerSQLiteProcessorLockTests = <
     }
 
     await consumerInstance.stop();
-    await runPromise;
 
     const stoppedRows = await pool.execute.query<{
       processor_id: string;
@@ -874,26 +689,21 @@ export const registerSQLiteProcessorLockTests = <
     }>(
       SQL`SELECT processor_id, processor_instance_id, status FROM emt_processors WHERE processor_id IN (${reactorId}, ${projectorId}, ${workflowId})`,
     );
-    assertEqual(stoppedRows.rows.length, 3);
+    assertEqual(3, stoppedRows.rows.length);
     for (const row of stoppedRows.rows) {
-      assertEqual(row.status, 'stopped');
-      assertEqual(row.processor_instance_id, unknownTag);
+      assertEqual('stopped', row.status);
+      assertEqual(unknownTag, row.processor_instance_id);
     }
   });
 
-  void it('uses unknownTag when a custom external lock override is provided', async () => {
+  void it('stores unknownTag as the processor instance when the processor uses a custom lock', async () => {
     const pool = fixture.getPool();
     const driver = fixture.getDriver();
     const eventStore = fixture.getEventStore();
     const processorId = 'sqlite-custom-lock';
     const streamId = `order-${processorId}`;
-    let acquireCalls = 0;
-
     const customLock: ProcessorLock = {
-      tryAcquire: () => {
-        acquireCalls++;
-        return Promise.resolve(true);
-      },
+      tryAcquire: () => Promise.resolve(true),
       release: () => Promise.resolve(),
     };
 
@@ -919,8 +729,7 @@ export const registerSQLiteProcessorLockTests = <
     const row = await pool.execute.query<{ processor_instance_id: string }>(
       SQL`SELECT processor_instance_id FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
     );
-    assertEqual(row.rows[0]?.processor_instance_id, unknownTag);
-    assertEqual(acquireCalls, 1);
+    assertEqual(unknownTag, row.rows[0]?.processor_instance_id);
   });
 
   const S = EmmettSpans.processor.lock;

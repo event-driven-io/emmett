@@ -13,6 +13,7 @@ import {
   assertThatArray,
   assertTrue,
   bigIntProcessorCheckpoint,
+  defaultTag,
   type Event,
   type ReadEvent,
 } from '@event-driven-io/emmett';
@@ -39,6 +40,8 @@ import {
   type PostgresEventStore,
   type PostgresReadEventMetadata,
 } from '../../../postgreSQLEventStore';
+import { tryAcquireProcessorLock } from '../../../projections/locks/tryAcquireProcessorLock';
+import { PostgreSQLEventStoreCheckpoint } from '../../readMessagesBatch';
 import { readProcessorCheckpoint } from '../../readProcessorCheckpoint';
 import { storeProcessorCheckpoint } from '../../storeProcessorCheckpoint';
 import { migrations_0_36_0 } from '../0_36_0';
@@ -297,7 +300,7 @@ void describe('Schema migrations tests', () => {
     await assertCanStoreAndReadCheckpoints(pool, result);
   });
 
-  void it('upgrades 0.43.0 schema preserving existing emt_processors rows and adding v2 lock fencing procedures', async () => {
+  void it('keeps checkpoints and the v1 lock functions when upgrading from 0.43.0, and rejects a stale replica checkpoint with TAKEN_OVER after a takeover', async () => {
     await runSQLMigrations(pool, [
       ...migrations_0_36_0,
       ...migrations_0_38_7,
@@ -306,9 +309,10 @@ void describe('Schema migrations tests', () => {
     ]);
 
     const legacyCheckpoint =
-      '00000000000000000001:0000000000000000005' as ReturnType<
-        typeof bigIntProcessorCheckpoint
-      >;
+      PostgreSQLEventStoreCheckpoint.toProcessorCheckpoint({
+        transactionId: 1n,
+        globalPosition: 5n,
+      });
     await pool.execute.command(
       SQL`SELECT store_processor_checkpoint('legacy', 1, ${legacyCheckpoint}, NULL, pg_current_xact_id())`,
     );
@@ -329,15 +333,22 @@ void describe('Schema migrations tests', () => {
     );
     assertTrue(v1Exists);
 
-    await pool.execute.command(
-      SQL`UPDATE emt_processors SET processor_instance_id = 'inst-b' WHERE processor_id = 'legacy'`,
-    );
+    const replicaB = await tryAcquireProcessorLock(pool.execute, {
+      lockKey: 'legacy',
+      processorId: 'legacy',
+      version: 1,
+      partition: defaultTag,
+      processorInstanceId: 'inst-b',
+    });
+    assertTrue(replicaB.acquired);
+
     const fencedResult = await storeProcessorCheckpoint(pool.execute, {
       processorId: 'legacy',
       version: 1,
-      newCheckpoint: '00000000000000000001:0000000000000000006' as ReturnType<
-        typeof bigIntProcessorCheckpoint
-      >,
+      newCheckpoint: PostgreSQLEventStoreCheckpoint.toProcessorCheckpoint({
+        transactionId: 1n,
+        globalPosition: 6n,
+      }),
       lastProcessedCheckpoint: legacyCheckpoint,
       processorInstanceId: 'inst-a',
     });

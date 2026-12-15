@@ -111,7 +111,7 @@ void describe.each(postgreSQLConnectionModes)(
       return replicaB;
     };
 
-    void it('stops a processor when another consumer took over its lock, recording taken_over on the renew span without logs', async () => {
+    void it('stops the processor of Replica A when Replica B took over its expired lock, recording taken_over on the renew span without logs', async () => {
       // Given
       const processorId = `taken-over-${uuid()}`;
       const lockTimeoutSeconds = 1;
@@ -163,7 +163,7 @@ void describe.each(postgreSQLConnectionModes)(
         });
     });
 
-    void it('rolls back the batch of a processor whose lock another consumer took over', async () => {
+    void it('rolls back the batch of Replica A when Replica B took over its lock while the batch was handled', async () => {
       // Given
       const processorId = `fencing-${uuid()}`;
       const orderId = uuid();
@@ -263,7 +263,7 @@ void describe.each(postgreSQLConnectionModes)(
       assertEqual(unknownTag, processor_instance_id);
     });
 
-    void it('rejects a second consumer while another consumer holds the processor lock', async () => {
+    void it('rejects Replica B while Replica A holds the processor lock, leaving no advisory locks', async () => {
       // Given
       const processorId = `competing-${uuid()}`;
       const owner = postgreSQLEventStoreConsumer<OrderPlaced>({

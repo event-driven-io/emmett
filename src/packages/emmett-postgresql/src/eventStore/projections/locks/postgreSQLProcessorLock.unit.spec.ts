@@ -19,6 +19,20 @@ void describe('PostgreSQL processor lock configuration', () => {
     assertEqual(0, lock.renewIntervalInMs);
   });
 
+  void it('renews every third of lockTimeoutSeconds, rounded down to whole milliseconds', () => {
+    const renewIntervalFor = (lockTimeoutSeconds: number) =>
+      postgreSQLProcessorLock({
+        processorId: 'orders',
+        partition: defaultTag,
+        version: 1,
+        processorInstanceId: 'instance',
+        lockTimeoutSeconds,
+      }).renewIntervalInMs;
+
+    assertEqual(10_000, renewIntervalFor(30));
+    assertEqual(333, renewIntervalFor(1));
+  });
+
   void it('keys a processor lock by partition, processor id and version, adding the schema name only when given', () => {
     const processor = {
       processorId: 'orders',

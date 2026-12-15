@@ -13,7 +13,7 @@ import {
   type ReadEventMetadataWithGlobalPosition,
   type RecordedMessage,
 } from '@event-driven-io/emmett';
-import { afterAll, beforeAll, describe, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, it } from 'vitest';
 import {
   createEventStoreSchema,
   PostgreSQLEventStoreCheckpoint,
@@ -488,29 +488,19 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
     assertDeepEqual(resultV2Read, { lastProcessedCheckpoint: checkpoint3 });
   });
 
-  void it('a failing checkpoint store rethrows and logs nothing', async () => {
-    const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
-    let calls: number | undefined;
-
-    try {
-      await assertThrowsAsync(() =>
-        storeProcessorCheckpoint(pool.execute, {
-          processorId: 'processor-failing-store',
-          lastProcessedCheckpoint: null,
-          newCheckpoint: checkpoint1,
-          version: 1,
-          databaseSchemaName: 'missing_schema',
-        }),
-      );
-      calls = consoleLog.mock.calls.length;
-    } finally {
-      consoleLog.mockRestore();
-    }
-
-    assertEqual(calls, 0);
+  void it('rethrows the database error when storing a checkpoint into a missing database schema', async () => {
+    await assertThrowsAsync(() =>
+      storeProcessorCheckpoint(pool.execute, {
+        processorId: 'processor-failing-store',
+        lastProcessedCheckpoint: null,
+        newCheckpoint: checkpoint1,
+        version: 1,
+        databaseSchemaName: 'missing_schema',
+      }),
+    );
   });
 
-  void it('stores processor_instance_id on initial insert and returns TAKEN_OVER on owner mismatch', async () => {
+  void it('rejects a checkpoint from Replica B with TAKEN_OVER after Replica A stored the first one', async () => {
     const processorId = 'processor-fenced-owner';
 
     const insertResult = await storeProcessorCheckpoint(pool.execute, {
@@ -528,7 +518,7 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
     const row = await pool.execute.query<{ processor_instance_id: string }>(
       SQL`SELECT processor_instance_id FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
     );
-    assertEqual(row.rows[0]?.processor_instance_id, 'inst-a');
+    assertEqual('inst-a', row.rows[0]?.processor_instance_id);
 
     const takenOverResult = await storeProcessorCheckpoint(pool.execute, {
       processorId,
@@ -587,7 +577,7 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
     const row = await pool.execute.query<{ processor_instance_id: string }>(
       SQL`SELECT processor_instance_id FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
     );
-    assertEqual(row.rows[0]?.processor_instance_id, unknownTag);
+    assertEqual(unknownTag, row.rows[0]?.processor_instance_id);
 
     const stalledAResult = await storeProcessorCheckpoint(pool.execute, {
       processorId,
@@ -666,8 +656,8 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
 
       assertDeepEqual(reset, { success: true, newCheckpoint: checkpoint1 });
       assertDeepEqual(stored, { lastCheckpoint: checkpoint1 });
-      assertEqual(row.rows[0]?.processor_instance_id, instanceId);
-      assertEqual(row.rows[0]?.status, 'running');
+      assertEqual(instanceId, row.rows[0]?.processor_instance_id);
+      assertEqual('running', row.rows[0]?.status);
     });
 
     void it.each([

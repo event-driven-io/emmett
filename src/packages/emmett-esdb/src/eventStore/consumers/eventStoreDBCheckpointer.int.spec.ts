@@ -445,7 +445,7 @@ void describe('EventStoreDB processor checkpointer', () => {
 
       assertDeepEqual(resetResult, { success: true, newCheckpoint: pos1 });
       assertDeepEqual(afterReset, { lastCheckpoint: pos1 });
-      assertEqual(explicitMetadata.metadata?.maxCount, 1);
+      assertEqual(1, explicitMetadata.metadata?.maxCount);
     });
 
     void it.each([
