@@ -2,22 +2,23 @@ import { assertThatMetrics, collectingMeter } from '@event-driven-io/almanac';
 import { JSONSerializer } from '@event-driven-io/dumbo';
 import { sqlite3Pool } from '@event-driven-io/dumbo/sqlite3';
 import {
-  CommandHandler,
-  EmmettError,
-  isExpectedVersionConflictError,
-  NoRetries,
-  type Event,
   assertDeepEqual,
   assertEqual,
   assertTrue,
+  asyncAwaiter,
+  Clock,
+  CommandHandler,
   EmmettAttributes,
+  EmmettError,
   EmmettMetrics,
+  type Event,
   EventStoreBehaviours,
+  isExpectedVersionConflictError,
+  NoRetries,
   projections,
   WorkflowHandler,
-  workflowStreamName,
   type WorkflowOptions,
-  asyncAwaiter,
+  workflowStreamName,
 } from '@event-driven-io/emmett';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -102,7 +103,7 @@ void describe('SQLite processor transaction handling', () => {
       // Given
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid()];
-      const now = new Date();
+      const now = Clock.nowDate();
 
       const consumer = sqliteEventStoreConsumer({
         driver: sqlite3EventStoreDriver,

@@ -2,7 +2,7 @@ import { beforeEach, describe, it } from 'vitest';
 import type { PricedProductItem, ShoppingCartEvent } from '../events';
 import { shoppingCartApi } from './simpleApi';
 // #region getting-started-integration-tests
-import { getInMemoryEventStore } from '@event-driven-io/emmett';
+import { Clock, getInMemoryEventStore } from '@event-driven-io/emmett';
 import {
   ApiSpecification,
   existingStream,
@@ -113,8 +113,8 @@ void describe('ShoppingCart', () => {
     // #endregion int-error
   });
 
-  const oldTime = new Date();
-  const now = new Date();
+  const oldTime = Clock.nowDate();
+  const now = Clock.nowDate();
   const unitPrice = Math.random() * 10;
 
   const given = ApiSpecification.for<ShoppingCartEvent>(

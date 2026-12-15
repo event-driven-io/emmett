@@ -559,7 +559,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
 
   void it('stores and reads events from the schema configured by the user', async () => {
     const configuredSchemaName = 'configured_runtime';
-    const streamName = `shopping_cart-${Date.now()}`;
+    const streamName = `shopping_cart-${uuid()}`;
     const eventStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: connectionString,
@@ -596,7 +596,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
       const eventSchemaName = nameWith('events');
       const migrationSchemaName = nameWith('infrastructure');
       const migrationTableName = nameWith('emmett_migrations');
-      const streamName = `shopping_cart-${Date.now()}`;
+      const streamName = `shopping_cart-${uuid()}`;
       const store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
@@ -649,7 +649,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
   void it('keeps streams with the same name isolated between schemas configured by the user', async () => {
     const firstSchemaName = 'configured_runtime_first';
     const secondSchemaName = 'configured_runtime_second';
-    const streamName = `shopping_cart-${Date.now()}`;
+    const streamName = `shopping_cart-${uuid()}`;
     const firstEventStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: connectionString,
@@ -811,7 +811,7 @@ void describe('createEventStoreSchema sharing a database with a configured schem
 
   void it('stores and reads events in the default schema when another schema configured by the user already exists', async () => {
     const configuredSchemaName = schemaName('events');
-    const streamName = `shopping_cart-${Date.now()}`;
+    const streamName = `shopping_cart-${uuid()}`;
 
     const configuredStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,

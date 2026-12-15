@@ -1,14 +1,32 @@
 # Testing patterns
 
-Emmett's tests follow the rules on this page, so every test gives the same result on every run and reads as the scenario it checks. Each rule says what to do, gives an example and says why. [AGENTS.md](../AGENTS.md) lists the general testing conventions; this page shows how to apply them. The sections go from rules for every test to rules for consumer tests.
+Emmett's tests follow the rules on this page, so every test gives the same result on every run and reads as the scenario it checks. Each rule says what to do, gives an example and says why. The sections go from rules for every test to rules for consumer tests.
 
-## Naming
+## Every test
+
+### Check one behaviour per test
+
+Keep each test on one behaviour or one cohesive scenario. Split unrelated scenarios into separate tests. Do not copy an identical setup only to separate assertions that belong together.
+
+Why: a failing test then points at one behaviour, and a reader sees the whole scenario in one place.
 
 ### Name the test after the scenario
 
 Write `keeps appending through a store when another store on the same connection string is closed twice`, not `close works` or `should handle double close`.
 
 Why: the name tells the reader what happens and what is expected, without opening the test.
+
+### Test what a user can observe
+
+Assert on what the code returns, stores or emits. Do not use mocks, spies or wrapper pools to inspect internal calls or raw SQL strings.
+
+Why: a test that checks internal calls breaks when the code is restructured, and passes when the behaviour is wrong.
+
+### Add the test to the existing suite
+
+Put a new test into the spec file that already covers the feature, next to the tests it relates to. Start a new file only when the existing one is too long or the test does not fit there.
+
+Why: the reader finds every scenario of a feature in one place, with the setup it already has.
 
 ## Assertions
 
@@ -28,17 +46,56 @@ Why: the failure message prints `Expected` and `Actual`, so a swapped call point
 
 ## Setup
 
-### Use the shared database for PostgreSQL tests
+### Take a database from the container that the run shares
+
+Each driver's test project starts one container for the whole run in its Vitest global setup, for example `emmett-postgresql/src/testing/sharedPostgreSQLGlobalSetup.ts`. The global setup passes the connection string to the specs with `project.provide`. A spec takes its own database from that container:
 
 ```ts
 beforeAll(async () => {
   database = await sharedPostgreSQLDatabase();
 });
+afterAll(() => database?.close());
 ```
 
-Pass a connection mode, `sharedPostgreSQLDatabase(mode)`, to run the same tests through PgBouncer.
+The helpers are `sharedPostgreSQLDatabase(mode)` in `emmett-postgresql/src/testing`, `sharedMongoDBDatabase()` in `emmett-mongodb/src/testing` and `getSharedEventStoreDB()` in `emmett-esdb/src/testing`. Pass a connection mode to the PostgreSQL helper, for example `'pgbouncer:transaction'`, to run the same tests through PgBouncer. SQLite needs no container: use Dumbo's `InMemorySQLiteDatabase` as the file name.
 
-Why: one container serves every PostgreSQL spec, and each test uses its own streams, so tests do not need their own container.
+Start a container of your own only when a separate database cannot isolate the test. `isolatedPostgreSQLDatabase(mode)` gives a spec a whole PostgreSQL container, for example for a test that holds a transaction open or checks when a commit becomes visible, because those disturb every database on the same server. When a test needs a second server, add it to the global setup, as `otherMongoDBServerConnectionString` does, instead of starting it in the spec.
+
+Why: creating a database takes milliseconds, while starting a container takes seconds. A container per spec file starts a dozen at once and slows the whole run.
+
+### Run a behaviour that every driver shares from one suite
+
+When the same behaviour must hold for every event store, write the tests once and call them from each driver's spec. `emmett-tests/src/eventStore/features.ts` has `testAppendToStream`, `testReadStream`, `testAggregateStream`, `testCommandHandling`, `testConsumerBehaviours` and others, each taking an `EventStoreFactory`. `emmett-tests/src/errorHandling/reactorErrors.features.ts` does the same for reactor errors, and `emmett-sqlite/src/testing` has the processor lock and checkpoint-reset suites for the SQLite drivers.
+
+Add a test to the shared suite when the behaviour is the event store contract. Keep it in the driver's own spec when only that driver has it, for example a PostgreSQL schema migration.
+
+Why: one copy of the scenario keeps the drivers consistent, and a new driver gets all the tests by adding one factory.
+
+## Faults
+
+### Make the store fail with a behaviour
+
+To test a retry or a failure path, wrap the store with `WrapEventStore` and pass a behaviour from `EventStoreBehaviours`:
+
+```ts
+const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+const eventStore = WrapEventStore(getInMemoryEventStore(), {
+  behaviours: [conflicts],
+});
+
+conflicts.times(2);
+await handle(eventStore, 'stream-3', () => [event]);
+```
+
+The store behaviours are `conflictsOnTheNextAppends`, `failsOnTheNextCalls` and `failsTransiently`. The consumer behaviours are `deliversTwice`, `deliversLate`, `failsOnTheNextReads`, `failsOnTheNextCheckpoints` and `recordsDeliveries`. They apply to a consumer started from the wrapped store with `eventStore.consumer()`. Give the random ones `seededRandom(seed)`, so a failing seed fails the same way on every run. The [testing guide](../src/docs/guides/testing.md#store-behaviours) describes each behaviour.
+
+Why: the fault happens at the exact call the test names, on a real store, without mocks.
+
+### Write a behaviour inline, then add it to `EventStoreBehaviours` when it is reused
+
+When no behaviour fits, write one in the test: return a store that replaces the methods you change, as the `custom-behaviour` region in `emmett/src/testing/wrapEventStore.unit.spec.ts` shows. When a second test needs the same fault, move it to `EventStoreBehaviours` in `emmett/src/testing/wrapEventStore.ts`, test it in `wrapEventStore.unit.spec.ts` and add it to the testing guide.
+
+Why: a fault used once stays next to its test. A fault used again gets one tested copy that users can also take.
 
 ## Cleanup
 
@@ -55,6 +112,24 @@ onTestFinished(() => eventStore.close());
 In `beforeEach`, register the cleanup there too, right after the resource is created, instead of in `afterEach`. Vitest runs `onTestFinished` callbacks in reverse order of registration, so resources close in the reverse order of creation.
 
 Why: the cleanup sits next to the line it undoes, runs even when the test fails, and needs no `let`, no `try/finally` and no extra nesting. `afterEach` runs before `onTestFinished`, so mixing the two can close a resource that a later cleanup still needs; a Miniflare instance disposed in `afterEach` broke the D1 cleanups that way.
+
+### Close a pool that you pass in yourself
+
+An event store or a consumer closes only the pool it created. When the test creates the pool and passes it in, the test closes it:
+
+```ts
+const pool = dumbo({ driver: pgDumboDriver, connectionString });
+onTestFinished(() => pool.close());
+
+const eventStore = getPostgreSQLEventStore({
+  driver: pgEventStoreDriver,
+  connectionString,
+  pool,
+});
+onTestFinished(() => eventStore.close());
+```
+
+Why: the code that creates a resource owns it. A pool that another part of the application shares stays open when one store closes.
 
 ### Let cleanup errors fail the test
 
@@ -81,9 +156,15 @@ Why: consumers and event stores can be closed twice. The second call returns the
 
 ### Do not use timers or the wall clock in the code that takes a clock or a scheduler
 
-Consumers, processors, task processing, workflows, the driver consumers and the PostgreSQL streaming transformations take a `Clock` and a `Scheduler`. Do not call `setTimeout`, `setInterval`, `Date.now()`, `performance.now()` or `new Date()` without arguments there. Specs and test helpers may not call `setTimeout`, `setInterval`, `performance.now()` or `vi.useFakeTimers()`. ESLint enforces both rules in `src/eslint.config.mjs`. Only `utils/clock.ts` and `utils/scheduler.ts` touch the real timers.
+Consumers, processors, task processing, workflows, the driver consumers and the PostgreSQL streaming transformations take a `Clock` and a `Scheduler`. Do not call `setTimeout`, `setInterval`, `Date.now()`, `performance.now()` or `new Date()` without arguments there. Specs and test helpers may not call `setTimeout`, `setInterval`, `performance.now()`, `vi.useFakeTimers()`, `Date.now()` or `new Date()` without arguments. ESLint enforces both rules in `src/eslint.config.mjs`. Only `utils/clock.ts` and `utils/scheduler.ts` touch the real timers, and only the clock specs compare them with the real time.
 
 Why: one direct timer call makes the code untestable without real waiting. Fake global timers also stall database drivers and other real I/O.
+
+### Take the time in test data from `Clock`
+
+Write `Clock.nowDate()` for a date that only fills a field, such as `confirmedAt: Clock.nowDate()`. When the test asserts on the time or the code under test reads it, create a `Clock.fixed` and use `clock.nowDate()`. For a unique name, use `uuid()`, not `Date.now()`.
+
+Why: every read of the time goes through `Clock`, so a test can switch to a fixed clock in one place when it starts to depend on the time.
 
 ### Move time with `Clock.fixed` and `Scheduler.fixed`
 
@@ -112,7 +193,42 @@ await scheduler.advanceBy(1);
 
 Why: the test asserts exact moments, such as "nothing at 49 ms, the batch at 50 ms", and runs in microseconds.
 
-## Waiting on consumers
+## Waiting
+
+### Look for a hook in the setup before you wait
+
+The code under test already tells you when its work is done. Check what the setup has before you add anything:
+
+- A consumer has `whenStarted()`, `whenProcessed(position)` and `whenCaughtUp()`, and takes `hooks.onInit` and `hooks.onClose`.
+- A processor has `whenProcessed(position)`, and takes the hooks `onInit`, `onStart`, `onClose`, `onLockRenewed` and `onLockTakenOver`.
+- An event store takes the hooks `onBeforeCommit` and `onAfterCommit`, and the PostgreSQL store also `onBeforeSchemaCreated` and `onAfterSchemaCreated`.
+
+When the moment you need has only a callback hook, resolve an `asyncAwaiter` in it and wait on the awaiter:
+
+```ts
+const closed = asyncAwaiter<void>();
+const messageConsumer = testConsumer({
+  source,
+  processors: [processor],
+  hooks: {
+    onClose: () => {
+      closed.resolve();
+      return Promise.resolve();
+    },
+  },
+});
+onTestFinished(() => messageConsumer.close());
+
+void messageConsumer.start();
+await messageConsumer.whenStarted();
+
+process.emit('SIGTERM');
+await closed.wait;
+```
+
+When no hook marks the moment, add one to the code under test instead of polling. A hook is part of the API, so it gets its own test.
+
+Why: a sleep is either too short on a slow machine or wastes time on a fast one. A hook resolves at the moment the work is done.
 
 ### Wait on a consumer hook, not on time
 
@@ -128,24 +244,13 @@ await consumer.whenCaughtUp();
 
 Use `whenStarted()` to wait until the consumer has initialised its processors and begun reading, `whenProcessed(position)` to wait until every processor has handled a given position, and `whenCaughtUp()` to wait until every processor has handled the last message in the store.
 
-Why: a sleep is either too short on a slow machine or wastes time on a fast one. A hook resolves at the moment the work is done.
+Why: each hook resolves at a known point, so the assertions after it see the finished work.
 
-### Keep the start promise only when the test checks how the run ends
+### End the run with `stopAfter` when the consumer produces the awaited message
 
-Write `void consumer.start()` when the test waits on a hook. Keep the promise only when the test asserts on the end of the run, for example that `start()` rejects:
-
-```ts
-await assertRejects(consumer.start(), failure);
-```
-
-Why: a start promise that is only awaited after `close()` adds a variable and a line, and checks nothing.
-
-### Append first when the stop message is produced by the consumer itself
-
-`whenCaughtUp()` reads the last checkpoint at the moment it is called. A workflow appends its output later, so `whenCaughtUp()` can resolve before that output is handled. When the test waits for a message the workflow produces, append the input first, then run the consumer until `stopAfter` ends it:
+`whenCaughtUp()` waits for the last message in the store when it is called. A workflow or a reactor that appends its own output adds messages after that, so `whenCaughtUp()` can resolve before the output is handled. Then let `stopAfter` end the run at the awaited message, and await `start()`:
 
 ```ts
-const consumer = postgreSQLEventStoreConsumer({ connectionString });
 consumer.workflowProcessor({
   ...workflowProcessorOptions,
   stopAfter: (message) =>
@@ -159,3 +264,13 @@ await consumer.start();
 ```
 
 Why: `start()` resolves when the run ends, and `stopAfter` ends it right after the awaited message.
+
+### Keep the start promise only when the test checks how the run ends
+
+Write `void consumer.start()` when the test waits on a hook. Keep the promise only when the test asserts on the end of the run, for example with `stopAfter` above, or that `start()` rejects:
+
+```ts
+await assertRejects(consumer.start(), failure);
+```
+
+Why: a start promise that is only awaited after `close()` adds a variable and a line, and checks nothing.

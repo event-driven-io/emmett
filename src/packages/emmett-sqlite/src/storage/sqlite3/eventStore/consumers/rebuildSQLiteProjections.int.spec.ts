@@ -1,6 +1,7 @@
 import { sqlite3Pool, type Sqlite3Pool } from '@event-driven-io/dumbo/sqlite3';
 import {
   assertDeepEqual,
+  Clock,
   projections,
   type ReadEvent,
 } from '@event-driven-io/emmett';
@@ -33,7 +34,7 @@ void describe('Rebuilding SQLite projections', () => {
   const testDatabasePath = path.dirname(fileURLToPath(import.meta.url));
   const fileName = path.resolve(testDatabasePath, 'rebuild.test.db');
   const productItem = { price: 10, productId: uuid(), quantity: 10 };
-  const confirmedAt = new Date();
+  const confirmedAt = Clock.nowDate();
   const events: ShoppingCartSummaryEvent[] = [
     { type: 'ProductItemAdded', data: { productItem } },
     { type: 'ShoppingCartConfirmed', data: { confirmedAt } },

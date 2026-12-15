@@ -11,6 +11,7 @@ import {
   workflowProcessor,
   type WorkflowOptions,
 } from './workflowProcessor';
+import { Clock } from '../utils';
 
 export type CheckOut = Command<
   'CheckOut',
@@ -322,7 +323,11 @@ const checkoutFromPms = async (
 
     return {
       type: 'GuestCheckedOut',
-      data: { guestStayAccountId, groupCheckoutId, checkedOutAt: new Date() },
+      data: {
+        guestStayAccountId,
+        groupCheckoutId,
+        checkedOutAt: Clock.nowDate(),
+      },
     };
   } catch (err) {
     const error = err instanceof Error ? err : new Error('Unknown error');
@@ -334,7 +339,7 @@ const checkoutFromPms = async (
         reason: error.message.includes('Balance not settled')
           ? 'BalanceNotSettled'
           : 'NotCheckedIn',
-        failedAt: new Date(),
+        failedAt: Clock.nowDate(),
       },
     };
   }

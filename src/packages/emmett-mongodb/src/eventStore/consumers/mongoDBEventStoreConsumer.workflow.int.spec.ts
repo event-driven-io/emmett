@@ -2,15 +2,16 @@ import {
   assertDeepEqual,
   assertEqual,
   assertThatArray,
+  Clock,
+  type Closeable,
+  type Command,
   EmmettError,
+  type Event,
   EventStoreBehaviours,
   WorkflowHandler,
+  type WorkflowOptions,
   workflowOutputHandler,
   workflowStreamName,
-  type Command,
-  type Event,
-  type Closeable,
-  type WorkflowOptions,
 } from '@event-driven-io/emmett';
 import { MongoClient } from 'mongodb';
 import {
@@ -172,7 +173,7 @@ void describe('MongoDB event store workflow processor', () => {
         type: 'GuestCheckedOut',
         data: {
           guestStayAccountId: guestId,
-          checkedOutAt: new Date(),
+          checkedOutAt: Clock.nowDate(),
         },
       },
     ]);
@@ -189,7 +190,7 @@ void describe('MongoDB event store workflow processor', () => {
     async () => {
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid()];
-      const now = new Date();
+      const now = Clock.nowDate();
 
       const consumer = mongoDBEventStoreConsumer({
         connectionString,
@@ -292,7 +293,7 @@ void describe('MongoDB event store workflow processor', () => {
           groupCheckoutId,
           clerkId: 'clerk-1',
           guestStayAccountIds: [uuid()],
-          now: new Date(),
+          now: Clock.nowDate(),
         },
       });
 
@@ -363,7 +364,7 @@ void describe('MongoDB event store workflow processor', () => {
           groupCheckoutId,
           clerkId: 'clerk-1',
           guestStayAccountIds: [uuid()],
-          now: new Date(),
+          now: Clock.nowDate(),
         },
       });
 
@@ -394,7 +395,7 @@ void describe('MongoDB event store workflow processor', () => {
     async () => {
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid(), uuid()];
-      const now = new Date();
+      const now = Clock.nowDate();
 
       const consumer = mongoDBEventStoreConsumer({
         connectionString,
@@ -675,7 +676,7 @@ void describe('MongoDB event store workflow processor', () => {
     async () => {
       const groupCheckoutId = uuid();
       const guestStayAccountId = uuid();
-      const now = new Date();
+      const now = Clock.nowDate();
 
       const consumer = mongoDBEventStoreConsumer({
         connectionString,
@@ -751,7 +752,7 @@ void describe('MongoDB event store workflow processor', () => {
     async () => {
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid(), uuid()];
-      const now = new Date();
+      const now = Clock.nowDate();
 
       const consumer = mongoDBEventStoreConsumer({
         connectionString,
@@ -829,7 +830,7 @@ void describe('MongoDB event store workflow processor', () => {
     async () => {
       const groupCheckoutId = uuid();
       const guestId = uuid();
-      const now = new Date();
+      const now = Clock.nowDate();
 
       await handleWorkflow(eventStore, {
         type: 'InitiateGroupCheckout',

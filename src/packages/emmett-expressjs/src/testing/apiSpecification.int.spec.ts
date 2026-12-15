@@ -1,4 +1,8 @@
-import { AssertionError, getInMemoryEventStore } from '@event-driven-io/emmett';
+import {
+  AssertionError,
+  Clock,
+  getInMemoryEventStore,
+} from '@event-driven-io/emmett';
 import assert from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { beforeEach, describe, it } from 'vitest';
@@ -282,7 +286,7 @@ void describe('ApiSpecification', () => {
         });
       });
 
-      const oldTime = new Date();
+      const oldTime = Clock.nowDate();
       const unitPrice = Math.random() * 10;
 
       const getRandomProduct = (): ProductItem => {

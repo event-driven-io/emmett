@@ -4,8 +4,9 @@ import {
   GuestStayStatus,
 } from '../workflows/workflow.testHelpers';
 import { WorkflowSpecification } from './workflowSpecification';
+import { Clock } from '../utils';
 
-const now = new Date();
+const now = Clock.nowDate();
 
 const given = WorkflowSpecification.for(GroupCheckoutWorkflow);
 

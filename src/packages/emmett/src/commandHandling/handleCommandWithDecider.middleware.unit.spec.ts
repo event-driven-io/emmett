@@ -11,6 +11,7 @@ import {
   stopOn,
   type Middleware,
 } from './middleware';
+import { Clock } from '../utils';
 
 type CartCommand =
   | { type: 'AddItem'; data: { productId: string } }
@@ -145,7 +146,7 @@ describe('DeciderCommandHandler middleware', () => {
 
     const commands: CartCommand[] = [
       { type: 'AddItem', data: { productId: 'product-1' } },
-      { type: 'Confirm', data: { confirmedAt: new Date() } },
+      { type: 'Confirm', data: { confirmedAt: Clock.nowDate() } },
     ];
     const result = await handle(eventStore, shoppingCartId, commands);
     // #endregion decider-command-middleware
@@ -196,7 +197,7 @@ describe('DeciderCommandHandler middleware', () => {
           availableQuantity: 2,
         },
       },
-      { type: 'Confirm', data: { confirmedAt: new Date() } },
+      { type: 'Confirm', data: { confirmedAt: Clock.nowDate() } },
     ];
     const createHandler = (
       middleware: Middleware<CartCommand, Cart, CartEvent>,
@@ -235,7 +236,7 @@ describe('DeciderCommandHandler middleware', () => {
     ]);
     const stopped = await handle(getInMemoryEventStore(), randomUUID(), {
       type: 'Confirm',
-      data: { confirmedAt: new Date() },
+      data: { confirmedAt: Clock.nowDate() },
     });
     const rejected = await handle(getInMemoryEventStore(), randomUUID(), {
       type: 'ReserveItem',
@@ -256,7 +257,7 @@ describe('DeciderCommandHandler middleware', () => {
           availableQuantity: 1,
         },
       },
-      { type: 'Confirm', data: { confirmedAt: new Date() } },
+      { type: 'Confirm', data: { confirmedAt: Clock.nowDate() } },
     ]);
 
     expect(duplicate.appendedEvents.map((event) => event.type)).toEqual([

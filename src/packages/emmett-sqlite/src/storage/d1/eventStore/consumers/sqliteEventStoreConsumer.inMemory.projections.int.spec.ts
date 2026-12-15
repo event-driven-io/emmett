@@ -7,12 +7,13 @@ import {
   assertMatches,
   assertOk,
   bigIntProcessorCheckpoint,
+  Clock,
   getInMemoryDatabase,
+  type InMemoryDocumentsCollection,
   inMemoryProjector,
   inMemoryReactor,
   inMemorySingleStreamProjection,
   projections,
-  type InMemoryDocumentsCollection,
   type ReadEvent,
 } from '@event-driven-io/emmett';
 import { Miniflare } from 'miniflare';
@@ -36,7 +37,7 @@ const withDeadline = { timeout: 30000 };
 
 void describe('SQLite event store started consumer', () => {
   const productItem = { price: 10, productId: uuid(), quantity: 10 };
-  const confirmedAt = new Date();
+  const confirmedAt = Clock.nowDate();
   const inMemoryDatabase = getInMemoryDatabase();
 
   let mf: Miniflare;

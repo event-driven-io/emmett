@@ -16,6 +16,7 @@ import {
   eventInStream,
   SQLiteProjectionSpec,
 } from '../../../../eventStore/projections/sqliteProjectionSpec';
+import { Clock } from '@event-driven-io/emmett';
 
 type ShoppingCartShortInfo = {
   productItemsCount: number;
@@ -114,7 +115,7 @@ void describe('SQLite handleProjections canHandle filtering', () => {
         // not in canHandle: must be filtered out before reaching evolve
         eventInStream(shoppingCartId, {
           type: 'ShoppingCartConfirmed',
-          data: { confirmedAt: new Date() },
+          data: { confirmedAt: Clock.nowDate() },
         }),
       ])
       .then(

@@ -20,11 +20,12 @@ import {
   assertIsNotNull,
   assertRejects,
   assertTrue,
+  Clock,
+  type Event,
   inMemoryReactor,
   WorkflowHandler,
-  workflowStreamName,
-  type Event,
   type WorkflowOptions,
+  workflowStreamName,
 } from '@event-driven-io/emmett';
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -519,7 +520,7 @@ void describe('SQLite event store consumer schema configuration', () => {
       groupCheckoutId,
       clerkId: 'clerk-1',
       guestStayAccountIds: [uuid(), uuid()],
-      now: new Date(),
+      now: Clock.nowDate(),
     },
   });
 

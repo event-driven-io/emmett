@@ -8,6 +8,7 @@ import { assertDeepEqual } from '../testing';
 import type { Event } from '../typing';
 import { DeciderCommandHandler } from './handleCommandWithDecider';
 import { rejectOn } from './middleware';
+import { Clock } from '../utils';
 
 type CartCommand =
   | { type: 'AddItem'; data: { productId: string } }
@@ -477,7 +478,7 @@ describe('DeciderCommandHandler observability', () => {
       .when(async (handler) =>
         handler(getInMemoryEventStore(), streamId, [
           { type: 'AddItem', data: { productId: 'p1' } },
-          { type: 'Confirm', data: { confirmedAt: new Date() } },
+          { type: 'Confirm', data: { confirmedAt: Clock.nowDate() } },
         ]),
       )
       .then(({ spans }) => {
@@ -502,7 +503,7 @@ describe('DeciderCommandHandler observability', () => {
           randomUUID(),
           [
             { type: 'AddItem', data: { productId: 'p1' } },
-            { type: 'Confirm', data: { confirmedAt: new Date() } },
+            { type: 'Confirm', data: { confirmedAt: Clock.nowDate() } },
           ],
           // @ts-expect-error a decider takes the command types from the commands
           { commandType: 'Cart' },
@@ -561,7 +562,7 @@ describe('DeciderCommandHandler observability', () => {
       .when((handler) =>
         handler(getInMemoryEventStore(), randomUUID(), [
           { type: 'AddItem', data: { productId: 'p1' } },
-          { type: 'Confirm', data: { confirmedAt: new Date() } },
+          { type: 'Confirm', data: { confirmedAt: Clock.nowDate() } },
         ]),
       )
       .then(({ spans }) => {

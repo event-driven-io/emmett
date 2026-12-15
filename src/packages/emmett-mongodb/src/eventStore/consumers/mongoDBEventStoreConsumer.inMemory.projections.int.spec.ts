@@ -6,14 +6,15 @@ import {
   assertNotEqual,
   assertOk,
   assertThrowsAsync,
+  Clock,
+  type Closeable,
   getInMemoryDatabase,
+  type InMemoryDocumentsCollection,
   inMemoryProjector,
   inMemoryReactor,
   inMemorySingleStreamProjection,
-  projections,
-  type Closeable,
-  type InMemoryDocumentsCollection,
   type ProcessorCheckpoint,
+  projections,
   type ReadEvent,
 } from '@event-driven-io/emmett';
 import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
@@ -41,7 +42,7 @@ void describe('mongoDB event store started consumer', () => {
   let eventStore: MongoDBEventStore & Closeable;
   let summaries: InMemoryDocumentsCollection<ShoppingCartSummary>;
   const productItem = { price: 10, productId: uuid(), quantity: 10 };
-  const confirmedAt = new Date();
+  const confirmedAt = Clock.nowDate();
   const database = getInMemoryDatabase();
 
   beforeAll(() => {

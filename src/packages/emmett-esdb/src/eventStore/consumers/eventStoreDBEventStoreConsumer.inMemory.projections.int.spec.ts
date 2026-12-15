@@ -4,12 +4,13 @@ import {
   assertEqual,
   assertMatches,
   assertOk,
+  Clock,
   getInMemoryDatabase,
+  type InMemoryDocumentsCollection,
   inMemoryProjector,
   inMemoryReactor,
   inMemorySingleStreamProjection,
   projection,
-  type InMemoryDocumentsCollection,
   type ReadEvent,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
@@ -36,7 +37,7 @@ void describe('EventStoreDB event store started consumer', () => {
   let eventStore: EventStoreDBEventStore;
   let summaries: InMemoryDocumentsCollection<ShoppingCartSummary>;
   const productItem = { price: 10, productId: uuid(), quantity: 10 };
-  const confirmedAt = new Date();
+  const confirmedAt = Clock.nowDate();
   const database = getInMemoryDatabase();
 
   beforeAll(() => {

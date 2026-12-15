@@ -2,13 +2,14 @@ import {
   assertDeepEqual,
   assertEqual,
   assertOk,
+  Clock,
   inMemoryReactor,
-  WorkflowHandler,
-  workflowStreamName,
   type ProcessorCheckpoint,
   type ReadEvent,
   type RecordedMessage,
+  WorkflowHandler,
   type WorkflowOptions,
+  workflowStreamName,
 } from '@event-driven-io/emmett';
 import { MongoClient } from 'mongodb';
 import { v4 as uuid } from 'uuid';
@@ -293,7 +294,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
     async () => {
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid(), uuid()];
-      const now = new Date();
+      const now = Clock.nowDate();
 
       const consumer = customStore.consumer();
       consumer.workflowProcessor<
@@ -566,7 +567,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
           groupCheckoutId,
           clerkId: 'clerk-1',
           guestStayAccountIds: [uuid()],
-          now: new Date(),
+          now: Clock.nowDate(),
         },
       });
 
@@ -810,7 +811,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
     async () => {
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid()];
-      const now = new Date();
+      const now = Clock.nowDate();
       const workflowStream = workflowStreamName({
         workflowName: 'GroupCheckoutWorkflow',
         workflowId: groupCheckoutId,

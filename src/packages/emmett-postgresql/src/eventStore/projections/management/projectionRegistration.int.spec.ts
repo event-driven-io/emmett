@@ -12,6 +12,7 @@ import {
   defaultTag,
   type ProjectionRegistration,
 } from '@event-driven-io/emmett';
+import { v4 as uuid } from 'uuid';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 import type { PostgreSQLProjectionHandlerContext } from '..';
 import {
@@ -59,7 +60,7 @@ void describe('projectionRegistration', () => {
         {
           type: 'inline',
           projection: {
-            name: `test_inline_${status}_${Date.now()}`,
+            name: `test_inline_${status}_${uuid()}`,
             canHandle: ['TestEvent'],
             handle: async () => {},
           },
@@ -67,7 +68,7 @@ void describe('projectionRegistration', () => {
         {
           type: 'async',
           projection: {
-            name: `test_async_${status}_${Date.now()}`,
+            name: `test_async_${status}_${uuid()}`,
             version: 1,
             kind: 'pongo',
             canHandle: ['TestEvent'],
@@ -117,7 +118,7 @@ void describe('projectionRegistration', () => {
 
     void it('updates existing projection with the same version', async () => {
       // Given
-      const projectionName = `test_update_${Date.now()}`;
+      const projectionName = `test_update_${uuid()}`;
       const partition = defaultTag;
 
       const initialRegistration: ProjectionRegistration<
@@ -170,7 +171,7 @@ void describe('projectionRegistration', () => {
     });
 
     void it('stores the registered projection version 2 as the integer 2', async () => {
-      const projectionName = `test_integer_version_${Date.now()}`;
+      const projectionName = `test_integer_version_${uuid()}`;
 
       await registerProjection(pool.execute, {
         partition: defaultTag,
@@ -210,7 +211,7 @@ void describe('projectionRegistration', () => {
 
     void it('does NOT update existing projection when registering new version', async () => {
       // Given
-      const projectionName = `test_update_${Date.now()}`;
+      const projectionName = `test_update_${uuid()}`;
       const partition = defaultTag;
 
       const initialRegistration: ProjectionRegistration<
@@ -277,7 +278,7 @@ void describe('projectionRegistration', () => {
     let createdAt: Date;
 
     beforeEach(async () => {
-      projectionName = `test_activate_${Date.now()}`;
+      projectionName = `test_activate_${uuid()}`;
 
       await insertProjection(pool.execute, {
         name: projectionName,
@@ -382,7 +383,7 @@ void describe('projectionRegistration', () => {
   void describe('activateProjection locking', () => {
     void it('allows sequential activations of the same projection', async () => {
       // Given - insert inactive projection
-      const projectionName = `test_sequential_activate_${Date.now()}`;
+      const projectionName = `test_sequential_activate_${uuid()}`;
       await insertProjection(pool.execute, {
         name: projectionName,
         partition: defaultTag,
@@ -410,7 +411,7 @@ void describe('projectionRegistration', () => {
 
     void it('returns false when concurrent activation attempts same projection', async () => {
       // Given
-      const projectionName = `test_concurrent_activate_${Date.now()}`;
+      const projectionName = `test_concurrent_activate_${uuid()}`;
       await insertProjection(pool.execute, {
         name: projectionName,
         partition: defaultTag,
@@ -454,7 +455,7 @@ void describe('projectionRegistration', () => {
 
     void it('allows activation after previous transaction commits', async () => {
       // Given
-      const projectionName = `test_after_commit_activate_${Date.now()}`;
+      const projectionName = `test_after_commit_activate_${uuid()}`;
       await insertProjection(pool.execute, {
         name: projectionName,
         partition: defaultTag,
@@ -496,8 +497,8 @@ void describe('projectionRegistration', () => {
 
     void it('allows concurrent activations of different projections', async () => {
       // Given
-      const projectionName1 = `test_different_activate_1_${Date.now()}`;
-      const projectionName2 = `test_different_activate_2_${Date.now()}`;
+      const projectionName1 = `test_different_activate_1_${uuid()}`;
+      const projectionName2 = `test_different_activate_2_${uuid()}`;
 
       await insertProjection(pool.execute, {
         name: projectionName1,
@@ -552,7 +553,7 @@ void describe('projectionRegistration', () => {
     let createdAt: Date;
 
     beforeEach(async () => {
-      projectionName = `test_deactivate_${Date.now()}`;
+      projectionName = `test_deactivate_${uuid()}`;
       await insertProjection(pool.execute, {
         name: projectionName,
         partition: defaultTag,
@@ -657,7 +658,7 @@ void describe('projectionRegistration', () => {
   void describe('deactivateProjection locking', () => {
     void it('allows sequential deactivations of the same projection', async () => {
       // Given - insert active projection
-      const projectionName = `test_sequential_deactivate_${Date.now()}`;
+      const projectionName = `test_sequential_deactivate_${uuid()}`;
       await insertProjection(pool.execute, {
         name: projectionName,
         partition: defaultTag,
@@ -685,7 +686,7 @@ void describe('projectionRegistration', () => {
 
     void it('returns false when concurrent deactivation attempts same projection', async () => {
       // Given
-      const projectionName = `test_concurrent_deactivate_${Date.now()}`;
+      const projectionName = `test_concurrent_deactivate_${uuid()}`;
       await insertProjection(pool.execute, {
         name: projectionName,
         partition: defaultTag,
@@ -729,7 +730,7 @@ void describe('projectionRegistration', () => {
 
     void it('allows deactivation after previous transaction commits', async () => {
       // Given
-      const projectionName = `test_after_commit_deactivate_${Date.now()}`;
+      const projectionName = `test_after_commit_deactivate_${uuid()}`;
       await insertProjection(pool.execute, {
         name: projectionName,
         partition: defaultTag,
@@ -771,8 +772,8 @@ void describe('projectionRegistration', () => {
 
     void it('allows concurrent deactivations of different projections', async () => {
       // Given
-      const projectionName1 = `test_different_deactivate_1_${Date.now()}`;
-      const projectionName2 = `test_different_deactivate_2_${Date.now()}`;
+      const projectionName1 = `test_different_deactivate_1_${uuid()}`;
+      const projectionName2 = `test_different_deactivate_2_${uuid()}`;
 
       await insertProjection(pool.execute, {
         name: projectionName1,
@@ -826,7 +827,7 @@ void describe('projectionRegistration', () => {
     let projectionName: string;
 
     beforeEach(async () => {
-      projectionName = `test_read_${Date.now()}`;
+      projectionName = `test_read_${uuid()}`;
       await insertProjection(pool.execute, {
         name: projectionName,
         partition: defaultTag,
@@ -881,7 +882,7 @@ void describe('projectionRegistration', () => {
 
     void it('allows sequential registrations of the same projection', async () => {
       // Given
-      const projectionName = `test_sequential_${Date.now()}`;
+      const projectionName = `test_sequential_${uuid()}`;
       const registration = createRegistration(projectionName);
 
       // When
@@ -907,7 +908,7 @@ void describe('projectionRegistration', () => {
 
     void it('returns false when concurrent registration attempts same projection', async () => {
       // Given
-      const projectionName = `test_concurrent_${Date.now()}`;
+      const projectionName = `test_concurrent_${uuid()}`;
       const registration = createRegistration(projectionName);
 
       const firstLockAcquired = asyncAwaiter();
@@ -952,7 +953,7 @@ void describe('projectionRegistration', () => {
 
     void it('allows registration after previous transaction commits', async () => {
       // Given
-      const projectionName = `test_after_commit_${Date.now()}`;
+      const projectionName = `test_after_commit_${uuid()}`;
       const registration = createRegistration(projectionName);
 
       const firstCompleted = asyncAwaiter();
@@ -992,12 +993,8 @@ void describe('projectionRegistration', () => {
 
     void it('allows concurrent registrations of different projections', async () => {
       // Given
-      const registration1 = createRegistration(
-        `test_different_1_${Date.now()}`,
-      );
-      const registration2 = createRegistration(
-        `test_different_2_${Date.now()}`,
-      );
+      const registration1 = createRegistration(`test_different_1_${uuid()}`);
+      const registration2 = createRegistration(`test_different_2_${uuid()}`);
 
       const firstLockAcquired = asyncAwaiter();
       const secondLockAcquired = asyncAwaiter<boolean>();

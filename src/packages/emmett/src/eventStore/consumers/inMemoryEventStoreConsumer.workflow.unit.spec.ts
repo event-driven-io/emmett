@@ -26,6 +26,7 @@ import {
   getInMemoryEventStore,
   type InMemoryEventStore,
 } from '../inMemoryEventStore';
+import { Clock } from '../../utils';
 
 const withDeadline = { timeout: 30000 };
 
@@ -126,7 +127,7 @@ void describe('In-memory event store workflow processor', () => {
         type: 'GuestCheckedOut',
         data: {
           guestStayAccountId: guestId,
-          checkedOutAt: new Date(),
+          checkedOutAt: Clock.nowDate(),
         },
       },
     ]);
@@ -144,7 +145,7 @@ void describe('In-memory event store workflow processor', () => {
     async () => {
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid()];
-      const now = new Date();
+      const now = Clock.nowDate();
 
       const consumer = eventStore.consumer();
 
@@ -207,7 +208,7 @@ void describe('In-memory event store workflow processor', () => {
     async () => {
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid(), uuid()];
-      const now = new Date();
+      const now = Clock.nowDate();
 
       const consumer = eventStore.consumer();
 
@@ -268,7 +269,7 @@ void describe('In-memory event store workflow processor', () => {
     async () => {
       const groupCheckoutId = uuid();
       const guestStayAccountId = uuid();
-      const now = new Date();
+      const now = Clock.nowDate();
 
       const consumer = eventStore.consumer();
 
@@ -345,7 +346,7 @@ void describe('In-memory event store workflow processor', () => {
     async () => {
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid(), uuid()];
-      const now = new Date();
+      const now = Clock.nowDate();
 
       const consumer = eventStore.consumer();
 
@@ -424,7 +425,7 @@ void describe('In-memory event store workflow processor', () => {
     async () => {
       const groupCheckoutId = uuid();
       const guestId = uuid();
-      const now = new Date();
+      const now = Clock.nowDate();
 
       await handleWorkflow(eventStore, {
         type: 'InitiateGroupCheckout',

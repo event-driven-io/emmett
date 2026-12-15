@@ -1,4 +1,4 @@
-import { assertMatches, type Event } from '@event-driven-io/emmett';
+import { assertMatches, Clock, type Event } from '@event-driven-io/emmett';
 import {
   getPostgreSQLEventStore,
   pongoSingleStreamProjection,
@@ -69,7 +69,7 @@ void describe('PostgreSQL consumer', () => {
 
     await eventStore.appendToStream<ShoppingCartEvent>(streamName, [
       { type: 'ProductItemAdded', data: { quantity: 2 } },
-      { type: 'ShoppingCartConfirmed', data: { at: new Date() } },
+      { type: 'ShoppingCartConfirmed', data: { at: Clock.nowDate() } },
     ]);
 
     // #region postgresql-consumer

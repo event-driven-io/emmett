@@ -14,6 +14,7 @@ import type {
   ShoppingCartConfirmed,
 } from '../../../testing/shoppingCart.domain';
 import type { ReadEvent } from '../../../typing';
+import { Clock } from '../../../utils';
 
 void describe('InMemory Multi-Stream Projections', () => {
   let given: ReturnType<
@@ -174,7 +175,7 @@ void describe('InMemory Multi-Stream Projections', () => {
             type: 'ShoppingCartConfirmed',
             data: {
               shoppingCartId,
-              confirmedAt: new Date(),
+              confirmedAt: Clock.nowDate(),
             },
           },
         ]),

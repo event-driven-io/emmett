@@ -1,8 +1,9 @@
 import {
   assertOk,
+  Clock,
   event,
-  reactor,
   type Event,
+  reactor,
   type RecordedMessage,
 } from '@event-driven-io/emmett';
 import { MongoClient, type Collection } from 'mongodb';
@@ -72,7 +73,7 @@ void describe('MongoDBEventStore schema version', () => {
     streamId: string,
     metadata_0_43_0_rc_2: Record<string, unknown>,
   ) => {
-    const now = new Date();
+    const now = Clock.nowDate();
     await collection.insertOne({
       streamName,
       messages: [

@@ -12,12 +12,13 @@ import {
   type InMemoryEventStore,
 } from '../inMemoryEventStore';
 import { inMemorySingleStreamProjection } from '../projections';
+import { Clock } from '../../utils';
 
 const withDeadline = { timeout: 30000 };
 
 void describe('In-memory event store started consumer', () => {
   const productItem = { price: 10, productId: uuid(), quantity: 10 };
-  const confirmedAt = new Date();
+  const confirmedAt = Clock.nowDate();
   const database = getInMemoryDatabase();
 
   let eventStore: InMemoryEventStore;

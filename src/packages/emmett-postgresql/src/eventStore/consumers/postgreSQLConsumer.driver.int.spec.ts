@@ -3,6 +3,7 @@ import { pgDumboDriver } from '@event-driven-io/dumbo/pg';
 import {
   assertEqual,
   assertFalse,
+  Clock,
   type ReadEvent,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
@@ -200,7 +201,7 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
           await context.session.messageStore.appendToStream(reactionStream, [
             {
               type: 'ShoppingCartConfirmed',
-              data: { confirmedAt: new Date() },
+              data: { confirmedAt: Clock.nowDate() },
             },
           ]);
         },

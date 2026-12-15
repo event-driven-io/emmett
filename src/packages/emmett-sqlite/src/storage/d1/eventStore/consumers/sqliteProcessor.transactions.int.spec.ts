@@ -2,9 +2,10 @@ import { d1Pool } from '@event-driven-io/dumbo/cloudflare';
 import {
   assertEqual,
   assertTrue,
+  Clock,
   WorkflowHandler,
-  workflowStreamName,
   type WorkflowOptions,
+  workflowStreamName,
 } from '@event-driven-io/emmett';
 import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
@@ -93,7 +94,7 @@ void describe('SQLite processor transaction handling', () => {
       // Given
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid()];
-      const now = new Date();
+      const now = Clock.nowDate();
 
       const consumer = sqliteEventStoreConsumer({
         driver: d1EventStoreDriver,

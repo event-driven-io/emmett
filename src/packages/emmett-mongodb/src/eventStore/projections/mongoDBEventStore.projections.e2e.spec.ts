@@ -3,9 +3,10 @@ import {
   assertEqual,
   assertIsNotNull,
   assertNotEqual,
+  Clock,
+  type Event,
   projections,
   STREAM_DOES_NOT_EXIST,
-  type Event,
 } from '@event-driven-io/emmett';
 import { MongoClient, ObjectId, type Collection } from 'mongodb';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
@@ -740,7 +741,7 @@ void describe('MongoDBEventStore', () => {
       {
         type: 'DeletedShoppingCart',
         data: {
-          deletedAt: new Date(),
+          deletedAt: Clock.nowDate(),
           reason: 'User requested deletion',
         },
       },

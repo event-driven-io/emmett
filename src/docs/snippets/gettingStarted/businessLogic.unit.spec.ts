@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { PricedProductItem } from './events';
 
 // #region unit-spec
-import { DeciderSpecification } from '@event-driven-io/emmett';
+import { Clock, DeciderSpecification } from '@event-driven-io/emmett';
 
 const given = DeciderSpecification.for({
   decide,
@@ -111,8 +111,8 @@ void describe('ShoppingCart', () => {
       quantity: Math.random() * 10,
     };
   };
-  const oldTime = new Date();
-  const now = new Date();
+  const oldTime = Clock.nowDate();
+  const now = Clock.nowDate();
   const shoppingCartId = randomUUID();
 
   const productItem = getRandomProduct();
