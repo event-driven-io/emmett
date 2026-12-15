@@ -294,9 +294,14 @@ describe('EmmettSpans', () => {
         },
       },
       eventStore: {
+        close: { operation: 'emmett.event_store.close', requiresTarget: false },
         hooks: {
           onAfterCommit: {
             operation: 'emmett.event_store.hooks.on_after_commit',
+            requiresTarget: false,
+          },
+          onClose: {
+            operation: 'emmett.event_store.hooks.on_close',
             requiresTarget: false,
           },
         },

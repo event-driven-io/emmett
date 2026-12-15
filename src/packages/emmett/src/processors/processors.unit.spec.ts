@@ -189,6 +189,54 @@ void describe('Processors', () => {
       assertEqual(true, onCloseCalled);
     });
 
+    void it('runs the close hook once when it is closed twice at the same time', async () => {
+      // Given
+      let closeHookCalls = 0;
+      const processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        hooks: {
+          onClose: () => {
+            closeHookCalls++;
+            return Promise.resolve();
+          },
+        },
+      });
+
+      await processor.start();
+
+      // When
+      await Promise.all([processor.close(), processor.close()]);
+
+      // Then
+      assertEqual(1, closeHookCalls);
+    });
+
+    void it('runs the close hook again when it is closed after it was started again', async () => {
+      // Given
+      let closeHookCalls = 0;
+      const processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        hooks: {
+          onClose: () => {
+            closeHookCalls++;
+            return Promise.resolve();
+          },
+        },
+      });
+
+      await processor.start();
+      await processor.close();
+      await processor.start();
+
+      // When
+      await processor.close();
+
+      // Then
+      assertEqual(2, closeHookCalls);
+    });
+
     void it('should set isActive to false when close is called', async () => {
       // Given
       const processorId = uuid();

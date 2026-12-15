@@ -2,6 +2,7 @@ import {
   currentDefaultObservability,
   LogEvent,
   noopLogger,
+  onShutdown,
   type Observability,
 } from '@event-driven-io/emmett';
 import express, { Router, type Application } from 'express';
@@ -96,6 +97,14 @@ export type StartApiOptions = {
 export const startAPI = (app: Application, options: StartApiOptions = {}) => {
   const { port = 3000 } = options;
   const server = http.createServer(app);
+  const stopClosingOnShutdown = onShutdown(
+    () =>
+      new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      ),
+    { stage: 'entryPoints' },
+  );
+  server.on('close', stopClosingOnShutdown);
   const log =
     options.observability?.logger ??
     currentDefaultObservability()?.logger ??

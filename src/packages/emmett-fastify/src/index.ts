@@ -3,9 +3,9 @@ import Etag from '@fastify/etag';
 import Form from '@fastify/formbody';
 import {
   currentDefaultObservability,
+  onShutdown,
   type Observability,
 } from '@event-driven-io/emmett';
-import closeWithGrace from 'close-with-grace';
 import Fastify, {
   type FastifyInstance,
   type FastifyPluginAsync,
@@ -73,16 +73,12 @@ export const getApplication = async (options: ApplicationOptions) => {
     registerRoutes(app);
   }
 
-  const closeListeners = closeWithGrace({ delay: 500 }, async (opts) => {
-    if (opts.err) {
-      app.log.error(opts.err);
-    }
-
-    await app.close();
+  const stopClosingOnShutdown = onShutdown(() => app.close(), {
+    stage: 'entryPoints',
   });
 
   app.addHook('onClose', (instance, done) => {
-    closeListeners.uninstall();
+    stopClosingOnShutdown();
     done();
   });
 

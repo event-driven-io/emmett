@@ -415,5 +415,9 @@ export const eventStoreCollector = (
         timer.stop(failureAttributes(failure));
       }
     },
+
+    instrumentClose: (
+      fn: (scope: ObservabilityScope) => Promise<void>,
+    ): Promise<void> => startScope(EmmettSpans.eventStore.close, fn),
   };
 };

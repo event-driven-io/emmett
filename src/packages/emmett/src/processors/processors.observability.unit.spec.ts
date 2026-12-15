@@ -1022,7 +1022,7 @@ describe('processor close observability', () => {
     [A.processor.type]: 'reactor',
   };
 
-  it('every close opens an emmett.processor.close span with processor ids', async () => {
+  it('a close opens one emmett.processor.close span with processor ids, also when it is closed again', async () => {
     await given((config) =>
       reactor({
         processorId: 'orders',
@@ -1038,7 +1038,7 @@ describe('processor close observability', () => {
       .then(({ spans }) =>
         spans
           .haveSpansNamed(S.close.operation)
-          .hasCount(2)
+          .hasCount(1)
           .haveAttributes({ ...processorIds, [A.scope.main]: true }),
       );
   });

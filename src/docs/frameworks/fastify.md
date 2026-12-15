@@ -231,19 +231,18 @@ const app = getFastifyApp({
 
 ## Graceful Shutdown
 
-Emmett handles graceful shutdown automatically:
+When the process receives SIGTERM or SIGINT, Emmett closes the application in three steps, and each step waits until the one before has finished:
+
+1. Entry points: the Fastify application stops taking requests and finishes the ones in progress.
+2. Work: consumers and processors stop and store their last checkpoints.
+3. Resources: event stores close the connection pools they created.
+
+So a request or a processor that still appends gets a working event store. To close your own resources in the right step, register them with `onShutdown`:
 
 ```typescript
-await startAPI(app, {
-  port: 3000,
-  onClose: async () => {
-    // Clean up resources
-    await eventStore.close();
-    await database.disconnect();
-  },
-});
+import { onShutdown } from '@event-driven-io/emmett';
 
-// Handles SIGINT, SIGTERM gracefully
+onShutdown(() => database.disconnect(), { stage: 'resources' });
 ```
 
 ## Testing
