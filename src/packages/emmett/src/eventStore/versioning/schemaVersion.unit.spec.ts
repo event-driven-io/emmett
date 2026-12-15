@@ -24,57 +24,57 @@ describe('Numeric schema version', () => {
     { value: null, numeric: false },
     { value: undefined, numeric: false },
   ])('treats $value as numeric: $numeric', ({ value, numeric }) => {
-    assertEqual(isNumericSchemaVersion(value), numeric);
+    assertEqual(numeric, isNumericSchemaVersion(value));
   });
 });
 
 describe('Schema version read rule', () => {
   it('uses the stored version when it is a number', () => {
-    assertEqual(resolveSchemaVersion(3, { schemaVersion: '2' }), 3);
+    assertEqual(3, resolveSchemaVersion(3, { schemaVersion: '2' }));
   });
 
   it('uses the stored version when it is a numeric string', () => {
-    assertEqual(resolveSchemaVersion('3', { schemaVersion: '2' }), 3);
+    assertEqual(3, resolveSchemaVersion('3', { schemaVersion: '2' }));
   });
 
   it('uses the metadata version when there is no usable stored version and the metadata has a numeric version', () => {
-    assertEqual(resolveSchemaVersion(undefined, { schemaVersion: '2' }), 2);
+    assertEqual(2, resolveSchemaVersion(undefined, { schemaVersion: '2' }));
   });
 
   it('uses the metadata version when the stored version is not numeric', () => {
-    assertEqual(resolveSchemaVersion('v3', { schemaVersion: '2' }), 2);
+    assertEqual(2, resolveSchemaVersion('v3', { schemaVersion: '2' }));
   });
 
   it('uses version 1 when there is no usable stored version and the metadata has no version', () => {
-    assertEqual(resolveSchemaVersion(undefined, { tenantId: 'acme' }), 1);
+    assertEqual(1, resolveSchemaVersion(undefined, { tenantId: 'acme' }));
   });
 
   it('uses version 1 when there is no usable stored version and the metadata version is not numeric', () => {
-    assertEqual(resolveSchemaVersion(undefined, { schemaVersion: 'v2' }), 1);
+    assertEqual(1, resolveSchemaVersion(undefined, { schemaVersion: 'v2' }));
   });
 
   it('uses version 1 when there is no stored version and no metadata', () => {
-    assertEqual(resolveSchemaVersion(undefined, undefined), 1);
+    assertEqual(1, resolveSchemaVersion(undefined, undefined));
   });
 
   it('uses version 1 when there is no usable stored version and the metadata is not given', () => {
-    assertEqual(resolveSchemaVersion('v3'), 1);
+    assertEqual(1, resolveSchemaVersion('v3'));
   });
 
   it('uses version 1 when the stored version is a negative number', () => {
-    assertEqual(resolveSchemaVersion(-1), 1);
+    assertEqual(1, resolveSchemaVersion(-1));
   });
 
   it('uses the metadata version when the stored version is a negative number', () => {
-    assertEqual(resolveSchemaVersion(-1, { schemaVersion: '2' }), 2);
+    assertEqual(2, resolveSchemaVersion(-1, { schemaVersion: '2' }));
   });
 
   it('uses version 1 when the metadata version is a negative number', () => {
-    assertEqual(resolveSchemaVersion(undefined, { schemaVersion: -1 }), 1);
+    assertEqual(1, resolveSchemaVersion(undefined, { schemaVersion: -1 }));
   });
 
   it('uses the stored version when the metadata is not given', () => {
-    assertEqual(resolveSchemaVersion(3), 3);
+    assertEqual(3, resolveSchemaVersion(3));
   });
 
   it.each([
@@ -87,10 +87,10 @@ describe('Schema version read rule', () => {
     'reads the metadata version $metadataSchemaVersion by the numeric value rule as $expected',
     ({ metadataSchemaVersion, expected }) => {
       assertEqual(
+        expected,
         resolveSchemaVersion(undefined, {
           schemaVersion: metadataSchemaVersion,
         }),
-        expected,
       );
     },
   );
@@ -98,7 +98,7 @@ describe('Schema version read rule', () => {
 
 describe('Schema version append rule', () => {
   it('appends the top-level version', () => {
-    assertEqual(schemaVersionToAppend(3, { schemaVersion: '2' }), 3);
+    assertEqual(3, schemaVersionToAppend(3, { schemaVersion: '2' }));
   });
 
   it.each([0, -1, 1.5])('rejects the top-level version %s', (schemaVersion) => {
@@ -116,37 +116,40 @@ describe('Schema version append rule', () => {
   });
 
   it('appends version 1 when the top-level one is missing and the metadata version is -1', () => {
-    assertEqual(schemaVersionToAppend(undefined, { schemaVersion: -1 }), 1);
+    assertEqual(1, schemaVersionToAppend(undefined, { schemaVersion: -1 }));
   });
 
   it('appends the numeric metadata version when the top-level one is missing', () => {
-    assertEqual(schemaVersionToAppend(undefined, { schemaVersion: '2' }), 2);
+    assertEqual(2, schemaVersionToAppend(undefined, { schemaVersion: '2' }));
   });
 
   it('appends version 1 when the top-level one is missing and the metadata version is not numeric', () => {
-    assertEqual(schemaVersionToAppend(undefined, { schemaVersion: 'v2' }), 1);
+    assertEqual(1, schemaVersionToAppend(undefined, { schemaVersion: 'v2' }));
   });
 
   it('appends version 1 when there is no version and no metadata', () => {
-    assertEqual(schemaVersionToAppend(undefined, undefined), 1);
+    assertEqual(1, schemaVersionToAppend(undefined, undefined));
   });
 });
 
 describe('Metadata without schema version', () => {
   it('removes the schema version and keeps every other key', () => {
     assertDeepEqual(
+      { tenantId: 'acme', streamName: 'cart-1' },
       withoutSchemaVersion({
         schemaVersion: '2',
         tenantId: 'acme',
         streamName: 'cart-1',
       }),
-      { tenantId: 'acme', streamName: 'cart-1' },
     );
   });
 
   it('keeps the metadata unchanged when it has no schema version', () => {
-    assertDeepEqual(withoutSchemaVersion({ tenantId: 'acme' }), {
-      tenantId: 'acme',
-    });
+    assertDeepEqual(
+      {
+        tenantId: 'acme',
+      },
+      withoutSchemaVersion({ tenantId: 'acme' }),
+    );
   });
 });

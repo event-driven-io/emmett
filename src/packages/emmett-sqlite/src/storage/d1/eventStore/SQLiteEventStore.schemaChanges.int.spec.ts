@@ -21,7 +21,7 @@ import {
 } from '@event-driven-io/emmett';
 import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
-import { afterEach, beforeEach, describe, it, onTestFinished } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { d1EventStoreDriver } from '..';
 import { getSQLiteEventStore } from '../../../eventStore/SQLiteEventStore';
 import { pongoSingleStreamProjection } from '../../../eventStore/projections';
@@ -41,13 +41,10 @@ void describe('SQLite event store schema changes after the user migrated the sch
       script: 'export default { fetch() { return new Response("ok"); } }',
       d1Databases: { DB: 'test-db-id' },
     });
+    onTestFinished(() => mf.dispose());
     database = await mf.getD1Database('DB');
     pool = d1Pool({ database });
-  });
-
-  afterEach(async () => {
-    await pool.close();
-    await mf.dispose();
+    onTestFinished(() => pool.close());
   });
 
   void it(

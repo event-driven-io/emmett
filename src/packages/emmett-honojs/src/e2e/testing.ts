@@ -9,7 +9,7 @@ import { type ETag, getWeakETagValue } from '../etag';
 export const expectNextRevisionInResponseEtag = (response: Response) => {
   const eTagValue = response.headers.get('etag');
   assertOk(eTagValue);
-  assertMatches(eTagValue, /W\/"\d+.*"/);
+  assertMatches(/W\/"\d+.*"/, eTagValue);
 
   const eTag = getWeakETagValue(eTagValue as ETag);
 
@@ -38,10 +38,10 @@ export const runTwice = (test: () => Response | Promise<Response>) => {
 export const statuses = (first: number, second: number) => {
   return {
     first: (response: Response) => {
-      assertEqual(response.status, first);
+      assertEqual(first, response.status);
     },
     second: (response: Response) => {
-      assertEqual(response.status, second);
+      assertEqual(second, response.status);
     },
   };
 };

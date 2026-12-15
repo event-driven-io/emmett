@@ -9,6 +9,48 @@ const noNodeBuiltins = {
     'Code reachable from the Cloudflare entries cannot import Node built-ins. Specs can.',
 };
 
+const dumboWithExplicitDriver = {
+  selector:
+    "CallExpression[callee.name='dumbo'] > ObjectExpression" +
+    ":not(:has(> Property[key.name='driver']))" +
+    ':not(:has(> SpreadElement))',
+  message:
+    'dumbo() must receive an explicit `driver`. Relying on the global driver ' +
+    'registry fails when the driver module is not eagerly imported.',
+};
+
+const noTimers = [
+  {
+    name: 'setTimeout',
+    message:
+      'Take a `Scheduler` and call `schedule`, so tests can move time with `Scheduler.fixed`.',
+  },
+  {
+    name: 'setInterval',
+    message:
+      'Take a `Scheduler` and call `schedule`, so tests can move time with `Scheduler.fixed`.',
+  },
+];
+
+const noWallClock = [
+  {
+    object: 'Date',
+    property: 'now',
+    message: 'Take a `Clock` and call `now()`, so tests can set the time with `Clock.fixed`.',
+  },
+  {
+    object: 'performance',
+    property: 'now',
+    message: 'Take a `Clock` and call `now()`, so tests can set the time with `Clock.fixed`.',
+  },
+];
+
+const noCurrentDate = {
+  selector: "NewExpression[callee.name='Date'][arguments.length=0]",
+  message:
+    'Take a `Clock` and use `new Date(clock.now())`, so tests can set the time with `Clock.fixed`.',
+};
+
 export default [
   {
     ignores: [
@@ -138,18 +180,7 @@ export default [
   {
     files: ['packages/emmett-postgresql/**', 'packages/emmett-sqlite/**'],
     rules: {
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector:
-            "CallExpression[callee.name='dumbo'] > ObjectExpression" +
-            ":not(:has(> Property[key.name='driver']))" +
-            ':not(:has(> SpreadElement))',
-          message:
-            'dumbo() must receive an explicit `driver`. Relying on the global driver ' +
-            'registry fails when the driver module is not eagerly imported.',
-        },
-      ],
+      'no-restricted-syntax': ['error', dumboWithExplicitDriver],
     },
   },
   {
@@ -204,6 +235,41 @@ export default [
               allowTypeImports: true,
             },
           ],
+        },
+      ],
+    },
+  },
+  {
+    files: [
+      'packages/emmett/src/consumers/**',
+      'packages/emmett/src/processors/**',
+      'packages/emmett/src/taskProcessing/**',
+      'packages/emmett/src/workflows/**',
+      'packages/emmett-postgresql/src/eventStore/consumers/**',
+      'packages/emmett-postgresql/src/node/streaming/**',
+      'packages/emmett-sqlite/src/eventStore/consumers/**',
+      'packages/emmett-mongodb/src/eventStore/consumers/**',
+      'packages/emmett-esdb/src/eventStore/consumers/**',
+    ],
+    ignores: ['**/*.spec.ts', '**/*.testHelpers.ts'],
+    rules: {
+      'no-restricted-globals': ['error', ...noTimers],
+      'no-restricted-properties': ['error', ...noWallClock],
+      'no-restricted-syntax': ['error', dumboWithExplicitDriver, noCurrentDate],
+    },
+  },
+  {
+    files: ['**/*.spec.ts', '**/*.testHelpers.ts', 'packages/**/src/testing/**'],
+    rules: {
+      'no-restricted-globals': ['error', ...noTimers],
+      'no-restricted-properties': [
+        'error',
+        ...noWallClock.filter(({ object }) => object === 'performance'),
+        {
+          object: 'vi',
+          property: 'useFakeTimers',
+          message:
+            'Pass a `Scheduler.fixed` and a `Clock.fixed` to the code under test instead of faking global timers.',
         },
       ],
     },

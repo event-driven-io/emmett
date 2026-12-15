@@ -50,7 +50,7 @@ void describe('boundedMessageQueue', () => {
     for await (const item of queue.iterate(controller.signal))
       received.push(item);
 
-    assertDeepEqual(received, [1, 2]);
+    assertDeepEqual([1, 2], received);
   });
 
   void it('applies backpressure once the capacity is reached', async () => {
@@ -64,7 +64,7 @@ void describe('boundedMessageQueue', () => {
       secondPushResolved = true;
     });
 
-    assertEqual(secondPushResolved, false);
+    assertEqual(false, secondPushResolved);
 
     const iterator = queue.iterate(controller.signal)[Symbol.asyncIterator]();
     await iterator.next();
@@ -121,7 +121,7 @@ void describe('boundedMessageQueue', () => {
     })();
     await queue.push(1);
 
-    assertDeepEqual(await secondReading, []);
+    assertDeepEqual([], await secondReading);
   });
 });
 
@@ -147,7 +147,7 @@ void describe('subscriptionMessageSource', () => {
       controller,
     );
 
-    assertDeepEqual(attempts[0]!.from, from);
+    assertDeepEqual(from, attempts[0]!.from);
   });
 
   void it('fails the read with the error of the subscription', async () => {
@@ -194,6 +194,6 @@ void describe('subscriptionMessageSource', () => {
     }))
       received.push(message);
 
-    assertEqual(received.length, 1);
+    assertEqual(1, received.length);
   });
 });

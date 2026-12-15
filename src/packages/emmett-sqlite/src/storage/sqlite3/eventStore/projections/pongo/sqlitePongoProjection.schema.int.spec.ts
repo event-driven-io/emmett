@@ -96,12 +96,12 @@ void describe('SQLite Pongo projection schema configuration', () => {
       ]);
 
       assertDeepEqual(
-        await summaryIn(projectionsDatabaseSchemaName, streamName),
         {
           _id: streamName,
           _version: 1n,
           productItemsCount: 3,
         },
+        await summaryIn(projectionsDatabaseSchemaName, streamName),
       );
       assertFalse(await tableExists(pool.execute, collectionName));
       assertFalse(
@@ -240,11 +240,14 @@ void describe('SQLite Pongo projection schema configuration', () => {
         { type: 'ProductItemAdded', data: { quantity: 2 } },
       ]);
 
-      assertDeepEqual(await summaryIn(databaseSchemaName, streamName), {
-        _id: streamName,
-        _version: 1n,
-        productItemsCount: 2,
-      });
+      assertDeepEqual(
+        {
+          _id: streamName,
+          _version: 1n,
+          productItemsCount: 2,
+        },
+        await summaryIn(databaseSchemaName, streamName),
+      );
       assertFalse(await tableExists(pool.execute, collectionName));
     },
   );
@@ -279,11 +282,14 @@ void describe('SQLite Pongo projection schema configuration', () => {
         { type: 'ProductItemAdded', data: { quantity: 4 } },
       ]);
 
-      assertDeepEqual(await summaryIn(collectionSchemaName, streamName), {
-        _id: streamName,
-        _version: 1n,
-        productItemsCount: 4,
-      });
+      assertDeepEqual(
+        {
+          _id: streamName,
+          _version: 1n,
+          productItemsCount: 4,
+        },
+        await summaryIn(collectionSchemaName, streamName),
+      );
       assertFalse(
         await tableExists(
           pool.execute,
@@ -332,8 +338,8 @@ void describe('SQLite Pongo projection schema configuration', () => {
         ])
         .then(async () => {
           assertDeepEqual(
-            await summaryIn(projectionsDatabaseSchemaName, streamName),
             { _id: streamName, _version: 1n, productItemsCount: 5 },
+            await summaryIn(projectionsDatabaseSchemaName, streamName),
           );
           assertTrue(
             (
@@ -405,12 +411,12 @@ void describe('SQLite Pongo projection schema configuration', () => {
       ]);
 
       assertDeepEqual(
-        await summaryIn(projectionsDatabaseSchemaName, streamName),
         {
           _id: streamName,
           _version: 1n,
           productItemsCount: 6,
         },
+        await summaryIn(projectionsDatabaseSchemaName, streamName),
       );
 
       await eventStore.schema.dangerous.truncate({
@@ -471,12 +477,12 @@ void describe('SQLite Pongo projection schema configuration', () => {
       ]);
 
       assertDeepEqual(
-        await summaryIn(projectionsDatabaseSchemaName, streamName),
         {
           _id: streamName,
           _version: 1n,
           productItemsCount: 8,
         },
+        await summaryIn(projectionsDatabaseSchemaName, streamName),
       );
     },
   );

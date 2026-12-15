@@ -123,7 +123,7 @@ void describe('Processor lock', () => {
     await processor.start();
 
     assertTrue(processor.isActive);
-    assertEqual(lock.attempts, 1);
+    assertEqual(1, lock.attempts);
   });
 
   void describe('retry policy', () => {
@@ -145,7 +145,7 @@ void describe('Processor lock', () => {
 
       await processor.start();
 
-      assertEqual(lock.attempts, 3);
+      assertEqual(3, lock.attempts);
       assertTrue(lock.isHeld);
     });
 
@@ -171,7 +171,7 @@ void describe('Processor lock', () => {
         error.message.includes('Retrying because of'),
       );
 
-      assertEqual(lock.attempts, 3);
+      assertEqual(3, lock.attempts);
     });
 
     void it('falls back to failing when a single attempt is not acquired', async () => {
@@ -188,7 +188,7 @@ void describe('Processor lock', () => {
         error.message.includes(processorId),
       );
 
-      assertEqual(lock.attempts, 1);
+      assertEqual(1, lock.attempts);
     });
   });
 
@@ -219,7 +219,7 @@ void describe('Processor lock', () => {
 
     await processor.start();
 
-    assertDeepEqual(order, ['acquire', 'onStart', 'checkpoint']);
+    assertDeepEqual(['acquire', 'onStart', 'checkpoint'], order);
   });
 
   void it('does not read the checkpoint when acquisition fails', async () => {
@@ -237,7 +237,7 @@ void describe('Processor lock', () => {
       error.message.includes(processorId),
     );
 
-    assertDeepEqual(order, []);
+    assertDeepEqual([], order);
   });
 
   void describe('release', () => {
@@ -273,7 +273,7 @@ void describe('Processor lock', () => {
       await processor.close();
 
       assertFalse(lock.isHeld);
-      assertDeepEqual(order, ['release', 'onClose']);
+      assertDeepEqual(['release', 'onClose'], order);
     });
 
     void it('releases the lock even when the onClose hook throws', async () => {
@@ -536,13 +536,16 @@ void describe('Processor lock', () => {
           return states;
         })
         .then(({ result, spans }) => {
-          assertDeepEqual(result, {
-            takenOverActive: false,
-            siblingActive: true,
-            consumerRunning: true,
-          });
-          assertDeepEqual(handledByTakenOver, []);
-          assertDeepEqual(handledBySibling, [1]);
+          assertDeepEqual(
+            {
+              takenOverActive: false,
+              siblingActive: true,
+              consumerRunning: true,
+            },
+            result,
+          );
+          assertDeepEqual([], handledByTakenOver);
+          assertDeepEqual([1], handledBySibling);
           spans
             .hasSingleSpanNamed(EmmettSpans.processor.lock.renew.operation, {
               attributes: {
@@ -597,10 +600,13 @@ void describe('Processor lock', () => {
       await scheduler.advanceBy(2_000);
       await processor.close();
 
-      assertDeepEqual(renewals, [
-        { processorId, processorInstanceId: 'instance-a' },
-        { processorId, processorInstanceId: 'instance-a' },
-      ]);
+      assertDeepEqual(
+        [
+          { processorId, processorInstanceId: 'instance-a' },
+          { processorId, processorInstanceId: 'instance-a' },
+        ],
+        renewals,
+      );
     });
 
     void it('notifies Replica A through onLockTakenOver after it stopped because Replica B took over its lock', async () => {
@@ -624,9 +630,10 @@ void describe('Processor lock', () => {
       await processor.start();
       await scheduler.advanceBy(1_000);
 
-      assertDeepEqual(takeovers, [
-        { processorId, processorInstanceId: 'instance-a', isActive: false },
-      ]);
+      assertDeepEqual(
+        [{ processorId, processorInstanceId: 'instance-a', isActive: false }],
+        takeovers,
+      );
     });
 
     void it('keeps Replica A renewing its lock when its onLockRenewed hook fails, recording the error on the hook span', async () => {
@@ -734,13 +741,14 @@ void describe('Processor lock', () => {
       await processor.start();
       const result = await processor.handle([testMessage(1)], {});
 
-      assertDeepEqual(result, { type: 'STOP', reason: 'TAKEN_OVER' });
+      assertDeepEqual({ type: 'STOP', reason: 'TAKEN_OVER' }, result);
       assertTrue(rolledBack);
       assertEqual(1, handlerCalls);
       assertFalse(processor.isActive);
-      assertDeepEqual(takeovers, [
-        { processorId, processorInstanceId: 'instance-a' },
-      ]);
+      assertDeepEqual(
+        [{ processorId, processorInstanceId: 'instance-a' }],
+        takeovers,
+      );
     });
 
     void it('retries a transient renewal error and stays active once renewal succeeds', async () => {
@@ -891,10 +899,13 @@ void describe('Processor lock', () => {
           return states;
         })
         .then(({ result, spans }) => {
-          assertDeepEqual(result, {
-            failingActive: false,
-            siblingActive: true,
-          });
+          assertDeepEqual(
+            {
+              failingActive: false,
+              siblingActive: true,
+            },
+            result,
+          );
           assertEqual(1, failingLock.renewCalls);
           spans
             .hasSingleSpanNamed(EmmettSpans.processor.lock.renew.operation, {
@@ -1055,9 +1066,12 @@ void describe('Processor lock', () => {
       assertFalse(processor.isActive);
 
       const restarted = await processor.start();
-      assertDeepEqual(restarted, {
-        lastCheckpoint: lastMessage.metadata.checkpoint,
-      });
+      assertDeepEqual(
+        {
+          lastCheckpoint: lastMessage.metadata.checkpoint,
+        },
+        restarted,
+      );
       await scheduler.advanceBy(999);
       assertEqual(0, lock.renewCalls);
 
@@ -1144,7 +1158,7 @@ void describe('Processor lock', () => {
       await processor.handle([testMessage(1)], {});
       await processor.close();
 
-      assertDeepEqual(storedInstanceIds, [undefined]);
+      assertDeepEqual([undefined], storedInstanceIds);
     });
   });
 });

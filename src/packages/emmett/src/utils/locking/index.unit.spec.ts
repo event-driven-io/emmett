@@ -22,7 +22,7 @@ void describe('InProcessLock', () => {
 
     const locked = true; // Lock acquired
 
-    assertEqual(locked, true, 'Lock was not acquired correctly');
+    assertEqual(true, locked, 'Lock was not acquired correctly');
   });
 
   void it('lets a second holder take the lock only after the first one released it', async () => {
@@ -46,12 +46,10 @@ void describe('InProcessLock', () => {
     second.finish();
     await Promise.all(holders);
 
-    assertDeepEqual(log, [
-      'first started',
-      'first finished',
-      'second started',
-      'second finished',
-    ]);
+    assertDeepEqual(
+      ['first started', 'first finished', 'second started', 'second finished'],
+      log,
+    );
   });
 
   void it('should allow sequential access to the same lock', async () => {
@@ -78,15 +76,15 @@ void describe('InProcessLock', () => {
     await Promise.all([task1(), task2()]);
 
     assertDeepEqual(
-      executionOrder,
       ['Task 1', 'Task 2'],
+      executionOrder,
       'Tasks did not execute sequentially',
     );
   });
 
   void it('should allow tryAcquire to acquire an available lock', async () => {
     const acquired = await lock.tryAcquire({ lockId: '1' });
-    assertEqual(acquired, true, 'Failed to acquire an available lock');
+    assertEqual(true, acquired, 'Failed to acquire an available lock');
 
     await lock.release({ lockId: '1' });
   });
@@ -95,7 +93,7 @@ void describe('InProcessLock', () => {
     await lock.acquire({ lockId: '1' });
 
     const acquired = await lock.tryAcquire({ lockId: '1' });
-    assertEqual(acquired, false, 'tryAcquire acquired a held lock');
+    assertEqual(false, acquired, 'tryAcquire acquired a held lock');
 
     await lock.release({ lockId: '1' });
   });
@@ -114,8 +112,8 @@ void describe('InProcessLock', () => {
       lockReleased = true;
     }
 
-    assertEqual(exceptionThrown, true, 'Exception was not thrown');
-    assertEqual(lockReleased, true, 'Lock was not released after exception');
+    assertEqual(true, exceptionThrown, 'Exception was not thrown');
+    assertEqual(true, lockReleased, 'Lock was not released after exception');
   });
 
   void it('should support withAcquire to acquire and release a lock automatically', async () => {
@@ -129,7 +127,7 @@ void describe('InProcessLock', () => {
       { lockId: '1' },
     );
 
-    assertEqual(value, 42, 'withAcquire did not execute the provided function');
+    assertEqual(42, value, 'withAcquire did not execute the provided function');
   });
 
   void it('runs a second withAcquire for the same lock only after the first one finished', async () => {
@@ -148,12 +146,10 @@ void describe('InProcessLock', () => {
     second.finish();
     await Promise.all(holders);
 
-    assertDeepEqual(log, [
-      'first started',
-      'first finished',
-      'second started',
-      'second finished',
-    ]);
+    assertDeepEqual(
+      ['first started', 'first finished', 'second started', 'second finished'],
+      log,
+    );
   });
 
   void it('locks as usual when given an observability option', async () => {
@@ -161,8 +157,8 @@ void describe('InProcessLock', () => {
       observability: { logger: noopLogger },
     });
 
-    assertEqual(await observedLock.tryAcquire({ lockId: '1' }), true);
-    assertEqual(await observedLock.tryAcquire({ lockId: '1' }), false);
-    assertEqual(await observedLock.release({ lockId: '1' }), true);
+    assertEqual(true, await observedLock.tryAcquire({ lockId: '1' }));
+    assertEqual(false, await observedLock.tryAcquire({ lockId: '1' }));
+    assertEqual(true, await observedLock.release({ lockId: '1' }));
   });
 });

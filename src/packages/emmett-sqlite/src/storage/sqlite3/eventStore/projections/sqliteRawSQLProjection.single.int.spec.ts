@@ -83,20 +83,23 @@ void describe('SQLite Projections', () => {
         { type: 'Counted', data: { count: 2 }, schemaVersion: 2 },
       ])
       .then(() => {
-        assertDeepEqual(handled, [
-          {
-            kind: 'Event',
-            type: 'Counted',
-            data: { count: 1 },
-            schemaVersion: 1,
-          },
-          {
-            kind: 'Event',
-            type: 'Counted',
-            data: { count: 2 },
-            schemaVersion: 2,
-          },
-        ]);
+        assertDeepEqual(
+          [
+            {
+              kind: 'Event',
+              type: 'Counted',
+              data: { count: 1 },
+              schemaVersion: 1,
+            },
+            {
+              kind: 'Event',
+              type: 'Counted',
+              data: { count: 2 },
+              schemaVersion: 2,
+            },
+          ],
+          handled,
+        );
         return Promise.resolve(true);
       });
   });
@@ -329,10 +332,10 @@ void describe('SQLite Projections', () => {
       ])
       .then(() => {
         assertEqual(
-          evolveProjectionsDatabaseSchemaName,
           projectionsDatabaseSchemaName,
+          evolveProjectionsDatabaseSchemaName,
         );
-        assertEqual(evolveMigrationTableSchemaName, migrationSchemaName);
+        assertEqual(migrationSchemaName, evolveMigrationTableSchemaName);
         return Promise.resolve();
       });
   });
@@ -352,7 +355,7 @@ const rowExistsWithValues = async <T extends QueryResultRow>({
     ),
   );
 
-  assertDeepEqual(data, res);
+  assertDeepEqual(res, data);
 
   return true;
 };

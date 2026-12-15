@@ -30,7 +30,7 @@ void describe('Durable Object test runner', () => {
       SQL`SELECT ${1} AS value`,
     );
 
-    assertEqual(result.rowCount, 1);
-    assertEqual(result.rows[0]?.value, 1);
+    assertEqual(1, result.rowCount);
+    assertEqual(1, result.rows[0]?.value);
   });
 });

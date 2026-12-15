@@ -85,10 +85,10 @@ export const otelTracer = (
         tracerOptions?.tracer ??
         tracerOptions?.tracerProvider?.getTracer(tracerName) ??
         trace.getTracer(tracerName);
-      const spanOptions: SpanOptions = {};
+      const spanOptions: SpanOptions = {
+        startTime: options?.startTime ?? clock.now(),
+      };
       if (options?.kind) spanOptions.kind = otelSpanKinds[options.kind];
-      if (options?.startTime !== undefined)
-        spanOptions.startTime = options.startTime;
 
       if (options?.links?.length) {
         spanOptions.links = options.links.map(toOtelLink);
@@ -130,7 +130,7 @@ export const otelTracer = (
             markFailed(otelSpan, err, options?.attributePrefix);
             throw err;
           } finally {
-            otelSpan.end();
+            otelSpan.end(clock.now());
           }
         },
       );

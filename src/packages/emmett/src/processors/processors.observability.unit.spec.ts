@@ -88,7 +88,7 @@ describe('processors observability wiring', () => {
       })
       .then(({ spans }) => {
         // Then
-        assertDeepEqual(handledBatches, [2]);
+        assertDeepEqual([2], handledBatches);
         spans
           .hasSingleSpanNamed('emmett.processor.handle carts-projector')
           .hasChildNamed('emmett.projection.handle carts')
@@ -154,12 +154,12 @@ describe('processors observability wiring', () => {
         const { messageId, correlationId, causationId } = metadata!;
 
         assertDeepEqual(
-          { messageId, correlationId, causationId },
           {
             messageId: 'appended-message',
             correlationId: 'flow-1',
             causationId: 'trigger-message',
           },
+          { messageId, correlationId, causationId },
         );
       });
   });
@@ -210,12 +210,12 @@ describe('processors observability wiring', () => {
         const { messageId, correlationId, causationId } = metadata!;
 
         assertDeepEqual(
-          { messageId, correlationId, causationId },
           {
             messageId: 'appended-message',
             correlationId: 'flow-1',
             causationId: 'trigger-message',
           },
+          { messageId, correlationId, causationId },
         );
       });
   });
@@ -847,7 +847,7 @@ describe('processor start observability', () => {
         return reactor.start({});
       })
       .then(({ result: position, spans }) => {
-        assertDeepEqual(position, undefined);
+        assertDeepEqual(undefined, position);
         spans.haveSpansNamed(S.start.operation).hasCount(2);
         spans
           .hasSingleSpanNamed(S.start.operation, {
@@ -1003,7 +1003,7 @@ describe('processor start steps observability', () => {
     )
       .when((reactor) => reactor.start({}))
       .thenThrows(({ spans, error }) => {
-        assertDeepEqual(error, failure);
+        assertDeepEqual(failure, error);
         spans
           .hasSingleSpanNamed(S.hooks.onStart.operation)
           .hasParentSpanNamed(S.start.operation)
@@ -1093,7 +1093,7 @@ describe('processor close observability', () => {
     )
       .when((reactor) => reactor.start({}))
       .then(({ spans }) => {
-        assertDeepEqual(steps, ['release', 'onClose']);
+        assertDeepEqual(['release', 'onClose'], steps);
         spans
           .hasSingleSpanNamed(S.lock.release.operation)
           .hasParentSpanNamed(S.close.operation)
@@ -1187,18 +1187,21 @@ describe('processor failure observability', () => {
         };
       })
       .then(({ result: { logAttributeNames, ...result }, spans }) => {
-        assertDeepEqual(result, {
-          result: {
-            type: 'STOP',
-            reason: 'Error during message processing',
-            error: failure,
-            lastSuccessfulMessage: undefined,
-          },
-          isActive: false,
-        });
         assertDeepEqual(
-          logAttributeNames().filter((name) => name.startsWith('messaging.')),
+          {
+            result: {
+              type: 'STOP',
+              reason: 'Error during message processing',
+              error: failure,
+              lastSuccessfulMessage: undefined,
+            },
+            isActive: false,
+          },
+          result,
+        );
+        assertDeepEqual(
           [],
+          logAttributeNames().filter((name) => name.startsWith('messaging.')),
         );
         spans
           .hasSingleSpanNamed('emmett.processor.message.handle OrderPlaced')
@@ -1282,12 +1285,15 @@ describe('processor failure observability', () => {
         return { result, isActive: reactor.isActive };
       })
       .then(({ result: { result, isActive }, spans }) => {
-        assertDeepEqual(result, {
-          type: 'STOP',
-          reason: 'Error during message processing',
-          error: failure,
-        });
-        assertDeepEqual(isActive, false);
+        assertDeepEqual(
+          {
+            type: 'STOP',
+            reason: 'Error during message processing',
+            error: failure,
+          },
+          result,
+        );
+        assertDeepEqual(false, isActive);
         spans.loggedCount(1, 'error');
         spans
           .hasSingleSpanNamed('emmett.processor.handle orders')
@@ -1339,8 +1345,8 @@ describe('processor failure observability', () => {
         };
       })
       .then(({ result: attempt, spans, metrics }) => {
-        assertDeepEqual(attempt.result, undefined);
-        assertDeepEqual(attempt.isActive, true);
+        assertDeepEqual(undefined, attempt.result);
+        assertDeepEqual(true, attempt.isActive);
         spans
           .hasSingleSpanNamed('emmett.processor.handle orders')
           .hasNoError()
@@ -1413,8 +1419,8 @@ describe('processor failure observability', () => {
         return { result, isActive: reactor.isActive };
       })
       .then(({ result: attempt, spans }) => {
-        assertDeepEqual(attempt.result, undefined);
-        assertDeepEqual(attempt.isActive, true);
+        assertDeepEqual(undefined, attempt.result);
+        assertDeepEqual(true, attempt.isActive);
         spans
           .hasSingleSpanNamed('emmett.processor.handle orders')
           .hasNoError()
@@ -1532,12 +1538,15 @@ describe('processor failure observability', () => {
         return { result, isActive: reactor.isActive };
       })
       .then(({ result: { result, isActive }, spans, metrics }) => {
-        assertDeepEqual(result, {
-          type: 'STOP',
-          reason: 'Error during message processing',
-          error: failure,
-        });
-        assertDeepEqual(isActive, false);
+        assertDeepEqual(
+          {
+            type: 'STOP',
+            reason: 'Error during message processing',
+            error: failure,
+          },
+          result,
+        );
+        assertDeepEqual(false, isActive);
         spans
           .hasSingleSpanNamed('emmett.processor.handle orders')
           .hasError(failure)
@@ -1594,11 +1603,14 @@ describe('processor failure observability', () => {
         return reactor.handle([failingMessage], {});
       })
       .then(({ result, spans }) => {
-        assertDeepEqual(result, {
-          type: 'STOP',
-          reason: 'Error during message processing',
-          error: failure,
-        });
+        assertDeepEqual(
+          {
+            type: 'STOP',
+            reason: 'Error during message processing',
+            error: failure,
+          },
+          result,
+        );
         spans
           .hasSingleSpanNamed('emmett.processor.handle orders')
           .hasError(failure)
@@ -1638,14 +1650,17 @@ describe('processor failure observability', () => {
         return { result, isActive: reactor.isActive };
       })
       .then(({ result, spans }) => {
-        assertDeepEqual(result, {
-          result: {
-            type: 'STOP',
-            reason: 'Error during message processing',
-            error: failure,
+        assertDeepEqual(
+          {
+            result: {
+              type: 'STOP',
+              reason: 'Error during message processing',
+              error: failure,
+            },
+            isActive: false,
           },
-          isActive: false,
-        });
+          result,
+        );
         spans
           .hasSingleSpanNamed('emmett.processor.handle orders')
           .hasError(failure)
@@ -2033,7 +2048,7 @@ describe('processor message payloads', () => {
     )
       .when((reactor) => run(reactor, [payloadMessage('msg-1')]))
       .then(({ spans }) => {
-        assertDeepEqual(handled.length, 1);
+        assertDeepEqual(1, handled.length);
         spans
           .hasSingleSpanNamed(
             'emmett.processor.message.handle ProductItemAdded',

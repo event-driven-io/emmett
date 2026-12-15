@@ -63,13 +63,9 @@ void describe('PostgreSQL event store started consumer', () => {
   });
 
   afterAll(async () => {
-    try {
-      await eventStore?.close();
-      await pongo?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await eventStore?.close();
+    await pongo?.close();
+    await database?.close();
   });
 
   void describe('eachMessage', () => {
@@ -107,12 +103,15 @@ void describe('PostgreSQL event store started consumer', () => {
 
         const summary = await summaries.findOne({ _id: streamName });
 
-        assertDeepEqual(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          _version: 1n, // because it captures the whole batch of events as one operation
-          productItemsCount: productItem.quantity,
-        });
+        assertDeepEqual(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            _version: 1n, // because it captures the whole batch of events as one operation
+            productItemsCount: productItem.quantity,
+          },
+          summary,
+        );
       },
     );
 
@@ -154,12 +153,15 @@ void describe('PostgreSQL event store started consumer', () => {
 
         const summary = await summaries.findOne({ _id: streamName });
 
-        assertDeepEqual(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          _version: 1n, // because it captures the whole batch of events as one operation
-          productItemsCount: productItem.quantity,
-        });
+        assertDeepEqual(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            _version: 1n, // because it captures the whole batch of events as one operation
+            productItemsCount: productItem.quantity,
+          },
+          summary,
+        );
       },
     );
 
@@ -208,12 +210,15 @@ void describe('PostgreSQL event store started consumer', () => {
 
         const summary = await summaries.findOne({ _id: streamName });
 
-        assertDeepEqual(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          _version: 1n, // because it captures the whole batch of events as one operation
-          productItemsCount: productItem.quantity,
-        });
+        assertDeepEqual(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            _version: 1n, // because it captures the whole batch of events as one operation
+            productItemsCount: productItem.quantity,
+          },
+          summary,
+        );
       },
     );
 
@@ -262,11 +267,14 @@ void describe('PostgreSQL event store started consumer', () => {
 
         // _version is not asserted here because the pre-existing events and
         // the ones appended after start may land in one or two poll batches
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity * 3,
+          },
+          summary,
+        );
       },
     );
 
@@ -317,12 +325,15 @@ void describe('PostgreSQL event store started consumer', () => {
 
         const summary = await summaries.findOne({ _id: streamName });
 
-        assertDeepEqual(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          _version: 2n, // because it captures the whole batch of events as one operation
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertDeepEqual(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            _version: 2n, // because it captures the whole batch of events as one operation
+            productItemsCount: productItem.quantity * 3,
+          },
+          summary,
+        );
       },
     );
 
@@ -385,12 +396,15 @@ void describe('PostgreSQL event store started consumer', () => {
 
         const summary = await summaries.findOne({ _id: streamName });
 
-        assertDeepEqual(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          _version: 2n, // because it captures the whole batch of events as one operation
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertDeepEqual(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            _version: 2n, // because it captures the whole batch of events as one operation
+            productItemsCount: productItem.quantity * 3,
+          },
+          summary,
+        );
       },
     );
   });
@@ -423,11 +437,14 @@ void describe('PostgreSQL event store started consumer', () => {
 
         const summary = await summaries.findOne({ _id: streamName });
 
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity,
+          },
+          summary,
+        );
       },
     );
 
@@ -463,7 +480,7 @@ void describe('PostgreSQL event store started consumer', () => {
           await store.readStream<ShoppingCartSummaryEvent>(streamName);
 
         assertTrue(streamExists);
-        assertEqual(events.length, 1);
+        assertEqual(1, events.length);
 
         await store.close();
       },
@@ -514,8 +531,8 @@ void describe('PostgreSQL event store started consumer', () => {
       await first.whenCaughtUp();
       await second.whenCaughtUp();
 
-      assertDeepEqual(firstHandled, ['ProductItemAdded']);
-      assertDeepEqual(secondHandled, ['ProductItemAdded']);
+      assertDeepEqual(['ProductItemAdded'], firstHandled);
+      assertDeepEqual(['ProductItemAdded'], secondHandled);
 
       // Then closing the first one leaves the second one consuming
       await first.close();
@@ -527,11 +544,11 @@ void describe('PostgreSQL event store started consumer', () => {
 
       await second.whenCaughtUp();
 
-      assertDeepEqual(firstHandled, ['ProductItemAdded']);
-      assertDeepEqual(secondHandled, [
-        'ProductItemAdded',
-        'ShoppingCartConfirmed',
-      ]);
+      assertDeepEqual(['ProductItemAdded'], firstHandled);
+      assertDeepEqual(
+        ['ProductItemAdded', 'ShoppingCartConfirmed'],
+        secondHandled,
+      );
     });
   });
 });

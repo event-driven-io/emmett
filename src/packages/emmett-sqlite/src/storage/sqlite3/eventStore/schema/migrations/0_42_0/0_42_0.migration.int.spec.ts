@@ -18,7 +18,7 @@ import {
   assertThatArray,
   assertTrue,
 } from '@event-driven-io/emmett';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { defaultTag } from '../../../../../../eventStore/schema/typing';
 import { migrations_0_41_0 } from '../../../../../../eventStore/schema/migrations/0_41_0';
 import { migrations_0_42_0 } from '../../../../../../eventStore/schema/migrations/0_42_0';
@@ -32,16 +32,13 @@ void describe('Schema migrations tests', () => {
       fileName: InMemorySQLiteDatabase,
       serializer: JSONSerializer,
     });
+    onTestFinished(() => connection.close());
 
     pool = sqlite3Pool({
       fileName: InMemorySQLiteDatabase,
       singleton: true,
       connection,
     });
-  });
-
-  afterEach(async () => {
-    await connection.close();
   });
 
   void it('migrates from 0.41.0 schema', async () => {
@@ -55,7 +52,7 @@ void describe('Schema migrations tests', () => {
     );
 
     // Then
-    assertDeepEqual(applied, migrations_0_42_0);
+    assertDeepEqual(migrations_0_42_0, applied);
     assertThatArray(skipped).isEmpty();
 
     assertTrue(await tableExists(pool.execute, 'emt_processors'));
@@ -75,7 +72,7 @@ void describe('Schema migrations tests', () => {
 
     // Then
     assertThatArray(applied).isEmpty();
-    assertDeepEqual(skipped, migrations_0_42_0);
+    assertDeepEqual(migrations_0_42_0, skipped);
   });
 
   void it('migrates pre-existing subscription checkpoint to processor table', async () => {
@@ -101,7 +98,7 @@ void describe('Schema migrations tests', () => {
       `),
     );
 
-    assertDeepEqual(result?.processor_id, 'legacy-processor-1');
-    assertDeepEqual(result?.last_processed_checkpoint, '0000000000000000042');
+    assertDeepEqual('legacy-processor-1', result?.processor_id);
+    assertDeepEqual('0000000000000000042', result?.last_processed_checkpoint);
   });
 });

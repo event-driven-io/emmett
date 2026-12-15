@@ -79,13 +79,9 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
     });
 
     afterAll(async () => {
-      try {
-        await eventStore?.close();
-        await pool?.close();
-        await database?.close();
-      } catch (error) {
-        console.log(error);
-      }
+      await eventStore?.close();
+      await pool?.close();
+      await database?.close();
     });
 
     void describe('Projection setup and recovery', () => {
@@ -117,7 +113,7 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
           }>(
             SQL`SELECT name, status FROM emt_projections WHERE name = 'new-projection-test'`,
           );
-          assertDeepEqual(beforeRebuild.rows.length, 0);
+          assertDeepEqual(0, beforeRebuild.rows.length);
 
           const consumer = rebuildPostgreSQLProjections({
             connectionString,
@@ -135,11 +131,11 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
             ),
           );
 
-          assertDeepEqual(afterRebuild.status, 'active');
-          assertDeepEqual(await rowCount(pool), 3);
+          assertDeepEqual('active', afterRebuild.status);
+          assertDeepEqual(3, await rowCount(pool));
           assertDeepEqual(
-            (await getProductIds(pool)).sort(),
             productIds.sort(),
+            (await getProductIds(pool)).sort(),
           );
           assertEqual(
             0,
@@ -190,8 +186,8 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
 
           await consumer1.close();
 
-          assertDeepEqual(processedCount(), 5);
-          assertDeepEqual(await rowCount(pool), 5);
+          assertDeepEqual(5, processedCount());
+          assertDeepEqual(5, await rowCount(pool));
 
           const checkpointAfterCrash = await pool.execute.query<{
             last_processed_checkpoint: string;
@@ -199,7 +195,7 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
             SQL`SELECT last_processed_checkpoint FROM emt_processors 
                 WHERE processor_id = 'emt:processor:projector:checkpoint-recovery-test'`,
           );
-          assertDeepEqual(checkpointAfterCrash.rows.length, 1);
+          assertDeepEqual(1, checkpointAfterCrash.rows.length);
 
           reset();
           shouldCrash = false;
@@ -215,11 +211,11 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
           await consumer2.start();
 
           // Then
-          assertDeepEqual(processedCount(), 5);
-          assertDeepEqual(await rowCount(pool), 10);
+          assertDeepEqual(5, processedCount());
+          assertDeepEqual(10, await rowCount(pool));
           assertDeepEqual(
-            (await getProductIds(pool)).sort(),
             productIds.sort(),
+            (await getProductIds(pool)).sort(),
           );
           assertEqual(
             0,
@@ -336,8 +332,8 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
 
           assertEqual('active', statusAfterRebuild.status);
           assertDeepEqual(
-            (await rebuildProjection.getProductIds(pool)).sort(),
             [initialProductId, afterProductId].sort(),
+            (await rebuildProjection.getProductIds(pool)).sort(),
           );
           assertEqual(
             0,

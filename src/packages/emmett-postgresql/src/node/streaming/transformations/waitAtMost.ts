@@ -1,4 +1,4 @@
-import type { ScheduledTask, Scheduler } from '@event-driven-io/emmett';
+import { Scheduler, type ScheduledTask } from '@event-driven-io/emmett';
 import { TransformStream } from 'node:stream/web';
 
 export const waitAtMost = <Item>(
@@ -30,9 +30,4 @@ const schedule = (
   task: () => void,
   delayInMs: number,
   scheduler: Scheduler | undefined,
-): ScheduledTask => {
-  if (scheduler) return scheduler.schedule(task, delayInMs);
-
-  const timeoutId = setTimeout(task, delayInMs);
-  return { cancel: () => clearTimeout(timeoutId) };
-};
+): ScheduledTask => (scheduler ?? Scheduler.system).schedule(task, delayInMs);

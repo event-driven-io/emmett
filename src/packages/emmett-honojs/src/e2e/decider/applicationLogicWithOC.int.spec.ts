@@ -148,50 +148,56 @@ void describe('Application logic with optimistic concurrency', () => {
       },
     );
 
-    assertEqual(response.status, 403);
+    assertEqual(403, response.status);
     const body = (await response.json()) as { detail?: string };
-    assertMatches(body, {
-      detail: ShoppingCartErrors.CART_IS_ALREADY_CLOSED,
-    });
+    assertMatches(
+      {
+        detail: ShoppingCartErrors.CART_IS_ALREADY_CLOSED,
+      },
+      body,
+    );
 
     const result =
       await eventStore.readStream<ShoppingCartEvent>(shoppingCartId);
 
     assertOk(result);
-    assertEqual(result.events.length, Number(currentRevision));
+    assertEqual(Number(currentRevision), result.events.length);
 
-    assertMatches(result?.events, [
-      {
-        type: 'ShoppingCartOpened',
-        data: {
-          shoppingCartId,
-          clientId,
+    assertMatches(
+      [
+        {
+          type: 'ShoppingCartOpened',
+          data: {
+            shoppingCartId,
+            clientId,
+          },
         },
-      },
-      {
-        type: 'ProductItemAddedToShoppingCart',
-        data: {
-          shoppingCartId,
-          productItem: twoPairsOfShoes,
+        {
+          type: 'ProductItemAddedToShoppingCart',
+          data: {
+            shoppingCartId,
+            productItem: twoPairsOfShoes,
+          },
         },
-      },
-      {
-        type: 'ProductItemAddedToShoppingCart',
-        data: {
-          shoppingCartId,
-          productItem: tShirt,
+        {
+          type: 'ProductItemAddedToShoppingCart',
+          data: {
+            shoppingCartId,
+            productItem: tShirt,
+          },
         },
-      },
-      {
-        type: 'ProductItemRemovedFromShoppingCart',
-        data: { shoppingCartId, productItem: pairOfShoes },
-      },
-      {
-        type: 'ShoppingCartConfirmed',
-        data: {
-          shoppingCartId,
+        {
+          type: 'ProductItemRemovedFromShoppingCart',
+          data: { shoppingCartId, productItem: pairOfShoes },
         },
-      },
-    ]);
+        {
+          type: 'ShoppingCartConfirmed',
+          data: {
+            shoppingCartId,
+          },
+        },
+      ],
+      result?.events,
+    );
   });
 });

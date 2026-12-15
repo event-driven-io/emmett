@@ -1,4 +1,4 @@
-import type { ScheduledTask, Scheduler } from '@event-driven-io/emmett';
+import { Scheduler, type ScheduledTask } from '@event-driven-io/emmett';
 import { TransformStream } from 'node:stream/web';
 import { v4 as uuid } from 'uuid';
 
@@ -55,12 +55,10 @@ export class NotifyAboutNoActiveReadersStream<Item> extends TransformStream<
       else this.stopChecking();
     };
 
-    if (this.scheduler) {
-      this.nextCheck = this.scheduler.schedule(check, interval);
-      return;
-    }
-    const timeoutId = setTimeout(check, interval);
-    this.nextCheck = { cancel: () => clearTimeout(timeoutId) };
+    this.nextCheck = (this.scheduler ?? Scheduler.system).schedule(
+      check,
+      interval,
+    );
   }
 
   private stopChecking() {

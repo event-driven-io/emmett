@@ -37,13 +37,7 @@ void describe('PostgreSQL Projections', () => {
     connectionString = database.connectionString;
   });
 
-  afterAll(async () => {
-    try {
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
-  });
+  afterAll(() => database?.close());
 
   void it('hands events to the projection with the given schema version, or version 1 when none is given', async () => {
     const handled: Pick<
@@ -67,20 +61,23 @@ void describe('PostgreSQL Projections', () => {
         { type: 'Counted', data: { count: 2 }, schemaVersion: 2 },
       ])
       .then(() => {
-        assertDeepEqual(handled, [
-          {
-            kind: 'Event',
-            type: 'Counted',
-            data: { count: 1 },
-            schemaVersion: 1,
-          },
-          {
-            kind: 'Event',
-            type: 'Counted',
-            data: { count: 2 },
-            schemaVersion: 2,
-          },
-        ]);
+        assertDeepEqual(
+          [
+            {
+              kind: 'Event',
+              type: 'Counted',
+              data: { count: 1 },
+              schemaVersion: 1,
+            },
+            {
+              kind: 'Event',
+              type: 'Counted',
+              data: { count: 2 },
+              schemaVersion: 2,
+            },
+          ],
+          handled,
+        );
         return Promise.resolve(true);
       });
   });
@@ -319,8 +316,8 @@ void describe('PostgreSQL Projections', () => {
         },
       ])
       .then(async () => {
-        assertEqual(evolveProjectionSchemaName, projectionSchemaName);
-        assertEqual(evolveMigrationTableSchemaName, migrationSchemaName);
+        assertEqual(projectionSchemaName, evolveProjectionSchemaName);
+        assertEqual(migrationSchemaName, evolveMigrationTableSchemaName);
         await Promise.resolve();
       });
   });

@@ -11,7 +11,7 @@ void describe('seededRandom', () => {
   });
 
   void it('gives other numbers for another seed', () => {
-    assertNotDeepEqual(take(seededRandom(42), 5), take(seededRandom(43), 5));
+    assertNotDeepEqual(take(seededRandom(43), 5), take(seededRandom(42), 5));
   });
 
   void it('gives numbers from 0 up to, but not including, 1', () => {

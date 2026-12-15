@@ -49,15 +49,15 @@ void describe('ProcessorCheckpoint.compare', () => {
   const b = ProcessorCheckpoint('2');
 
   void it('returns a negative number when the first is lower', () => {
-    assertEqual(ProcessorCheckpoint.compare(a, b) < 0, true);
+    assertEqual(true, ProcessorCheckpoint.compare(a, b) < 0);
   });
 
   void it('returns a positive number when the first is higher', () => {
-    assertEqual(ProcessorCheckpoint.compare(b, a) > 0, true);
+    assertEqual(true, ProcessorCheckpoint.compare(b, a) > 0);
   });
 
   void it('returns 0 when the checkpoints are equal', () => {
-    assertEqual(ProcessorCheckpoint.compare(a, ProcessorCheckpoint('1')), 0);
+    assertEqual(0, ProcessorCheckpoint.compare(a, ProcessorCheckpoint('1')));
   });
 });
 
@@ -87,13 +87,19 @@ void describe('Checkpointer.reset', () => {
     );
     const stored = await checkpointer.read({ processorId }, {});
 
-    assertDeepEqual(reset, {
-      success: true,
-      newCheckpoint: m1.metadata.checkpoint,
-    });
-    assertDeepEqual(stored, {
-      lastCheckpoint: m1.metadata.checkpoint,
-    });
+    assertDeepEqual(
+      {
+        success: true,
+        newCheckpoint: m1.metadata.checkpoint,
+      },
+      reset,
+    );
+    assertDeepEqual(
+      {
+        lastCheckpoint: m1.metadata.checkpoint,
+      },
+      stored,
+    );
   });
 
   void it.each([
@@ -116,8 +122,8 @@ void describe('Checkpointer.reset', () => {
       const reset = await checkpointer.reset({ processorId, toPosition }, {});
       const stored = await checkpointer.read({ processorId }, {});
 
-      assertDeepEqual(reset, { success: true, newCheckpoint: null });
-      assertDeepEqual(stored, { lastCheckpoint: null });
+      assertDeepEqual({ success: true, newCheckpoint: null }, reset);
+      assertDeepEqual({ lastCheckpoint: null }, stored);
     },
   );
 
@@ -130,8 +136,8 @@ void describe('Checkpointer.reset', () => {
     const reset = await checkpointer.reset({ processorId }, {});
     const stored = await checkpointer.read({ processorId }, {});
 
-    assertDeepEqual(reset, { success: true, newCheckpoint: null });
-    assertDeepEqual(stored, { lastCheckpoint: null });
+    assertDeepEqual({ success: true, newCheckpoint: null }, reset);
+    assertDeepEqual({ lastCheckpoint: null }, stored);
   });
 
   void it('stores the target position when resetting a missing processor to an explicit position', async () => {
@@ -147,8 +153,8 @@ void describe('Checkpointer.reset', () => {
     );
     const stored = await checkpointer.read({ processorId }, {});
 
-    assertDeepEqual(reset, { success: true, newCheckpoint: pos1 });
-    assertDeepEqual(stored, { lastCheckpoint: pos1 });
+    assertDeepEqual({ success: true, newCheckpoint: pos1 }, reset);
+    assertDeepEqual({ lastCheckpoint: pos1 }, stored);
   });
 
   void it('keeps the checkpoints of other versions and partitions when resetting one partition', async () => {
@@ -196,9 +202,9 @@ void describe('Checkpointer.reset', () => {
       {},
     );
 
-    assertDeepEqual(storedV1, { lastCheckpoint: m1.metadata.checkpoint });
-    assertDeepEqual(storedV2, { lastCheckpoint: m2.metadata.checkpoint });
-    assertDeepEqual(storedPartition, { lastCheckpoint: null });
+    assertDeepEqual({ lastCheckpoint: m1.metadata.checkpoint }, storedV1);
+    assertDeepEqual({ lastCheckpoint: m2.metadata.checkpoint }, storedV2);
+    assertDeepEqual({ lastCheckpoint: null }, storedPartition);
   });
 
   void it.each([
@@ -227,8 +233,8 @@ void describe('Checkpointer.reset', () => {
       );
       const stored = await checkpointer.read({ processorId }, {});
 
-      assertDeepEqual(reset, { success: false, reason: 'MISMATCH' });
-      assertDeepEqual(stored, { lastCheckpoint: m3.metadata.checkpoint });
+      assertDeepEqual({ success: false, reason: 'MISMATCH' }, reset);
+      assertDeepEqual({ lastCheckpoint: m3.metadata.checkpoint }, stored);
     },
   );
 
@@ -255,13 +261,19 @@ void describe('Checkpointer.reset', () => {
     );
     const stored = await checkpointer.read({ processorId }, {});
 
-    assertDeepEqual(reset, {
-      success: true,
-      newCheckpoint: m1.metadata.checkpoint,
-    });
-    assertDeepEqual(stored, {
-      lastCheckpoint: m1.metadata.checkpoint,
-    });
+    assertDeepEqual(
+      {
+        success: true,
+        newCheckpoint: m1.metadata.checkpoint,
+      },
+      reset,
+    );
+    assertDeepEqual(
+      {
+        lastCheckpoint: m1.metadata.checkpoint,
+      },
+      stored,
+    );
   });
 
   void it('returns MISMATCH when storing with a stale checkpoint after reset to BEGINNING', async () => {
@@ -289,8 +301,8 @@ void describe('Checkpointer.reset', () => {
     );
     const stored = await checkpointer.read({ processorId }, {});
 
-    assertDeepEqual(staleStore, { success: false, reason: 'MISMATCH' });
-    assertDeepEqual(stored, { lastCheckpoint: null });
+    assertDeepEqual({ success: false, reason: 'MISMATCH' }, staleStore);
+    assertDeepEqual({ lastCheckpoint: null }, stored);
   });
 
   void it('rolls back the in-flight batch and stops without retrying when its checkpoint is reset during handling', async () => {
@@ -339,13 +351,16 @@ void describe('Checkpointer.reset', () => {
     );
     finishM5.resolve();
 
-    assertDeepEqual(await inFlightBatch, { type: 'STOP', reason: 'MISMATCH' });
+    assertDeepEqual({ type: 'STOP', reason: 'MISMATCH' }, await inFlightBatch);
     assertTrue(rolledBack);
     assertEqual(1, m4Attempts);
     assertFalse(processor.isActive);
-    assertDeepEqual(await checkpointer.read({ processorId }, {}), {
-      lastCheckpoint: m1.metadata.checkpoint,
-    });
+    assertDeepEqual(
+      {
+        lastCheckpoint: m1.metadata.checkpoint,
+      },
+      await checkpointer.read({ processorId }, {}),
+    );
 
     await processor.close({});
   });
@@ -384,13 +399,19 @@ void describe('Checkpointer.reset', () => {
     await restartedProcessor.handle(messages, {});
     const stored = await checkpointer.read({ processorId }, {});
 
-    assertDeepEqual(restartedPosition, {
-      lastCheckpoint: messages[0]!.metadata.checkpoint,
-    });
-    assertDeepEqual(handled, [2, 3, 4, 5]);
-    assertDeepEqual(stored, {
-      lastCheckpoint: messages[4]!.metadata.checkpoint,
-    });
+    assertDeepEqual(
+      {
+        lastCheckpoint: messages[0]!.metadata.checkpoint,
+      },
+      restartedPosition,
+    );
+    assertDeepEqual([2, 3, 4, 5], handled);
+    assertDeepEqual(
+      {
+        lastCheckpoint: messages[4]!.metadata.checkpoint,
+      },
+      stored,
+    );
 
     await restartedProcessor.close({});
   });

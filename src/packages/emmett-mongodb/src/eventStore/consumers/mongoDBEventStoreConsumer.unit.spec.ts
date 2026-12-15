@@ -169,16 +169,16 @@ void describe('mongoDB event store consumer', () => {
     const registeredAsProjector = consumer.projector(processor);
     const registeredAsWorkflow = consumer.workflowProcessor(processor);
 
-    assertEqual(registered, processor);
-    assertEqual(registeredAsProjector, processor);
-    assertEqual(registeredAsWorkflow, processor);
-    assertEqual(consumer.processors[0], processor);
-    assertEqual(consumer.processors.length, 1);
+    assertEqual(processor, registered);
+    assertEqual(processor, registeredAsProjector);
+    assertEqual(processor, registeredAsWorkflow);
+    assertEqual<unknown>(processor, consumer.processors[0]);
+    assertEqual(1, consumer.processors.length);
     await consumer.close();
   });
 
   void it('is exposed from the package root', () => {
-    assertEqual(typeof packageRootConsumer, 'function');
+    assertEqual('function', typeof packageRootConsumer);
   });
 });
 
@@ -302,9 +302,9 @@ void describe('mongoDB event store consumer created by the event store', () => {
 
     const consumer: MongoDBEventStoreConsumer = eventStore.consumer();
 
-    assertEqual(typeof consumer.reactor, 'function');
-    assertEqual(typeof consumer.projector, 'function');
-    assertEqual(typeof consumer.workflowProcessor, 'function');
+    assertEqual('function', typeof consumer.reactor);
+    assertEqual('function', typeof consumer.projector);
+    assertEqual('function', typeof consumer.workflowProcessor);
   });
 
   void it('returns a NEW consumer instance on each call', () => {
@@ -363,7 +363,7 @@ void describe('mongoDB event store consumer created by the event store', () => {
     });
 
     await assertRejects(inheritedConsumer.start(), failure);
-    assertEqual(inheritedAttempts, 3);
+    assertEqual(3, inheritedAttempts);
 
     let overrideNow = 1_000;
     let overrideAttempts = 0;
@@ -388,7 +388,7 @@ void describe('mongoDB event store consumer created by the event store', () => {
     });
 
     await assertRejects(overrideConsumer.start(), failure);
-    assertEqual(overrideAttempts, 2);
+    assertEqual(2, overrideAttempts);
   });
 });
 

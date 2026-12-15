@@ -187,14 +187,14 @@ void describe('In-memory event store workflow processor', () => {
       // In regular mode, input IS stored with workflow prefix, but together with outputs
       // This is the single-operation: input + outputs appended together
       assertEqual(
-        events[0]!.type,
         'GroupCheckoutWorkflow:InitiateGroupCheckout',
+        events[0]!.type,
       );
-      assertEqual(events[0]!.kind, 'Command');
-      assertEqual(events[1]!.type, 'GroupCheckoutInitiated');
-      assertEqual(events[1]!.kind, 'Event');
-      assertEqual(events[2]!.type, 'CheckOut');
-      assertEqual(events[2]!.kind, 'Command');
+      assertEqual('Command', events[0]!.kind);
+      assertEqual('GroupCheckoutInitiated', events[1]!.type);
+      assertEqual('Event', events[1]!.kind);
+      assertEqual('CheckOut', events[2]!.type);
+      assertEqual('Command', events[2]!.kind);
 
       // Verify we got all messages in one operation (NOT double-hop)
       assertThatArray(events).hasSize(3);
@@ -248,17 +248,17 @@ void describe('In-memory event store workflow processor', () => {
       assertThatArray(events).isNotEmpty();
       // In double-hop mode, first message should be the prefixed input
       assertEqual(
-        events[0]!.type,
         'GroupCheckoutWorkflow:InitiateGroupCheckout',
+        events[0]!.type,
       );
-      assertEqual(events[0]!.kind, 'Command');
+      assertEqual('Command', events[0]!.kind);
       // Then the workflow outputs
-      assertEqual(events[1]!.type, 'GroupCheckoutInitiated');
-      assertEqual(events[1]!.kind, 'Event');
-      assertEqual(events[2]!.type, 'CheckOut');
-      assertEqual(events[2]!.kind, 'Command');
-      assertEqual(events[3]!.type, 'CheckOut');
-      assertEqual(events[3]!.kind, 'Command');
+      assertEqual('GroupCheckoutInitiated', events[1]!.type);
+      assertEqual('Event', events[1]!.kind);
+      assertEqual('CheckOut', events[2]!.type);
+      assertEqual('Command', events[2]!.kind);
+      assertEqual('CheckOut', events[3]!.type);
+      assertEqual('Command', events[3]!.kind);
     },
   );
 
@@ -488,8 +488,8 @@ void describe('In-memory event store workflow processor', () => {
       );
       const initiatedIndex = eventTypes.indexOf('GroupCheckoutInitiated');
       assertEqual(
-        initiateIndex < initiatedIndex,
         true,
+        initiateIndex < initiatedIndex,
         'Prefixed input should appear before its output',
       );
 
@@ -498,8 +498,8 @@ void describe('In-memory event store workflow processor', () => {
       );
       const completedIndex = eventTypes.indexOf('GroupCheckoutCompleted');
       assertEqual(
-        guestCheckedOutIndex < completedIndex,
         true,
+        guestCheckedOutIndex < completedIndex,
         'Prefixed external input should appear before completion output',
       );
     },

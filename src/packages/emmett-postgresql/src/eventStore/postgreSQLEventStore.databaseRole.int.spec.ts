@@ -44,13 +44,9 @@ void describe('PostgreSQL event store used by a database role that cannot create
   });
 
   afterAll(async () => {
-    try {
-      containerLogs?.destroy();
-      await pool?.close();
-      await container?.stop();
-    } catch (error) {
-      console.log(error);
-    }
+    containerLogs?.destroy();
+    await pool?.close();
+    await container?.stop();
   });
 
   void it(

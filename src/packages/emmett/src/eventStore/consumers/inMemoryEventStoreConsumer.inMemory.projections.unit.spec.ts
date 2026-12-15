@@ -56,11 +56,14 @@ void describe('In-memory event store started consumer', () => {
 
         await consumer.start();
 
-        assertMatches(await summaries.findOne((d) => d._id === streamName), {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity,
+          },
+          await summaries.findOne((d) => d._id === streamName),
+        );
       },
     );
 
@@ -89,11 +92,14 @@ void describe('In-memory event store started consumer', () => {
 
         await consumer.whenCaughtUp();
 
-        assertMatches(await summaries.findOne((d) => d._id === streamName), {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity,
+          },
+          await summaries.findOne((d) => d._id === streamName),
+        );
       },
     );
 
@@ -129,11 +135,14 @@ void describe('In-memory event store started consumer', () => {
 
         await consumer.whenCaughtUp();
 
-        assertMatches(await summaries.findOne((d) => d._id === streamName), {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity,
+          },
+          await summaries.findOne((d) => d._id === streamName),
+        );
       },
     );
 
@@ -168,11 +177,14 @@ void describe('In-memory event store started consumer', () => {
 
         await consumer.whenCaughtUp();
 
-        assertMatches(await summaries.findOne((d) => d._id === streamName), {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity * 3,
+          },
+          await summaries.findOne((d) => d._id === streamName),
+        );
       },
     );
 
@@ -212,11 +224,14 @@ void describe('In-memory event store started consumer', () => {
 
         await consumer.whenCaughtUp();
 
-        assertMatches(await summaries.findOne((d) => d._id === streamName), {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity * 3,
+          },
+          await summaries.findOne((d) => d._id === streamName),
+        );
       },
     );
 
@@ -266,11 +281,14 @@ void describe('In-memory event store started consumer', () => {
 
         await newConsumer.whenCaughtUp();
 
-        assertMatches(await summaries.findOne((d) => d._id === streamName), {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity * 3,
+          },
+          await summaries.findOne((d) => d._id === streamName),
+        );
       },
     );
   });

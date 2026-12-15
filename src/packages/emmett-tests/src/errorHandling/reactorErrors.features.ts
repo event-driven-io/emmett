@@ -201,21 +201,27 @@ export function testReactorRecordsFailureAsEvent(
           paymentStream(chargedOrderId),
         );
 
-        assertEqual(declined.events?.length, 1);
-        assertMatches(declined.events[0], {
-          type: 'PaymentFailed',
-          data: {
-            orderId: declinedOrderId,
-            amount: declinedAmount,
-            reason: 'InsufficientFunds',
+        assertEqual(1, declined.events?.length);
+        assertMatches(
+          {
+            type: 'PaymentFailed',
+            data: {
+              orderId: declinedOrderId,
+              amount: declinedAmount,
+              reason: 'InsufficientFunds',
+            },
           },
-        });
+          declined.events[0],
+        );
 
-        assertEqual(succeeded.events?.length, 1);
-        assertMatches(succeeded.events[0], {
-          type: 'PaymentCharged',
-          data: { orderId: chargedOrderId, amount: 100 },
-        });
+        assertEqual(1, succeeded.events?.length);
+        assertMatches(
+          {
+            type: 'PaymentCharged',
+            data: { orderId: chargedOrderId, amount: 100 },
+          },
+          succeeded.events[0],
+        );
       } finally {
         await consumer.close();
       }
@@ -240,7 +246,7 @@ export function testReactorSkipsAndStops(consumerFactory: ConsumerFactory) {
       try {
         await consumer.start();
 
-        assertDeepEqual(charged, [paidOrderId]);
+        assertDeepEqual([paidOrderId], charged);
       } finally {
         await consumer.close();
       }
@@ -261,7 +267,7 @@ export function testReactorSkipsAndStops(consumerFactory: ConsumerFactory) {
       try {
         await consumer.start();
 
-        assertDeepEqual(charged, [firstOrderId]);
+        assertDeepEqual([firstOrderId], charged);
       } finally {
         await consumer.close();
       }

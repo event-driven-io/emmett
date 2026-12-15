@@ -37,12 +37,8 @@ void describe('MongoDBEventStore storage resolution', () => {
   });
 
   afterAll(async () => {
-    try {
-      await client.close();
-      await database.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await client.close();
+    await database.close();
   });
 
   void it('sets up database and collection with COLLECTION_PER_STREAM_TYPE as default', async () => {

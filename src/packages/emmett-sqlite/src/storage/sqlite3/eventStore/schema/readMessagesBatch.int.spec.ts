@@ -77,10 +77,10 @@ void describe('reading messages in batches', () => {
     });
 
     assertDeepEqual(
+      [2],
       poll.messages
         .filter((m) => m.metadata.streamName === streamId)
         .map((m) => m.schemaVersion),
-      [2],
     );
   });
 
@@ -106,7 +106,6 @@ void describe('reading messages in batches', () => {
       BigInt(message!.metadata.globalPosition),
     );
     assertDeepEqual<unknown[]>(
-      poll.messages.filter((m) => m.metadata.streamName === streamId),
       [
         {
           type: 'TestCommand',
@@ -123,6 +122,7 @@ void describe('reading messages in batches', () => {
           },
         },
       ],
+      poll.messages.filter((m) => m.metadata.streamName === streamId),
     );
   });
 
@@ -143,10 +143,10 @@ void describe('reading messages in batches', () => {
     });
 
     assertDeepEqual(
+      [1],
       poll.messages
         .filter((m) => m.metadata.streamName === streamId)
         .map((m) => m.schemaVersion),
-      [1],
     );
   });
 });

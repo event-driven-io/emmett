@@ -61,7 +61,7 @@ void describe('DeciderSpecification', () => {
         (error) =>
           error instanceof AssertionError &&
           error.message ===
-            `Arrays lengths don't match:\nExpected: 1\nActual: 0`,
+            `Arrays lengths don't match:\nExpected: 0\nActual: 1`,
       );
     });
   });
@@ -71,8 +71,8 @@ void describe('DeciderSpecification', () => {
       given([])
         .when({ type: 'Do', data: { something: 'Yes!' } })
         .then((events) => {
-          assertEqual(events.length, 1);
-          assertEqual(events[0]!.data.something, 'Yes!');
+          assertEqual(1, events.length);
+          assertEqual('Yes!', events[0]!.data.something);
         });
     });
 
@@ -107,7 +107,7 @@ void describe('DeciderSpecification', () => {
         .when({ type: 'Do', data: { something: 'Yes!' } })
         .then(async (events) => {
           await Promise.resolve();
-          assertEqual(events.length, 1);
+          assertEqual(1, events.length);
         });
     });
   });
@@ -131,7 +131,7 @@ void describe('DeciderSpecification', () => {
           asserted = events[0]!.data.something;
         });
 
-      assertEqual(asserted, 'Thenable');
+      assertEqual('Thenable', asserted);
     });
   });
 
@@ -162,7 +162,7 @@ void describe('DeciderSpecification', () => {
         (error) =>
           error instanceof AssertionError &&
           error.message ===
-            `Array is not empty [{"type":"Did","data":{"something":"Yes!"}}]:\nExpected: 1\nActual: 0`,
+            `Array is not empty [{"type":"Did","data":{"something":"Yes!"}}]:\nExpected: 0\nActual: 1`,
       );
     });
 
@@ -181,7 +181,7 @@ void describe('DeciderSpecification', () => {
         (error) =>
           error instanceof AssertionError &&
           error.message ===
-            `Array is not empty [{"type":"Did","data":{"something":"Array!"}}]:\nExpected: 1\nActual: 0`,
+            `Array is not empty [{"type":"Did","data":{"something":"Array!"}}]:\nExpected: 0\nActual: 1`,
       );
     });
   });

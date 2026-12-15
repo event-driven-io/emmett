@@ -84,8 +84,8 @@ const assertDocumentsEqual = <
     );
 
   return assertDeepEqual(
-    withoutIdAndVersion(actual),
     withoutIdAndVersion(expected),
+    withoutIdAndVersion(actual),
   );
 };
 

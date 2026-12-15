@@ -89,7 +89,7 @@ void describe('PostgreSQL consumer', () => {
       .collection<ShoppingCartSummary>(shoppingCartsSummaryCollectionName)
       .findOne({ _id: streamName });
 
-    assertMatches(summary, { status: 'confirmed', productItemsCount: 2 });
+    assertMatches({ status: 'confirmed', productItemsCount: 2 }, summary);
 
     // #region postgresql-consumer-close
     await consumer.close();

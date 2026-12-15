@@ -30,7 +30,7 @@ void describe('Validation', () => {
       const timestamps = values.map(toTimestamp);
 
       // Assert
-      assertDeepEqual(timestamps, [expected, expected]);
+      assertDeepEqual([expected, expected], timestamps);
     });
 
     void it('returns undefined for any other value', () => {
@@ -53,8 +53,8 @@ void describe('Validation', () => {
 
       // Assert
       assertDeepEqual(
-        timestamps,
         values.map(() => undefined),
+        timestamps,
       );
     });
   });

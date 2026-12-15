@@ -105,13 +105,9 @@ void describe.each(postgreSQLConnectionModes)(
     });
 
     afterAll(async () => {
-      try {
-        await pool?.close();
-        await eventStore?.close();
-        await database?.close();
-      } catch (error) {
-        console.log(error);
-      }
+      await pool?.close();
+      await eventStore?.close();
+      await database?.close();
     });
 
     void describe('eachMessage', () => {
@@ -153,7 +149,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored);
+          assertDeepEqual(stored, result);
         },
       );
 
@@ -193,7 +189,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored);
+          assertDeepEqual(stored, result);
         },
       );
 
@@ -244,7 +240,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored.slice(initialEvents.length));
+          assertDeepEqual(stored.slice(initialEvents.length), result);
         },
       );
 
@@ -293,7 +289,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored);
+          assertDeepEqual(stored, result);
         },
       );
 
@@ -349,7 +345,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored.slice(initialEvents.length));
+          assertDeepEqual(stored.slice(initialEvents.length), result);
         },
       );
 
@@ -415,7 +411,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored.slice(initialEvents.length));
+          assertDeepEqual(stored.slice(initialEvents.length), result);
         },
       );
 
@@ -463,7 +459,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored.slice(initialEvents.length));
+          assertDeepEqual(stored.slice(initialEvents.length), result);
         },
       );
 
@@ -504,7 +500,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored);
+          assertDeepEqual(stored, result);
         },
       );
 
@@ -551,8 +547,8 @@ void describe.each(postgreSQLConnectionModes)(
           const { events: storedAfterFirstRun } =
             await eventStore.readStream<GuestStayEvent>(streamName);
           assertDeepEqual(
-            result,
             storedAfterFirstRun.slice(initialEvents.length),
+            result,
           );
           await consumer.stop();
 
@@ -575,8 +571,8 @@ void describe.each(postgreSQLConnectionModes)(
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
           assertDeepEqual(
-            result,
             stored.slice(initialEvents.length + firstBatch.length),
+            result,
           );
         },
       );
@@ -643,8 +639,8 @@ void describe.each(postgreSQLConnectionModes)(
           const { events: storedAfterFirstRun } =
             await eventStore.readStream<GuestStayEvent>(streamName);
           assertDeepEqual(
-            result,
             storedAfterFirstRun.slice(initialEvents.length),
+            result,
           );
 
           await firstConsumer.close();
@@ -679,8 +675,8 @@ void describe.each(postgreSQLConnectionModes)(
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
           assertDeepEqual(
-            result,
             stored.slice(initialEvents.length + firstBatch.length),
+            result,
           );
         },
       );
@@ -740,8 +736,8 @@ void describe.each(postgreSQLConnectionModes)(
             // while the END processor sees only messages appended after start
             const { events: stored } =
               await eventStore.readStream<GuestStayEvent>(streamName);
-            assertDeepEqual(fromBeginning, stored);
-            assertDeepEqual(fromEnd, stored.slice(initialEvents.length));
+            assertDeepEqual(stored, fromBeginning);
+            assertDeepEqual(stored.slice(initialEvents.length), fromEnd);
           },
         );
 
@@ -802,10 +798,10 @@ void describe.each(postgreSQLConnectionModes)(
 
             const { events: stored } =
               await eventStore.readStream<GuestStayEvent>(streamName);
-            assertDeepEqual(fromResuming, stored.slice(initialEvents.length));
+            assertDeepEqual(stored.slice(initialEvents.length), fromResuming);
             assertDeepEqual(
-              fromEnd,
               stored.slice(initialEvents.length + backlogEvents.length),
+              fromEnd,
             );
           },
         );
@@ -860,8 +856,8 @@ void describe.each(postgreSQLConnectionModes)(
 
             const { events: stored } =
               await eventStore.readStream<GuestStayEvent>(streamName);
-            assertDeepEqual(firstEnd, stored.slice(initialEvents.length));
-            assertDeepEqual(secondEnd, stored.slice(initialEvents.length));
+            assertDeepEqual(stored.slice(initialEvents.length), firstEnd);
+            assertDeepEqual(stored.slice(initialEvents.length), secondEnd);
           },
         );
       });
@@ -911,7 +907,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(fromEnd, stored.slice(initialEvents.length));
+          assertDeepEqual(stored.slice(initialEvents.length), fromEnd);
         },
       );
 
@@ -992,8 +988,8 @@ void describe.each(postgreSQLConnectionModes)(
             const expectedSecondRun =
               startFrom === 'BEGINNING' ? stored : stored.slice(firstRunEnd);
 
-            assertDeepEqual(firstRun, expectedFirstRun);
-            assertDeepEqual(secondRun, expectedSecondRun);
+            assertDeepEqual(expectedFirstRun, firstRun);
+            assertDeepEqual(expectedSecondRun, secondRun);
           },
         );
 
@@ -1070,8 +1066,8 @@ void describe.each(postgreSQLConnectionModes)(
             const expectedSecondRun =
               startFrom === 'BEGINNING' ? stored : stored.slice(firstRunEnd);
 
-            assertDeepEqual(firstRun, expectedFirstRun);
-            assertDeepEqual(secondRun, expectedSecondRun);
+            assertDeepEqual(expectedFirstRun, firstRun);
+            assertDeepEqual(expectedSecondRun, secondRun);
           },
         );
       });
@@ -1118,8 +1114,8 @@ void describe.each(postgreSQLConnectionModes)(
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
           assertDeepEqual(
-            result,
             stored.filter((event) => event.type === 'GuestCheckedIn'),
+            result,
           );
         },
       );
@@ -1160,7 +1156,7 @@ void describe.each(postgreSQLConnectionModes)(
           await closed.wait;
 
           // Then
-          assertEqual(processor.isActive, false);
+          assertEqual(false, processor.isActive);
 
           await pool?.close();
         },
@@ -1297,7 +1293,7 @@ void describe.each(postgreSQLConnectionModes)(
             0,
           );
 
-          assertEqual(calls, 0);
+          assertEqual(0, calls);
         },
       );
     });
@@ -1481,25 +1477,28 @@ void describe.each(postgreSQLConnectionModes)(
               )!.attributes;
             })
             .then(({ result }) =>
-              assertDeepEqual(result, {
-                [A.scope.main]: true,
-                [A.processor.id]: 'shopping-cart-summary',
-                [A.processor.type]: 'reactor',
-                [A.message.id]: 'msg-1',
-                [A.message.type]: 'ProductItemAdded',
-                [A.stream.name]: 'shopping_cart-123',
-                [A.stream.position]: 42,
-                [A.message.correlationId]: 'corr-1',
-                [A.message.causationId]: 'msg-1',
-                [M.system.name]: 'emmett',
-                [M.operation.name]: 'handle',
-                [M.operation.type]: 'process',
-                [M.consumer.group.name]: 'shopping-cart-summary',
-                [M.destination.name]: 'emt_messages',
-                [M.destination.partition.id]: 'emt:default',
-                [M.message.id]: 'msg-1',
-                [M.message.conversationId]: 'corr-1',
-              }),
+              assertDeepEqual(
+                {
+                  [A.scope.main]: true,
+                  [A.processor.id]: 'shopping-cart-summary',
+                  [A.processor.type]: 'reactor',
+                  [A.message.id]: 'msg-1',
+                  [A.message.type]: 'ProductItemAdded',
+                  [A.stream.name]: 'shopping_cart-123',
+                  [A.stream.position]: 42,
+                  [A.message.correlationId]: 'corr-1',
+                  [A.message.causationId]: 'msg-1',
+                  [M.system.name]: 'emmett',
+                  [M.operation.name]: 'handle',
+                  [M.operation.type]: 'process',
+                  [M.consumer.group.name]: 'shopping-cart-summary',
+                  [M.destination.name]: 'emt_messages',
+                  [M.destination.partition.id]: 'emt:default',
+                  [M.message.id]: 'msg-1',
+                  [M.message.conversationId]: 'corr-1',
+                },
+                result,
+              ),
             );
         },
       );
@@ -1609,7 +1608,7 @@ void describe.each(postgreSQLConnectionModes)(
           })
             .when((consumer) => consumer.start())
             .then(({ spans }) => {
-              assertDeepEqual(handled, [tenantMessageId]);
+              assertDeepEqual([tenantMessageId], handled);
               spans
                 .hasSingleSpanNamed(
                   `${S.processor.handle.operation} cart-summary`,
@@ -1711,18 +1710,18 @@ void describe.each(postgreSQLConnectionModes)(
                 .hasCount(2)
                 .haveAttribute(M.destination.name, 'emt_messages');
               assertDeepEqual(
+                [],
                 spanNames.filter(
                   (name) =>
                     name.includes('emt_messages') ||
                     name.includes('emt:default'),
                 ),
-                [],
               );
               assertDeepEqual(
+                [],
                 metricAttributeKeys.filter((key) =>
                   key.startsWith('messaging.destination.'),
                 ),
-                [],
               );
             });
         },
@@ -1966,7 +1965,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored.slice(1));
+          assertDeepEqual(stored.slice(1), result);
         },
       );
 
@@ -2067,7 +2066,7 @@ void describe.each(postgreSQLConnectionModes)(
           await consumer2.start();
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored.slice(1));
+          assertDeepEqual(stored.slice(1), result);
         },
       );
 
@@ -2119,7 +2118,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored.slice(1));
+          assertDeepEqual(stored.slice(1), result);
         },
       );
 
@@ -2166,7 +2165,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored);
+          assertDeepEqual(stored, result);
         },
       );
 
@@ -2235,7 +2234,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result, stored.slice(1));
+          assertDeepEqual(stored.slice(1), result);
         },
       );
 
@@ -2288,8 +2287,8 @@ void describe.each(postgreSQLConnectionModes)(
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(result1, stored);
-          assertDeepEqual(result2, stored);
+          assertDeepEqual(stored, result1);
+          assertDeepEqual(stored, result2);
         },
       );
     });
@@ -2467,7 +2466,7 @@ void describe.each(postgreSQLConnectionModes)(
             await consumer.stop();
             return lagValues(meter, 'cart-summary');
           })
-          .then(({ result }) => assertDeepEqual(result, [4, 0]));
+          .then(({ result }) => assertDeepEqual([4, 0], result));
       },
     );
 
@@ -2500,7 +2499,7 @@ void describe.each(postgreSQLConnectionModes)(
             await consumer.stop();
             return lagValues(meter, 'cart-summary');
           })
-          .then(({ result }) => assertDeepEqual(result, [4]));
+          .then(({ result }) => assertDeepEqual([4], result));
       },
     );
 
@@ -2539,7 +2538,7 @@ void describe.each(postgreSQLConnectionModes)(
             await consumer.stop();
             return lagValues(meter, 'failing');
           })
-          .then(({ result }) => assertDeepEqual(result, [4]));
+          .then(({ result }) => assertDeepEqual([4], result));
       },
     );
 
@@ -2569,7 +2568,7 @@ void describe.each(postgreSQLConnectionModes)(
             await consumer.stop();
             return lagValues(meter, 'cart-summary');
           })
-          .then(({ result }) => assertDeepEqual(result, [6]));
+          .then(({ result }) => assertDeepEqual([6], result));
       },
     );
 
@@ -2608,7 +2607,7 @@ void describe.each(postgreSQLConnectionModes)(
             await consumer.stop();
             return lagValues(meter, 'cart-summary');
           })
-          .then(({ result }) => assertDeepEqual(result, [4]));
+          .then(({ result }) => assertDeepEqual([4], result));
       },
     );
 
@@ -2668,7 +2667,7 @@ void describe.each(postgreSQLConnectionModes)(
             await consumer.stop();
             return lagValues(meter, 'cart-summary');
           })
-          .then(({ result }) => assertDeepEqual(result, [3]));
+          .then(({ result }) => assertDeepEqual([3], result));
       },
     );
 
@@ -2709,7 +2708,7 @@ void describe.each(postgreSQLConnectionModes)(
             await consumer.stop();
             return lagValues(meter, 'cart-summary');
           })
-          .then(({ result }) => assertDeepEqual(result, [0]));
+          .then(({ result }) => assertDeepEqual([0], result));
       },
     );
 
@@ -2832,7 +2831,7 @@ void describe.each(postgreSQLConnectionModes)(
               .filter((gauge) => gauge.name === lagDuration)
               .map((gauge) => gauge.value);
           })
-          .then(({ result }) => assertDeepEqual(result, [30, 0]));
+          .then(({ result }) => assertDeepEqual([30, 0], result));
       },
     );
   },

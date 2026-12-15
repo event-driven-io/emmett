@@ -70,12 +70,8 @@ void describe('createEventStoreSchema', () => {
   });
 
   afterAll(async () => {
-    try {
-      await pool?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await pool?.close();
+    await database?.close();
   });
 
   void describe('creates tables', () => {
@@ -262,12 +258,8 @@ void describe('createEventStoreSchema with configured database schemas', () => {
   });
 
   afterAll(async () => {
-    try {
-      await pool?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await pool?.close();
+    await database?.close();
   });
 
   void it('creates the event store objects in the schema configured by the user', async () => {
@@ -379,13 +371,16 @@ void describe('createEventStoreSchema with configured database schemas', () => {
 
       const dryRunResult = await store.schema.migrate({ dryRun });
 
-      assertDeepEqual(dryRunResult.applied, [
-        migration_0_43_0_enforceStreamExistenceFor(schemaOptions),
-        migration_0_43_0_addNumericSchemaVersionAppendFor(schemaOptions),
-        migration_0_43_0_addMessageTimestampsAppendFor(schemaOptions),
-        migration_1_0_0_processorLockFencingFor(schemaOptions),
-        schemaMigrationFor(schemaOptions),
-      ]);
+      assertDeepEqual(
+        [
+          migration_0_43_0_enforceStreamExistenceFor(schemaOptions),
+          migration_0_43_0_addNumericSchemaVersionAppendFor(schemaOptions),
+          migration_0_43_0_addMessageTimestampsAppendFor(schemaOptions),
+          migration_1_0_0_processorLockFencingFor(schemaOptions),
+          schemaMigrationFor(schemaOptions),
+        ],
+        dryRunResult.applied,
+      );
       assertFalse(
         await schemaExists(pool.execute, schemaOptions.databaseSchemaName),
       );
@@ -398,13 +393,16 @@ void describe('createEventStoreSchema with configured database schemas', () => {
 
       const actualMigration = await store.schema.migrate();
 
-      assertDeepEqual(actualMigration.applied, [
-        migration_0_43_0_enforceStreamExistenceFor(schemaOptions),
-        migration_0_43_0_addNumericSchemaVersionAppendFor(schemaOptions),
-        migration_0_43_0_addMessageTimestampsAppendFor(schemaOptions),
-        migration_1_0_0_processorLockFencingFor(schemaOptions),
-        schemaMigrationFor(schemaOptions),
-      ]);
+      assertDeepEqual(
+        [
+          migration_0_43_0_enforceStreamExistenceFor(schemaOptions),
+          migration_0_43_0_addNumericSchemaVersionAppendFor(schemaOptions),
+          migration_0_43_0_addMessageTimestampsAppendFor(schemaOptions),
+          migration_1_0_0_processorLockFencingFor(schemaOptions),
+          schemaMigrationFor(schemaOptions),
+        ],
+        actualMigration.applied,
+      );
       assertTrue(
         await schemaExists(pool.execute, schemaOptions.databaseSchemaName),
       );
@@ -473,7 +471,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
 
     await store.schema.migrate({ dryRun: 'diff' });
 
-    assertEqual(hookCalls, 0);
+    assertEqual(0, hookCalls);
   });
 
   void it('rejects operations when the user requires an already migrated schema and it is not migrated', async () => {
@@ -519,7 +517,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
     ]);
     const readResult = await store.readStream<ProductItemAdded>(streamName);
 
-    assertEqual(readResult.events.length, 1);
+    assertEqual(1, readResult.events.length);
   });
 
   void it('passes the configured schema names to schema creation hooks', async () => {
@@ -583,9 +581,9 @@ void describe('createEventStoreSchema with configured database schemas', () => {
     const readResult = await eventStore.readStream(streamName);
     const exists = await eventStore.streamExists(streamName);
 
-    assertEqual(appendResult.nextExpectedStreamVersion, 1n);
+    assertEqual(1n, appendResult.nextExpectedStreamVersion);
     assertTrue(readResult.streamExists);
-    assertEqual(readResult.events.length, 1);
+    assertEqual(1, readResult.events.length);
     assertTrue(exists);
     assertTrue(
       await tableExists(pool.execute, 'emt_messages', configuredSchemaName),
@@ -626,10 +624,10 @@ void describe('createEventStoreSchema with configured database schemas', () => {
       const readResult = await store.readStream<ProductItemAdded>(streamName);
 
       assertTrue(readResult.streamExists);
-      assertEqual(readResult.events.length, 1);
+      assertEqual(1, readResult.events.length);
       assertEqual(
-        readResult.events[0]?.data.productItem.productId,
         'sku-quoted',
+        readResult.events[0]?.data.productItem.productId,
       );
       assertTrue(
         await tableExists(pool.execute, 'emt_messages', eventSchemaName),
@@ -698,10 +696,10 @@ void describe('createEventStoreSchema with configured database schemas', () => {
 
     assertTrue(firstRead.streamExists);
     assertTrue(secondRead.streamExists);
-    assertEqual(firstRead.events.length, 1);
-    assertEqual(secondRead.events.length, 1);
-    assertEqual(firstRead.events[0]?.data.productItem.productId, 'sku-first');
-    assertEqual(secondRead.events[0]?.data.productItem.productId, 'sku-second');
+    assertEqual(1, firstRead.events.length);
+    assertEqual(1, secondRead.events.length);
+    assertEqual('sku-first', firstRead.events[0]?.data.productItem.productId);
+    assertEqual('sku-second', secondRead.events[0]?.data.productItem.productId);
     assertEqual(1, await messagesCountInSchema(firstSchemaName));
     assertEqual(1, await messagesCountInSchema(secondSchemaName));
     assertFalse(await tableExists(pool.execute, 'emt_messages', 'public'));
@@ -809,13 +807,7 @@ void describe('createEventStoreSchema sharing a database with a configured schem
     connectionString = database.connectionString;
   });
 
-  afterAll(async () => {
-    try {
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
-  });
+  afterAll(() => database?.close());
 
   void it('stores and reads events in the default schema when another schema configured by the user already exists', async () => {
     const configuredSchemaName = schemaName('events');
@@ -866,10 +858,10 @@ void describe('createEventStoreSchema sharing a database with a configured schem
       await defaultStore.readStream<ProductItemAdded>(streamName);
 
     assertTrue(readResult.streamExists);
-    assertEqual(readResult.events.length, 1);
+    assertEqual(1, readResult.events.length);
     assertEqual(
-      readResult.events[0]?.data.productItem.productId,
       'sku-default',
+      readResult.events[0]?.data.productItem.productId,
     );
   });
 });

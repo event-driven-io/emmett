@@ -53,7 +53,7 @@ void describe('Application logic with optimistic concurrency using Fastify', () 
       url: `/clients/${clientId}/shopping-carts/${shoppingCartId}/product-items`,
       body: twoPairsOfShoes,
     });
-    assertEqual(response.statusCode, 204);
+    assertEqual(204, response.statusCode);
 
     ///////////////////////////////////////////////////
     // 3. Add T-Shirt
@@ -69,7 +69,7 @@ void describe('Application logic with optimistic concurrency using Fastify', () 
       body: tShirt,
     });
 
-    assertEqual(response.statusCode, 204);
+    assertEqual(204, response.statusCode);
 
     ///////////////////////////////////////////////////
     // 4. Remove pair of shoes
@@ -84,7 +84,7 @@ void describe('Application logic with optimistic concurrency using Fastify', () 
       method: 'DELETE',
       url: `/clients/${clientId}/shopping-carts/${shoppingCartId}/product-items?productId=${pairOfShoes.productId}&quantity=${pairOfShoes.quantity}&unitPrice=${pairOfShoes.unitPrice}`,
     });
-    assertEqual(response.statusCode, 204);
+    assertEqual(204, response.statusCode);
 
     ///////////////////////////////////////////////////
     // 5. Confirm cart
@@ -95,7 +95,7 @@ void describe('Application logic with optimistic concurrency using Fastify', () 
       url: `/clients/${clientId}/shopping-carts/${shoppingCartId}/confirm`,
     });
 
-    assertEqual(response.statusCode, 204);
+    assertEqual(204, response.statusCode);
 
     ///////////////////////////////////////////////////
     // 6. Try Cancel Cart
@@ -105,50 +105,56 @@ void describe('Application logic with optimistic concurrency using Fastify', () 
       url: `/clients/${clientId}/shopping-carts/${shoppingCartId}`,
     });
 
-    assertEqual(response.statusCode, 403);
-    assertMatches(response.json(), {
-      detail: ShoppingCartErrors.CART_IS_ALREADY_CLOSED,
-    });
+    assertEqual(403, response.statusCode);
+    assertMatches(
+      {
+        detail: ShoppingCartErrors.CART_IS_ALREADY_CLOSED,
+      },
+      response.json(),
+    );
     const result =
       await eventStore.readStream<ShoppingCartEvent>(shoppingCartId);
 
     assertOk(result);
-    assertEqual(result.events.length, Number(5));
+    assertEqual(Number(5), result.events.length);
 
-    assertMatches(result?.events, [
-      {
-        type: 'ShoppingCartOpened',
-        data: {
-          shoppingCartId,
-          clientId,
-          //openedAt,
+    assertMatches(
+      [
+        {
+          type: 'ShoppingCartOpened',
+          data: {
+            shoppingCartId,
+            clientId,
+            //openedAt,
+          },
         },
-      },
-      {
-        type: 'ProductItemAddedToShoppingCart',
-        data: {
-          shoppingCartId,
-          productItem: twoPairsOfShoes,
+        {
+          type: 'ProductItemAddedToShoppingCart',
+          data: {
+            shoppingCartId,
+            productItem: twoPairsOfShoes,
+          },
         },
-      },
-      {
-        type: 'ProductItemAddedToShoppingCart',
-        data: {
-          shoppingCartId,
-          productItem: tShirt,
+        {
+          type: 'ProductItemAddedToShoppingCart',
+          data: {
+            shoppingCartId,
+            productItem: tShirt,
+          },
         },
-      },
-      {
-        type: 'ProductItemRemovedFromShoppingCart',
-        data: { shoppingCartId, productItem: pairOfShoes },
-      },
-      {
-        type: 'ShoppingCartConfirmed',
-        data: {
-          shoppingCartId,
-          //confirmedAt,
+        {
+          type: 'ProductItemRemovedFromShoppingCart',
+          data: { shoppingCartId, productItem: pairOfShoes },
         },
-      },
-    ]);
+        {
+          type: 'ShoppingCartConfirmed',
+          data: {
+            shoppingCartId,
+            //confirmedAt,
+          },
+        },
+      ],
+      result?.events,
+    );
   });
 });

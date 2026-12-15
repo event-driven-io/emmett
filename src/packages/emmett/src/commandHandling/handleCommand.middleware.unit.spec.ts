@@ -257,11 +257,11 @@ void describe('CommandHandler middleware', () => {
 
     // Then
     assertDeepEqual(
-      result.events.map((event) => event.type),
       ['ProductItemAdded', 'ProductItemOutOfStock'],
+      result.events.map((event) => event.type),
     );
-    assertDeepEqual(result.appendedEvents, []);
-    assertDeepEqual(result.newState, initialState());
+    assertDeepEqual([], result.appendedEvents);
+    assertDeepEqual(initialState(), result.newState);
   });
 
   void it('stops a batch while retaining earlier accepted decisions', async () => {
@@ -307,12 +307,13 @@ void describe('CommandHandler middleware', () => {
 
     // Then
     assertDeepEqual(
-      result.appendedEvents.map((event) => event.type),
       ['ProductItemAdded'],
+      result.appendedEvents.map((event) => event.type),
     );
-    assertDeepEqual(result.newState.productItems, [
-      availableProduct.data.productItem,
-    ]);
+    assertDeepEqual(
+      [availableProduct.data.productItem],
+      result.newState.productItems,
+    );
   });
 
   void it('skips a duplicate product and continues the cart batch', async () => {
@@ -357,12 +358,12 @@ void describe('CommandHandler middleware', () => {
 
     // Then
     assertDeepEqual(
-      result.events.map((event) => event.type),
       ['ProductItemAdded', 'ProductItemAlreadyInCart', 'ShoppingCartConfirmed'],
+      result.events.map((event) => event.type),
     );
     assertDeepEqual(
-      result.appendedEvents.map((event) => event.type),
       ['ProductItemAdded', 'ShoppingCartConfirmed'],
+      result.appendedEvents.map((event) => event.type),
     );
   });
 
@@ -418,12 +419,13 @@ void describe('CommandHandler middleware', () => {
 
     // Then
     assertDeepEqual(
-      result.appendedEvents.map((event) => event.type),
       ['ProductItemAdded', 'ShoppingCartItemLimitReached'],
+      result.appendedEvents.map((event) => event.type),
     );
-    assertDeepEqual(result.newState.productItems, [
-      firstProduct.data.productItem,
-    ]);
+    assertDeepEqual(
+      [firstProduct.data.productItem],
+      result.newState.productItems,
+    );
   });
 
   void it('authorizes once and can turn a failure event into an exception', async () => {
@@ -464,7 +466,7 @@ void describe('CommandHandler middleware', () => {
       (error) => error instanceof ProductItemOutOfStockError,
     );
 
-    assertDeepEqual((await eventStore.readStream(shoppingCartId)).events, []);
+    assertDeepEqual([], (await eventStore.readStream(shoppingCartId)).events);
   });
 
   void it('runs beforeAll once and decision middleware for each retry attempt', async () => {
@@ -510,8 +512,8 @@ void describe('CommandHandler middleware', () => {
     );
 
     // Then
-    assertEqual(authorizationChecks, 1);
-    assertEqual(measuredDecisions, 2);
-    assertEqual(measuredInvocations, 1);
+    assertEqual(1, authorizationChecks);
+    assertEqual(2, measuredDecisions);
+    assertEqual(1, measuredInvocations);
   });
 });

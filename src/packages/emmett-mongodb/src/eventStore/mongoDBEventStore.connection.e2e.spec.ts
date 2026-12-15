@@ -15,13 +15,7 @@ void describe('MongoDBEventStore connection', () => {
     database = sharedMongoDBDatabase();
   });
 
-  afterAll(async () => {
-    try {
-      await database.close();
-    } catch (error) {
-      console.log(error);
-    }
-  });
+  afterAll(() => database.close());
 
   void it('connects using connection string', async () => {
     const eventStore = getMongoDBEventStore({

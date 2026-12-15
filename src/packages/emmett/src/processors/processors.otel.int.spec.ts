@@ -159,7 +159,7 @@ describe('processor traces with OTel', () => {
       const spans = await handleBatch(propagation);
 
       const queries = spans.filter((span) => span.name === 'db.query');
-      assertEqual(queries.length, 2);
+      assertEqual(2, queries.length);
       otelAssertions
         .span(queries[0])
         .hasParent(spanNamed(spans, added).spanContext());

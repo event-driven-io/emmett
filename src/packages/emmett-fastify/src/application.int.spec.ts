@@ -39,7 +39,7 @@ void describe('Fastify logger', () => {
     await startAPI(app, { port: 0 });
     await app.inject({ method: 'GET', url: '/trace' });
 
-    assertDeepEqual(output.callCounts(), [0, 0, 0, 0, 0, 0, 0]);
+    assertDeepEqual([0, 0, 0, 0, 0, 0, 0], output.callCounts());
   });
 
   void it("a loggerInstance passed in serverOptions receives Fastify's logs", async () => {
@@ -70,7 +70,7 @@ void describe('Fastify logger', () => {
 
     await app.inject({ method: 'GET', url: '/trace' });
 
-    assertDeepEqual(messages, ['incoming request', 'request completed']);
+    assertDeepEqual(['incoming request', 'request completed'], messages);
   });
 
   void it('startAPI writes nothing to the console when the logger is off', async () => {
@@ -84,7 +84,7 @@ void describe('Fastify logger', () => {
 
     await startAPI(app, { port: 0 });
 
-    assertDeepEqual(output.callCounts(), [0, 0, 0, 0, 0, 0, 0]);
+    assertDeepEqual([0, 0, 0, 0, 0, 0, 0], output.callCounts());
   });
 });
 
@@ -126,22 +126,22 @@ void describe('observability', () => {
   void it('adds x-trace-id when observability is registered globally', async () => {
     setupEmmettObservability({});
 
-    assertEqual(await traceIdHeaderFrom({}), traceId);
+    assertEqual(traceId, await traceIdHeaderFrom({}));
   });
 
   void it('adds x-trace-id when observability is passed to the application', async () => {
-    assertEqual(await traceIdHeaderFrom({ observability: {} }), traceId);
+    assertEqual(traceId, await traceIdHeaderFrom({ observability: {} }));
   });
 
   void it('does not add x-trace-id when disableTraceIdHeader is true', async () => {
     setupEmmettObservability({});
 
     assertEqual(
+      undefined,
       await traceIdHeaderFrom({
         observability: {},
         disableTraceIdHeader: true,
       }),
-      undefined,
     );
   });
 
@@ -156,10 +156,10 @@ void describe('observability', () => {
       app.inject({ method: 'GET', url: '/trace' }),
     );
 
-    assertEqual(response.headers['x-trace-id'], traceId);
+    assertEqual(traceId, response.headers['x-trace-id']);
   });
 
   void it('does not add x-trace-id when no observability is registered', async () => {
-    assertEqual(await traceIdHeaderFrom({}), undefined);
+    assertEqual(undefined, await traceIdHeaderFrom({}));
   });
 });

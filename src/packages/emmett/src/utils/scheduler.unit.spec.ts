@@ -17,10 +17,10 @@ void describe('Scheduler', () => {
       }, 1_000);
 
       await scheduler.advanceBy(999);
-      assertDeepEqual(ranAt, []);
+      assertDeepEqual([], ranAt);
 
       await scheduler.advanceBy(1);
-      assertDeepEqual(ranAt, [startedAt + 1_000]);
+      assertDeepEqual([startedAt + 1_000], ranAt);
     });
 
     void it('runs due tasks in due time order, each at its own due time, and ends at the advanced time', async () => {
@@ -36,7 +36,7 @@ void describe('Scheduler', () => {
 
       await scheduler.advanceBy(500);
 
-      assertDeepEqual(runs, ['sooner at 100', 'later at 300']);
+      assertDeepEqual(['sooner at 100', 'later at 300'], runs);
       assertEqual(startedAt + 500, clock.now());
     });
 
@@ -67,7 +67,7 @@ void describe('Scheduler', () => {
 
       await scheduler.advanceBy(250);
 
-      assertDeepEqual(ranAt, [100, 200]);
+      assertDeepEqual([100, 200], ranAt);
     });
 
     void it('lets the code a task woke up run at the due time of that task, before the clock moves on', async () => {
@@ -101,7 +101,7 @@ void describe('Scheduler', () => {
 
       await scheduler.advanceBy(100);
 
-      assertDeepEqual(ranAt, [100]);
+      assertDeepEqual([100], ranAt);
     });
 
     void it('runs a task once it advanced by its delay when given no clock', async () => {
@@ -166,7 +166,7 @@ void describe('Scheduler', () => {
       cancelled.cancel();
       await laterRan.wait;
 
-      assertDeepEqual(runs, ['later']);
+      assertDeepEqual(['later'], runs);
     });
   });
 });

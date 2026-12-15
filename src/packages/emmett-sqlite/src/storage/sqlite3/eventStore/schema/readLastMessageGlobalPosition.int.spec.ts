@@ -87,7 +87,7 @@ void describe('readLastMessageGlobalPosition', () => {
 
     // Then
     assertIsNotNull(currentGlobalPosition);
-    assertEqual(currentGlobalPosition, lastGlobalPosition);
+    assertEqual(lastGlobalPosition, currentGlobalPosition);
   });
 
   void it('returns global position of last existing event of single existing stream', async () => {
@@ -111,7 +111,7 @@ void describe('readLastMessageGlobalPosition', () => {
 
     // Then
     assertIsNotNull(currentGlobalPosition);
-    assertEqual(currentGlobalPosition, lastGlobalPosition);
+    assertEqual(lastGlobalPosition, currentGlobalPosition);
   });
 
   void it('returns global position of last existing event of multiple existing streams', async () => {
@@ -135,7 +135,7 @@ void describe('readLastMessageGlobalPosition', () => {
 
     // Then
     assertIsNotNull(currentGlobalPosition);
-    assertEqual(currentGlobalPosition, lastGlobalPosition);
+    assertEqual(lastGlobalPosition, currentGlobalPosition);
   });
 
   void it('returns null value for current position for empty event store', async () => {

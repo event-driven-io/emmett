@@ -33,11 +33,6 @@ void describe('Server listening E2E', () => {
     const { port } = server.address() as AddressInfo;
 
     assertDeepEqual(
-      records.map(({ name, data, metadata: { level } }) => ({
-        name,
-        data,
-        level,
-      })),
       [
         {
           name: 'emmett.server.listening',
@@ -48,6 +43,11 @@ void describe('Server listening E2E', () => {
           level: 'info',
         },
       ],
+      records.map(({ name, data, metadata: { level } }) => ({
+        name,
+        data,
+        level,
+      })),
     );
   });
 });

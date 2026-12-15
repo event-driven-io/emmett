@@ -71,12 +71,8 @@ void describe('PostgreSQL event store consumer', () => {
   });
 
   afterAll(async () => {
-    try {
-      await eventStore?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await eventStore?.close();
+    await database?.close();
   });
 
   void it(
@@ -427,10 +423,10 @@ void describe.each(postgreSQLConnectionModes)(
           { processorId: getProjectorId({ projectionName }) },
         );
 
-        assertDeepEqual(reacted, ['order-1', 'order-2']);
+        assertDeepEqual(['order-1', 'order-2'], reacted);
         assertDeepEqual(
-          projected.rows.map((row) => row.order_id),
           ['order-1', 'order-2'],
+          projected.rows.map((row) => row.order_id),
         );
         assertEqual(
           lastEventGlobalPosition,

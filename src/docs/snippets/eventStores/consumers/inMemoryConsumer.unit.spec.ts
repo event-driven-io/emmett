@@ -66,12 +66,15 @@ void describe('In-memory consumer', () => {
       .collection<ShoppingCartSummary>(shoppingCartsSummaryCollectionName)
       .findOne((document) => document._id === streamName);
 
-    assertDeepEqual(summary, {
-      _id: streamName,
-      _version: 2n,
-      status: 'confirmed',
-      productItemsCount: 2,
-    });
+    assertDeepEqual(
+      {
+        _id: streamName,
+        _version: 2n,
+        status: 'confirmed',
+        productItemsCount: 2,
+      },
+      summary,
+    );
 
     // #region in-memory-consumer-close
     await consumer.close();

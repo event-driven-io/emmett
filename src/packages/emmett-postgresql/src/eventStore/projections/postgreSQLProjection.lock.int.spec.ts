@@ -196,10 +196,11 @@ describe('Inline projection lock handling during appends', () => {
 
       // Then
       assertEqual(1, (await store.readStream(stream)).events.length);
-      assertDeepEqual(await summariesIn(blocked.name), []);
-      assertDeepEqual(await summariesIn(available.name), [
-        { _id: stream, _version: 1n, quantity: 3 },
-      ]);
+      assertDeepEqual([], await summariesIn(blocked.name));
+      assertDeepEqual(
+        [{ _id: stream, _version: 1n, quantity: 3 }],
+        await summariesIn(available.name),
+      );
     });
   }
 
@@ -285,8 +286,8 @@ describe('Inline projection lock handling during appends', () => {
       // Then the events and the first projection's writes are rolled back
       assertEqual(0, laterHandled);
       assertEqual(0, (await store.readStream(stream)).events.length);
-      assertDeepEqual(await summariesIn(first.name), []);
-      assertDeepEqual(await summariesIn(blocked.name), []);
+      assertDeepEqual([], await summariesIn(first.name));
+      assertDeepEqual([], await summariesIn(blocked.name));
 
       // When the caller retries after the lock is released
       await append(store, stream);
@@ -294,12 +295,14 @@ describe('Inline projection lock handling during appends', () => {
       // Then the event and both projections are written once
       assertEqual(1, laterHandled);
       assertEqual(1, (await store.readStream(stream)).events.length);
-      assertDeepEqual(await summariesIn(first.name), [
-        { _id: stream, _version: 1n, quantity: 3 },
-      ]);
-      assertDeepEqual(await summariesIn(blocked.name), [
-        { _id: stream, _version: 1n, quantity: 3 },
-      ]);
+      assertDeepEqual(
+        [{ _id: stream, _version: 1n, quantity: 3 }],
+        await summariesIn(first.name),
+      );
+      assertDeepEqual(
+        [{ _id: stream, _version: 1n, quantity: 3 }],
+        await summariesIn(blocked.name),
+      );
     });
   }
 
@@ -349,9 +352,10 @@ describe('Inline projection lock handling during appends', () => {
     // Then
     assertEqual(2, attempts);
     assertEqual(1, (await store.readStream(stream)).events.length);
-    assertDeepEqual(await summariesIn(projection.name), [
-      { _id: stream, _version: 1n, quantity: 3 },
-    ]);
+    assertDeepEqual(
+      [{ _id: stream, _version: 1n, quantity: 3 }],
+      await summariesIn(projection.name),
+    );
   });
 
   it('fails and identifies an inactive projection even when its advisory lock is free', async () => {
@@ -379,7 +383,7 @@ describe('Inline projection lock handling during appends', () => {
       isInlineProjectionNotActiveError,
     );
     assertEqual(0, (await store.readStream(stream)).events.length);
-    assertDeepEqual(await summariesIn(projection.name), []);
+    assertDeepEqual([], await summariesIn(projection.name));
   });
 
   it('does not let a command handler retry an append to an inactive projection', async () => {
@@ -442,7 +446,7 @@ describe('Inline projection lock handling during appends', () => {
 
     // Then
     assertEqual(1, (await store.readStream(stream)).events.length);
-    assertDeepEqual(await summariesIn(projection.name), []);
+    assertDeepEqual([], await summariesIn(projection.name));
   });
 
   it('applies the lock setting to inline projections while accepting async registrations', async () => {
@@ -474,10 +478,11 @@ describe('Inline projection lock handling during appends', () => {
     );
 
     // Then the inline projection is updated and the async projection is left to its processor
-    assertDeepEqual(await summariesIn(shoppingCartSummary.name), [
-      { _id: stream, _version: 1n, quantity: 3 },
-    ]);
-    assertDeepEqual(await summariesIn(salesReport.name), []);
+    assertDeepEqual(
+      [{ _id: stream, _version: 1n, quantity: 3 }],
+      await summariesIn(shoppingCartSummary.name),
+    );
+    assertDeepEqual([], await summariesIn(salesReport.name));
 
     // When / Then an inline projection's lock is held, the append fails
     await withExclusiveLock(shoppingCartSummary.name, () =>
@@ -564,7 +569,7 @@ describe('Inline projection lock handling during appends', () => {
     await store.appendToStream(`cart-${randomUUID()}`, [event]);
 
     // Then
-    assertDeepEqual(handled, ['ItemAdded']);
+    assertDeepEqual(['ItemAdded'], handled);
   });
 
   it('identifies the requested partition and version when the public handler cannot acquire its lock', async () => {
@@ -641,15 +646,16 @@ describe('Inline projection lock handling during appends', () => {
     onTestFinished(() => store.close());
 
     await store.appendToStream(stream, [event]);
-    assertDeepEqual(await summariesIn(projection.name), [
-      { _id: stream, _version: 1n, quantity: 3 },
-    ]);
+    assertDeepEqual(
+      [{ _id: stream, _version: 1n, quantity: 3 }],
+      await summariesIn(projection.name),
+    );
 
     // When
     await store.schema.dangerous.truncate({ truncateProjections: true });
 
     // Then
-    assertDeepEqual(await summariesIn(projection.name), []);
+    assertDeepEqual([], await summariesIn(projection.name));
     assertEqual(0, (await store.readStream(stream)).events.length);
   });
 
@@ -685,12 +691,14 @@ describe('Inline projection lock handling during appends', () => {
     await consumer.whenCaughtUp();
 
     // Then
-    assertDeepEqual(await summariesIn(inline.name), [
-      { _id: stream, _version: 1n, quantity: 3 },
-    ]);
-    assertDeepEqual(await summariesIn(async.name), [
-      { _id: stream, _version: 1n, quantity: 3 },
-    ]);
+    assertDeepEqual(
+      [{ _id: stream, _version: 1n, quantity: 3 }],
+      await summariesIn(inline.name),
+    );
+    assertDeepEqual(
+      [{ _id: stream, _version: 1n, quantity: 3 }],
+      await summariesIn(async.name),
+    );
   });
 
   describe('observability', () => {

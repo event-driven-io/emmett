@@ -20,7 +20,7 @@ import {
   type Event,
   type RecordedMessage,
 } from '@event-driven-io/emmett';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import {
   defaultTag,
   messagesTable,
@@ -58,16 +58,13 @@ void describe('Schema migrations tests', () => {
       fileName: InMemorySQLiteDatabase,
       serializer: JSONSerializer,
     });
+    onTestFinished(() => connection.close());
 
     pool = sqlite3Pool({
       fileName: InMemorySQLiteDatabase,
       singleton: true,
       connection,
     });
-  });
-
-  afterEach(async () => {
-    await connection.close();
   });
 
   void it('migrates from 0.42.0 schema', async () => {
@@ -81,7 +78,7 @@ void describe('Schema migrations tests', () => {
     );
 
     // Then
-    assertDeepEqual(applied, migrations_0_43_0);
+    assertDeepEqual(migrations_0_43_0, applied);
     assertThatArray(skipped).isEmpty();
   });
 
@@ -101,7 +98,7 @@ void describe('Schema migrations tests', () => {
 
     // Then
     assertThatArray(applied).isEmpty();
-    assertDeepEqual(skipped, migrations_0_43_0);
+    assertDeepEqual(migrations_0_43_0, skipped);
   });
 
   void it('migrates pre-existing stream partition to the default partition', async () => {
@@ -117,7 +114,7 @@ void describe('Schema migrations tests', () => {
     await runSQLMigrations(pool, migrations_0_43_0);
 
     // Then
-    assertDeepEqual(await streamPartition('legacy-cart-1'), defaultTag);
+    assertDeepEqual(defaultTag, await streamPartition('legacy-cart-1'));
   });
 
   void it('leaves a pre-existing explicit stream partition untouched', async () => {
@@ -134,7 +131,7 @@ void describe('Schema migrations tests', () => {
     await runSQLMigrations(pool, migrations_0_43_0);
 
     // Then
-    assertDeepEqual(await streamPartition('tenant-cart-1'), 'tenant-a');
+    assertDeepEqual('tenant-a', await streamPartition('tenant-cart-1'));
   });
 
   void it('0.43.0-rc.2 reads the metadata schema version of the event it appended to a 0.43.0-rc.2 store', async () => {
@@ -180,21 +177,24 @@ void describe('Schema migrations tests', () => {
     );
 
     // Then
-    assertDeepEqual(events, [
-      {
-        type: 'ProductItemAdded',
-        kind: 'Event',
-        data: event.data,
-        metadata: {
-          schemaVersion: '2',
-          messageId,
-          streamName: streamId,
-          streamPosition: 1n,
-          globalPosition,
-          checkpoint: globalPosition,
+    assertDeepEqual(
+      [
+        {
+          type: 'ProductItemAdded',
+          kind: 'Event',
+          data: event.data,
+          metadata: {
+            schemaVersion: '2',
+            messageId,
+            streamName: streamId,
+            streamPosition: 1n,
+            globalPosition,
+            checkpoint: globalPosition,
+          },
         },
-      },
-    ]);
+      ],
+      events,
+    );
   });
 
   void it('a 0.42.0 store gets version 1 for every row', async () => {
@@ -207,18 +207,17 @@ void describe('Schema migrations tests', () => {
         streamType: 'cart',
         events: [productItemAdded(streamId)],
       });
-    assertDeepEqual((await storedVersions(pool.execute)).map(String), [
-      '0',
-      '1',
-      '2',
-    ]);
+    assertDeepEqual(
+      ['0', '1', '2'],
+      (await storedVersions(pool.execute)).map(String),
+    );
 
     // When
     await runSQLMigrations(pool, migrations_0_43_0);
 
     // Then
-    assertDeepEqual(await versionColumn(pool.execute), integerVersionColumn);
-    assertDeepEqual(await storedVersions(pool.execute), [1, 1, 1]);
+    assertDeepEqual(integerVersionColumn, await versionColumn(pool.execute));
+    assertDeepEqual([1, 1, 1], await storedVersions(pool.execute));
   });
 
   void it('a 0.43.0-rc.2 row gets its numeric metadata version, or 1', async () => {
@@ -235,8 +234,8 @@ void describe('Schema migrations tests', () => {
     await runSQLMigrations(pool, migrations_0_43_0);
 
     // Then
-    assertDeepEqual(await versionColumn(pool.execute), integerVersionColumn);
-    assertDeepEqual(await storedVersions(pool.execute), [2, 1]);
+    assertDeepEqual(integerVersionColumn, await versionColumn(pool.execute));
+    assertDeepEqual([2, 1], await storedVersions(pool.execute));
   });
 
   void it('takes a whole JSON number in metadata as it is', async () => {
@@ -260,8 +259,8 @@ void describe('Schema migrations tests', () => {
 
     // Then
     assertDeepEqual(
-      await storedVersions(pool.execute),
       [3, 1, 1, 0, 2, 1, 1, 1],
+      await storedVersions(pool.execute),
     );
   });
 
@@ -288,13 +287,13 @@ void describe('Schema migrations tests', () => {
       SQL`UPDATE emt_messages SET is_archived = 1 WHERE stream_id = 'cart-a' AND stream_position <= 2`,
     );
     const before = await messagesWithoutVersion(pool.execute);
-    assertDeepEqual(before.length, 10);
+    assertDeepEqual(10, before.length);
 
     // When
     await runSQLMigrations(pool, migrations_0_43_0);
 
     // Then
-    assertDeepEqual(await messagesWithoutVersion(pool.execute), before);
+    assertDeepEqual(before, await messagesWithoutVersion(pool.execute));
     const appended = await appendToStream_0_43_0(
       connection,
       'cart-b',
@@ -302,7 +301,7 @@ void describe('Schema migrations tests', () => {
       [productItemAdded('cart-b')],
     );
     assertTrue(appended.success);
-    assertDeepEqual(appended.lastGlobalPosition, 11n);
+    assertDeepEqual(11n, appended.lastGlobalPosition);
   });
 
   void it('reads a migrated row with a metadata version', async () => {
@@ -336,22 +335,25 @@ void describe('Schema migrations tests', () => {
     });
 
     // Then
-    assertDeepEqual<RecordedMessage[]>(events, [
-      {
-        type: 'ProductItemAdded',
-        kind: 'Event',
-        data: productItemAdded(streamId).data,
-        schemaVersion: 2,
-        metadata: {
-          messageId,
-          streamName: streamId,
-          streamPosition: 1n,
-          globalPosition,
-          checkpoint: globalPosition,
-          timestamp: new Date('2026-12-09T10:00:00Z'),
+    assertDeepEqual<RecordedMessage[]>(
+      [
+        {
+          type: 'ProductItemAdded',
+          kind: 'Event',
+          data: productItemAdded(streamId).data,
+          schemaVersion: 2,
+          metadata: {
+            messageId,
+            streamName: streamId,
+            streamPosition: 1n,
+            globalPosition,
+            checkpoint: globalPosition,
+            timestamp: new Date('2026-12-09T10:00:00Z'),
+          },
         },
-      },
-    ]);
+      ],
+      events,
+    );
   });
 
   void it('reads the column only', async () => {
@@ -377,8 +379,8 @@ void describe('Schema migrations tests', () => {
 
     // Then
     assertDeepEqual(
-      events.map((event) => event.schemaVersion),
       [3],
+      events.map((event) => event.schemaVersion),
     );
   });
 
@@ -407,13 +409,13 @@ void describe('Schema migrations tests', () => {
 
     // Then
     assertThatArray(applied).isEmpty();
-    assertDeepEqual(skipped, migrations_0_43_0);
-    assertDeepEqual(await allMessages(pool.execute), before);
+    assertDeepEqual(migrations_0_43_0, skipped);
+    assertDeepEqual(before, await allMessages(pool.execute));
     assertDeepEqual(
-      (await pool.execute.query(SQL`PRAGMA table_info(emt_messages)`)).rows,
       layoutBefore.rows,
+      (await pool.execute.query(SQL`PRAGMA table_info(emt_messages)`)).rows,
     );
-    assertDeepEqual(await storedVersions(pool.execute), [3]);
+    assertDeepEqual([3], await storedVersions(pool.execute));
   });
 
   void it('a store in a custom database schema gets the integer version column', async () => {
@@ -460,8 +462,8 @@ void describe('Schema migrations tests', () => {
       SQL`PRAGMA table_info(${messages})`,
     );
     assertDeepEqual(
-      columns.rows.find((row) => row.name === 'message_schema_version')?.type,
       'INTEGER',
+      columns.rows.find((row) => row.name === 'message_schema_version')?.type,
     );
     const versions = await pool.execute.query<{
       message_schema_version: number;
@@ -469,8 +471,8 @@ void describe('Schema migrations tests', () => {
       SQL`SELECT message_schema_version FROM ${messages} ORDER BY global_position`,
     );
     assertDeepEqual(
-      versions.rows.map((row) => row.message_schema_version),
       [1, 2, 1],
+      versions.rows.map((row) => row.message_schema_version),
     );
   });
 

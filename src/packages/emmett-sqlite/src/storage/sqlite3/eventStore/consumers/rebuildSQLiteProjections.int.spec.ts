@@ -85,12 +85,15 @@ void describe('Rebuilding SQLite projections', () => {
     const streamName = `shopping_cart-shoppingCart:${uuid()}`;
     await eventStore.appendToStream(streamName, events);
 
-    assertDeepEqual(await summaries.findOne({ _id: streamName }), {
-      _id: streamName,
-      status: 'confirmed',
-      _version: 1n,
-      productItemsCount: productItem.quantity,
-    });
+    assertDeepEqual(
+      {
+        _id: streamName,
+        status: 'confirmed',
+        _version: 1n,
+        productItemsCount: productItem.quantity,
+      },
+      await summaries.findOne({ _id: streamName }),
+    );
 
     // When
     const consumer = rebuildSQLiteProjections({
@@ -104,12 +107,15 @@ void describe('Rebuilding SQLite projections', () => {
     await consumer.start();
 
     // Then
-    assertDeepEqual(await summaries.findOne({ _id: streamName }), {
-      _id: streamName,
-      status: 'confirmed',
-      _version: 1n,
-      productItemsCount: productItem.quantity * v2QuantityMultiplier,
-    });
+    assertDeepEqual(
+      {
+        _id: streamName,
+        status: 'confirmed',
+        _version: 1n,
+        productItemsCount: productItem.quantity * v2QuantityMultiplier,
+      },
+      await summaries.findOne({ _id: streamName }),
+    );
   });
 
   void it('rebuilds multiple inline projections', withDeadline, async () => {
@@ -121,8 +127,8 @@ void describe('Rebuilding SQLite projections', () => {
     await eventStore.appendToStream(otherStreamName, events);
 
     assertDeepEqual(
-      await summaries.findOne({ _id: streamName }),
       await otherSummaries.findOne({ _id: streamName }),
+      await summaries.findOne({ _id: streamName }),
     );
 
     // When
@@ -142,12 +148,15 @@ void describe('Rebuilding SQLite projections', () => {
     // Then
     for (const collection of [summaries, otherSummaries]) {
       for (const stream of [streamName, otherStreamName]) {
-        assertDeepEqual(await collection.findOne({ _id: stream }), {
-          _id: stream,
-          status: 'confirmed',
-          _version: 1n,
-          productItemsCount: productItem.quantity * v2QuantityMultiplier,
-        });
+        assertDeepEqual(
+          {
+            _id: stream,
+            status: 'confirmed',
+            _version: 1n,
+            productItemsCount: productItem.quantity * v2QuantityMultiplier,
+          },
+          await collection.findOne({ _id: stream }),
+        );
       }
     }
   });
@@ -179,7 +188,7 @@ void describe('Rebuilding SQLite projections', () => {
       // Then
       const documents = await summaries.find({});
 
-      assertDeepEqual(documents.length, streamNames.length);
+      assertDeepEqual(streamNames.length, documents.length);
     },
   );
 });

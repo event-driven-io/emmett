@@ -73,9 +73,10 @@ void describe('WrapEventStore', () => {
     await handle(eventStore, 'stream-1', () => [event]);
 
     // Then
-    assertMatches(Array.from(eventStore.appendedEvents.values()), [
-      ['stream-1', [event]],
-    ]);
+    assertMatches(
+      [['stream-1', [event]]],
+      Array.from(eventStore.appendedEvents.values()),
+    );
   });
 
   void it('records events appended by a command handler through a session', async () => {
@@ -88,9 +89,10 @@ void describe('WrapEventStore', () => {
     await handle(eventStore, 'stream-2', () => [event]);
 
     // Then
-    assertMatches(Array.from(eventStore.appendedEvents.values()), [
-      ['stream-2', [event]],
-    ]);
+    assertMatches(
+      [['stream-2', [event]]],
+      Array.from(eventStore.appendedEvents.values()),
+    );
   });
 
   void it('passes the session options to the wrapped store', async () => {
@@ -117,7 +119,7 @@ void describe('WrapEventStore', () => {
     });
 
     // Then
-    assertDeepEqual(receivedOptions, [{ transaction: 'opened by the caller' }]);
+    assertDeepEqual([{ transaction: 'opened by the caller' }], receivedOptions);
   });
 
   void describe('behaviours', () => {
@@ -134,9 +136,10 @@ void describe('WrapEventStore', () => {
       // #endregion conflicts-on-the-next-appends
 
       // Then
-      assertMatches(Array.from(eventStore.appendedEvents.values()), [
-        ['stream-3', [event]],
-      ]);
+      assertMatches(
+        [['stream-3', [event]]],
+        Array.from(eventStore.appendedEvents.values()),
+      );
     });
 
     void it('makes the next appends conflict also when the command handler appends through a session', async () => {
@@ -174,9 +177,10 @@ void describe('WrapEventStore', () => {
       await eventStore.appendToStream('stream-5', [event]);
 
       // Then
-      assertMatches(Array.from(eventStore.appendedEvents.values()), [
-        ['stream-5', [event]],
-      ]);
+      assertMatches(
+        [['stream-5', [event]]],
+        Array.from(eventStore.appendedEvents.values()),
+      );
     });
 
     void it('reports the expected version of the append it makes conflict', async () => {
@@ -227,9 +231,10 @@ void describe('WrapEventStore', () => {
       await eventStore.appendToStream('stream-7', [event]);
 
       // Then
-      assertMatches(Array.from(eventStore.appendedEvents.values()), [
-        ['stream-7', [event]],
-      ]);
+      assertMatches(
+        [['stream-7', [event]]],
+        Array.from(eventStore.appendedEvents.values()),
+      );
     });
 
     void it('fails the next calls through a session too', async () => {
@@ -269,7 +274,7 @@ void describe('WrapEventStore', () => {
         );
 
       // Then
-      assertDeepEqual(failed, [false, true, false, true, false, true]);
+      assertDeepEqual([false, true, false, true, false, true], failed);
     });
 
     void it('waits up to four calls before the next transient failure', async () => {
@@ -291,16 +296,10 @@ void describe('WrapEventStore', () => {
         );
 
       // Then
-      assertDeepEqual(failed, [
-        false,
-        false,
-        false,
-        true,
-        false,
-        false,
-        false,
-        true,
-      ]);
+      assertDeepEqual(
+        [false, false, false, true, false, false, false, true],
+        failed,
+      );
     });
 
     void it('fails transiently with the given error', async () => {
@@ -364,7 +363,7 @@ void describe('WrapEventStore', () => {
       await eventStore.appendToStream('stream-10', [event]);
 
       // Then
-      assertDeepEqual(appends, [['stream-10', [event]]]);
+      assertDeepEqual([['stream-10', [event]]], appends);
     });
   });
 
@@ -405,8 +404,8 @@ void describe('WrapEventStore', () => {
 
       // Then
       assertDeepEqual(
-        deliveries.messages.map(({ data }) => data),
         [{ something: 'first' }, { something: 'second' }],
+        deliveries.messages.map(({ data }) => data),
       );
     });
 
@@ -444,7 +443,7 @@ void describe('WrapEventStore', () => {
       );
 
       // Then
-      assertDeepEqual(delivered, ['1', '2', '2', '3', '4', '4', '5', '6', '6']);
+      assertDeepEqual(['1', '2', '2', '3', '4', '4', '5', '6', '6'], delivered);
     });
 
     void it('delivers the same messages twice for the same seed', async () => {
@@ -461,7 +460,7 @@ void describe('WrapEventStore', () => {
       const second = await run('stream-32');
 
       // Then
-      assertDeepEqual(first, second);
+      assertDeepEqual(second, first);
       assertTrue(first.length > 20);
     });
 
@@ -496,10 +495,13 @@ void describe('WrapEventStore', () => {
       });
 
       // Then
-      assertDeepEqual(handledAt, [
-        DefaultConsumerBatchDeadlineInMs,
-        100 + DefaultConsumerBatchDeadlineInMs,
-      ]);
+      assertDeepEqual(
+        [
+          DefaultConsumerBatchDeadlineInMs,
+          100 + DefaultConsumerBatchDeadlineInMs,
+        ],
+        handledAt,
+      );
     });
 
     void it('skips a message delivered twice in a processor with checkpoints', async () => {
@@ -529,8 +531,8 @@ void describe('WrapEventStore', () => {
       ]);
       await consumer.whenCaughtUp();
 
-      assertEqual(deliveries.messages.length, 3);
-      assertDeepEqual(handled, ['first', 'second']);
+      assertEqual(3, deliveries.messages.length);
+      assertDeepEqual(['first', 'second'], handled);
       // #endregion delivers-twice
     });
 
@@ -559,8 +561,8 @@ void describe('WrapEventStore', () => {
       });
 
       // Then
-      assertEqual(deliveries.messages.length, 2);
-      assertDeepEqual(handled, ['first']);
+      assertEqual(2, deliveries.messages.length);
+      assertDeepEqual(['first'], handled);
     });
 
     void it('fails the next reads of the consumer with the given error', async () => {
@@ -608,7 +610,7 @@ void describe('WrapEventStore', () => {
       });
 
       // Then
-      assertDeepEqual(handled, ['first', 'first']);
+      assertDeepEqual(['first', 'first'], handled);
     });
 
     void it('makes the appends of a reactor conflict until it retries enough', async () => {
@@ -644,8 +646,8 @@ void describe('WrapEventStore', () => {
 
       // Then
       const { events } = await eventStore.readStream('reactions-23');
-      assertEqual(attempts, 2);
-      assertEqual(events.length, 1);
+      assertEqual(2, attempts);
+      assertEqual(1, events.length);
     });
 
     void it('pauses a processor after it handled a message and before it stores the checkpoint, until the test resumes it', async () => {
@@ -677,7 +679,7 @@ void describe('WrapEventStore', () => {
           });
 
         await paused.reached;
-        assertDeepEqual(handled, ['first']);
+        assertDeepEqual(['first'], handled);
         assertFalse(processed);
 
         paused.resume();
@@ -713,10 +715,10 @@ void describe('WrapEventStore', () => {
 
         await lateDelivery.held;
         await scheduler.advanceBy(999);
-        assertDeepEqual(handled, []);
+        assertDeepEqual([], handled);
 
         await scheduler.advanceBy(1 + DefaultConsumerBatchDeadlineInMs);
-        assertDeepEqual(handled, ['first']);
+        assertDeepEqual(['first'], handled);
       });
     });
   });

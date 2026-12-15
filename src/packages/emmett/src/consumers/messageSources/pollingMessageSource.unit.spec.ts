@@ -76,51 +76,51 @@ const readAll = async (
 
 void describe('nextPollingWaitTime', () => {
   void it('waits the polling frequency after a read that found messages', () => {
-    assertEqual(nextPollingWaitTime(0, 50, { initialInMs: 100 }), 50);
+    assertEqual(50, nextPollingWaitTime(0, 50, { initialInMs: 100 }));
   });
 
   void it('waits the polling frequency after the first read that finds nothing, unless configured otherwise', () => {
-    assertEqual(nextPollingWaitTime(1, 50), 50);
+    assertEqual(50, nextPollingWaitTime(1, 50));
   });
 
   void it('waits the configured initial backoff after the first read that finds nothing', () => {
-    assertEqual(nextPollingWaitTime(1, 50, { initialInMs: 20 }), 20);
+    assertEqual(20, nextPollingWaitTime(1, 50, { initialInMs: 20 }));
   });
 
   void it('doubles the wait after each further read that finds nothing', () => {
-    assertEqual(nextPollingWaitTime(2, 50, { initialInMs: 50 }), 100);
+    assertEqual(100, nextPollingWaitTime(2, 50, { initialInMs: 50 }));
     assertEqual(
-      nextPollingWaitTime(3, 50, { initialInMs: 50, maxInMs: 1000 }),
       200,
+      nextPollingWaitTime(3, 50, { initialInMs: 50, maxInMs: 1000 }),
     );
   });
 
   void it('multiplies the wait by the configured multiplier after each further read that finds nothing', () => {
     assertEqual(
-      nextPollingWaitTime(2, 50, { initialInMs: 50, multiplier: 1.5 }),
       75,
+      nextPollingWaitTime(2, 50, { initialInMs: 50, multiplier: 1.5 }),
     );
   });
 
   void it('never waits longer than the ceiling', () => {
-    assertEqual(nextPollingWaitTime(10, 50), DefaultPollingBackoffCeilingInMs);
+    assertEqual(DefaultPollingBackoffCeilingInMs, nextPollingWaitTime(10, 50));
   });
 
   void it('never waits longer than the configured ceiling', () => {
-    assertEqual(nextPollingWaitTime(3, 50, { maxInMs: 120 }), 120);
+    assertEqual(120, nextPollingWaitTime(3, 50, { maxInMs: 120 }));
   });
 
   void it('never waits longer than the configured ceiling, even after the first read that finds nothing', () => {
     assertEqual(
-      nextPollingWaitTime(1, 50, { initialInMs: 500, maxInMs: 120 }),
       120,
+      nextPollingWaitTime(1, 50, { initialInMs: 500, maxInMs: 120 }),
     );
   });
 
   void it('keeps waiting the ceiling during a long idle', () => {
     assertEqual(
-      nextPollingWaitTime(100_000, 50),
       DefaultPollingBackoffCeilingInMs,
+      nextPollingWaitTime(100_000, 50),
     );
   });
 });
@@ -137,7 +137,7 @@ void describe('pollingMessageSource', () => {
 
     await readAll(source, 'BEGINNING', 1);
 
-    assertEqual(reads.calls[0]!.after, null);
+    assertEqual(null, reads.calls[0]!.after);
   });
 
   void it('resolves END through the last checkpoint', async () => {
@@ -152,7 +152,7 @@ void describe('pollingMessageSource', () => {
 
     await readAll(source, 'END', 1);
 
-    assertEqual(reads.calls[0]!.after, ProcessorCheckpoint('5'));
+    assertEqual(ProcessorCheckpoint('5'), reads.calls[0]!.after);
   });
 
   void it('advances the checkpoint across polls', async () => {
@@ -173,15 +173,15 @@ void describe('pollingMessageSource', () => {
       3,
     );
 
-    assertEqual(reads.calls[0]!.after, ProcessorCheckpoint('0'));
-    assertEqual(reads.calls[1]!.after, ProcessorCheckpoint('2'));
+    assertEqual(ProcessorCheckpoint('0'), reads.calls[0]!.after);
+    assertEqual(ProcessorCheckpoint('2'), reads.calls[1]!.after);
     assertDeepEqual(
-      received.map((m) => m.metadata.checkpoint),
       [
         ProcessorCheckpoint('1'),
         ProcessorCheckpoint('2'),
         ProcessorCheckpoint('3'),
       ],
+      received.map((m) => m.metadata.checkpoint),
     );
   });
 
@@ -198,9 +198,9 @@ void describe('pollingMessageSource', () => {
 
     const received = await readAll(source, 'BEGINNING', 2);
 
-    assertEqual(received.length, 2);
+    assertEqual(2, received.length);
     assertTrue(MessageSourceCaughtUp.is(received[1]!));
-    assertEqual(received[1]!.metadata.checkpoint, ProcessorCheckpoint('1'));
+    assertEqual(ProcessorCheckpoint('1'), received[1]!.metadata.checkpoint);
   });
 
   void it('passes the requested batch size down to the read', async () => {
@@ -222,7 +222,7 @@ void describe('pollingMessageSource', () => {
       controller.abort();
     }
 
-    assertEqual(reads.calls[0]!.batchSize, 7);
+    assertEqual(7, reads.calls[0]!.batchSize);
   });
 
   void it('polls at the frequency again after a read that found fewer messages than the batch size', async () => {
@@ -251,7 +251,7 @@ void describe('pollingMessageSource', () => {
     await scheduler.advanceBy(1_000);
     await reading;
 
-    assertDeepEqual(reads.readAt, [0, 50, 150, 350, 355]);
+    assertDeepEqual([0, 50, 150, 350, 355], reads.readAt);
   });
 
   void it('waits the configured initial backoff before the second read of an empty store', async () => {
@@ -274,7 +274,7 @@ void describe('pollingMessageSource', () => {
     await scheduler.advanceBy(1_000);
     await reading;
 
-    assertDeepEqual(reads.readAt, [0, 10, 110]);
+    assertDeepEqual([0, 10, 110], reads.readAt);
   });
 
   void it('waits the configured initial backoff after the first read that finds nothing once messages stop', async () => {
@@ -301,7 +301,7 @@ void describe('pollingMessageSource', () => {
     await scheduler.advanceBy(1_000);
     await reading;
 
-    assertDeepEqual(reads.readAt, [0, 5, 15, 215]);
+    assertDeepEqual([0, 5, 15, 215], reads.readAt);
   });
 
   void it('stops iterating once the signal is aborted mid wait', async () => {

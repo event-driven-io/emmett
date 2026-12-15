@@ -106,13 +106,7 @@ void describe('Pongo projection document id behaviour', () => {
     allId = `${streamName}:all`;
   });
 
-  afterAll(async () => {
-    try {
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
-  });
+  afterAll(() => database?.close());
 
   void it('skips the event when getDocumentId returns null', () => {
     const ignoredId = `ignored-${uuid()}`;

@@ -55,12 +55,8 @@ void describe('mongoDB event store started consumer', () => {
   });
 
   afterAll(async () => {
-    try {
-      await eventStore.close();
-      await sharedDatabase.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await eventStore.close();
+    await sharedDatabase.close();
   });
 
   void describe('eachMessage', () => {
@@ -103,11 +99,14 @@ void describe('mongoDB event store started consumer', () => {
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity,
+          },
+          summary,
+        );
       },
     );
 
@@ -145,11 +144,14 @@ void describe('mongoDB event store started consumer', () => {
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity,
+          },
+          summary,
+        );
       },
     );
 
@@ -221,11 +223,14 @@ void describe('mongoDB event store started consumer', () => {
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity,
+          },
+          summary,
+        );
       },
     );
 
@@ -272,11 +277,14 @@ void describe('mongoDB event store started consumer', () => {
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity * 3,
+          },
+          summary,
+        );
       },
     );
 
@@ -330,11 +338,14 @@ void describe('mongoDB event store started consumer', () => {
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity * 3,
+          },
+          summary,
+        );
       },
     );
 
@@ -406,11 +417,14 @@ void describe('mongoDB event store started consumer', () => {
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity * 3,
+          },
+          summary,
+        );
       },
     );
   });
@@ -453,11 +467,14 @@ void describe('mongoDB event store started consumer', () => {
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity,
+          },
+          summary,
+        );
       },
     );
 
@@ -499,7 +516,7 @@ void describe('mongoDB event store started consumer', () => {
         ]);
         const { events } = await ownEventStore.readStream(streamName);
 
-        assertEqual(events.length, 2);
+        assertEqual(2, events.length);
 
         await ownEventStore.close();
 
@@ -567,8 +584,8 @@ void describe('mongoDB event store started consumer', () => {
           secondConsumer.whenCaughtUp(),
         ]);
 
-        assertEqual(first.length, 1);
-        assertEqual(second.length, 1);
+        assertEqual(1, first.length);
+        assertEqual(1, second.length);
 
         // Then closing the first one doesn't stop the second one
         await firstConsumer.close();
@@ -580,8 +597,8 @@ void describe('mongoDB event store started consumer', () => {
         ]);
         await secondConsumer.whenCaughtUp();
 
-        assertEqual(first.length, 1);
-        assertEqual(second.length, 2);
+        assertEqual(1, first.length);
+        assertEqual(2, second.length);
       },
     );
   });
@@ -631,16 +648,6 @@ void describe('mongoDB event store started consumer', () => {
         await eventStore.readStream<ProductItemAdded>(orderStreamName);
       assertOk(handled);
       assertDeepEqual(
-        events.map(({ type, kind, schemaVersion, data, metadata }) => ({
-          type,
-          kind,
-          schemaVersion,
-          data,
-          streamName: metadata.streamName,
-          streamPosition: metadata.streamPosition,
-          correlationId: metadata.correlationId,
-          causationId: metadata.causationId,
-        })),
         [
           {
             type: 'ProductItemAdded',
@@ -653,6 +660,16 @@ void describe('mongoDB event store started consumer', () => {
             causationId: handled.metadata.messageId,
           },
         ],
+        events.map(({ type, kind, schemaVersion, data, metadata }) => ({
+          type,
+          kind,
+          schemaVersion,
+          data,
+          streamName: metadata.streamName,
+          streamPosition: metadata.streamPosition,
+          correlationId: metadata.correlationId,
+          causationId: metadata.causationId,
+        })),
       );
     },
   );
@@ -717,24 +734,27 @@ void describe('mongoDB event store started consumer', () => {
         events: [stored],
       } = await eventStore.readStream<ProductItemAdded>(orderStreamName);
       assertOk(stored);
-      assertDeepEqual(inlineProjected, [
-        {
-          type: 'ProductItemAdded',
-          kind: 'Event',
-          schemaVersion: 1,
-          data: { productItem },
-          metadata: {
-            streamName: orderStreamName,
-            streamPosition: 1n,
-            messageId: stored.metadata.messageId,
-            correlationId: stored.metadata.correlationId,
-            causationId: stored.metadata.causationId,
-            traceId: stored.metadata.traceId,
-            spanId: stored.metadata.spanId,
-            timestamp: stored.metadata.timestamp,
+      assertDeepEqual(
+        [
+          {
+            type: 'ProductItemAdded',
+            kind: 'Event',
+            schemaVersion: 1,
+            data: { productItem },
+            metadata: {
+              streamName: orderStreamName,
+              streamPosition: 1n,
+              messageId: stored.metadata.messageId,
+              correlationId: stored.metadata.correlationId,
+              causationId: stored.metadata.causationId,
+              traceId: stored.metadata.traceId,
+              spanId: stored.metadata.spanId,
+              timestamp: stored.metadata.timestamp,
+            },
           },
-        },
-      ]);
+        ],
+        inlineProjected,
+      );
     },
   );
 });

@@ -181,13 +181,13 @@ void describe('SQLite event store consumer schema configuration', () => {
       await consumer.start();
 
       assertDeepEqual(
-        await messageTypesInStream(workflowStream(groupCheckoutId)),
         [
           'GroupCheckoutWorkflow:InitiateGroupCheckout',
           'GroupCheckoutInitiated',
           'CheckOut',
           'CheckOut',
         ],
+        await messageTypesInStream(workflowStream(groupCheckoutId)),
       );
       assertFalse(await tableExists(pool.execute, messagesTable.name));
     },
@@ -234,13 +234,13 @@ void describe('SQLite event store consumer schema configuration', () => {
       await consumer.start();
 
       assertDeepEqual(
-        await messageTypesInStream(workflowStream(groupCheckoutId)),
         [
           'GroupCheckoutWorkflow:InitiateGroupCheckout',
           'GroupCheckoutInitiated',
           'CheckOut',
           'CheckOut',
         ],
+        await messageTypesInStream(workflowStream(groupCheckoutId)),
       );
       assertFalse(await tableExists(pool.execute, messagesTable.name));
     },
@@ -333,12 +333,12 @@ void describe('SQLite event store consumer schema configuration', () => {
       await consumer.start();
 
       assertDeepEqual(
+        { _id: streamName, _version: 1n, checkedInCount: 1 },
         await summaryIn(
           projectionsDatabaseSchemaName,
           collectionName,
           streamName,
         ),
-        { _id: streamName, _version: 1n, checkedInCount: 1 },
       );
       assertFalse(await tableExists(pool.execute, collectionName));
       assertFalse(
@@ -615,7 +615,7 @@ void describe('SQLite event store consumer schema configuration', () => {
           sqliteTableName({ databaseSchemaName, tableName: collectionName }),
         ),
       );
-      assertDeepEqual((await eventStore.schema.migrate()).applied, []);
+      assertDeepEqual([], (await eventStore.schema.migrate()).applied);
     },
   );
 
@@ -757,7 +757,7 @@ void describe('SQLite event store consumer schema configuration', () => {
           sqliteTableName({ databaseSchemaName, tableName: collectionName }),
         ),
       );
-      assertDeepEqual((await eventStore.schema.migrate()).applied, []);
+      assertDeepEqual([], (await eventStore.schema.migrate()).applied);
     },
   );
 

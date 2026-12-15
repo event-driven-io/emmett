@@ -51,12 +51,8 @@ void describe('PostgreSQL event store started consumer', () => {
   });
 
   afterAll(async () => {
-    try {
-      await eventStore?.close();
-      await postgresDatabase?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await eventStore?.close();
+    await postgresDatabase?.close();
   });
 
   void describe('eachMessage', () => {
@@ -99,13 +95,16 @@ void describe('PostgreSQL event store started consumer', () => {
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          // TODO: ensure that _version and _id works like in Pongo
-          //_version: 2n,
-          productItemsCount: productItem.quantity,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            // TODO: ensure that _version and _id works like in Pongo
+            //_version: 2n,
+            productItemsCount: productItem.quantity,
+          },
+          summary,
+        );
       },
     );
 
@@ -152,12 +151,15 @@ void describe('PostgreSQL event store started consumer', () => {
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          //_version: 2n,
-          productItemsCount: productItem.quantity,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            //_version: 2n,
+            productItemsCount: productItem.quantity,
+          },
+          summary,
+        );
       },
     );
 
@@ -210,12 +212,15 @@ void describe('PostgreSQL event store started consumer', () => {
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          //_version: 2n,
-          productItemsCount: productItem.quantity,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            //_version: 2n,
+            productItemsCount: productItem.quantity,
+          },
+          summary,
+        );
       },
     );
 
@@ -266,12 +271,15 @@ void describe('PostgreSQL event store started consumer', () => {
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          // _version: 4n,
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            // _version: 4n,
+            productItemsCount: productItem.quantity * 3,
+          },
+          summary,
+        );
       },
     );
 
@@ -327,12 +335,15 @@ void describe('PostgreSQL event store started consumer', () => {
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          //_version: 4n,
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            //_version: 4n,
+            productItemsCount: productItem.quantity * 3,
+          },
+          summary,
+        );
       },
     );
 
@@ -396,12 +407,15 @@ void describe('PostgreSQL event store started consumer', () => {
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
-        assertMatches(summary, {
-          _id: streamName,
-          status: 'confirmed',
-          _version: 4n,
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            _version: 4n,
+            productItemsCount: productItem.quantity * 3,
+          },
+          summary,
+        );
       },
     );
   });
@@ -452,20 +466,6 @@ void describe('PostgreSQL event store started consumer', () => {
         await eventStore.readStream<ProductItemAdded>(orderStreamName);
       assertOk(handled);
       assertDeepEqual(
-        events.map(({ type, kind, schemaVersion, data, metadata }) => ({
-          type,
-          kind,
-          schemaVersion,
-          data,
-          streamName: metadata.streamName,
-          streamPosition: metadata.streamPosition,
-          isAfterHandled:
-            metadata.globalPosition > handled.metadata.globalPosition,
-          isCheckpointAtGlobalPosition:
-            metadata.checkpoint === metadata.globalPosition,
-          correlationId: metadata.correlationId,
-          causationId: metadata.causationId,
-        })),
         [
           {
             type: 'ProductItemAdded',
@@ -480,6 +480,20 @@ void describe('PostgreSQL event store started consumer', () => {
             causationId: handled.metadata.messageId,
           },
         ],
+        events.map(({ type, kind, schemaVersion, data, metadata }) => ({
+          type,
+          kind,
+          schemaVersion,
+          data,
+          streamName: metadata.streamName,
+          streamPosition: metadata.streamPosition,
+          isAfterHandled:
+            metadata.globalPosition > handled.metadata.globalPosition,
+          isCheckpointAtGlobalPosition:
+            metadata.checkpoint === metadata.globalPosition,
+          correlationId: metadata.correlationId,
+          causationId: metadata.causationId,
+        })),
       );
     },
   );
@@ -541,25 +555,28 @@ void describe('PostgreSQL event store started consumer', () => {
         events: [stored],
       } = await eventStore.readStream<ProductItemAdded>(orderStreamName);
       assertOk(stored);
-      assertDeepEqual(inlineProjected, [
-        {
-          type: 'ProductItemAdded',
-          kind: 'Event',
-          schemaVersion: 1,
-          data: { productItem },
-          metadata: {
-            streamName: orderStreamName,
-            streamPosition: 1n,
-            globalPosition: stored.metadata.globalPosition,
-            messageId: stored.metadata.messageId,
-            correlationId: stored.metadata.correlationId,
-            causationId: stored.metadata.causationId,
-            traceId: stored.metadata.traceId,
-            spanId: stored.metadata.spanId,
-            timestamp: stored.metadata.timestamp,
+      assertDeepEqual(
+        [
+          {
+            type: 'ProductItemAdded',
+            kind: 'Event',
+            schemaVersion: 1,
+            data: { productItem },
+            metadata: {
+              streamName: orderStreamName,
+              streamPosition: 1n,
+              globalPosition: stored.metadata.globalPosition,
+              messageId: stored.metadata.messageId,
+              correlationId: stored.metadata.correlationId,
+              causationId: stored.metadata.causationId,
+              traceId: stored.metadata.traceId,
+              spanId: stored.metadata.spanId,
+              timestamp: stored.metadata.timestamp,
+            },
           },
-        },
-      ]);
+        ],
+        inlineProjected,
+      );
     },
   );
 });

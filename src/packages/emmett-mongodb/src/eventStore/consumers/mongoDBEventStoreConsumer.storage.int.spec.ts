@@ -93,14 +93,10 @@ void describe('MongoDB event store consumer with a custom database name', () => 
   });
 
   afterAll(async () => {
-    try {
-      await client.close();
-      await defaultDatabase.close();
-      await customDatabase.close();
-      await otherDatabase.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await client.close();
+    await defaultDatabase.close();
+    await customDatabase.close();
+    await otherDatabase.close();
   });
 
   const appendProductItem = (store: MongoDBEventStore, streamName: string) =>
@@ -163,16 +159,6 @@ void describe('MongoDB event store consumer with a custom database name', () => 
     } = await customStore.readStream<ProductItemAdded>(streamName);
     assertOk(stored);
     assertDeepEqual(
-      received.map(({ type, kind, schemaVersion, data, metadata }) => ({
-        type,
-        kind,
-        schemaVersion,
-        data,
-        streamName: metadata.streamName,
-        streamPosition: metadata.streamPosition,
-        messageId: metadata.messageId,
-        correlationId: metadata.correlationId,
-      })),
       [
         {
           type: 'ProductItemAdded',
@@ -185,6 +171,16 @@ void describe('MongoDB event store consumer with a custom database name', () => 
           correlationId: stored.metadata.correlationId,
         },
       ],
+      received.map(({ type, kind, schemaVersion, data, metadata }) => ({
+        type,
+        kind,
+        schemaVersion,
+        data,
+        streamName: metadata.streamName,
+        streamPosition: metadata.streamPosition,
+        messageId: metadata.messageId,
+        correlationId: metadata.correlationId,
+      })),
     );
   };
 
@@ -249,7 +245,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         streamName,
         orderStreamName,
       );
-      assertDeepEqual(actual, expected);
+      assertDeepEqual(expected, actual);
     },
   );
 
@@ -287,7 +283,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         streamName,
         orderStreamName,
       );
-      assertDeepEqual(actual, expected);
+      assertDeepEqual(expected, actual);
     },
   );
 
@@ -336,33 +332,36 @@ void describe('MongoDB event store consumer with a custom database name', () => 
       );
       const actual: { type: string; kind: string; data: unknown }[] =
         events.map(({ type, kind, data }) => ({ type, kind, data }));
-      assertDeepEqual(actual, [
-        {
-          type: 'GroupCheckoutWorkflow:InitiateGroupCheckout',
-          kind: 'Command',
-          data: {
-            groupCheckoutId,
-            clerkId: 'clerk-1',
-            guestStayAccountIds,
-            now,
+      assertDeepEqual(
+        [
+          {
+            type: 'GroupCheckoutWorkflow:InitiateGroupCheckout',
+            kind: 'Command',
+            data: {
+              groupCheckoutId,
+              clerkId: 'clerk-1',
+              guestStayAccountIds,
+              now,
+            },
           },
-        },
-        {
-          type: 'GroupCheckoutInitiated',
-          kind: 'Event',
-          data: {
-            groupCheckoutId,
-            guestStayAccountIds,
-            initiatedAt: now,
-            clerkId: 'clerk-1',
+          {
+            type: 'GroupCheckoutInitiated',
+            kind: 'Event',
+            data: {
+              groupCheckoutId,
+              guestStayAccountIds,
+              initiatedAt: now,
+              clerkId: 'clerk-1',
+            },
           },
-        },
-        ...guestStayAccountIds.map((guestStayAccountId) => ({
-          type: 'CheckOut',
-          kind: 'Command',
-          data: { guestStayAccountId, groupCheckoutId },
-        })),
-      ]);
+          ...guestStayAccountIds.map((guestStayAccountId) => ({
+            type: 'CheckOut',
+            kind: 'Command',
+            data: { guestStayAccountId, groupCheckoutId },
+          })),
+        ],
+        actual,
+      );
     },
   );
 
@@ -397,12 +396,15 @@ void describe('MongoDB event store consumer with a custom database name', () => 
       const inDefaultDatabase = await readProcessorCheckpoint(client, {
         processorId,
       });
-      assertEqual(handledCheckpoints.length, 1);
+      assertEqual(1, handledCheckpoints.length);
       assertOk(handledCheckpoints[0]);
-      assertDeepEqual(inCustomDatabase, {
-        lastCheckpoint: handledCheckpoints[0],
-      });
-      assertDeepEqual(inDefaultDatabase, { lastCheckpoint: null });
+      assertDeepEqual(
+        {
+          lastCheckpoint: handledCheckpoints[0],
+        },
+        inCustomDatabase,
+      );
+      assertDeepEqual({ lastCheckpoint: null }, inDefaultDatabase);
     },
   );
 
@@ -449,12 +451,6 @@ void describe('MongoDB event store consumer with a custom database name', () => 
       await resumedConsumer.start();
 
       assertDeepEqual(
-        received.map(({ type, data, metadata }) => ({
-          type,
-          data,
-          streamName: metadata.streamName,
-          streamPosition: metadata.streamPosition,
-        })),
         [
           {
             type: 'ProductItemAdded',
@@ -463,6 +459,12 @@ void describe('MongoDB event store consumer with a custom database name', () => 
             streamPosition: 2n,
           },
         ],
+        received.map(({ type, data, metadata }) => ({
+          type,
+          data,
+          streamName: metadata.streamName,
+          streamPosition: metadata.streamPosition,
+        })),
       );
     },
   );
@@ -505,12 +507,15 @@ void describe('MongoDB event store consumer with a custom database name', () => 
       const inDefaultDatabase = await readProcessorCheckpoint(client, {
         processorId,
       });
-      assertEqual(handledCheckpoints.length, 1);
+      assertEqual(1, handledCheckpoints.length);
       assertOk(handledCheckpoints[0]);
-      assertDeepEqual(inCustomDatabase, {
-        lastCheckpoint: handledCheckpoints[0],
-      });
-      assertDeepEqual(inDefaultDatabase, { lastCheckpoint: null });
+      assertDeepEqual(
+        {
+          lastCheckpoint: handledCheckpoints[0],
+        },
+        inCustomDatabase,
+      );
+      assertDeepEqual({ lastCheckpoint: null }, inDefaultDatabase);
     },
   );
 
@@ -574,12 +579,15 @@ void describe('MongoDB event store consumer with a custom database name', () => 
       const inDefaultDatabase = await readProcessorCheckpoint(client, {
         processorId,
       });
-      assertEqual(inboxCheckpoints.length, 1);
+      assertEqual(1, inboxCheckpoints.length);
       assertOk(inboxCheckpoints[0]);
-      assertDeepEqual(inCustomDatabase, {
-        lastCheckpoint: inboxCheckpoints[0],
-      });
-      assertDeepEqual(inDefaultDatabase, { lastCheckpoint: null });
+      assertDeepEqual(
+        {
+          lastCheckpoint: inboxCheckpoints[0],
+        },
+        inCustomDatabase,
+      );
+      assertDeepEqual({ lastCheckpoint: null }, inDefaultDatabase);
     },
   );
 
@@ -623,7 +631,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         orderStreamName,
       );
       await assertReceivedFromCustomDatabase(received, streamName);
-      assertDeepEqual(actual, expected);
+      assertDeepEqual(expected, actual);
     },
   );
 
@@ -659,8 +667,8 @@ void describe('MongoDB event store consumer with a custom database name', () => 
     );
     const { events: inCustomDatabase } =
       await customStore.readStream(orderStreamName);
-    assertDeepEqual(actual, expected);
-    assertDeepEqual(inCustomDatabase, []);
+    assertDeepEqual(expected, actual);
+    assertDeepEqual([], inCustomDatabase);
   });
 
   void it(
@@ -697,9 +705,9 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         streamName,
         orderStreamName,
       );
-      assertEqual(sessionClients.length, 1);
+      assertEqual(1, sessionClients.length);
       assertOk(sessionClients[0] === client);
-      assertDeepEqual(actual, expected);
+      assertDeepEqual(expected, actual);
     },
   );
 
@@ -737,11 +745,14 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         processorId,
         databaseName: customDatabase.databaseName,
       });
-      assertEqual(handledCheckpoints.length, 1);
+      assertEqual(1, handledCheckpoints.length);
       assertOk(handledCheckpoints[0]);
-      assertDeepEqual(inCustomDatabase, {
-        lastCheckpoint: handledCheckpoints[0],
-      });
+      assertDeepEqual(
+        {
+          lastCheckpoint: handledCheckpoints[0],
+        },
+        inCustomDatabase,
+      );
     },
   );
 
@@ -782,12 +793,15 @@ void describe('MongoDB event store consumer with a custom database name', () => 
       processorId,
       databaseName: customDatabase.databaseName,
     });
-    assertEqual(handledCheckpoints.length, 1);
+    assertEqual(1, handledCheckpoints.length);
     assertOk(handledCheckpoints[0]);
-    assertDeepEqual(inOtherDatabase, {
-      lastCheckpoint: handledCheckpoints[0],
-    });
-    assertDeepEqual(inCustomDatabase, { lastCheckpoint: null });
+    assertDeepEqual(
+      {
+        lastCheckpoint: handledCheckpoints[0],
+      },
+      inOtherDatabase,
+    );
+    assertDeepEqual({ lastCheckpoint: null }, inCustomDatabase);
   });
 
   void it(
@@ -846,35 +860,41 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         kind,
         data,
       }));
-      assertDeepEqual(actual, [
-        {
-          type: 'GroupCheckoutInitiated',
-          kind: 'Event',
-          data: {
-            groupCheckoutId,
-            guestStayAccountIds,
-            initiatedAt: now,
-            clerkId: 'clerk-1',
+      assertDeepEqual(
+        [
+          {
+            type: 'GroupCheckoutInitiated',
+            kind: 'Event',
+            data: {
+              groupCheckoutId,
+              guestStayAccountIds,
+              initiatedAt: now,
+              clerkId: 'clerk-1',
+            },
           },
-        },
-        ...guestStayAccountIds.map((guestStayAccountId) => ({
-          type: 'CheckOut',
-          kind: 'Command',
-          data: { guestStayAccountId, groupCheckoutId },
-        })),
-      ]);
-      assertDeepEqual(actualInCustomDatabase, [
-        {
-          type: 'GroupCheckoutWorkflow:InitiateGroupCheckout',
-          kind: 'Command',
-          data: {
-            groupCheckoutId,
-            clerkId: 'clerk-1',
-            guestStayAccountIds,
-            now,
+          ...guestStayAccountIds.map((guestStayAccountId) => ({
+            type: 'CheckOut',
+            kind: 'Command',
+            data: { guestStayAccountId, groupCheckoutId },
+          })),
+        ],
+        actual,
+      );
+      assertDeepEqual(
+        [
+          {
+            type: 'GroupCheckoutWorkflow:InitiateGroupCheckout',
+            kind: 'Command',
+            data: {
+              groupCheckoutId,
+              clerkId: 'clerk-1',
+              guestStayAccountIds,
+              now,
+            },
           },
-        },
-      ]);
+        ],
+        actualInCustomDatabase,
+      );
     },
   );
 
@@ -915,8 +935,8 @@ void describe('MongoDB event store consumer with a custom database name', () => 
       );
       const { events: inCustomDatabase } =
         await customStore.readStream(orderStreamName);
-      assertDeepEqual(actual, expected);
-      assertDeepEqual(inCustomDatabase, []);
+      assertDeepEqual(expected, actual);
+      assertDeepEqual([], inCustomDatabase);
     },
   );
 });

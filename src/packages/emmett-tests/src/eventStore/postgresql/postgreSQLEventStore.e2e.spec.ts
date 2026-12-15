@@ -73,14 +73,10 @@ describe('PostgreSQLEventStore', () => {
   };
 
   afterAll(async () => {
-    try {
-      for (const resource of resources) {
-        await resource.eventStore.close();
-        await resource.pongo.close();
-        await resource.database.close();
-      }
-    } catch (error) {
-      console.log(error);
+    for (const resource of resources) {
+      await resource.eventStore.close();
+      await resource.pongo.close();
+      await resource.database.close();
     }
   });
 
@@ -156,13 +152,13 @@ describe('PostgreSQLEventStore', () => {
     });
     assertIsNotNull(document);
     assertDeepEqual(
-      { ...document, _id: shoppingCartId },
       {
         _id: shoppingCartId,
         productItemsCount: 20,
         totalAmount: 54,
         _version: 3n,
       },
+      { ...document, _id: shoppingCartId },
     );
 
     assertEqual(3, handledEventsInCustomProjection.length);

@@ -93,12 +93,15 @@ void describe('SQLite event store started consumer', () => {
 
         await consumer.start();
 
-        assertDeepEqual(await summaryFor(streamName), {
-          _id: streamName,
-          status: 'confirmed',
-          _version: 1n,
-          productItemsCount: productItem.quantity,
-        });
+        assertDeepEqual(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            _version: 1n,
+            productItemsCount: productItem.quantity,
+          },
+          await summaryFor(streamName),
+        );
       },
     );
 
@@ -127,12 +130,15 @@ void describe('SQLite event store started consumer', () => {
 
         await consumer.whenCaughtUp();
 
-        assertDeepEqual(await summaryFor(streamName), {
-          _id: streamName,
-          status: 'confirmed',
-          _version: 1n,
-          productItemsCount: productItem.quantity,
-        });
+        assertDeepEqual(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            _version: 1n,
+            productItemsCount: productItem.quantity,
+          },
+          await summaryFor(streamName),
+        );
       },
     );
 
@@ -168,12 +174,15 @@ void describe('SQLite event store started consumer', () => {
 
         await consumer.whenCaughtUp();
 
-        assertDeepEqual(await summaryFor(streamName), {
-          _id: streamName,
-          status: 'confirmed',
-          _version: 1n,
-          productItemsCount: productItem.quantity,
-        });
+        assertDeepEqual(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            _version: 1n,
+            productItemsCount: productItem.quantity,
+          },
+          await summaryFor(streamName),
+        );
       },
     );
 
@@ -210,11 +219,14 @@ void describe('SQLite event store started consumer', () => {
 
         // _version is not asserted here because the pre-existing events and
         // the ones appended after start may land in one or two poll batches
-        assertMatches(await summaryFor(streamName), {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity * 3,
+          },
+          await summaryFor(streamName),
+        );
       },
     );
 
@@ -254,12 +266,15 @@ void describe('SQLite event store started consumer', () => {
 
         await consumer.whenCaughtUp();
 
-        assertDeepEqual(await summaryFor(streamName), {
-          _id: streamName,
-          status: 'confirmed',
-          _version: 2n,
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertDeepEqual(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            _version: 2n,
+            productItemsCount: productItem.quantity * 3,
+          },
+          await summaryFor(streamName),
+        );
       },
     );
 
@@ -314,12 +329,15 @@ void describe('SQLite event store started consumer', () => {
 
         await newConsumer.whenCaughtUp();
 
-        assertDeepEqual(await summaryFor(streamName), {
-          _id: streamName,
-          status: 'confirmed',
-          _version: 2n,
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertDeepEqual(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            _version: 2n,
+            productItemsCount: productItem.quantity * 3,
+          },
+          await summaryFor(streamName),
+        );
       },
     );
   });
@@ -348,11 +366,14 @@ void describe('SQLite event store started consumer', () => {
 
         await consumer.whenCaughtUp();
 
-        assertMatches(await summaryFor(streamName), {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity,
+          },
+          await summaryFor(streamName),
+        );
       },
     );
   });

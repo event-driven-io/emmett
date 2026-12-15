@@ -43,12 +43,8 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
   });
 
   afterAll(async () => {
-    try {
-      await pool?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await pool?.close();
+    await database?.close();
   });
 
   void it(
@@ -89,8 +85,8 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
       ]);
 
       assertDeepEqual(
-        await summaryIn(projectionSchemaName, collectionName, streamName),
         { _id: streamName, _version: 1n, productItemsCount: 3 },
+        await summaryIn(projectionSchemaName, collectionName, streamName),
       );
       assertFalse(
         await tableExists(pool.execute, collectionName, eventSchemaName),
@@ -224,8 +220,8 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
       ]);
 
       assertDeepEqual(
-        await summaryIn(collectionSchemaName, collectionName, streamName),
         { _id: streamName, _version: 1n, productItemsCount: 4 },
+        await summaryIn(collectionSchemaName, collectionName, streamName),
       );
       assertFalse(
         await tableExists(pool.execute, collectionName, projectionSchemaName),
@@ -274,8 +270,8 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
       ]);
 
       assertDeepEqual(
-        await summaryIn(projectionSchemaName, collectionName, streamName),
         { _id: streamName, _version: 1n, productItemsCount: 7 },
+        await summaryIn(projectionSchemaName, collectionName, streamName),
       );
       assertFalse(
         await tableExists(pool.execute, collectionName, eventSchemaName),
@@ -328,8 +324,8 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
         ]);
 
         assertDeepEqual(
-          await summaryIn(projectionSchemaName, collectionName, streamName),
           { _id: streamName, _version: 1n, productItemsCount: 8 },
+          await summaryIn(projectionSchemaName, collectionName, streamName),
         );
         assertFalse(
           await tableExists(pool.execute, collectionName, eventSchemaName),
@@ -376,8 +372,8 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
         ])
         .then(async () => {
           assertDeepEqual(
-            await summaryIn(projectionSchemaName, collectionName, streamName),
             { _id: streamName, _version: 1n, productItemsCount: 5 },
+            await summaryIn(projectionSchemaName, collectionName, streamName),
           );
           assertTrue(
             (await migrationRows(migrationSchemaName, migrationTableName)).some(
@@ -418,8 +414,8 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
       ]);
 
       assertDeepEqual(
-        await summaryIn(eventSchemaName, collectionName, streamName),
         { _id: streamName, _version: 1n, productItemsCount: 2 },
+        await summaryIn(eventSchemaName, collectionName, streamName),
       );
       assertFalse(await tableExists(pool.execute, collectionName));
     },
@@ -489,8 +485,8 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
         { type: 'ProductItemAdded', data: { quantity: 6 } },
       ]);
       assertDeepEqual(
-        await summaryIn(projectionSchemaName, collectionName, streamName),
         { _id: streamName, _version: 1n, productItemsCount: 6 },
+        await summaryIn(projectionSchemaName, collectionName, streamName),
       );
 
       await store.schema.dangerous.truncate({ truncateProjections: true });
@@ -561,8 +557,8 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
       ]);
 
       assertDeepEqual(
-        await summaryIn(projectionSchemaName, collectionName, streamName),
         { _id: streamName, _version: 1n, productItemsCount: 8 },
+        await summaryIn(projectionSchemaName, collectionName, streamName),
       );
     },
   );

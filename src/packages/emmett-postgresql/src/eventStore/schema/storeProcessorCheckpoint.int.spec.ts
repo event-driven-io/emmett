@@ -65,12 +65,8 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
   });
 
   afterAll(async () => {
-    try {
-      await pool?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await pool?.close();
+    await database?.close();
   });
 
   void it('should store successfully last proceeded checkpoint for the first time', async () => {
@@ -82,10 +78,13 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 1,
     });
 
-    assertDeepEqual(result, {
-      success: true,
-      newCheckpoint: checkpoint1,
-    });
+    assertDeepEqual(
+      {
+        success: true,
+        newCheckpoint: checkpoint1,
+      },
+      result,
+    );
   });
 
   void it('stores the first checkpoint when the processor lock created the processor row', async () => {
@@ -107,16 +106,19 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 1,
     });
 
-    assertDeepEqual(result, {
-      success: true,
-      newCheckpoint: checkpoint1,
-    });
+    assertDeepEqual(
+      {
+        success: true,
+        newCheckpoint: checkpoint1,
+      },
+      result,
+    );
 
     const stored = await readProcessorCheckpoint(pool.execute, {
       processorId,
     });
 
-    assertDeepEqual(stored, { lastProcessedCheckpoint: checkpoint1 });
+    assertDeepEqual({ lastProcessedCheckpoint: checkpoint1 }, stored);
   });
 
   void it('returns MISMATCH when storing without previous checkpoint over stored progress', async () => {
@@ -136,10 +138,13 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 1,
     });
 
-    assertDeepEqual(result, {
-      success: false,
-      reason: 'MISMATCH',
-    });
+    assertDeepEqual(
+      {
+        success: false,
+        reason: 'MISMATCH',
+      },
+      result,
+    );
   });
 
   void it('should store successfully a new checkpoint expecting the previous token', async () => {
@@ -159,10 +164,13 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 1,
     });
 
-    assertDeepEqual(result, {
-      success: true,
-      newCheckpoint: checkpoint2,
-    });
+    assertDeepEqual(
+      {
+        success: true,
+        newCheckpoint: checkpoint2,
+      },
+      result,
+    );
   });
 
   void it('allows to set older position when lastProcessedCheckpoint matches (e.g. for replays)', async () => {
@@ -182,10 +190,13 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 1,
     });
 
-    assertDeepEqual(result, {
-      success: true,
-      newCheckpoint: checkpoint1,
-    });
+    assertDeepEqual(
+      {
+        success: true,
+        newCheckpoint: checkpoint1,
+      },
+      result,
+    );
   });
 
   void it('returns MISMATCH when the lastProcessedPosition is not the one that is currently stored', async () => {
@@ -205,10 +216,13 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 1,
     });
 
-    assertDeepEqual(result, {
-      success: false,
-      reason: 'MISMATCH',
-    });
+    assertDeepEqual(
+      {
+        success: false,
+        reason: 'MISMATCH',
+      },
+      result,
+    );
   });
 
   void it('returns CURRENT_AHEAD when current is ahead of target but check position mismatches', async () => {
@@ -228,10 +242,13 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 1,
     });
 
-    assertDeepEqual(result, {
-      success: false,
-      reason: 'CURRENT_AHEAD',
-    });
+    assertDeepEqual(
+      {
+        success: false,
+        reason: 'CURRENT_AHEAD',
+      },
+      result,
+    );
   });
 
   void it('can save a checkpoint with a specific partition', async () => {
@@ -244,10 +261,13 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 1,
     });
 
-    assertDeepEqual(result, {
-      success: true,
-      newCheckpoint: checkpoint1,
-    });
+    assertDeepEqual(
+      {
+        success: true,
+        newCheckpoint: checkpoint1,
+      },
+      result,
+    );
   });
 
   void it('can read a position of a processor with the default partition', async () => {
@@ -264,7 +284,7 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       processorId,
     });
 
-    assertDeepEqual(result, { lastProcessedCheckpoint: checkpoint2 });
+    assertDeepEqual({ lastProcessedCheckpoint: checkpoint2 }, result);
   });
 
   void it('can read a position of a processor with a defined partition', async () => {
@@ -283,7 +303,7 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       partition: 'partition-2',
     });
 
-    assertDeepEqual(result, { lastProcessedCheckpoint: checkpoint1 });
+    assertDeepEqual({ lastProcessedCheckpoint: checkpoint1 }, result);
   });
 
   void it('verifies created_at and last_updated are set on insert', async () => {
@@ -339,20 +359,20 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
     });
 
     assertDeepEqual(
+      true,
       timestampsBefore !== null &&
         timestampsAfter !== null &&
         timestampsBefore.created_at.getTime() ===
           timestampsAfter.created_at.getTime(),
-      true,
       'Expected created_at to remain unchanged',
     );
 
     assertDeepEqual(
+      true,
       timestampsBefore !== null &&
         timestampsAfter !== null &&
         timestampsBefore.last_updated.getTime() <
           timestampsAfter.last_updated.getTime(),
-      true,
       'Expected last_updated to be updated',
     );
   });
@@ -384,8 +404,8 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 2,
     });
 
-    assertDeepEqual(resultV1, { lastProcessedCheckpoint: checkpoint1 });
-    assertDeepEqual(resultV2, { lastProcessedCheckpoint: checkpoint2 });
+    assertDeepEqual({ lastProcessedCheckpoint: checkpoint1 }, resultV1);
+    assertDeepEqual({ lastProcessedCheckpoint: checkpoint2 }, resultV2);
   });
 
   void it('different processor versions can progress independently', async () => {
@@ -429,8 +449,8 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 2,
     });
 
-    assertDeepEqual(resultV1, { lastProcessedCheckpoint: checkpoint2 });
-    assertDeepEqual(resultV2, { lastProcessedCheckpoint: checkpoint3 });
+    assertDeepEqual({ lastProcessedCheckpoint: checkpoint2 }, resultV1);
+    assertDeepEqual({ lastProcessedCheckpoint: checkpoint3 }, resultV2);
   });
 
   void it('optimistic concurrency works independently per version', async () => {
@@ -457,10 +477,13 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 1,
     });
 
-    assertDeepEqual(resultV1Fail, {
-      success: false,
-      reason: 'MISMATCH',
-    });
+    assertDeepEqual(
+      {
+        success: false,
+        reason: 'MISMATCH',
+      },
+      resultV1Fail,
+    );
 
     const resultV2Success = await storeProcessorCheckpoint(pool.execute, {
       processorId,
@@ -469,10 +492,13 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 2,
     });
 
-    assertDeepEqual(resultV2Success, {
-      success: true,
-      newCheckpoint: checkpoint3,
-    });
+    assertDeepEqual(
+      {
+        success: true,
+        newCheckpoint: checkpoint3,
+      },
+      resultV2Success,
+    );
 
     const resultV1Read = await readProcessorCheckpoint(pool.execute, {
       processorId,
@@ -484,8 +510,8 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 2,
     });
 
-    assertDeepEqual(resultV1Read, { lastProcessedCheckpoint: checkpoint2 });
-    assertDeepEqual(resultV2Read, { lastProcessedCheckpoint: checkpoint3 });
+    assertDeepEqual({ lastProcessedCheckpoint: checkpoint2 }, resultV1Read);
+    assertDeepEqual({ lastProcessedCheckpoint: checkpoint3 }, resultV2Read);
   });
 
   void it('rethrows the database error when storing a checkpoint into a missing database schema', async () => {
@@ -510,10 +536,13 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 1,
       processorInstanceId: 'inst-a',
     });
-    assertDeepEqual(insertResult, {
-      success: true,
-      newCheckpoint: checkpoint1,
-    });
+    assertDeepEqual(
+      {
+        success: true,
+        newCheckpoint: checkpoint1,
+      },
+      insertResult,
+    );
 
     const row = await pool.execute.query<{ processor_instance_id: string }>(
       SQL`SELECT processor_instance_id FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
@@ -527,13 +556,16 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       version: 1,
       processorInstanceId: 'inst-b',
     });
-    assertDeepEqual(takenOverResult, {
-      success: false,
-      reason: 'TAKEN_OVER',
-    });
+    assertDeepEqual(
+      {
+        success: false,
+        reason: 'TAKEN_OVER',
+      },
+      takenOverResult,
+    );
 
     const stored = await readProcessorCheckpoint(pool.execute, { processorId });
-    assertDeepEqual(stored, { lastProcessedCheckpoint: checkpoint1 });
+    assertDeepEqual({ lastProcessedCheckpoint: checkpoint1 }, stored);
   });
 
   void it('rejects stalled Replica A with TAKEN_OVER even after Replica B cleanly released its lock back to unknownTag', async () => {
@@ -587,10 +619,13 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       processorInstanceId: 'inst-a',
       clock,
     });
-    assertDeepEqual(stalledAResult, {
-      success: false,
-      reason: 'TAKEN_OVER',
-    });
+    assertDeepEqual(
+      {
+        success: false,
+        reason: 'TAKEN_OVER',
+      },
+      stalledAResult,
+    );
   });
 
   void describe('postgreSQLCheckpointer.reset', () => {
@@ -654,8 +689,8 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
         SQL`SELECT processor_instance_id, status FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
       );
 
-      assertDeepEqual(reset, { success: true, newCheckpoint: checkpoint1 });
-      assertDeepEqual(stored, { lastCheckpoint: checkpoint1 });
+      assertDeepEqual({ success: true, newCheckpoint: checkpoint1 }, reset);
+      assertDeepEqual({ lastCheckpoint: checkpoint1 }, stored);
       assertEqual(instanceId, row.rows[0]?.processor_instance_id);
       assertEqual('running', row.rows[0]?.status);
     });
@@ -685,8 +720,8 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
         );
         const stored = await checkpointer.read({ processorId }, context());
 
-        assertDeepEqual(reset, { success: true, newCheckpoint: null });
-        assertDeepEqual(stored, { lastCheckpoint: null });
+        assertDeepEqual({ success: true, newCheckpoint: null }, reset);
+        assertDeepEqual({ lastCheckpoint: null }, stored);
       },
     );
 
@@ -718,7 +753,7 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
         context(),
       );
 
-      assertDeepEqual(staleStore, { success: false, reason: 'MISMATCH' });
+      assertDeepEqual({ success: false, reason: 'MISMATCH' }, staleStore);
     });
 
     void it.each([
@@ -746,8 +781,8 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
         );
         const stored = await checkpointer.read({ processorId }, context());
 
-        assertDeepEqual(reset, { success: false, reason: 'MISMATCH' });
-        assertDeepEqual(stored, { lastCheckpoint: checkpoint3 });
+        assertDeepEqual({ success: false, reason: 'MISMATCH' }, reset);
+        assertDeepEqual({ lastCheckpoint: checkpoint3 }, stored);
       },
     );
 
@@ -775,8 +810,8 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       );
       const stored = await checkpointer.read({ processorId }, context());
 
-      assertDeepEqual(reset, { success: true, newCheckpoint: checkpoint1 });
-      assertDeepEqual(stored, { lastCheckpoint: checkpoint1 });
+      assertDeepEqual({ success: true, newCheckpoint: checkpoint1 }, reset);
+      assertDeepEqual({ lastCheckpoint: checkpoint1 }, stored);
     });
 
     void it('resets to BEGINNING idempotently when no checkpoint row exists yet', async () => {
@@ -786,8 +821,8 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       const reset = await checkpointer.reset({ processorId }, context());
       const stored = await checkpointer.read({ processorId }, context());
 
-      assertDeepEqual(reset, { success: true, newCheckpoint: null });
-      assertDeepEqual(stored, { lastCheckpoint: null });
+      assertDeepEqual({ success: true, newCheckpoint: null }, reset);
+      assertDeepEqual({ lastCheckpoint: null }, stored);
     });
 
     void it('stores the target position when resetting a missing processor to an explicit position', async () => {
@@ -800,8 +835,8 @@ void describe('storeProcessorCheckpoint and readProcessorCheckpoint tests', () =
       );
       const stored = await checkpointer.read({ processorId }, context());
 
-      assertDeepEqual(reset, { success: true, newCheckpoint: checkpoint1 });
-      assertDeepEqual(stored, { lastCheckpoint: checkpoint1 });
+      assertDeepEqual({ success: true, newCheckpoint: checkpoint1 }, reset);
+      assertDeepEqual({ lastCheckpoint: checkpoint1 }, stored);
     });
   });
 });

@@ -63,12 +63,8 @@ void describe('MongoDBEventStore schema version', () => {
   });
 
   afterAll(async () => {
-    try {
-      await client.close();
-      await database.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await client.close();
+    await database.close();
   });
 
   const insertStreamAs_0_43_0_rc_2 = async (

@@ -54,12 +54,8 @@ void describe('waiting for a PostgreSQL consumer to catch up in a test', () => {
   });
 
   afterAll(async () => {
-    try {
-      await eventStore?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await eventStore?.close();
+    await database?.close();
   });
 
   void it(
@@ -97,7 +93,7 @@ void describe('waiting for a PostgreSQL consumer to catch up in a test', () => {
       const { events: stored } = await eventStore.readStream<GuestStayEvent>(
         `guestStay-${guestId}`,
       );
-      assertDeepEqual(processed, stored);
+      assertDeepEqual(stored, processed);
     },
   );
 
@@ -139,7 +135,7 @@ void describe('waiting for a PostgreSQL consumer to catch up in a test', () => {
       const { events: stored } = await eventStore.readStream<GuestStayEvent>(
         `guestStay-${guestId}`,
       );
-      assertDeepEqual(processed, stored);
+      assertDeepEqual(stored, processed);
     },
   );
 

@@ -150,8 +150,8 @@ void describe('appendEvent', () => {
       );
 
       assertDeepEqual(
-        rows.map((row) => row.stream_position),
         Array.from({ length: expectedCount }, (_, index) => String(index + 1)),
+        rows.map((row) => row.stream_position),
       );
 
       const { rows: streams } = await execute.query<{
@@ -161,8 +161,8 @@ void describe('appendEvent', () => {
       );
 
       assertDeepEqual(
-        streams,
         expectedCount > 0 ? [{ stream_position: String(expectedCount) }] : [],
+        streams,
       );
 
       if (succeeds) {
@@ -184,7 +184,7 @@ void describe('appendEvent', () => {
     );
 
     assertTrue(result.success);
-    assertEqual(result.nextStreamPosition, 2n);
+    assertEqual(2n, result.nextStreamPosition);
     assertIsNotNull(result.lastGlobalPosition);
     assertTrue(result.lastGlobalPosition > 0n);
   });
@@ -199,7 +199,7 @@ void describe('appendEvent', () => {
     );
 
     assertTrue(result.success);
-    assertEqual(result.nextStreamPosition, 2n);
+    assertEqual(2n, result.nextStreamPosition);
     assertIsNotNull(result.lastGlobalPosition);
     assertTrue(result.lastGlobalPosition > 0n);
   });

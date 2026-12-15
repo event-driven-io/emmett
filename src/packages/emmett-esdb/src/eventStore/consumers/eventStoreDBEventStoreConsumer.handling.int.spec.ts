@@ -294,7 +294,7 @@ void describe('EventStoreDB event store started consumer', () => {
 
         const calls = outputs.reduce((sum, o) => sum + o.mock.calls.length, 0);
 
-        assertEqual(calls, 0);
+        assertEqual(0, calls);
       },
     );
   });
@@ -611,8 +611,8 @@ void describe('EventStoreDB event store started consumer', () => {
           })
           .then(({ result }) =>
             assertDeepEqual(
-              result.filter((name) => name === lag || name === lagDuration),
               [],
+              result.filter((name) => name === lag || name === lagDuration),
             ),
           );
       },
@@ -661,10 +661,10 @@ void describe('EventStoreDB event store started consumer', () => {
           await eventStore.readStream(orderStreamName);
         const { events: onReactorServer } =
           await reactorStore.readStream(orderStreamName);
-        assertDeepEqual(onConsumerServer, []);
+        assertDeepEqual([], onConsumerServer);
         assertDeepEqual(
-          onReactorServer.map(({ type }) => type),
           ['GuestCheckedOut'],
+          onReactorServer.map(({ type }) => type),
         );
       },
     );
@@ -721,8 +721,8 @@ void describe('EventStoreDB event store started consumer', () => {
         const { events: otherStored } =
           await eventStore.readStream<GuestStayEvent>(otherStreamName);
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(result),
           withoutSubscriptionCheckpoint([...stored, ...otherStored]),
+          withoutSubscriptionCheckpoint(result),
         );
       },
     );
@@ -770,8 +770,8 @@ void describe('EventStoreDB event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(result),
           withoutSubscriptionCheckpoint(stored),
+          withoutSubscriptionCheckpoint(result),
         );
       },
     );
@@ -819,8 +819,8 @@ void describe('EventStoreDB event store started consumer', () => {
       const { events: stored } =
         await eventStore.readStream<NumberRecorded>(streamName);
       assertDeepEqual(
-        withoutSubscriptionCheckpoint(result),
         withoutSubscriptionCheckpoint(stored),
+        withoutSubscriptionCheckpoint(result),
       );
     });
 
@@ -884,8 +884,8 @@ void describe('EventStoreDB event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<NumberRecorded>(streamName);
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(result),
           withoutSubscriptionCheckpoint(stored.slice(0, 1)),
+          withoutSubscriptionCheckpoint(result),
         );
       },
     );
@@ -940,8 +940,8 @@ void describe('EventStoreDB event store started consumer', () => {
         const { events: otherStored } =
           await eventStore.readStream<GuestStayEvent>(otherStreamName);
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(result),
           withoutSubscriptionCheckpoint([...stored, ...otherStored]),
+          withoutSubscriptionCheckpoint(result),
         );
       },
     );
@@ -995,8 +995,8 @@ void describe('EventStoreDB event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(result),
           withoutSubscriptionCheckpoint(stored.slice(initialEvents.length)),
+          withoutSubscriptionCheckpoint(result),
         );
       },
     );
@@ -1050,8 +1050,8 @@ void describe('EventStoreDB event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(result),
           withoutSubscriptionCheckpoint(stored.slice(initialEvents.length)),
+          withoutSubscriptionCheckpoint(result),
         );
       },
     );
@@ -1121,10 +1121,10 @@ void describe('EventStoreDB event store started consumer', () => {
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(result),
             withoutSubscriptionCheckpoint(
               expectedEvents(stored.slice(initialEvents.length)),
             ),
+            withoutSubscriptionCheckpoint(result),
           );
         },
       );
@@ -1181,10 +1181,10 @@ void describe('EventStoreDB event store started consumer', () => {
           const { events: storedAfterFirstRun } =
             await eventStore.readStream<GuestStayEvent>(streamName);
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(firstResult),
             withoutSubscriptionCheckpoint(
               storedAfterFirstRun.slice(initialEvents.length),
             ),
+            withoutSubscriptionCheckpoint(firstResult),
           );
 
           await firstConsumer.close();
@@ -1219,10 +1219,10 @@ void describe('EventStoreDB event store started consumer', () => {
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(secondResult),
             withoutSubscriptionCheckpoint(
               stored.slice(initialEvents.length + firstBatch.length),
             ),
+            withoutSubscriptionCheckpoint(secondResult),
           );
         },
       );
@@ -1309,12 +1309,12 @@ void describe('EventStoreDB event store started consumer', () => {
             startFrom === 'BEGINNING' ? stored : stored.slice(firstRunEnd);
 
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(firstRun),
             withoutSubscriptionCheckpoint(expectedFirstRun),
+            withoutSubscriptionCheckpoint(firstRun),
           );
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(secondRun),
             withoutSubscriptionCheckpoint(expectedSecondRun),
+            withoutSubscriptionCheckpoint(secondRun),
           );
         },
       );
@@ -1376,12 +1376,12 @@ void describe('EventStoreDB event store started consumer', () => {
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(fromBeginning),
             withoutSubscriptionCheckpoint(stored),
+            withoutSubscriptionCheckpoint(fromBeginning),
           );
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(fromEnd),
             withoutSubscriptionCheckpoint(stored.slice(initialEvents.length)),
+            withoutSubscriptionCheckpoint(fromEnd),
           );
         },
       );
@@ -1428,8 +1428,8 @@ void describe('EventStoreDB event store started consumer', () => {
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(result),
             withoutSubscriptionCheckpoint(stored),
+            withoutSubscriptionCheckpoint(result),
           );
         },
       );
@@ -1474,8 +1474,8 @@ void describe('EventStoreDB event store started consumer', () => {
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(result),
             withoutSubscriptionCheckpoint(stored),
+            withoutSubscriptionCheckpoint(result),
           );
         },
       );
@@ -1532,8 +1532,8 @@ void describe('EventStoreDB event store started consumer', () => {
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(result),
             withoutSubscriptionCheckpoint(stored),
+            withoutSubscriptionCheckpoint(result),
           );
         },
       );
@@ -1600,8 +1600,8 @@ void describe('EventStoreDB event store started consumer', () => {
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(result),
             withoutSubscriptionCheckpoint(stored.slice(initialEvents.length)),
+            withoutSubscriptionCheckpoint(result),
           );
         },
       );
@@ -1676,8 +1676,8 @@ void describe('EventStoreDB event store started consumer', () => {
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(result),
             withoutSubscriptionCheckpoint(stored.slice(initialEvents.length)),
+            withoutSubscriptionCheckpoint(result),
           );
         },
       );

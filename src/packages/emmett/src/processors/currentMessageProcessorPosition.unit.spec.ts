@@ -13,13 +13,13 @@ void describe('CurrentMessageProcessorPosition.zip', () => {
       { lastCheckpoint: bigIntProcessorCheckpoint(9n) },
     ]);
 
-    assertDeepEqual(result, earliest);
+    assertDeepEqual(earliest, result);
   });
 
   void it('starts from END only when every processor starts from END', () => {
     const result = CurrentMessageProcessorPosition.zip(['END', 'END']);
 
-    assertDeepEqual(result, 'END');
+    assertDeepEqual('END', result);
   });
 
   void it('starts from BEGINNING when any processor starts from BEGINNING', () => {
@@ -28,7 +28,7 @@ void describe('CurrentMessageProcessorPosition.zip', () => {
       { lastCheckpoint: bigIntProcessorCheckpoint(9n) },
     ]);
 
-    assertDeepEqual(result, 'BEGINNING');
+    assertDeepEqual('BEGINNING', result);
   });
 
   void it('starts from BEGINNING when a processor has no position', () => {
@@ -37,6 +37,6 @@ void describe('CurrentMessageProcessorPosition.zip', () => {
       { lastCheckpoint: bigIntProcessorCheckpoint(9n) },
     ]);
 
-    assertDeepEqual(result, 'BEGINNING');
+    assertDeepEqual('BEGINNING', result);
   });
 });

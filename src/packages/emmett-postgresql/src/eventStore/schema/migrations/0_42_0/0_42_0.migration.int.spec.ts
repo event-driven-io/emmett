@@ -19,7 +19,7 @@ import {
   type Event,
   type ProcessorCheckpoint,
 } from '@event-driven-io/emmett';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import {
   sharedPostgreSQLDatabase,
   type PostgreSQLTestDatabase,
@@ -73,6 +73,7 @@ void describe('Schema migrations tests', () => {
 
   beforeEach(async () => {
     database = await sharedPostgreSQLDatabase();
+    onTestFinished(() => database.close());
     connectionString = database.connectionString;
 
     pool = dumbo({
@@ -82,6 +83,7 @@ void describe('Schema migrations tests', () => {
         allowNestedTransactions: true,
       },
     });
+    onTestFinished(() => pool.close());
 
     // TODO: Change setup to schemas, when they're supported in Emmett instead of using separate containers
     eventStore = getPostgreSQLEventStore({
@@ -90,16 +92,7 @@ void describe('Schema migrations tests', () => {
       pool: pool,
       schema: { autoMigration: 'None' },
     });
-  });
-
-  afterEach(async () => {
-    try {
-      await eventStore?.close();
-      await pool?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    onTestFinished(() => eventStore.close());
   });
 
   void it('migrates from 0.38.7 schema', async () => {
@@ -113,7 +106,7 @@ void describe('Schema migrations tests', () => {
     );
 
     // Then
-    assertDeepEqual(applied, migrations_0_42_0);
+    assertDeepEqual(migrations_0_42_0, applied);
     assertThatArray(skipped).isEmpty();
 
     const result = await assertCanAppendAndRead();
@@ -136,14 +129,14 @@ void describe('Schema migrations tests', () => {
     }>(
       SQL`SELECT column_name FROM information_schema.columns WHERE table_name = 'emt_processors' AND column_name = 'created_at'`,
     );
-    assertDeepEqual(processorsCreatedAtResult.rows.length, 1);
+    assertDeepEqual(1, processorsCreatedAtResult.rows.length);
 
     const processorsLastUpdatedResult = await pool.execute.query<{
       column_name: string;
     }>(
       SQL`SELECT column_name FROM information_schema.columns WHERE table_name = 'emt_processors' AND column_name = 'last_updated'`,
     );
-    assertDeepEqual(processorsLastUpdatedResult.rows.length, 1);
+    assertDeepEqual(1, processorsLastUpdatedResult.rows.length);
 
     // Verify columns exist on emt_projections
     const projectionsCreatedAtResult = await pool.execute.query<{
@@ -151,14 +144,14 @@ void describe('Schema migrations tests', () => {
     }>(
       SQL`SELECT column_name FROM information_schema.columns WHERE table_name = 'emt_projections' AND column_name = 'created_at'`,
     );
-    assertDeepEqual(projectionsCreatedAtResult.rows.length, 1);
+    assertDeepEqual(1, projectionsCreatedAtResult.rows.length);
 
     const projectionsLastUpdatedResult = await pool.execute.query<{
       column_name: string;
     }>(
       SQL`SELECT column_name FROM information_schema.columns WHERE table_name = 'emt_projections' AND column_name = 'last_updated'`,
     );
-    assertDeepEqual(projectionsLastUpdatedResult.rows.length, 1);
+    assertDeepEqual(1, projectionsLastUpdatedResult.rows.length);
   });
 
   void it('migrates from 0.42.0 schema', async () => {
@@ -177,7 +170,7 @@ void describe('Schema migrations tests', () => {
 
     // Then
     assertThatArray(applied).isEmpty();
-    assertDeepEqual(skipped, migrations_0_42_0);
+    assertDeepEqual(migrations_0_42_0, skipped);
   });
 
   void it('migrates pre-existing subscription checkpoint to processor table', async () => {
@@ -227,8 +220,8 @@ void describe('Schema migrations tests', () => {
     });
 
     assertDeepEqual(
-      checkpoint.lastProcessedCheckpoint,
       bigIntProcessorCheckpoint(50n),
+      checkpoint.lastProcessedCheckpoint,
     );
   });
 
@@ -254,8 +247,8 @@ void describe('Schema migrations tests', () => {
       partition: undefined,
     });
     assertDeepEqual(
-      readResult.lastProcessedCheckpoint,
       bigIntProcessorCheckpoint(5n),
+      readResult.lastProcessedCheckpoint,
     );
 
     const updateResult = await storeProcessorCheckpoint(pool.execute, {
@@ -269,7 +262,7 @@ void describe('Schema migrations tests', () => {
 
     // Then
     assertTrue(updateResult.success);
-    assertDeepEqual(updateResult.newCheckpoint, bigIntProcessorCheckpoint(10n));
+    assertDeepEqual(bigIntProcessorCheckpoint(10n), updateResult.newCheckpoint);
     await assertDualWriteConsistency(
       pool,
       processorId,
@@ -281,8 +274,8 @@ void describe('Schema migrations tests', () => {
       partition: undefined,
     });
     assertDeepEqual(
-      finalRead.lastProcessedCheckpoint,
       bigIntProcessorCheckpoint(10n),
+      finalRead.lastProcessedCheckpoint,
     );
   });
 
@@ -311,7 +304,7 @@ void describe('Schema migrations tests', () => {
     const subscriptionData = await readSubscriptionCheckpoint(pool.execute, {
       subscriptionId: processorId,
     });
-    assertDeepEqual(subscriptionData.position, 7n);
+    assertDeepEqual(7n, subscriptionData.position);
 
     await storeSubscriptionCheckpoint(pool.execute, {
       subscriptionId: processorId,
@@ -392,27 +385,27 @@ void describe('Schema migrations tests', () => {
     // Then
     assertTrue(insertResult.success);
     assertDeepEqual(
-      insertResult.newCheckpoint,
       bigIntProcessorCheckpoint(maxBigInt),
+      insertResult.newCheckpoint,
     );
 
     const processorData = await queryProcessorCheckpoint(pool, processorId);
     assertDeepEqual(
-      processorData.lastProcessedCheckpoint,
       '9223372036854775807',
+      processorData.lastProcessedCheckpoint,
     );
-    assertDeepEqual(processorData.lastProcessedCheckpoint?.length, 19);
+    assertDeepEqual(19, processorData.lastProcessedCheckpoint?.length);
 
     const readResult = await readProcessorCheckpoint(pool.execute, {
       processorId,
       partition: undefined,
     });
     assertDeepEqual(
-      readResult.lastProcessedCheckpoint,
       bigIntProcessorCheckpoint(maxBigInt),
+      readResult.lastProcessedCheckpoint,
     );
 
-    assertDeepEqual(BigInt(processorData.lastProcessedCheckpoint!), maxBigInt);
+    assertDeepEqual(maxBigInt, BigInt(processorData.lastProcessedCheckpoint!));
   });
 
   const assertCanAppendAndRead = async () => {
@@ -443,10 +436,10 @@ void describe('Schema migrations tests', () => {
     );
 
     assertTrue(readShoppingCartResult.streamExists);
-    assertDeepEqual(readShoppingCartResult.currentStreamVersion, 2n);
-    assertDeepEqual(readShoppingCartResult.events.length, 2);
-    assertMatches(readShoppingCartResult.events[0], itemAdded);
-    assertMatches(readShoppingCartResult.events[1], shoppingCartConfirmed);
+    assertDeepEqual(2n, readShoppingCartResult.currentStreamVersion);
+    assertDeepEqual(2, readShoppingCartResult.events.length);
+    assertMatches(itemAdded, readShoppingCartResult.events[0]);
+    assertMatches(shoppingCartConfirmed, readShoppingCartResult.events[1]);
 
     const orderId = `order-${shoppingCartId}`;
 
@@ -468,9 +461,9 @@ void describe('Schema migrations tests', () => {
     });
 
     assertTrue(readOrderResult.streamExists);
-    assertDeepEqual(readOrderResult.currentStreamVersion, 1n);
-    assertDeepEqual(readOrderResult.events.length, 1);
-    assertMatches(readOrderResult.events[0], orderInitiated);
+    assertDeepEqual(1n, readOrderResult.currentStreamVersion);
+    assertDeepEqual(1, readOrderResult.events.length);
+    assertMatches(orderInitiated, readOrderResult.events[0]);
 
     return {
       shoppingCart: {
@@ -509,7 +502,7 @@ void describe('Schema migrations tests', () => {
     });
 
     assertTrue(storeResult.success);
-    assertDeepEqual(storeResult.newCheckpoint, bigIntProcessorCheckpoint(1n));
+    assertDeepEqual(bigIntProcessorCheckpoint(1n), storeResult.newCheckpoint);
 
     storeResult = await storeProcessorCheckpoint(pool.execute, {
       processorId: shoppingCartProcessorId,
@@ -522,8 +515,8 @@ void describe('Schema migrations tests', () => {
 
     assertTrue(storeResult.success);
     assertDeepEqual(
-      storeResult.newCheckpoint,
       bigIntProcessorCheckpoint(shoppingCart.lastGlobalPosition),
+      storeResult.newCheckpoint,
     );
 
     const shoppingCartCheckpoint = await readProcessorCheckpoint(pool.execute, {
@@ -532,8 +525,8 @@ void describe('Schema migrations tests', () => {
     });
 
     assertDeepEqual(
-      shoppingCartCheckpoint.lastProcessedCheckpoint,
       bigIntProcessorCheckpoint(shoppingCart.lastGlobalPosition),
+      shoppingCartCheckpoint.lastProcessedCheckpoint,
     );
 
     const orderProcessorId = `processor-order-${order.streamId}`;
@@ -543,7 +536,7 @@ void describe('Schema migrations tests', () => {
       partition: undefined,
     });
 
-    assertDeepEqual(orderCheckpoint, { lastProcessedCheckpoint: null });
+    assertDeepEqual({ lastProcessedCheckpoint: null }, orderCheckpoint);
 
     storeResult = await storeProcessorCheckpoint(pool.execute, {
       processorId: orderProcessorId,
@@ -556,8 +549,8 @@ void describe('Schema migrations tests', () => {
 
     assertTrue(storeResult.success);
     assertDeepEqual(
-      storeResult.newCheckpoint,
       bigIntProcessorCheckpoint(order.lastGlobalPosition),
+      storeResult.newCheckpoint,
     );
 
     orderCheckpoint = await readProcessorCheckpoint(pool.execute, {
@@ -566,8 +559,8 @@ void describe('Schema migrations tests', () => {
     });
 
     assertDeepEqual(
-      orderCheckpoint.lastProcessedCheckpoint,
       bigIntProcessorCheckpoint(order.lastGlobalPosition),
+      orderCheckpoint.lastProcessedCheckpoint,
     );
   };
 
@@ -613,13 +606,13 @@ void describe('Schema migrations tests', () => {
     );
 
     assertDeepEqual(
-      bigIntProcessorCheckpoint(subscriptionData.position!),
       expectedPosition,
+      bigIntProcessorCheckpoint(subscriptionData.position!),
     );
-    assertDeepEqual(processorData.lastProcessedCheckpoint, expectedPosition);
+    assertDeepEqual(expectedPosition, processorData.lastProcessedCheckpoint);
     assertDeepEqual(
-      subscriptionData.transactionId,
       processorData.transactionId,
+      subscriptionData.transactionId,
     );
   };
 });

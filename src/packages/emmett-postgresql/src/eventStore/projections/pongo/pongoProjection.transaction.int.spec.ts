@@ -89,11 +89,14 @@ void describe('Pongo projection sharing the event store transaction', () => {
         { type: 'ProductItemAdded', data: { quantity: 3 } },
       ]);
 
-      assertDeepEqual(await summaryIn(collectionName, streamName), {
-        _id: streamName,
-        _version: 1n,
-        productItemsCount: 3,
-      });
+      assertDeepEqual(
+        {
+          _id: streamName,
+          _version: 1n,
+          productItemsCount: 3,
+        },
+        await summaryIn(collectionName, streamName),
+      );
     },
   );
 

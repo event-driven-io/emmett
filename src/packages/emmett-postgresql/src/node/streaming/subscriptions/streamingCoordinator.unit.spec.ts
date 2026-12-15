@@ -25,25 +25,25 @@ void describe('StreamingCoordinator', () => {
   void it('should add and remove subscribers correctly', () => {
     // Initially, no subscribers
     assertEqual(
-      streamingCoordinator.stream().locked,
       false,
+      streamingCoordinator.stream().locked,
       'Stream should not be locked initially',
     );
 
     const stream = streamingCoordinator.stream();
-    assertEqual(stream.locked, false, 'Stream should be initially unlocked');
+    assertEqual(false, stream.locked, 'Stream should be initially unlocked');
 
     const reader = stream.getReader();
     assertEqual(
-      stream.locked,
       true,
+      stream.locked,
       'Stream should be locked when a reader is created',
     );
 
     reader.releaseLock();
     assertEqual(
-      stream.locked,
       false,
+      stream.locked,
       'Stream should be unlocked when reader releases the lock',
     );
   });
@@ -61,10 +61,10 @@ void describe('StreamingCoordinator', () => {
 
     const result = await collectedEvents;
 
-    assertDeepEqual(result, [
-      MessageSourceCaughtUp(bigIntProcessorCheckpoint(0n)),
-      event,
-    ]);
+    assertDeepEqual(
+      [MessageSourceCaughtUp(bigIntProcessorCheckpoint(0n)), event],
+      result,
+    );
   });
 
   void it('manages multiple listeners', async () => {
@@ -86,16 +86,14 @@ void describe('StreamingCoordinator', () => {
     const result1 = await collectedEvents1;
     const result2 = await collectedEvents2;
 
-    assertDeepEqual(result1, [
-      MessageSourceCaughtUp(bigIntProcessorCheckpoint(0n)),
-      event1,
-      event2,
-    ]);
-    assertDeepEqual(result2, [
-      MessageSourceCaughtUp(bigIntProcessorCheckpoint(0n)),
-      event1,
-      event2,
-    ]);
+    assertDeepEqual(
+      [MessageSourceCaughtUp(bigIntProcessorCheckpoint(0n)), event1, event2],
+      result1,
+    );
+    assertDeepEqual(
+      [MessageSourceCaughtUp(bigIntProcessorCheckpoint(0n)), event1, event2],
+      result2,
+    );
   });
 
   void it('handles no active readers after streaming', async () => {
@@ -139,9 +137,10 @@ void describe('StreamingCoordinator', () => {
 
     const result = await collectedEvents;
 
-    assertDeepEqual(result, [
-      MessageSourceCaughtUp(bigIntProcessorCheckpoint(0n)),
-    ]);
+    assertDeepEqual(
+      [MessageSourceCaughtUp(bigIntProcessorCheckpoint(0n))],
+      result,
+    );
   });
 });
 

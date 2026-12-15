@@ -30,7 +30,7 @@ void describe('NotifyAboutNoActiveReadersStream', () => {
       intervalCheckInMs,
     });
 
-    assertEqual(stream.streamId, customStreamId);
+    assertEqual(customStreamId, stream.streamId);
   });
 
   void it('notifies once the reader released the stream', async () => {
@@ -39,7 +39,7 @@ void describe('NotifyAboutNoActiveReadersStream', () => {
 
     const mockCallback = (stream: NotifyAboutNoActiveReadersStream<number>) => {
       callbackInvoked = true;
-      assertEqual(stream.streamId, customStreamId);
+      assertEqual(customStreamId, stream.streamId);
     };
 
     const stream = notifyAboutNoActiveReadersStream(mockCallback, {
@@ -64,7 +64,7 @@ void describe('NotifyAboutNoActiveReadersStream', () => {
 
     const mockCallback = (stream: NotifyAboutNoActiveReadersStream<number>) => {
       callbackInvoked = true;
-      assertEqual(stream.streamId, customStreamId);
+      assertEqual(customStreamId, stream.streamId);
     };
 
     // Create a source stream that generates some data
@@ -88,7 +88,7 @@ void describe('NotifyAboutNoActiveReadersStream', () => {
 
     // Read all data from the pipedStream to simulate full consumption
     const chunks = await collect(pipedStream);
-    assertEqual(chunks.length, 5);
+    assertEqual(5, chunks.length);
 
     await scheduler.advanceBy(10);
 
@@ -103,7 +103,7 @@ void describe('NotifyAboutNoActiveReadersStream', () => {
 
     const mockCallback = (stream: NotifyAboutNoActiveReadersStream<number>) => {
       callbackInvoked = true;
-      assertEqual(stream.streamId, customStreamId);
+      assertEqual(customStreamId, stream.streamId);
     };
 
     // Create a source stream that generates some data
@@ -135,7 +135,7 @@ void describe('NotifyAboutNoActiveReadersStream', () => {
 
     // Read all data from the pipedStream to simulate full consumption
     const chunks = await collect(pipedStream);
-    assertEqual(chunks.length, 5);
+    assertEqual(5, chunks.length);
 
     await scheduler.advanceBy(10);
 

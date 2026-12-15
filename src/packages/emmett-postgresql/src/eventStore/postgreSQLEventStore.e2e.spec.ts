@@ -102,22 +102,12 @@ void describe('PostgreSQLEventStore', () => {
     shoppingCartId = `shopping_cart-${clientId}`;
     schemaHookCreationHookCalls = 0;
 
-    onTestFinished(async () => {
-      try {
-        await eventStore?.close();
-      } catch (error) {
-        console.log(error);
-      }
-    });
+    onTestFinished(() => eventStore?.close());
   });
 
   afterAll(async () => {
-    try {
-      await pongo?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await pongo?.close();
+    await database?.close();
   });
 
   void it('should create schema only once ', async () => {
@@ -300,8 +290,8 @@ void describe('PostgreSQLEventStore', () => {
     const studentStream =
       await eventStore.readStream<ShoppingCartEvent>(studentId);
 
-    assertMatches(courseStream.events, [enrolled]);
-    assertMatches(studentStream.events, [enrolled]);
+    assertMatches([enrolled], courseStream.events);
+    assertMatches([enrolled], studentStream.events);
   });
 
   void it('rejects all appends when one append to multiple streams on any error within transaction', async () => {
@@ -380,7 +370,7 @@ void describe('PostgreSQLEventStore', () => {
     const courseStream =
       await eventStore.readStream<ShoppingCartEvent>(courseId);
 
-    assertMatches(courseStream.events, [enrolled]);
+    assertMatches([enrolled], courseStream.events);
   });
 
   void it('rolls back the appends of a session that joined a transaction together with that transaction', async () => {
@@ -444,8 +434,8 @@ void describe('PostgreSQLEventStore', () => {
     const studentStream =
       await eventStore.readStream<ShoppingCartEvent>(studentId);
 
-    assertMatches(courseStream.events, [enrolled]);
-    assertMatches(studentStream.events, [enrolled]);
+    assertMatches([enrolled], courseStream.events);
+    assertMatches([enrolled], studentStream.events);
   });
 
   void it('rolls back the appends to many streams of a session that opened its own transaction when it fails', async () => {
@@ -517,13 +507,13 @@ void describe('PostgreSQLEventStore', () => {
     });
     assertIsNotNull(document);
     assertDeepEqual(
-      { ...document, _id: shoppingCartId },
       {
         _id: shoppingCartId,
         productItemsCount: 20,
         totalAmount: 54,
         _version: 3n,
       },
+      { ...document, _id: shoppingCartId },
     );
 
     assertEqual(3, handledEventsInCustomProjection.length);
@@ -555,8 +545,8 @@ void describe('PostgreSQLEventStore', () => {
       ],
     );
 
-    assertEqual(savedEvents.length, 1);
-    assertEqual(savedEvents[0]!.type, 'ProductItemAdded');
+    assertEqual(1, savedEvents.length);
+    assertEqual('ProductItemAdded', savedEvents[0]!.type);
   });
 
   void it('inline projections and the onBeforeCommit hook receive the appended messages with their top-level schema version', async () => {
@@ -620,8 +610,8 @@ void describe('PostgreSQLEventStore', () => {
     const { events } = await hookedStore.readStream(streamName);
 
     assertDeepEqual(
-      events.map((event) => event.schemaVersion),
       [2, 1, 2],
+      events.map((event) => event.schemaVersion),
     );
     assertTrue(events.every((event) => !('schemaVersion' in event.metadata)));
     const beforeCommit = events.map(
@@ -630,8 +620,8 @@ void describe('PostgreSQLEventStore', () => {
         metadata,
       }),
     );
-    assertDeepEqual(projected, beforeCommit);
-    assertDeepEqual(hooked, beforeCommit);
+    assertDeepEqual(beforeCommit, projected);
+    assertDeepEqual(beforeCommit, hooked);
   });
 
   void it('should record observability while appending', async () => {
@@ -702,7 +692,6 @@ void describe('PostgreSQLEventStore', () => {
           result.events[0]!.metadata;
 
         assertDeepEqual(
-          { messageId, correlationId, causationId, traceId, spanId },
           {
             messageId: 'appended-message',
             correlationId: 'generated-correlation',
@@ -711,6 +700,7 @@ void describe('PostgreSQLEventStore', () => {
             traceId: 'append-trace',
             spanId: 'append-span',
           },
+          { messageId, correlationId, causationId, traceId, spanId },
         );
       });
   });
@@ -751,11 +741,11 @@ void describe('PostgreSQLEventStore', () => {
         const { correlationId, causationId } = result.events[0]!.metadata;
 
         assertDeepEqual(
-          { correlationId, causationId },
           {
             correlationId: 'seeded-correlation',
             causationId: 'triggering-message',
           },
+          { correlationId, causationId },
         );
       });
   });
@@ -995,10 +985,13 @@ void describe('PostgreSQLEventStore', () => {
             spans.find(
               (span) => span.name === `emmett.stream.message.append ${type}`,
             )!.ownContext;
-          assertDeepEqual(traceContextsOf(events), [
-            createSpanOf('ProductItemAdded'),
-            createSpanOf('ProductItemRemoved'),
-          ]);
+          assertDeepEqual(
+            [
+              createSpanOf('ProductItemAdded'),
+              createSpanOf('ProductItemRemoved'),
+            ],
+            traceContextsOf(events),
+          );
         });
     });
 
@@ -1026,9 +1019,10 @@ void describe('PostgreSQLEventStore', () => {
           spans
             .haveSpansNamed('emmett.stream.message.append ProductItemAdded')
             .hasCount(0);
-          assertDeepEqual(traceContextsOf(events), [
-            { traceId: 'user-trace', spanId: 'user-span' },
-          ]);
+          assertDeepEqual(
+            [{ traceId: 'user-trace', spanId: 'user-span' }],
+            traceContextsOf(events),
+          );
         });
     });
 
@@ -1053,7 +1047,7 @@ void describe('PostgreSQLEventStore', () => {
           const append = result.spans.find(
             (span) => span.name === 'emmett.stream.append',
           )!.ownContext;
-          assertDeepEqual(traceContextsOf(result.events), [append, append]);
+          assertDeepEqual([append, append], traceContextsOf(result.events));
         });
     });
 
@@ -1230,13 +1224,8 @@ void describe('PostgreSQLEventStore', () => {
           return store.readStream<ProductAdded>(streamName);
         })
         .then(({ spans, result: { events } }) => {
-          assertEqual(calls, 1);
+          assertEqual(1, calls);
           assertDeepEqual(
-            events.map((event) => ({
-              productId: event.data.productId,
-              messageId: event.metadata.messageId,
-              timestamp: event.metadata.timestamp,
-            })),
             [
               {
                 productId: 'stored-p-1',
@@ -1244,6 +1233,11 @@ void describe('PostgreSQLEventStore', () => {
                 timestamp: downcastTimestamp,
               },
             ],
+            events.map((event) => ({
+              productId: event.data.productId,
+              messageId: event.metadata.messageId,
+              timestamp: event.metadata.timestamp,
+            })),
           );
           spans
             .hasSingleSpanNamed('emmett.stream.message.append ProductItemAdded')
@@ -1294,12 +1288,13 @@ void describe('PostgreSQLEventStore', () => {
 
       const { events } = await store.readStream(streamName);
 
-      assertDeepEqual(await storedRows(streamName), [
-        { created: appendedAt, hasMetadataTimestamp: false },
-      ]);
       assertDeepEqual(
-        events.map((event) => event.metadata.timestamp),
+        [{ created: appendedAt, hasMetadataTimestamp: false }],
+        await storedRows(streamName),
+      );
+      assertDeepEqual(
         [appendedAt],
+        events.map((event) => event.metadata.timestamp),
       );
     });
 
@@ -1319,12 +1314,13 @@ void describe('PostgreSQLEventStore', () => {
 
       const { events } = await store.readStream(streamName);
 
-      assertDeepEqual(await storedRows(streamName), [
-        { created: passedIn, hasMetadataTimestamp: false },
-      ]);
       assertDeepEqual(
-        events.map((event) => event.metadata.timestamp),
+        [{ created: passedIn, hasMetadataTimestamp: false }],
+        await storedRows(streamName),
+      );
+      assertDeepEqual(
         [passedIn],
+        events.map((event) => event.metadata.timestamp),
       );
     });
 
@@ -1344,12 +1340,13 @@ void describe('PostgreSQLEventStore', () => {
 
       const { events } = await store.readStream(streamName);
 
-      assertDeepEqual(await storedRows(streamName), [
-        { created: passedIn, hasMetadataTimestamp: false },
-      ]);
       assertDeepEqual(
-        events.map((event) => event.metadata.timestamp),
+        [{ created: passedIn, hasMetadataTimestamp: false }],
+        await storedRows(streamName),
+      );
+      assertDeepEqual(
         [passedIn],
+        events.map((event) => event.metadata.timestamp),
       );
     });
 
@@ -1368,12 +1365,13 @@ void describe('PostgreSQLEventStore', () => {
 
       const { events } = await store.readStream(streamName);
 
-      assertDeepEqual(await storedRows(streamName), [
-        { created: appendedAt, hasMetadataTimestamp: false },
-      ]);
       assertDeepEqual(
-        events.map((event) => event.metadata.timestamp),
+        [{ created: appendedAt, hasMetadataTimestamp: false }],
+        await storedRows(streamName),
+      );
+      assertDeepEqual(
         [appendedAt],
+        events.map((event) => event.metadata.timestamp),
       );
     });
   });
@@ -1532,12 +1530,12 @@ void describe('PostgreSQLEventStore', () => {
         read: { schema: { versioning: { upcast } } },
       });
 
-      assertEqual(currentStreamVersion, 3n);
-      assertDeepEqual(state.openedAt, new Date(openedAtString));
-      assertDeepEqual(state.confirmedAt, new Date(confirmedAtString));
-      assertEqual(state.loyaltyPoints, BigInt(loyaltyPointsString));
-      assertEqual(state.totalCents, BigInt(totalCentsString));
-      assertEqual(state.totalAmount, productItem.price * productItem.quantity);
+      assertEqual(3n, currentStreamVersion);
+      assertDeepEqual(new Date(openedAtString), state.openedAt);
+      assertDeepEqual(new Date(confirmedAtString), state.confirmedAt);
+      assertEqual(BigInt(loyaltyPointsString), state.loyaltyPoints);
+      assertEqual(BigInt(totalCentsString), state.totalCents);
+      assertEqual(productItem.price * productItem.quantity, state.totalAmount);
     });
   });
 
@@ -1679,8 +1677,8 @@ void describe('PostgreSQLEventStore', () => {
       const stream =
         await savepointStore.readStream<ProductItemAdded>(streamId);
       assertDeepEqual(
-        stream.events.map((event) => event.data.productItem.productId),
         ['sp-1', 'sp-2'],
+        stream.events.map((event) => event.data.productItem.productId),
       );
     });
 

@@ -78,7 +78,7 @@ void describe('Simple Api from getting started', () => {
     await request(app)
       .delete(`/clients/${clientId}/shopping-carts/current`)
       .expect((response) => {
-        assertEqual(response.statusCode, 403);
+        assertEqual(403, response.statusCode);
       });
 
     const shoppingCartId = getShoppingCartId(clientId);
@@ -88,42 +88,45 @@ void describe('Simple Api from getting started', () => {
     );
 
     assertOk(result);
-    assertEqual(result.events.length, 4);
+    assertEqual(4, result.events.length);
 
-    assertMatches(result?.events, [
-      {
-        type: 'ProductItemAddedToShoppingCart',
-        data: {
-          shoppingCartId,
-          productItem: twoPairsOfShoes,
+    assertMatches(
+      [
+        {
+          type: 'ProductItemAddedToShoppingCart',
+          data: {
+            shoppingCartId,
+            productItem: twoPairsOfShoes,
+          },
         },
-      },
-      {
-        type: 'ProductItemAddedToShoppingCart',
-        data: {
-          shoppingCartId,
-          productItem: tShirt,
+        {
+          type: 'ProductItemAddedToShoppingCart',
+          data: {
+            shoppingCartId,
+            productItem: tShirt,
+          },
         },
-      },
-      {
-        type: 'ProductItemRemovedFromShoppingCart',
-        data: { shoppingCartId, productItem: pairOfShoes },
-      },
-      {
-        type: 'ShoppingCartConfirmed',
-        data: {
-          shoppingCartId,
-          //confirmedAt,
+        {
+          type: 'ProductItemRemovedFromShoppingCart',
+          data: { shoppingCartId, productItem: pairOfShoes },
         },
-      },
-      // This should fail
-      // {
-      //   type: 'ShoppingCartCanceled',
-      //   data: {
-      //     shoppingCartId,
-      //     canceledAt,
-      //   },
-      // },
-    ]);
+        {
+          type: 'ShoppingCartConfirmed',
+          data: {
+            shoppingCartId,
+            //confirmedAt,
+          },
+        },
+        // This should fail
+        // {
+        //   type: 'ShoppingCartCanceled',
+        //   data: {
+        //     shoppingCartId,
+        //     canceledAt,
+        //   },
+        // },
+      ],
+      result?.events,
+    );
   });
 });

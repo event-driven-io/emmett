@@ -1,7 +1,7 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { d1EventStoreDriver } from '../../..';
 import type { ProductItemAdded } from '../../../../../testing/shoppingCart.domain';
 import {
@@ -92,6 +92,7 @@ void describe('Pongo projection document id behaviour', () => {
       script: 'export default { fetch() { return new Response("ok"); } }',
       d1Databases: { DB: 'test-db-id' },
     });
+    onTestFinished(() => mf.dispose());
     database = await mf.getD1Database('DB');
     streamName = `shoppingCart:${uuid()}`;
     productId = `shoes-${uuid()}`;
@@ -108,10 +109,6 @@ void describe('Pongo projection document id behaviour', () => {
       driver: d1EventStoreDriver,
       database,
     });
-  });
-
-  afterEach(async () => {
-    await mf.dispose();
   });
 
   void it('skips the event when getDocumentId returns null', () => {

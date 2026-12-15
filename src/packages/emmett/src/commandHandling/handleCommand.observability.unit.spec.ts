@@ -391,7 +391,6 @@ describe('handler observability', () => {
             result.events[0]!.metadata;
 
           assertDeepEqual(
-            { messageId, correlationId, causationId, traceId, spanId },
             {
               messageId: 'msg-1',
               correlationId: 'flow-1',
@@ -400,6 +399,7 @@ describe('handler observability', () => {
               traceId: 'trace-1',
               spanId: 'span-1',
             },
+            { messageId, correlationId, causationId, traceId, spanId },
           );
         });
     });

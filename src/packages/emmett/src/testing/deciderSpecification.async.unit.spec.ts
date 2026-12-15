@@ -49,7 +49,7 @@ void describe('AsyncDeciderSpecification', () => {
         assertTrue(
           error instanceof AssertionError &&
             error.message ===
-              `Arrays lengths don't match:\nExpected: 1\nActual: 0`,
+              `Arrays lengths don't match:\nExpected: 0\nActual: 1`,
         );
       }
     });
@@ -143,7 +143,7 @@ void describe('AsyncDeciderSpecification', () => {
         assertTrue(
           error instanceof AssertionError &&
             error.message ===
-              `Array is not empty [{"type":"Did","data":{"something":"Yes!"}}]:\nExpected: 1\nActual: 0`,
+              `Array is not empty [{"type":"Did","data":{"something":"Yes!"}}]:\nExpected: 0\nActual: 1`,
         );
       }
     });
@@ -162,7 +162,7 @@ void describe('AsyncDeciderSpecification', () => {
         assertTrue(
           error instanceof AssertionError &&
             error.message ===
-              `Array is not empty [{"type":"Did","data":{"something":"Array!"}}]:\nExpected: 1\nActual: 0`,
+              `Array is not empty [{"type":"Did","data":{"something":"Array!"}}]:\nExpected: 0\nActual: 1`,
         );
       }
     });

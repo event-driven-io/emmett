@@ -59,12 +59,8 @@ void describe('truncateTables', () => {
   });
 
   afterAll(async () => {
-    try {
-      await pool?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await pool?.close();
+    await database?.close();
   });
 
   const getTableCount = (tableName: string): Promise<number> => {

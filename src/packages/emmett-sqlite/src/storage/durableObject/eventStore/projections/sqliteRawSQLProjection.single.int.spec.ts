@@ -194,10 +194,10 @@ void describe('SQLite Projections', () => {
       ])
       .then(() => {
         assertEqual(
-          evolveProjectionsDatabaseSchemaName,
           projectionsDatabaseSchemaName,
+          evolveProjectionsDatabaseSchemaName,
         );
-        assertEqual(evolveMigrationTableSchemaName, migrationSchemaName);
+        assertEqual(migrationSchemaName, evolveMigrationTableSchemaName);
         return Promise.resolve();
       });
   });
@@ -217,7 +217,7 @@ const rowExistsWithValues = async <T extends QueryResultRow>({
     ),
   );
 
-  assertDeepEqual(data, res);
+  assertDeepEqual(res, data);
 
   return true;
 };

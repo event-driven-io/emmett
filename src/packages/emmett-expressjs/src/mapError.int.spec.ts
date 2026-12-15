@@ -205,12 +205,15 @@ void describe('custom error with code and details', () => {
     const response = await request(bookingApplication).post('/bookings').send();
 
     assertEqual(409, response.statusCode);
-    assertDeepEqual(response.body, {
-      detail: 'Room room-1 is already booked',
-      status: 409,
-      title: 'Conflict',
-      type: 'about:blank',
-    });
+    assertDeepEqual(
+      {
+        detail: 'Room room-1 is already booked',
+        status: 409,
+        title: 'Conflict',
+        type: 'about:blank',
+      },
+      response.body,
+    );
   });
 
   void it('mapError adds code and details to the response', async () => {
@@ -231,14 +234,17 @@ void describe('custom error with code and details', () => {
     const response = await request(bookingApplication).post('/bookings').send();
 
     assertEqual(409, response.statusCode);
-    assertDeepEqual(response.body, {
-      detail: 'Room room-1 is already booked',
-      status: 409,
-      title: 'Conflict',
-      type: 'about:blank',
-      code: 'ROOM_ALREADY_BOOKED',
-      details: { roomId: 'room-1' },
-    });
+    assertDeepEqual(
+      {
+        detail: 'Room room-1 is already booked',
+        status: 409,
+        title: 'Conflict',
+        type: 'about:blank',
+        code: 'ROOM_ALREADY_BOOKED',
+        details: { roomId: 'room-1' },
+      },
+      response.body,
+    );
   });
 
   void it('mapError adds the cause code to the response', async () => {
@@ -280,15 +286,18 @@ void describe('custom error with code and details', () => {
     const response = await request(bookingApplication).post('/bookings').send();
 
     assertEqual(409, response.statusCode);
-    assertDeepEqual(response.body, {
-      detail: 'Room room-1 is already booked',
-      status: 409,
-      title: 'Conflict',
-      type: 'about:blank',
-      code: 'ROOM_ALREADY_BOOKED',
-      details: { roomId: 'room-1' },
-      cause: { code: 'STREAM_VERSION_CONFLICT' },
-    });
+    assertDeepEqual(
+      {
+        detail: 'Room room-1 is already booked',
+        status: 409,
+        title: 'Conflict',
+        type: 'about:blank',
+        code: 'ROOM_ALREADY_BOOKED',
+        details: { roomId: 'room-1' },
+        cause: { code: 'STREAM_VERSION_CONFLICT' },
+      },
+      response.body,
+    );
     assertEqual(false, response.text.includes('expected version'));
     assertEqual(false, response.text.includes('stack'));
   });

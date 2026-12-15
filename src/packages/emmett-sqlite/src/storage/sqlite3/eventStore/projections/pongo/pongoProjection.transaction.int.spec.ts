@@ -86,11 +86,14 @@ void describe('Pongo projection sharing the event store transaction', () => {
         { type: 'ProductItemAdded', data: { quantity: 3 } },
       ]);
 
-      assertDeepEqual(await summaryIn(collectionName, streamName), {
-        _id: streamName,
-        _version: 1n,
-        productItemsCount: 3,
-      });
+      assertDeepEqual(
+        {
+          _id: streamName,
+          _version: 1n,
+          productItemsCount: 3,
+        },
+        await summaryIn(collectionName, streamName),
+      );
     },
   );
 
@@ -107,11 +110,14 @@ void describe('Pongo projection sharing the event store transaction', () => {
       { type: 'ProductItemAdded', data: { quantity: 3 } },
     ]);
 
-    assertDeepEqual(await summaryIn(collectionName, streamName), {
-      _id: streamName,
-      _version: 1n,
-      productItemsCount: 3,
-    });
+    assertDeepEqual(
+      {
+        _id: streamName,
+        _version: 1n,
+        productItemsCount: 3,
+      },
+      await summaryIn(collectionName, streamName),
+    );
   });
 
   void it('rejects a nested transaction and rolls back when the caller disallows nesting', async () => {

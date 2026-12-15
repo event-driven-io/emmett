@@ -77,7 +77,7 @@ void describe('PostgreSQL event store consumer', () => {
 
       await consumer.start();
 
-      assertDeepEqual(handled, [1, 2]);
+      assertDeepEqual([1, 2], handled);
     });
 
     void it('does not close the injected source', async () => {
@@ -107,10 +107,10 @@ void describe('PostgreSQL event store consumer', () => {
       await consumer.start();
       await consumer.close();
 
-      assertEqual(closeCount, 0);
+      assertEqual(0, closeCount);
       assertEqual(
-        await source.readLastMessageCheckpoint(),
         ProcessorCheckpoint('1'),
+        await source.readLastMessageCheckpoint(),
       );
     });
 
@@ -127,8 +127,8 @@ void describe('PostgreSQL event store consumer', () => {
 
       const registered = consumer.reactor(processor);
 
-      assertEqual(registered, processor);
-      assertEqual(consumer.processors[0], processor);
+      assertEqual(processor, registered);
+      assertEqual(processor, consumer.processors[0]);
       await consumer.close();
     });
   });
@@ -146,9 +146,9 @@ void describe('PostgreSQL event store consumer', () => {
         await eventStore.close();
       });
 
-      assertEqual(typeof storeConsumer.projector, 'function');
-      assertEqual(typeof storeConsumer.reactor, 'function');
-      assertEqual(typeof storeConsumer.workflowProcessor, 'function');
+      assertEqual('function', typeof storeConsumer.projector);
+      assertEqual('function', typeof storeConsumer.reactor);
+      assertEqual('function', typeof storeConsumer.workflowProcessor);
     });
   });
 

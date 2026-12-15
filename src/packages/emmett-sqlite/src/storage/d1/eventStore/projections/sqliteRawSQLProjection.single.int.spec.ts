@@ -8,7 +8,7 @@ import {
 } from '@event-driven-io/emmett';
 import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { d1EventStoreDriver } from '../..';
 import type {
   DiscountApplied,
@@ -45,6 +45,7 @@ void describe('SQLite Projections', () => {
       script: 'export default { fetch() { return new Response("ok"); } }',
       d1Databases: { DB: 'test-db-id' },
     });
+    onTestFinished(() => mf.dispose());
     database = await mf.getD1Database('DB');
     shoppingCartId = `shoppingCart:${uuid()}:${uuid()}`;
 
@@ -53,10 +54,6 @@ void describe('SQLite Projections', () => {
       projection: shoppingCartShortInfoProjection,
       database,
     });
-  });
-
-  afterEach(async () => {
-    await mf.dispose();
   });
 
   void it('with empty given and raw when', () =>
@@ -198,10 +195,10 @@ void describe('SQLite Projections', () => {
       ])
       .then(() => {
         assertEqual(
-          evolveProjectionsDatabaseSchemaName,
           projectionsDatabaseSchemaName,
+          evolveProjectionsDatabaseSchemaName,
         );
-        assertEqual(evolveMigrationTableSchemaName, migrationSchemaName);
+        assertEqual(migrationSchemaName, evolveMigrationTableSchemaName);
         return Promise.resolve();
       });
   });
@@ -221,7 +218,7 @@ const rowExistsWithValues = async <T extends QueryResultRow>({
     ),
   );
 
-  assertDeepEqual(data, res);
+  assertDeepEqual(res, data);
 
   return true;
 };

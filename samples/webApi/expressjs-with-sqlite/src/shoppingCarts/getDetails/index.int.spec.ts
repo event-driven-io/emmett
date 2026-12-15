@@ -52,7 +52,7 @@ void describe('Shopping Cart Short Details Projection', () => {
         assertIsNotNull(result);
 
         const { openedAt, ...rest } = result;
-        assertEqual(openedAt?.toISOString(), now.toISOString());
+        assertEqual(now.toISOString(), openedAt?.toISOString());
         assertDeepEqual(rest, {
           id: shoppingCartId,
           clientId,

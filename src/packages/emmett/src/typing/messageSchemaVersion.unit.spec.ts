@@ -243,25 +243,31 @@ void describe('Message factories with schema version', () => {
     const result = event<V2>('ProductItemAdded', d2, 2);
 
     expectTypeOf(result).toEqualTypeOf<V2>();
-    assertDeepEqual(result, {
-      type: 'ProductItemAdded',
-      data: d2,
-      kind: 'Event',
-      schemaVersion: 2,
-    });
+    assertDeepEqual(
+      {
+        type: 'ProductItemAdded',
+        data: d2,
+        kind: 'Event',
+        schemaVersion: 2,
+      },
+      result,
+    );
   });
 
   void it('creates an event with metadata and the given schema version', () => {
     const result = event<V2m>('ProductItemAdded', d2, metadata, 2);
 
     expectTypeOf(result).toEqualTypeOf<V2m>();
-    assertDeepEqual(result, {
-      type: 'ProductItemAdded',
-      data: d2,
-      metadata,
-      kind: 'Event',
-      schemaVersion: 2,
-    });
+    assertDeepEqual(
+      {
+        type: 'ProductItemAdded',
+        data: d2,
+        metadata,
+        kind: 'Event',
+        schemaVersion: 2,
+      },
+      result,
+    );
   });
 
   void it('creates an unversioned event without schema version', () => {
@@ -269,42 +275,54 @@ void describe('Message factories with schema version', () => {
     const withMetadata = event<V1m>('ProductItemAdded', d1, metadata);
 
     expectTypeOf(result).toEqualTypeOf<V1>();
-    assertDeepEqual(result, {
-      type: 'ProductItemAdded',
-      data: d1,
-      kind: 'Event',
-    });
-    assertDeepEqual(withMetadata, {
-      type: 'ProductItemAdded',
-      data: d1,
-      metadata,
-      kind: 'Event',
-    });
+    assertDeepEqual(
+      {
+        type: 'ProductItemAdded',
+        data: d1,
+        kind: 'Event',
+      },
+      result,
+    );
+    assertDeepEqual(
+      {
+        type: 'ProductItemAdded',
+        data: d1,
+        metadata,
+        kind: 'Event',
+      },
+      withMetadata,
+    );
   });
 
   void it('creates an unversioned event with the optional schema version 1', () => {
     const result = event<V1>('ProductItemAdded', d1, 1);
 
     expectTypeOf(result).toEqualTypeOf<V1>();
-    assertDeepEqual(result, {
-      type: 'ProductItemAdded',
-      data: d1,
-      kind: 'Event',
-      schemaVersion: 1,
-    });
+    assertDeepEqual(
+      {
+        type: 'ProductItemAdded',
+        data: d1,
+        kind: 'Event',
+        schemaVersion: 1,
+      },
+      result,
+    );
   });
 
   void it('creates an unversioned event with metadata and the optional schema version 1', () => {
     const result = event<V1m>('ProductItemAdded', d1, metadata, 1);
 
     expectTypeOf(result).toEqualTypeOf<V1m>();
-    assertDeepEqual(result, {
-      type: 'ProductItemAdded',
-      data: d1,
-      metadata,
-      kind: 'Event',
-      schemaVersion: 1,
-    });
+    assertDeepEqual(
+      {
+        type: 'ProductItemAdded',
+        data: d1,
+        metadata,
+        kind: 'Event',
+        schemaVersion: 1,
+      },
+      result,
+    );
   });
 
   void it('rejects a schema version other than 1 for an unversioned event', () => {
@@ -316,12 +334,15 @@ void describe('Message factories with schema version', () => {
     const result = event<V1x>('ProductItemAdded', d1, 1);
 
     expectTypeOf(result).toEqualTypeOf<V1x>();
-    assertDeepEqual(result, {
-      type: 'ProductItemAdded',
-      data: d1,
-      kind: 'Event',
-      schemaVersion: 1,
-    });
+    assertDeepEqual(
+      {
+        type: 'ProductItemAdded',
+        data: d1,
+        kind: 'Event',
+        schemaVersion: 1,
+      },
+      result,
+    );
     // @ts-expect-error a type declared with version 1 takes only version 1
     event<V1x>('ProductItemAdded', d1, 2);
   });
@@ -343,93 +364,123 @@ void describe('Message factories with schema version', () => {
     const result = command<C2>('AddProductItem', d2, 2);
 
     expectTypeOf(result).toEqualTypeOf<C2>();
-    assertDeepEqual(result, {
-      type: 'AddProductItem',
-      data: d2,
-      kind: 'Command',
-      schemaVersion: 2,
-    });
+    assertDeepEqual(
+      {
+        type: 'AddProductItem',
+        data: d2,
+        kind: 'Command',
+        schemaVersion: 2,
+      },
+      result,
+    );
   });
 
   void it('creates a versioned command with the default metadata', () => {
     const result = command<C2>('AddProductItem', d2, { now }, 2);
 
     expectTypeOf(result).toEqualTypeOf<C2>();
-    assertDeepEqual(result, {
-      type: 'AddProductItem',
-      data: d2,
-      metadata: { now },
-      kind: 'Command',
-      schemaVersion: 2,
-    });
+    assertDeepEqual(
+      {
+        type: 'AddProductItem',
+        data: d2,
+        metadata: { now },
+        kind: 'Command',
+        schemaVersion: 2,
+      },
+      result,
+    );
   });
 
   void it('creates a versioned command without metadata when it is undefined', () => {
     const result = command<C2>('AddProductItem', d2, undefined, 2);
 
-    assertDeepEqual(result, {
-      type: 'AddProductItem',
-      data: d2,
-      kind: 'Command',
-      schemaVersion: 2,
-    });
+    assertDeepEqual(
+      {
+        type: 'AddProductItem',
+        data: d2,
+        kind: 'Command',
+        schemaVersion: 2,
+      },
+      result,
+    );
   });
 
   void it('creates a versioned command with declared metadata', () => {
     const result = command<C2m>('AddProductItem', d2, metadata, 2);
 
     expectTypeOf(result).toEqualTypeOf<C2m>();
-    assertDeepEqual(result, {
-      type: 'AddProductItem',
-      data: d2,
-      metadata,
-      kind: 'Command',
-      schemaVersion: 2,
-    });
+    assertDeepEqual(
+      {
+        type: 'AddProductItem',
+        data: d2,
+        metadata,
+        kind: 'Command',
+        schemaVersion: 2,
+      },
+      result,
+    );
   });
 
   void it('creates an unversioned command without schema version', () => {
-    assertDeepEqual(command<C1>('AddProductItem', d1), {
-      type: 'AddProductItem',
-      data: d1,
-      kind: 'Command',
-    });
-    assertDeepEqual(command<C1>('AddProductItem', d1, { now }), {
-      type: 'AddProductItem',
-      data: d1,
-      metadata: { now },
-      kind: 'Command',
-    });
-    assertDeepEqual(command<C1>('AddProductItem', d1, undefined), {
-      type: 'AddProductItem',
-      data: d1,
-      kind: 'Command',
-    });
+    assertDeepEqual(
+      {
+        type: 'AddProductItem',
+        data: d1,
+        kind: 'Command',
+      },
+      command<C1>('AddProductItem', d1),
+    );
+    assertDeepEqual(
+      {
+        type: 'AddProductItem',
+        data: d1,
+        metadata: { now },
+        kind: 'Command',
+      },
+      command<C1>('AddProductItem', d1, { now }),
+    );
+    assertDeepEqual(
+      {
+        type: 'AddProductItem',
+        data: d1,
+        kind: 'Command',
+      },
+      command<C1>('AddProductItem', d1, undefined),
+    );
   });
 
   void it('creates an unversioned command with the optional schema version 1', () => {
     const result = command<C1>('AddProductItem', d1, 1);
 
     expectTypeOf(result).toEqualTypeOf<C1>();
-    assertDeepEqual(result, {
-      type: 'AddProductItem',
-      data: d1,
-      kind: 'Command',
-      schemaVersion: 1,
-    });
-    assertDeepEqual(command<C1>('AddProductItem', d1, { now }, 1), {
-      type: 'AddProductItem',
-      data: d1,
-      metadata: { now },
-      kind: 'Command',
-      schemaVersion: 1,
-    });
-    assertDeepEqual(command<C1>('AddProductItem', d1, undefined, 1), {
-      type: 'AddProductItem',
-      data: d1,
-      kind: 'Command',
-      schemaVersion: 1,
-    });
+    assertDeepEqual(
+      {
+        type: 'AddProductItem',
+        data: d1,
+        kind: 'Command',
+        schemaVersion: 1,
+      },
+      result,
+    );
+    assertDeepEqual(
+      {
+        type: 'AddProductItem',
+        data: d1,
+        metadata: { now },
+        kind: 'Command',
+        schemaVersion: 1,
+      },
+      command<C1>('AddProductItem', d1, { now }, 1),
+    );
+    assertDeepEqual(
+      {
+        type: 'AddProductItem',
+        data: d1,
+        kind: 'Command',
+        schemaVersion: 1,
+      },
+      command<C1>('AddProductItem', d1, undefined, 1),
+    );
   });
 
   void it('rejects command calls that do not match the declared schema version', () => {
@@ -467,33 +518,45 @@ void describe('Message factories with schema version', () => {
     );
 
     expectTypeOf(versionedEvent).toEqualTypeOf<V2>();
-    assertDeepEqual(versionedEvent, {
-      type: 'ProductItemAdded',
-      data: d2,
-      kind: 'Event',
-      schemaVersion: 2,
-    });
-    assertDeepEqual(versionedCommand, {
-      type: 'AddProductItem',
-      data: d2,
-      kind: 'Command',
-      schemaVersion: 2,
-    });
-    assertDeepEqual(withMetadata, {
-      type: 'ProductItemAdded',
-      data: d2,
-      metadata,
-      kind: 'Event',
-      schemaVersion: 2,
-    });
+    assertDeepEqual(
+      {
+        type: 'ProductItemAdded',
+        data: d2,
+        kind: 'Event',
+        schemaVersion: 2,
+      },
+      versionedEvent,
+    );
+    assertDeepEqual(
+      {
+        type: 'AddProductItem',
+        data: d2,
+        kind: 'Command',
+        schemaVersion: 2,
+      },
+      versionedCommand,
+    );
+    assertDeepEqual(
+      {
+        type: 'ProductItemAdded',
+        data: d2,
+        metadata,
+        kind: 'Event',
+        schemaVersion: 2,
+      },
+      withMetadata,
+    );
   });
 
   void it('creates an unversioned message without schema version', () => {
-    assertDeepEqual(message<V1>('Event', 'ProductItemAdded', d1), {
-      type: 'ProductItemAdded',
-      data: d1,
-      kind: 'Event',
-    });
+    assertDeepEqual(
+      {
+        type: 'ProductItemAdded',
+        data: d1,
+        kind: 'Event',
+      },
+      message<V1>('Event', 'ProductItemAdded', d1),
+    );
   });
 
   void it('rejects message calls that do not match the declared schema version', () => {
@@ -505,12 +568,15 @@ void describe('Message factories with schema version', () => {
     const result = message<V1>('Event', 'ProductItemAdded', d1, 1);
 
     expectTypeOf(result).toEqualTypeOf<V1>();
-    assertDeepEqual(result, {
-      type: 'ProductItemAdded',
-      data: d1,
-      kind: 'Event',
-      schemaVersion: 1,
-    });
+    assertDeepEqual(
+      {
+        type: 'ProductItemAdded',
+        data: d1,
+        kind: 'Event',
+        schemaVersion: 1,
+      },
+      result,
+    );
   });
 
   void it('rejects a schema version other than 1 for unversioned commands, messages and events with metadata', () => {
@@ -574,16 +640,19 @@ void describe('Versioned shopping cart messages', () => {
     };
     // #endregion command-schema-version-literal
 
-    assertDeepEqual(productItemOf(addProductItem), {
-      productId: 'shoes-1',
-      quantity: 2,
-    });
     assertDeepEqual(
+      {
+        productId: 'shoes-1',
+        quantity: 2,
+      },
+      productItemOf(addProductItem),
+    );
+    assertDeepEqual(
+      { productId: 'shoes-1', quantity: 2 },
       productItemOf({
         type: 'AddProductItem',
         data: { productId: 'shoes-1', quantity: 2 },
       }),
-      { productId: 'shoes-1', quantity: 2 },
     );
   });
 
@@ -599,13 +668,16 @@ void describe('Versioned shopping cart messages', () => {
     );
     // #endregion command-schema-version-factory
 
-    assertDeepEqual(addProductItem, {
-      type: 'AddProductItem',
-      data: { productItem: { productId: 'shoes-1', quantity: 2 } },
-      metadata: { now },
-      kind: 'Command',
-      schemaVersion: 2,
-    });
+    assertDeepEqual(
+      {
+        type: 'AddProductItem',
+        data: { productItem: { productId: 'shoes-1', quantity: 2 } },
+        metadata: { now },
+        kind: 'Command',
+        schemaVersion: 2,
+      },
+      addProductItem,
+    );
   });
 
   void it('creates a versioned event with the event factory', () => {
@@ -617,11 +689,14 @@ void describe('Versioned shopping cart messages', () => {
     );
     // #endregion event-schema-version-factory
 
-    assertDeepEqual(productItemAdded, {
-      type: 'ProductItemAdded',
-      data: { productItem: { productId: 'shoes-1', quantity: 2 } },
-      kind: 'Event',
-      schemaVersion: 2,
-    });
+    assertDeepEqual(
+      {
+        type: 'ProductItemAdded',
+        data: { productItem: { productId: 'shoes-1', quantity: 2 } },
+        kind: 'Event',
+        schemaVersion: 2,
+      },
+      productItemAdded,
+    );
   });
 });

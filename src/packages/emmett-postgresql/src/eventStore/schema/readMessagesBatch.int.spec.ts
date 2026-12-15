@@ -601,8 +601,8 @@ void describe('reading messages in batches', () => {
     });
 
     assertDeepEqual(
-      messages.map((message) => message.metadata.timestamp),
       [stored],
+      messages.map((message) => message.metadata.timestamp),
     );
   });
 
@@ -651,10 +651,13 @@ void describe('reading messages in batches', () => {
         timestamp: timestamps[index],
       };
     };
-    assertDeepEqual<unknown[]>(read, [
-      { ...command, schemaVersion: 1, metadata: recordedMetadata(0) },
-      { ...event, schemaVersion: 1, metadata: recordedMetadata(1) },
-    ]);
+    assertDeepEqual<unknown[]>(
+      [
+        { ...command, schemaVersion: 1, metadata: recordedMetadata(0) },
+        { ...event, schemaVersion: 1, metadata: recordedMetadata(1) },
+      ],
+      read,
+    );
   });
 
   void describe('on a 0.43.0-rc.2 store', () => {
@@ -744,7 +747,7 @@ void describe('reading messages in batches', () => {
 
       const messages = await readMessages();
 
-      assertDeepEqual(messages, [{ ...expected, schemaVersion: 2 }]);
+      assertDeepEqual([{ ...expected, schemaVersion: 2 }], messages);
     });
 
     void it('reads schema version 1 when message metadata has no schema version', async () => {
@@ -752,7 +755,7 @@ void describe('reading messages in batches', () => {
 
       const messages = await readMessages();
 
-      assertDeepEqual(messages, [{ ...expected, schemaVersion: 1 }]);
+      assertDeepEqual([{ ...expected, schemaVersion: 1 }], messages);
     });
 
     void it('reads version 1 when the metadata version is not numeric', async () => {
@@ -763,7 +766,7 @@ void describe('reading messages in batches', () => {
 
       const messages = await readMessages();
 
-      assertDeepEqual(messages, [{ ...expected, schemaVersion: 1 }]);
+      assertDeepEqual([{ ...expected, schemaVersion: 1 }], messages);
     });
 
     void it('reads the metadata schema version when the stored schema version is not numeric', async () => {
@@ -774,7 +777,7 @@ void describe('reading messages in batches', () => {
 
       const messages = await readMessages();
 
-      assertDeepEqual(messages, [{ ...expected, schemaVersion: 3 }]);
+      assertDeepEqual([{ ...expected, schemaVersion: 3 }], messages);
     });
   });
 });

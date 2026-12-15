@@ -82,12 +82,8 @@ void describe('MongoDB event store started consumer', () => {
   });
 
   afterAll(async () => {
-    try {
-      await eventStore.close();
-      await database.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await eventStore.close();
+    await database.close();
   });
 
   const collectingProjection = (
@@ -157,8 +153,8 @@ void describe('MongoDB event store started consumer', () => {
         (event) => event.metadata.streamName === streamName,
       );
       assertDeepEqual(
-        withoutSubscriptionCheckpoint(received),
         withoutSubscriptionCheckpoint(stored),
+        withoutSubscriptionCheckpoint(received),
       );
     });
 
@@ -231,8 +227,8 @@ void describe('MongoDB event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<NumberRecorded>(streamName);
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(result),
           withoutSubscriptionCheckpoint(stored.slice(0, 1)),
+          withoutSubscriptionCheckpoint(result),
         );
       },
     );
@@ -289,8 +285,8 @@ void describe('MongoDB event store started consumer', () => {
       const { events: otherStored } =
         await eventStore.readStream<GuestStayEvent>(otherStreamName);
       assertDeepEqual(
-        withoutSubscriptionCheckpoint(result),
         withoutSubscriptionCheckpoint([...stored, ...otherStored]),
+        withoutSubscriptionCheckpoint(result),
       );
     });
 
@@ -337,8 +333,8 @@ void describe('MongoDB event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(result),
           withoutSubscriptionCheckpoint(stored),
+          withoutSubscriptionCheckpoint(result),
         );
       },
     );
@@ -423,8 +419,8 @@ void describe('MongoDB event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(result),
           withoutSubscriptionCheckpoint(stored.slice(initialEvents.length)),
+          withoutSubscriptionCheckpoint(result),
         );
       },
     );
@@ -481,8 +477,8 @@ void describe('MongoDB event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(result),
           withoutSubscriptionCheckpoint(stored),
+          withoutSubscriptionCheckpoint(result),
         );
       },
     );
@@ -567,8 +563,8 @@ void describe('MongoDB event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(result),
           withoutSubscriptionCheckpoint(stored.slice(initialEvents.length)),
+          withoutSubscriptionCheckpoint(result),
         );
       },
     );
@@ -625,8 +621,8 @@ void describe('MongoDB event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(result),
           withoutSubscriptionCheckpoint(stored.slice(initialEvents.length)),
+          withoutSubscriptionCheckpoint(result),
         );
       },
     );
@@ -676,8 +672,8 @@ void describe('MongoDB event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(result),
           withoutSubscriptionCheckpoint(stored),
+          withoutSubscriptionCheckpoint(result),
         );
       },
     );
@@ -743,12 +739,12 @@ void describe('MongoDB event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(firstEnd),
           withoutSubscriptionCheckpoint(stored.slice(-newEvents.length)),
+          withoutSubscriptionCheckpoint(firstEnd),
         );
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(secondEnd),
           withoutSubscriptionCheckpoint(stored.slice(-newEvents.length)),
+          withoutSubscriptionCheckpoint(secondEnd),
         );
       },
     );
@@ -805,10 +801,10 @@ void describe('MongoDB event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(fromEnd),
           withoutSubscriptionCheckpoint(
             stored.slice(-(firstAppend.length + secondAppend.length)),
           ),
+          withoutSubscriptionCheckpoint(fromEnd),
         );
       },
     );
@@ -864,10 +860,10 @@ void describe('MongoDB event store started consumer', () => {
         const { events: firstRunStored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(result),
           withoutSubscriptionCheckpoint(
             firstRunStored.slice(initialEvents.length),
           ),
+          withoutSubscriptionCheckpoint(result),
         );
         await consumer.stop();
 
@@ -890,10 +886,10 @@ void describe('MongoDB event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(result),
           withoutSubscriptionCheckpoint(
             stored.slice(initialEvents.length + firstBatch.length),
           ),
+          withoutSubscriptionCheckpoint(result),
         );
       },
     );
@@ -968,10 +964,10 @@ void describe('MongoDB event store started consumer', () => {
         const { events: firstRunStored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(result),
           withoutSubscriptionCheckpoint(
             firstRunStored.slice(initialEvents.length),
           ),
+          withoutSubscriptionCheckpoint(result),
         );
 
         await firstConsumer.close();
@@ -1007,10 +1003,10 @@ void describe('MongoDB event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(result),
           withoutSubscriptionCheckpoint(
             stored.slice(initialEvents.length + firstBatch.length),
           ),
+          withoutSubscriptionCheckpoint(result),
         );
       },
     );
@@ -1111,12 +1107,12 @@ void describe('MongoDB event store started consumer', () => {
             startFrom === 'BEGINNING' ? stored : stored.slice(firstRunEnd);
 
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(firstRun),
             withoutSubscriptionCheckpoint(expectedFirstRun),
+            withoutSubscriptionCheckpoint(firstRun),
           );
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(secondRun),
             withoutSubscriptionCheckpoint(expectedSecondRun),
+            withoutSubscriptionCheckpoint(secondRun),
           );
         },
       );
@@ -1217,12 +1213,12 @@ void describe('MongoDB event store started consumer', () => {
             startFrom === 'BEGINNING' ? stored : stored.slice(firstRunEnd);
 
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(firstRun),
             withoutSubscriptionCheckpoint(expectedFirstRun),
+            withoutSubscriptionCheckpoint(firstRun),
           );
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(secondRun),
             withoutSubscriptionCheckpoint(expectedSecondRun),
+            withoutSubscriptionCheckpoint(secondRun),
           );
         },
       );
@@ -1278,10 +1274,10 @@ void describe('MongoDB event store started consumer', () => {
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
-          withoutSubscriptionCheckpoint(result),
           withoutSubscriptionCheckpoint(
             stored.filter((event) => event.type === 'GuestCheckedIn'),
           ),
+          withoutSubscriptionCheckpoint(result),
         );
       },
     );
@@ -1379,12 +1375,12 @@ void describe('MongoDB event store started consumer', () => {
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(resumedProcessorResult),
             withoutSubscriptionCheckpoint(stored.slice(1)),
+            withoutSubscriptionCheckpoint(resumedProcessorResult),
           );
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(newProcessorResult),
             withoutSubscriptionCheckpoint(stored),
+            withoutSubscriptionCheckpoint(newProcessorResult),
           );
         },
       );
@@ -1461,12 +1457,12 @@ void describe('MongoDB event store started consumer', () => {
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(firstResult),
             withoutSubscriptionCheckpoint(stored),
+            withoutSubscriptionCheckpoint(firstResult),
           );
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(secondResult),
             withoutSubscriptionCheckpoint(stored),
+            withoutSubscriptionCheckpoint(secondResult),
           );
         },
       );
@@ -1540,8 +1536,8 @@ void describe('MongoDB event store started consumer', () => {
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(result),
             withoutSubscriptionCheckpoint(stored.slice(1)),
+            withoutSubscriptionCheckpoint(result),
           );
         },
       );
@@ -1612,12 +1608,12 @@ void describe('MongoDB event store started consumer', () => {
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(fromBeginning),
             withoutSubscriptionCheckpoint(stored),
+            withoutSubscriptionCheckpoint(fromBeginning),
           );
           assertDeepEqual(
-            withoutSubscriptionCheckpoint(fromEnd),
             withoutSubscriptionCheckpoint(stored.slice(initialEvents.length)),
+            withoutSubscriptionCheckpoint(fromEnd),
           );
         },
       );
@@ -1728,7 +1724,7 @@ void describe('MongoDB event store started consumer', () => {
             consumer: (store) => store.consumer(),
           });
 
-        assertDeepEqual(committed, [orderStreamName]);
+        assertDeepEqual([orderStreamName], committed);
       },
     );
 
@@ -1742,7 +1738,7 @@ void describe('MongoDB event store started consumer', () => {
             reactorConnection: (client) => ({ client }),
           });
 
-        assertDeepEqual(committed, [orderStreamName]);
+        assertDeepEqual([orderStreamName], committed);
       },
     );
 
@@ -1764,7 +1760,7 @@ void describe('MongoDB event store started consumer', () => {
             }),
           });
 
-        assertDeepEqual(committed, [orderStreamName]);
+        assertDeepEqual([orderStreamName], committed);
       },
     );
 
@@ -1786,16 +1782,20 @@ void describe('MongoDB event store started consumer', () => {
             }),
           });
 
-        assertDeepEqual(committed, []);
-        assertDeepEqual(appended, [
-          { type: 'GuestCheckedOut', data: { guestId } },
-        ]);
-        assertDeepEqual(sessionConnections, [
-          {
-            connectionString,
-            clientOptions: { directConnection: true, appName: 'reactor' },
-          },
-        ]);
+        assertDeepEqual([], committed);
+        assertDeepEqual(
+          [{ type: 'GuestCheckedOut', data: { guestId } }],
+          appended,
+        );
+        assertDeepEqual(
+          [
+            {
+              connectionString,
+              clientOptions: { directConnection: true, appName: 'reactor' },
+            },
+          ],
+          sessionConnections,
+        );
       },
     );
 
@@ -1842,18 +1842,21 @@ void describe('MongoDB event store started consumer', () => {
           streamName,
           orderStreamName,
         );
-        assertDeepEqual(actual, [
-          {
-            type: 'GuestCheckedIn',
-            kind: 'Event',
-            schemaVersion: 1,
-            data: { guestId },
-            streamName: orderStreamName,
-            streamPosition: 1n,
-            correlationId: handled.metadata.correlationId,
-            causationId: handled.metadata.messageId,
-          },
-        ]);
+        assertDeepEqual(
+          [
+            {
+              type: 'GuestCheckedIn',
+              kind: 'Event',
+              schemaVersion: 1,
+              data: { guestId },
+              streamName: orderStreamName,
+              streamPosition: 1n,
+              correlationId: handled.metadata.correlationId,
+              causationId: handled.metadata.messageId,
+            },
+          ],
+          actual,
+        );
       },
     );
 
@@ -1913,21 +1916,24 @@ void describe('MongoDB event store started consumer', () => {
         );
         const { events: inConsumerStore } =
           await eventStore.readStream<GuestStayEvent>(orderStreamName);
-        assertEqual(sessionClients.length, 1);
+        assertEqual(1, sessionClients.length);
         assertOk(sessionClients[0] === reactorClient);
-        assertDeepEqual(inConsumerStore, []);
-        assertDeepEqual(actual, [
-          {
-            type: 'GuestCheckedIn',
-            kind: 'Event',
-            schemaVersion: 1,
-            data: { guestId },
-            streamName: orderStreamName,
-            streamPosition: 1n,
-            correlationId: handled.metadata.correlationId,
-            causationId: handled.metadata.messageId,
-          },
-        ]);
+        assertDeepEqual([], inConsumerStore);
+        assertDeepEqual(
+          [
+            {
+              type: 'GuestCheckedIn',
+              kind: 'Event',
+              schemaVersion: 1,
+              data: { guestId },
+              streamName: orderStreamName,
+              streamPosition: 1n,
+              correlationId: handled.metadata.correlationId,
+              causationId: handled.metadata.messageId,
+            },
+          ],
+          actual,
+        );
       },
     );
 
@@ -1983,10 +1989,10 @@ void describe('MongoDB event store started consumer', () => {
           await eventStore.readStream<GuestStayEvent>(orderStreamName);
         const { events: onReactorServer } =
           await reactorStore.readStream<GuestStayEvent>(orderStreamName);
-        assertDeepEqual(onConsumerServer, []);
+        assertDeepEqual([], onConsumerServer);
         assertDeepEqual(
-          onReactorServer.map(({ type, data }) => ({ type, data })),
           [{ type: 'GuestCheckedOut', data: { guestId } }],
+          onReactorServer.map(({ type, data }) => ({ type, data })),
         );
       },
     );
@@ -2075,7 +2081,7 @@ void describe('MongoDB event store started consumer', () => {
 
         const calls = outputs.reduce((sum, o) => sum + o.mock.calls.length, 0);
 
-        assertEqual(calls, 0);
+        assertEqual(0, calls);
       },
     );
   });
@@ -2225,12 +2231,12 @@ void describe('MongoDB event store started consumer', () => {
           })
           .then(({ result }) =>
             assertDeepEqual(
+              [],
               result.filter(
                 (name) =>
                   name === EmmettMetrics.processor.lag.count.name ||
                   name === EmmettMetrics.processor.lag.duration.name,
               ),
-              [],
             ),
           );
       },

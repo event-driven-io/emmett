@@ -31,10 +31,13 @@ void describe('EventStoreDB processor checkpointer', () => {
       processorId: uuid(),
     });
 
-    assertDeepEqual(checkpoint, {
-      lastCheckpoint: null,
-      storeRevision: null,
-    });
+    assertDeepEqual(
+      {
+        lastCheckpoint: null,
+        storeRevision: null,
+      },
+      checkpoint,
+    );
   });
 
   void it('stores and reads checkpoints using the stream revision for concurrency', async () => {
@@ -51,11 +54,14 @@ void describe('EventStoreDB processor checkpointer', () => {
       previousCheckpoint: initial,
     });
 
-    assertDeepEqual(firstStore, {
-      success: true,
-      newCheckpoint: firstPosition,
-      storeRevision: 0n,
-    });
+    assertDeepEqual(
+      {
+        success: true,
+        newCheckpoint: firstPosition,
+        storeRevision: 0n,
+      },
+      firstStore,
+    );
 
     if (!firstStore.success) return;
 
@@ -68,17 +74,20 @@ void describe('EventStoreDB processor checkpointer', () => {
       },
     });
 
-    assertDeepEqual(secondStore, {
-      success: true,
-      newCheckpoint: secondPosition,
-      storeRevision: 1n,
-    });
     assertDeepEqual(
-      await readEventStoreDBProcessorCheckpoint(client, { processorId }),
+      {
+        success: true,
+        newCheckpoint: secondPosition,
+        storeRevision: 1n,
+      },
+      secondStore,
+    );
+    assertDeepEqual(
       {
         lastCheckpoint: secondPosition,
         storeRevision: 1n,
       },
+      await readEventStoreDBProcessorCheckpoint(client, { processorId }),
     );
 
     const streamName = getEventStoreDBCheckpointStreamName({ processorId });
@@ -87,8 +96,8 @@ void describe('EventStoreDB processor checkpointer', () => {
     for await (const event of client.readStream(streamName))
       storedEvents.push(event);
 
-    assertEqual(metadata.metadata?.maxCount, 1);
-    assertEqual(storedEvents.length, 1);
+    assertEqual(1, metadata.metadata?.maxCount);
+    assertEqual(1, storedEvents.length);
   });
 
   void it('returns MISMATCH when another checkpointer stores first', async () => {
@@ -108,8 +117,8 @@ void describe('EventStoreDB processor checkpointer', () => {
       previousCheckpoint: initial,
     });
 
-    assertEqual(winner.success, true);
-    assertDeepEqual(staleStore, { success: false, reason: 'MISMATCH' });
+    assertEqual(true, winner.success);
+    assertDeepEqual({ success: false, reason: 'MISMATCH' }, staleStore);
   });
 
   void it('retains the stream revision when resetting to a null checkpoint', async () => {
@@ -123,19 +132,22 @@ void describe('EventStoreDB processor checkpointer', () => {
       previousCheckpoint: initial,
     });
 
-    assertEqual(stored.success, true);
+    assertEqual(true, stored.success);
 
     const reset = await resetEventStoreDBProcessorCheckpoint(client, {
       processorId,
     });
 
-    assertDeepEqual(reset, {
-      lastCheckpoint: null,
-      storeRevision: 1n,
-    });
     assertDeepEqual(
-      await readEventStoreDBProcessorCheckpoint(client, { processorId }),
+      {
+        lastCheckpoint: null,
+        storeRevision: 1n,
+      },
       reset,
+    );
+    assertDeepEqual(
+      reset,
+      await readEventStoreDBProcessorCheckpoint(client, { processorId }),
     );
 
     const storedAfterReset = await storeEventStoreDBProcessorCheckpoint(
@@ -147,11 +159,14 @@ void describe('EventStoreDB processor checkpointer', () => {
       },
     );
 
-    assertDeepEqual(storedAfterReset, {
-      success: true,
-      newCheckpoint: ProcessorCheckpoint('30'),
-      storeRevision: 2n,
-    });
+    assertDeepEqual(
+      {
+        success: true,
+        newCheckpoint: ProcessorCheckpoint('30'),
+        storeRevision: 2n,
+      },
+      storedAfterReset,
+    );
   });
 
   void it('stores checkpoints independently for each processor partition', async () => {
@@ -176,17 +191,17 @@ void describe('EventStoreDB processor checkpointer', () => {
       ),
     });
 
-    assertEqual(firstStore.success, true);
-    assertEqual(secondStore.success, true);
+    assertEqual(true, firstStore.success);
+    assertEqual(true, secondStore.success);
     assertEqual(
+      ProcessorCheckpoint('10'),
       (await readEventStoreDBProcessorCheckpoint(client, firstPartition))
         .lastCheckpoint,
-      ProcessorCheckpoint('10'),
     );
     assertEqual(
+      ProcessorCheckpoint('20'),
       (await readEventStoreDBProcessorCheckpoint(client, secondPartition))
         .lastCheckpoint,
-      ProcessorCheckpoint('20'),
     );
   });
 
@@ -234,10 +249,10 @@ void describe('EventStoreDB processor checkpointer', () => {
       { session: { client } },
     );
 
-    assertDeepEqual(stored, { success: true, newCheckpoint: checkpoint });
+    assertDeepEqual({ success: true, newCheckpoint: checkpoint }, stored);
     assertDeepEqual(
-      await secondCheckpointer.read({ processorId }, { session: { client } }),
       { lastCheckpoint: checkpoint },
+      await secondCheckpointer.read({ processorId }, { session: { client } }),
     );
   });
 
@@ -295,12 +310,12 @@ void describe('EventStoreDB processor checkpointer', () => {
       { session: { client } },
     );
 
-    assertEqual(await readLastCheckpointedAt(), storedAt.toISOString());
+    assertEqual(storedAt.toISOString(), await readLastCheckpointedAt());
 
     now = resetAt.getTime();
     await checkpointer.reset({ processorId }, { session: { client } });
 
-    assertEqual(await readLastCheckpointedAt(), resetAt.toISOString());
+    assertEqual(resetAt.toISOString(), await readLastCheckpointedAt());
   });
 
   void describe('eventStoreDBCheckpointer.reset', () => {
@@ -354,8 +369,8 @@ void describe('EventStoreDB processor checkpointer', () => {
         { session: { client } },
       );
 
-      assertDeepEqual(resetResult, { success: true, newCheckpoint: pos1 });
-      assertDeepEqual(afterReset, { lastCheckpoint: pos1 });
+      assertDeepEqual({ success: true, newCheckpoint: pos1 }, resetResult);
+      assertDeepEqual({ lastCheckpoint: pos1 }, afterReset);
     });
 
     void it.each([
@@ -394,8 +409,8 @@ void describe('EventStoreDB processor checkpointer', () => {
           { session: { client } },
         );
 
-        assertDeepEqual(resetResult, { success: true, newCheckpoint: null });
-        assertDeepEqual(afterReset, { lastCheckpoint: null });
+        assertDeepEqual({ success: true, newCheckpoint: null }, resetResult);
+        assertDeepEqual({ lastCheckpoint: null }, afterReset);
       },
     );
 
@@ -414,11 +429,14 @@ void describe('EventStoreDB processor checkpointer', () => {
         processorId,
       });
 
-      assertDeepEqual(resetResult, { success: true, newCheckpoint: null });
-      assertDeepEqual(storedAfter, {
-        lastCheckpoint: null,
-        storeRevision: null,
-      });
+      assertDeepEqual({ success: true, newCheckpoint: null }, resetResult);
+      assertDeepEqual(
+        {
+          lastCheckpoint: null,
+          storeRevision: null,
+        },
+        storedAfter,
+      );
     });
 
     void it('sets an explicit position when no checkpoint stream exists yet', async () => {
@@ -443,8 +461,8 @@ void describe('EventStoreDB processor checkpointer', () => {
       const explicitMetadata =
         await client.getStreamMetadata(explicitStreamName);
 
-      assertDeepEqual(resetResult, { success: true, newCheckpoint: pos1 });
-      assertDeepEqual(afterReset, { lastCheckpoint: pos1 });
+      assertDeepEqual({ success: true, newCheckpoint: pos1 }, resetResult);
+      assertDeepEqual({ lastCheckpoint: pos1 }, afterReset);
       assertEqual(1, explicitMetadata.metadata?.maxCount);
     });
 
@@ -487,8 +505,8 @@ void describe('EventStoreDB processor checkpointer', () => {
           { session: { client } },
         );
 
-        assertDeepEqual(resetResult, { success: false, reason: 'MISMATCH' });
-        assertDeepEqual(afterReset, { lastCheckpoint: pos3 });
+        assertDeepEqual({ success: false, reason: 'MISMATCH' }, resetResult);
+        assertDeepEqual({ lastCheckpoint: pos3 }, afterReset);
       },
     );
 
@@ -524,8 +542,8 @@ void describe('EventStoreDB processor checkpointer', () => {
         { session: { client } },
       );
 
-      assertDeepEqual(resetResult, { success: true, newCheckpoint: pos1 });
-      assertDeepEqual(afterReset, { lastCheckpoint: pos1 });
+      assertDeepEqual({ success: true, newCheckpoint: pos1 }, resetResult);
+      assertDeepEqual({ lastCheckpoint: pos1 }, afterReset);
     });
 
     void it('causes a subsequent store using the pre-reset checkpoint to return MISMATCH', async () => {
@@ -570,8 +588,8 @@ void describe('EventStoreDB processor checkpointer', () => {
         { session: { client } },
       );
 
-      assertDeepEqual(staleStore, { success: false, reason: 'MISMATCH' });
-      assertDeepEqual(storedAfter, { lastCheckpoint: pos1 });
+      assertDeepEqual({ success: false, reason: 'MISMATCH' }, staleStore);
+      assertDeepEqual({ lastCheckpoint: pos1 }, storedAfter);
     });
   });
 });

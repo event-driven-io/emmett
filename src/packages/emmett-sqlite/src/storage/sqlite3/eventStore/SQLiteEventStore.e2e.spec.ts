@@ -92,7 +92,7 @@ void describe('SQLiteEventStore', () => {
       })
       .then(({ spans }) => {
         // Then
-        assertDeepEqual(handled, [['ItemAdded'], ['CartOpened']]);
+        assertDeepEqual([['ItemAdded'], ['CartOpened']], handled);
         for (const index of [0, 1]) {
           spans
             .hasSingleSpanNamed('emmett.stream.append')
@@ -259,8 +259,8 @@ void describe('SQLiteEventStore', () => {
 
       const { events } = await eventStore.readStream(streamName);
       assertDeepEqual(
-        events.map(({ type, data }) => ({ type, data })),
         [added],
+        events.map(({ type, data }) => ({ type, data })),
       );
     });
 
@@ -490,7 +490,7 @@ void describe('SQLiteEventStore', () => {
       { type: 'ProductItemAdded', data: { productItem } },
     ]);
 
-    assertEqual(savedEvents.length, 1);
+    assertEqual(1, savedEvents.length);
   });
 
   void it('should pass the stream positions of the appended events to the onBeforeCommit hook', async () => {
@@ -527,7 +527,7 @@ void describe('SQLiteEventStore', () => {
       { type: 'DiscountApplied', data: { percent: 10, couponId: uuid() } },
     ]);
 
-    assertDeepEqual(streamPositions, [1n, 2n, 3n]);
+    assertDeepEqual([1n, 2n, 3n], streamPositions);
   });
 
   void it('should pass the stream positions of the appended events to inline projections', async () => {
@@ -569,7 +569,7 @@ void describe('SQLiteEventStore', () => {
       { type: 'DiscountApplied', data: { percent: 10, couponId: uuid() } },
     ]);
 
-    assertDeepEqual(streamPositions, [1n, 2n, 3n]);
+    assertDeepEqual([1n, 2n, 3n], streamPositions);
   });
 
   void it('inline projections and the onBeforeCommit hook receive the appended messages with their top-level schema version', async () => {
@@ -640,8 +640,8 @@ void describe('SQLiteEventStore', () => {
     const { events } = await eventStore.readStream(shoppingCartId);
 
     assertDeepEqual(
-      events.map((event) => event.schemaVersion),
       [2, 1, 2],
+      events.map((event) => event.schemaVersion),
     );
     assertTrue(events.every((event) => !('schemaVersion' in event.metadata)));
     const beforeCommit = events.map(
@@ -657,8 +657,8 @@ void describe('SQLiteEventStore', () => {
         metadata,
       }),
     );
-    assertDeepEqual(projected, beforeCommit);
-    assertDeepEqual(hooked, beforeCommit);
+    assertDeepEqual(beforeCommit, projected);
+    assertDeepEqual(beforeCommit, hooked);
   });
 
   void it('should record observability while appending', async () => {
@@ -732,7 +732,6 @@ void describe('SQLiteEventStore', () => {
           result.events[0]!.metadata;
 
         assertDeepEqual(
-          { messageId, correlationId, causationId, traceId, spanId },
           {
             messageId: 'appended-message',
             correlationId: 'generated-correlation',
@@ -741,6 +740,7 @@ void describe('SQLiteEventStore', () => {
             traceId: 'append-trace',
             spanId: 'append-span',
           },
+          { messageId, correlationId, causationId, traceId, spanId },
         );
       });
   });
@@ -781,11 +781,11 @@ void describe('SQLiteEventStore', () => {
         const { correlationId, causationId } = result.events[0]!.metadata;
 
         assertDeepEqual(
-          { correlationId, causationId },
           {
             correlationId: 'seeded-correlation',
             causationId: 'triggering-message',
           },
+          { correlationId, causationId },
         );
       });
   });
@@ -1031,10 +1031,13 @@ void describe('SQLiteEventStore', () => {
             spans.find(
               (span) => span.name === `emmett.stream.message.append ${type}`,
             )!.ownContext;
-          assertDeepEqual(traceContextsOf(events), [
-            createSpanOf('ProductItemAdded'),
-            createSpanOf('ProductItemRemoved'),
-          ]);
+          assertDeepEqual(
+            [
+              createSpanOf('ProductItemAdded'),
+              createSpanOf('ProductItemRemoved'),
+            ],
+            traceContextsOf(events),
+          );
         });
     });
 
@@ -1062,9 +1065,10 @@ void describe('SQLiteEventStore', () => {
           spans
             .haveSpansNamed('emmett.stream.message.append ProductItemAdded')
             .hasCount(0);
-          assertDeepEqual(traceContextsOf(events), [
-            { traceId: 'user-trace', spanId: 'user-span' },
-          ]);
+          assertDeepEqual(
+            [{ traceId: 'user-trace', spanId: 'user-span' }],
+            traceContextsOf(events),
+          );
         });
     });
 
@@ -1088,7 +1092,7 @@ void describe('SQLiteEventStore', () => {
           const append = result.spans.find(
             (span) => span.name === 'emmett.stream.append',
           )!.ownContext;
-          assertDeepEqual(traceContextsOf(result.events), [append, append]);
+          assertDeepEqual([append, append], traceContextsOf(result.events));
         });
     });
 
@@ -1185,13 +1189,13 @@ void describe('SQLiteEventStore', () => {
           return store.readStream<ProductAdded>(streamName);
         })
         .then(({ spans, result: { events } }) => {
-          assertEqual(calls, 1);
+          assertEqual(1, calls);
           assertDeepEqual(
+            [{ productId: 'stored-p-1', timestamp: downcastTimestamp }],
             events.map((event) => ({
               productId: event.data.productId,
               timestamp: event.metadata.timestamp,
             })),
-            [{ productId: 'stored-p-1', timestamp: downcastTimestamp }],
           );
           spans
             .hasSingleSpanNamed('emmett.stream.message.append ProductItemAdded')
@@ -1308,13 +1312,16 @@ void describe('SQLiteEventStore', () => {
     void it('stores the store clock time as the created time and reads it back as the timestamp', async () => {
       const result = await appendAndRead(undefined);
 
-      assertDeepEqual(result, {
-        rows: [
-          { created: '2026-12-09 10:00:00.000', hasMetadataTimestamp: false },
-        ],
-        timestamps: [appendedAt],
-        batchTimestamps: [appendedAt],
-      });
+      assertDeepEqual(
+        {
+          rows: [
+            { created: '2026-12-09 10:00:00.000', hasMetadataTimestamp: false },
+          ],
+          timestamps: [appendedAt],
+          batchTimestamps: [appendedAt],
+        },
+        result,
+      );
     });
 
     void it('stores the timestamp passed in the message metadata as the created time', async () => {
@@ -1322,13 +1329,16 @@ void describe('SQLiteEventStore', () => {
 
       const result = await appendAndRead({ timestamp: passedIn });
 
-      assertDeepEqual(result, {
-        rows: [
-          { created: '2026-12-01 08:00:00.000', hasMetadataTimestamp: false },
-        ],
-        timestamps: [passedIn],
-        batchTimestamps: [passedIn],
-      });
+      assertDeepEqual(
+        {
+          rows: [
+            { created: '2026-12-01 08:00:00.000', hasMetadataTimestamp: false },
+          ],
+          timestamps: [passedIn],
+          batchTimestamps: [passedIn],
+        },
+        result,
+      );
     });
 
     void it('stores an ISO 8601 string timestamp passed in the message metadata as the created time', async () => {
@@ -1336,25 +1346,31 @@ void describe('SQLiteEventStore', () => {
         timestamp: '2026-12-01T08:00:00.000Z',
       });
 
-      assertDeepEqual(result, {
-        rows: [
-          { created: '2026-12-01 08:00:00.000', hasMetadataTimestamp: false },
-        ],
-        timestamps: [new Date('2026-12-01T08:00:00Z')],
-        batchTimestamps: [new Date('2026-12-01T08:00:00Z')],
-      });
+      assertDeepEqual(
+        {
+          rows: [
+            { created: '2026-12-01 08:00:00.000', hasMetadataTimestamp: false },
+          ],
+          timestamps: [new Date('2026-12-01T08:00:00Z')],
+          batchTimestamps: [new Date('2026-12-01T08:00:00Z')],
+        },
+        result,
+      );
     });
 
     void it('stores the store clock time when the timestamp passed in the message metadata is not a date', async () => {
       const result = await appendAndRead({ timestamp: 'not a date' });
 
-      assertDeepEqual(result, {
-        rows: [
-          { created: '2026-12-09 10:00:00.000', hasMetadataTimestamp: false },
-        ],
-        timestamps: [appendedAt],
-        batchTimestamps: [appendedAt],
-      });
+      assertDeepEqual(
+        {
+          rows: [
+            { created: '2026-12-09 10:00:00.000', hasMetadataTimestamp: false },
+          ],
+          timestamps: [appendedAt],
+          batchTimestamps: [appendedAt],
+        },
+        result,
+      );
     });
 
     void it('reads the timestamp a stored row keeps in its metadata before its created time', async () => {
@@ -1373,14 +1389,14 @@ void describe('SQLiteEventStore', () => {
       const { messages } = await readAllMessages();
 
       assertDeepEqual(
-        events.map((event) => event.metadata.timestamp),
         [new Date('2026-12-01T08:00:00Z')],
+        events.map((event) => event.metadata.timestamp),
       );
       assertDeepEqual(
+        [new Date('2026-12-01T08:00:00Z')],
         messages
           .filter((message) => message.metadata.streamName === streamName)
           .map((message) => message.metadata.timestamp),
-        [new Date('2026-12-01T08:00:00Z')],
       );
     });
 
@@ -1395,8 +1411,8 @@ void describe('SQLiteEventStore', () => {
       const { events } = await store.readStream(streamName);
 
       assertDeepEqual(
-        events.map((event) => event.metadata.timestamp),
         [new Date('2026-12-05T09:00:00Z')],
+        events.map((event) => event.metadata.timestamp),
       );
     });
   });
@@ -1475,7 +1491,7 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
     const { events, streamExists } =
       await eventStore.readStream<ShoppingCartEvent>(shoppingCartId);
 
-    assertEqual(appendResult.nextExpectedStreamVersion, 1n);
+    assertEqual(1n, appendResult.nextExpectedStreamVersion);
     assertTrue(streamExists);
     assertEqual(1, events.length);
     assertTrue(await eventStore.streamExists(shoppingCartId));
@@ -1618,9 +1634,9 @@ void describe('SQLiteEventStore upcasting', () => {
       read: { schema: { versioning: { upcast } } },
     });
 
-    assertEqual(currentStreamVersion, 2n);
-    assertDeepEqual(state.openedAt, new Date(openedAtString));
-    assertEqual(state.loyaltyPoints, BigInt(loyaltyPointsString));
-    assertEqual(state.totalAmount, productItem.price * productItem.quantity);
+    assertEqual(2n, currentStreamVersion);
+    assertDeepEqual(new Date(openedAtString), state.openedAt);
+    assertEqual(BigInt(loyaltyPointsString), state.loyaltyPoints);
+    assertEqual(productItem.price * productItem.quantity, state.totalAmount);
   });
 });

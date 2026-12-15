@@ -86,7 +86,7 @@ void describe('SQLiteEventStore', () => {
       })
       .then(({ spans }) => {
         // Then
-        assertDeepEqual(handled, [['ItemAdded'], ['CartOpened']]);
+        assertDeepEqual([['ItemAdded'], ['CartOpened']], handled);
         for (const index of [0, 1]) {
           spans
             .hasSingleSpanNamed('emmett.stream.append')
@@ -139,15 +139,15 @@ void describe('SQLiteEventStore', () => {
             (span) => span.name === `emmett.stream.message.append ${type}`,
           )!.ownContext;
         assertDeepEqual(
+          [
+            { ...createSpanOf('ItemAdded'), timestamp: appendedAt },
+            { ...createSpanOf('CartOpened'), timestamp: appendedAt },
+          ],
           result.events.map(({ metadata: { traceId, spanId, timestamp } }) => ({
             traceId,
             spanId,
             timestamp,
           })),
-          [
-            { ...createSpanOf('ItemAdded'), timestamp: appendedAt },
-            { ...createSpanOf('CartOpened'), timestamp: appendedAt },
-          ],
         );
       });
   });
@@ -383,7 +383,7 @@ void describe('SQLiteEventStore', () => {
       { type: 'ProductItemAdded', data: { productItem } },
     ]);
 
-    assertEqual(savedEvents.length, 1);
+    assertEqual(1, savedEvents.length);
   });
 
   void it('should pass the stream positions of the appended events to the onBeforeCommit hook', async () => {
@@ -420,7 +420,7 @@ void describe('SQLiteEventStore', () => {
       { type: 'DiscountApplied', data: { percent: 10, couponId: uuid() } },
     ]);
 
-    assertDeepEqual(streamPositions, [1n, 2n, 3n]);
+    assertDeepEqual([1n, 2n, 3n], streamPositions);
   });
 
   void it('should pass the stream positions of the appended events to inline projections', async () => {
@@ -462,7 +462,7 @@ void describe('SQLiteEventStore', () => {
       { type: 'DiscountApplied', data: { percent: 10, couponId: uuid() } },
     ]);
 
-    assertDeepEqual(streamPositions, [1n, 2n, 3n]);
+    assertDeepEqual([1n, 2n, 3n], streamPositions);
   });
 });
 
@@ -513,7 +513,7 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
     const { events, streamExists } =
       await eventStore.readStream<ShoppingCartEvent>(shoppingCartId);
 
-    assertEqual(appendResult.nextExpectedStreamVersion, 1n);
+    assertEqual(1n, appendResult.nextExpectedStreamVersion);
     assertTrue(streamExists);
     assertEqual(1, events.length);
     assertTrue(await eventStore.streamExists(shoppingCartId));
@@ -741,9 +741,9 @@ void describe('SQLiteEventStore upcasting', () => {
       read: { schema: { versioning: { upcast } } },
     });
 
-    assertEqual(currentStreamVersion, 2n);
-    assertDeepEqual(state.openedAt, new Date(openedAtString));
-    assertEqual(state.loyaltyPoints, BigInt(loyaltyPointsString));
-    assertEqual(state.totalAmount, productItem.price * productItem.quantity);
+    assertEqual(2n, currentStreamVersion);
+    assertDeepEqual(new Date(openedAtString), state.openedAt);
+    assertEqual(BigInt(loyaltyPointsString), state.loyaltyPoints);
+    assertEqual(productItem.price * productItem.quantity, state.totalAmount);
   });
 });

@@ -118,7 +118,7 @@ export const assertCanAppend = async (eventStore: MongoDBEventStore) => {
   );
 
   assertNotEqual(
-    result.nextExpectedStreamVersion,
     MongoDBEventStoreDefaultStreamVersion,
+    result.nextExpectedStreamVersion,
   );
 };

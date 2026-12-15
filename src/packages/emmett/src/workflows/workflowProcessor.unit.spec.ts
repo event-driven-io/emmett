@@ -68,7 +68,7 @@ void describe('Workflow Processor', () => {
       const id2 = getWorkflowId({ workflowName: 'TestWorkflow' });
 
       // Then
-      assertEqual(id1, 'emt:processor:workflow:TestWorkflow');
+      assertEqual('emt:processor:workflow:TestWorkflow', id1);
       assertEqual(id1, id2);
     });
 
@@ -78,8 +78,8 @@ void describe('Workflow Processor', () => {
       const id2 = getWorkflowId({ workflowName: 'WorkflowB' });
 
       // Then
-      assertEqual(id1, 'emt:processor:workflow:WorkflowA');
-      assertEqual(id2, 'emt:processor:workflow:WorkflowB');
+      assertEqual('emt:processor:workflow:WorkflowA', id1);
+      assertEqual('emt:processor:workflow:WorkflowB', id2);
     });
   });
 
@@ -89,10 +89,13 @@ void describe('Workflow Processor', () => {
       const processor = workflowProcessor(workflowOptions);
 
       // Then
-      assertMatches(processor, {
-        id: 'emt:processor:workflow:GroupCheckoutWorkflow',
-        type: 'projector',
-      });
+      assertMatches(
+        {
+          id: 'emt:processor:workflow:GroupCheckoutWorkflow',
+          type: 'projector',
+        },
+        processor,
+      );
       assertOk(isString(processor.instanceId));
     });
 
@@ -105,7 +108,7 @@ void describe('Workflow Processor', () => {
       });
 
       // Then
-      assertEqual(processor.id, customId);
+      assertEqual(customId, processor.id);
     });
 
     void it('should have canHandle with only input types when separateInputInboxFromProcessing is false', () => {
@@ -201,10 +204,10 @@ void describe('Workflow Processor', () => {
       );
       assertThatArray(events).isNotEmpty();
       assertEqual(
-        events[0]!.type,
         'GroupCheckoutWorkflow:InitiateGroupCheckout',
+        events[0]!.type,
       );
-      assertEqual(events[1]!.type, 'GroupCheckoutInitiated');
+      assertEqual('GroupCheckoutInitiated', events[1]!.type);
     });
 
     void it('does not retry an error that is not transient by default', async () => {
@@ -242,8 +245,8 @@ void describe('Workflow Processor', () => {
       );
 
       // Then
-      assertMatches(result, { type: 'STOP' });
-      assertEqual(attempts, 1);
+      assertMatches({ type: 'STOP' }, result);
+      assertEqual(1, attempts);
     });
 
     void it('leaves retrying a conflict to the processor, running the workflow once per attempt', async () => {
@@ -286,8 +289,8 @@ void describe('Workflow Processor', () => {
       );
 
       // Then
-      assertMatches(result, { type: 'STOP' });
-      assertEqual(attempts, 1);
+      assertMatches({ type: 'STOP' }, result);
+      assertEqual(1, attempts);
     });
 
     void it('retries a failing workflow in a new processing scope', async () => {
@@ -337,9 +340,9 @@ void describe('Workflow Processor', () => {
       );
 
       // Then
-      assertEqual(result, undefined);
-      assertEqual(scopesOfAttempts.length, 2);
-      assertEqual(new Set(scopesOfAttempts).size, 2);
+      assertEqual(undefined, result);
+      assertEqual(2, scopesOfAttempts.length);
+      assertEqual(2, new Set(scopesOfAttempts).size);
     });
 
     void it('should handle prefixed messages in separated inbox mode', async () => {
@@ -472,7 +475,7 @@ void describe('Workflow Processor', () => {
       });
 
       // Then
-      assertEqual(onStartCalled, true);
+      assertEqual(true, onStartCalled);
     });
 
     void it('should call onClose hook on close', async () => {
@@ -500,7 +503,7 @@ void describe('Workflow Processor', () => {
       });
 
       // Then
-      assertEqual(onCloseCalled, true);
+      assertEqual(true, onCloseCalled);
     });
 
     void it('should set isActive to false when close is called', async () => {
@@ -512,14 +515,14 @@ void describe('Workflow Processor', () => {
       await processor.start({
         session: { messageStore: eventStore },
       });
-      assertEqual(processor.isActive, true);
+      assertEqual(true, processor.isActive);
 
       await processor.close({
         session: { messageStore: eventStore },
       });
 
       // Then
-      assertEqual(processor.isActive, false);
+      assertEqual(false, processor.isActive);
     });
 
     void it('should automatically close on SIGTERM', async () => {
@@ -540,15 +543,15 @@ void describe('Workflow Processor', () => {
       await processor.start({
         session: { messageStore: eventStore },
       });
-      assertEqual(processor.isActive, true);
+      assertEqual(true, processor.isActive);
 
       // When - emit SIGTERM
       process.emit('SIGTERM');
       await Promise.resolve();
 
       // Then
-      assertEqual(processor.isActive, false);
-      assertEqual(closeCalled, true);
+      assertEqual(false, processor.isActive);
+      assertEqual(true, closeCalled);
     });
 
     void it('should automatically close on SIGINT', async () => {
@@ -559,14 +562,14 @@ void describe('Workflow Processor', () => {
       await processor.start({
         session: { messageStore: eventStore },
       });
-      assertEqual(processor.isActive, true);
+      assertEqual(true, processor.isActive);
 
       // When
       process.emit('SIGINT');
       await Promise.resolve();
 
       // Then
-      assertEqual(processor.isActive, false);
+      assertEqual(false, processor.isActive);
     });
 
     void it('should not process messages not in canHandle list', async () => {
@@ -633,8 +636,8 @@ void describe('Workflow Processor', () => {
       );
       assertThatArray(events).isNotEmpty();
       assertEqual(
-        events[0]!.type,
         'GroupCheckoutWorkflow:InitiateGroupCheckout',
+        events[0]!.type,
       );
     });
   });
@@ -706,7 +709,7 @@ void describe('Workflow Processor', () => {
 
       // Then
       assertOk(routerCalledWith);
-      assertEqual(routerCalledWith.type, 'CheckOut');
+      assertEqual('CheckOut', routerCalledWith.type);
       // data is fully typed as CheckOut's data: no cast needed
       assertOk(routerCalledWith.data.guestStayAccountId);
     });
@@ -831,7 +834,7 @@ void describe('Workflow Processor', () => {
       // Then - the response is appended to the workflow stream
       const { events } = await eventStore.readStream(streamName);
       assertThatArray(events).isNotEmpty();
-      assertEqual(events[events.length - 1]!.type, 'GuestCheckedOut');
+      assertEqual('GuestCheckedOut', events[events.length - 1]!.type);
     });
 
     void it('router appends returned input with output message context', async () => {
@@ -897,13 +900,16 @@ void describe('Workflow Processor', () => {
       const { events } = await eventStore.readStream(streamName);
 
       // trace/span come from the message's create span, not the output message scope
-      assertMatches(events.at(-1)?.metadata, {
-        messageId: 'appended-message',
-        correlationId: 'checkout-correlation',
-        causationId: 'checkout-message',
-        traceId: 'append-trace',
-        spanId: 'create-span',
-      });
+      assertMatches(
+        {
+          messageId: 'appended-message',
+          correlationId: 'checkout-correlation',
+          causationId: 'checkout-message',
+          traceId: 'append-trace',
+          spanId: 'create-span',
+        },
+        events.at(-1)?.metadata,
+      );
     });
 
     void it('router returning [] is a no-op', async () => {
@@ -979,7 +985,7 @@ void describe('Workflow Processor', () => {
       });
 
       // Then
-      assertMatches(result, { type: 'STOP' });
+      assertMatches({ type: 'STOP' }, result);
     });
 
     const checkOutAnsweredByOutputHandler = async (
@@ -1070,13 +1076,16 @@ void describe('Workflow Processor', () => {
         await deliverAnswer();
 
         // Then
-        assertDeepEqual(await storedTypes(), [
-          'GroupCheckoutWorkflow:InitiateGroupCheckout',
-          'GroupCheckoutInitiated',
-          'CheckOut',
-          'GuestCheckedOut',
-          'GroupCheckoutCompleted',
-        ]);
+        assertDeepEqual(
+          [
+            'GroupCheckoutWorkflow:InitiateGroupCheckout',
+            'GroupCheckoutInitiated',
+            'CheckOut',
+            'GuestCheckedOut',
+            'GroupCheckoutCompleted',
+          ],
+          await storedTypes(),
+        );
       },
     );
 
@@ -1094,13 +1103,16 @@ void describe('Workflow Processor', () => {
         await deliverAnswer();
 
         // Then
-        assertDeepEqual(await storedTypes(), [
-          'GroupCheckoutWorkflow:InitiateGroupCheckout',
-          'GroupCheckoutInitiated',
-          'CheckOut',
-          'GuestCheckedOut',
-          'GroupCheckoutCompleted',
-        ]);
+        assertDeepEqual(
+          [
+            'GroupCheckoutWorkflow:InitiateGroupCheckout',
+            'GroupCheckoutInitiated',
+            'CheckOut',
+            'GuestCheckedOut',
+            'GroupCheckoutCompleted',
+          ],
+          await storedTypes(),
+        );
       },
     );
 
@@ -1150,8 +1162,8 @@ void describe('Workflow Processor', () => {
         }),
       );
       assertDeepEqual(
-        events.map((e) => e.type),
         ['GroupCheckoutWorkflow:GuestCheckedOut'],
+        events.map((e) => e.type),
       );
     });
 
@@ -1204,7 +1216,7 @@ void describe('Workflow Processor', () => {
       // Response must land on the workflow stream, not the wrong stream
       const { events } = await eventStore.readStream(correctStream);
       assertThatArray(events).isNotEmpty();
-      assertEqual(events[events.length - 1]!.type, 'GuestCheckedOut');
+      assertEqual('GuestCheckedOut', events[events.length - 1]!.type);
 
       assertFalse(await eventStore.streamExists(wrongStream));
     });

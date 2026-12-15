@@ -73,7 +73,7 @@ void describe('FusionStreams', () => {
       .map((value) => value * 2)
       .toArray();
 
-    assertDeepEqual(doubled, [2, 4, 6]);
+    assertDeepEqual([2, 4, 6], doubled);
   });
 
   void it('flattens what the mapping returns', async () => {
@@ -81,7 +81,7 @@ void describe('FusionStreams', () => {
       .flatMap((value) => [value, value * 10])
       .toArray();
 
-    assertDeepEqual(flattened, [1, 10, 2, 20]);
+    assertDeepEqual([1, 10, 2, 20], flattened);
   });
 
   void it('drops a value that maps to nothing', async () => {
@@ -89,7 +89,7 @@ void describe('FusionStreams', () => {
       .flatMap((value) => (value % 2 === 0 ? [] : [value]))
       .toArray();
 
-    assertDeepEqual(flattened, [1, 3]);
+    assertDeepEqual([1, 3], flattened);
   });
 
   void it('reads nothing from the source until the stream is iterated', async () => {
@@ -105,10 +105,10 @@ void describe('FusionStreams', () => {
 
     const stream = FusionStreams.from(counting()).chunk({ size: 2 });
 
-    assertEqual(pulled, 0);
+    assertEqual(0, pulled);
 
-    assertDeepEqual(await stream.toArray(), [[1, 2], [3]]);
-    assertEqual(pulled, 3);
+    assertDeepEqual([[1, 2], [3]], await stream.toArray());
+    assertEqual(3, pulled);
   });
 
   void describe('chunk', () => {
@@ -117,7 +117,7 @@ void describe('FusionStreams', () => {
         .chunk({ size: 2 })
         .toArray();
 
-      assertDeepEqual(chunks, [[1, 2], [3, 4], [5]]);
+      assertDeepEqual([[1, 2], [3, 4], [5]], chunks);
     });
 
     void it('yields what is left when the source ends', async () => {
@@ -125,7 +125,7 @@ void describe('FusionStreams', () => {
         .chunk({ size: 10 })
         .toArray();
 
-      assertDeepEqual(chunks, [[1]]);
+      assertDeepEqual([[1]], chunks);
     });
 
     void it('yields nothing for an empty source', async () => {
@@ -133,7 +133,7 @@ void describe('FusionStreams', () => {
         .chunk({ size: 10 })
         .toArray();
 
-      assertDeepEqual(chunks, []);
+      assertDeepEqual([], chunks);
     });
 
     void it('rejects a size that would hold every value', async () => {
@@ -147,8 +147,8 @@ void describe('FusionStreams', () => {
       }
 
       assertEqual(
-        message,
         'Chunk size has to be an integer greater than 0, got: 0',
+        message,
       );
     });
 
@@ -271,8 +271,8 @@ void describe('FusionStreams', () => {
         source.push(1);
         await scheduler.advanceBy(100);
 
-        assertDeepEqual(collected.values, [[1]]);
-        assertDeepEqual(yieldedAt, [50]);
+        assertDeepEqual([[1]], collected.values);
+        assertDeepEqual([50], yieldedAt);
 
         controller.abort();
         await collected.completed;
@@ -301,8 +301,8 @@ void describe('FusionStreams', () => {
         source.push(2);
         await scheduler.advanceBy(60);
 
-        assertDeepEqual(collected.values, [[1, 2]]);
-        assertDeepEqual(yieldedAt, [50]);
+        assertDeepEqual([[1, 2]], collected.values);
+        assertDeepEqual([50], yieldedAt);
 
         controller.abort();
         await collected.completed;
@@ -321,7 +321,7 @@ void describe('FusionStreams', () => {
 
         await scheduler.advanceBy(500);
 
-        assertDeepEqual(collected.values, []);
+        assertDeepEqual([], collected.values);
         assertEqual(0, scheduler.countPending());
 
         controller.abort();
@@ -343,7 +343,7 @@ void describe('FusionStreams', () => {
         source.push(2);
         await settle();
 
-        assertDeepEqual(collected.values, [[1, 2]]);
+        assertDeepEqual([[1, 2]], collected.values);
         assertEqual(0, scheduler.countPending());
 
         controller.abort();

@@ -34,7 +34,7 @@ void describe('waitAtMost transform', () => {
     );
 
     const result = await collect(transformedStream);
-    assertDeepEqual(result, [1, 2, 3]);
+    assertDeepEqual([1, 2, 3], result);
   });
 
   void it('handles an empty stream correctly', async () => {
@@ -47,6 +47,6 @@ void describe('waitAtMost transform', () => {
     );
 
     const result = await collect(transformedStream);
-    assertDeepEqual(result, []);
+    assertDeepEqual([], result);
   });
 });

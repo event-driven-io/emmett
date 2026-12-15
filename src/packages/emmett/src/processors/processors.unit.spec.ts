@@ -130,10 +130,13 @@ void describe('Processors', () => {
       });
 
       // Then
-      assertMatches(processor, {
-        id: processorId,
-        type: 'reactor',
-      });
+      assertMatches(
+        {
+          id: processorId,
+          type: 'reactor',
+        },
+        processor,
+      );
       assertOk(isString(processor.instanceId));
     });
 
@@ -158,7 +161,7 @@ void describe('Processors', () => {
       onTestFinished(() => processor.close());
 
       // Then
-      assertEqual(onStartCalled, true);
+      assertEqual(true, onStartCalled);
     });
 
     void it('should call onClose hook on close', async () => {
@@ -183,7 +186,7 @@ void describe('Processors', () => {
       await processor.close();
 
       // Then
-      assertEqual(onCloseCalled, true);
+      assertEqual(true, onCloseCalled);
     });
 
     void it('should set isActive to false when close is called', async () => {
@@ -196,12 +199,12 @@ void describe('Processors', () => {
 
       // When
       await processor.start();
-      assertEqual(processor.isActive, true);
+      assertEqual(true, processor.isActive);
 
       await processor.close();
 
       // Then
-      assertEqual(processor.isActive, false);
+      assertEqual(false, processor.isActive);
     });
 
     // TODO: Fix this when active is aligned in close method
@@ -229,7 +232,7 @@ void describe('Processors', () => {
       await processor.close();
 
       // Then
-      assertEqual(closeCount, 1);
+      assertEqual(1, closeCount);
     });
 
     void it('should work even without onClose hook', async () => {
@@ -244,7 +247,7 @@ void describe('Processors', () => {
 
       // When/Then - should not throw
       await processor.close();
-      assertEqual(processor.isActive, false);
+      assertEqual(false, processor.isActive);
     });
 
     void it('should automatically close on SIGTERM', async () => {
@@ -264,7 +267,7 @@ void describe('Processors', () => {
       });
 
       await processor.start();
-      assertEqual(processor.isActive, true);
+      assertEqual(true, processor.isActive);
 
       // When - emit SIGTERM
       process.emit('SIGTERM');
@@ -272,8 +275,8 @@ void describe('Processors', () => {
       await Promise.resolve();
 
       // Then
-      assertEqual(processor.isActive, false);
-      assertEqual(closeCalled, true);
+      assertEqual(false, processor.isActive);
+      assertEqual(true, closeCalled);
     });
 
     void it('should automatically close on SIGINT', async () => {
@@ -285,14 +288,14 @@ void describe('Processors', () => {
       });
 
       await processor.start();
-      assertEqual(processor.isActive, true);
+      assertEqual(true, processor.isActive);
 
       // When
       process.emit('SIGINT');
       await Promise.resolve();
 
       // Then
-      assertEqual(processor.isActive, false);
+      assertEqual(false, processor.isActive);
     });
 
     void it('should pass startOptions to onClose hook on SIGTERM', async () => {
@@ -324,8 +327,8 @@ void describe('Processors', () => {
       // Then - onClose should have received the connection context
       assertOk(receivedContext !== undefined);
       assertEqual(
-        receivedContext!.connectionString,
         'postgresql://localhost:5432/testdb',
+        receivedContext!.connectionString,
       );
     });
 
@@ -349,13 +352,13 @@ void describe('Processors', () => {
 
       // When - close manually
       await processor.close();
-      assertEqual(closeCount, 1);
-      assertEqual(processor.isActive, false);
+      assertEqual(1, closeCount);
+      assertEqual(false, processor.isActive);
 
       // Then - signal should not trigger another close
       process.emit('SIGTERM');
       await Promise.resolve();
-      assertEqual(closeCount, 1);
+      assertEqual(1, closeCount);
     });
 
     void it('should release shutdown signal listeners when closed after being restarted from a stop', async () => {
@@ -397,7 +400,7 @@ void describe('Processors', () => {
       for (let i = 0; i < 3; i++) {
         await processor.start();
         await processor.handle([stoppingEvent], {});
-        assertEqual(processor.isActive, false);
+        assertEqual(false, processor.isActive);
       }
       await processor.close();
 
@@ -477,8 +480,8 @@ void describe('Processors', () => {
         await processor.handle(recordedEvents, {});
 
         // Then
-        assertEqual(handledMessages.length, 2);
-        assertDeepEqual(handledMessages, recordedEvents);
+        assertEqual(2, handledMessages.length);
+        assertDeepEqual(recordedEvents, handledMessages);
       });
     });
 
@@ -547,7 +550,7 @@ void describe('Processors', () => {
         await processor.handle(recordedEvents, {});
 
         // Then
-        assertEqual(handledMessages.length, 0);
+        assertEqual(0, handledMessages.length);
       });
     });
 
@@ -634,9 +637,9 @@ void describe('Processors', () => {
       await processor.handle(recordedEvents, {});
 
       // Then
-      assertEqual(handledMessages.length, 2);
-      assertDeepEqual(handledMessages[0], recordedEvents[1]);
-      assertDeepEqual(handledMessages[1], recordedEvents[3]);
+      assertEqual(2, handledMessages.length);
+      assertDeepEqual(recordedEvents[1], handledMessages[0]);
+      assertDeepEqual(recordedEvents[3], handledMessages[1]);
     });
 
     void it('should read checkpoint on start', async () => {
@@ -659,7 +662,7 @@ void describe('Processors', () => {
       onTestFinished(() => processor.close());
 
       // Then
-      assertDeepEqual(startPosition, { lastCheckpoint: checkpoint });
+      assertDeepEqual({ lastCheckpoint: checkpoint }, startPosition);
     });
 
     void it('should store checkpoint after handling message', async () => {
@@ -771,13 +774,16 @@ void describe('Processors', () => {
 
       // Then
       assertEqual(storedCheckpoint, bigIntProcessorCheckpoint(1n));
-      assertDeepEqual(result, {
-        type: 'STOP',
-        reason: 'Error during message processing',
-        error: failure,
-        lastSuccessfulMessage: handled,
-      });
-      assertEqual(processor.isActive, false);
+      assertDeepEqual(
+        {
+          type: 'STOP',
+          reason: 'Error during message processing',
+          error: failure,
+          lastSuccessfulMessage: handled,
+        },
+        result,
+      );
+      assertEqual(false, processor.isActive);
     });
 
     void it('handles a message again after it failed with a transient error by default', async () => {
@@ -799,8 +805,8 @@ void describe('Processors', () => {
       const result = await processor.handle([recordedAt(1n)], {});
 
       // Then
-      assertEqual(attempts, 2);
-      assertEqual(result, undefined);
+      assertEqual(2, attempts);
+      assertEqual(undefined, result);
       assertTrue(processor.isActive);
     });
 
@@ -824,7 +830,7 @@ void describe('Processors', () => {
       await processor.handle([recordedAt(1n)], {});
 
       // Then
-      assertEqual(attempts, 4);
+      assertEqual(4, attempts);
       assertFalse(processor.isActive);
     });
 
@@ -853,8 +859,8 @@ void describe('Processors', () => {
       const result = await processor.handle([recordedAt(1n)], {});
 
       // Then
-      assertEqual(result, undefined);
-      assertEqual(attempts, 2);
+      assertEqual(undefined, result);
+      assertEqual(2, attempts);
       assertTrue(processor.isActive);
     });
 
@@ -889,8 +895,8 @@ void describe('Processors', () => {
       const result = await processor.handle([recordedAt(1n)], {});
 
       // Then
-      assertEqual(result, undefined);
-      assertEqual(attempts, 2);
+      assertEqual(undefined, result);
+      assertEqual(2, attempts);
       assertTrue(processor.isActive);
     });
 
@@ -935,9 +941,9 @@ void describe('Processors', () => {
         evolve: (state: number, event: TestEvent) => state + event.data.counter,
         initialState: () => 0,
       });
-      assertEqual(result, undefined);
-      assertEqual(attempts, 2);
-      assertEqual(state, 1);
+      assertEqual(undefined, result);
+      assertEqual(2, attempts);
+      assertEqual(1, state);
     });
 
     void it('handles a message once when its command handler retries the conflict on the version it read', async () => {
@@ -979,10 +985,10 @@ void describe('Processors', () => {
         evolve: (state: number, event: TestEvent) => state + event.data.counter,
         initialState: () => 0,
       });
-      assertEqual(result, undefined);
-      assertEqual(attempts, 1);
-      assertEqual(decisions, 2);
-      assertEqual(state, 1);
+      assertEqual(undefined, result);
+      assertEqual(1, attempts);
+      assertEqual(2, decisions);
+      assertEqual(1, state);
     });
 
     void it('does not retry a version conflict on an explicit expected version by default', async () => {
@@ -1004,7 +1010,7 @@ void describe('Processors', () => {
       await processor.handle([recordedAt(1n)], {});
 
       // Then
-      assertEqual(attempts, 1);
+      assertEqual(1, attempts);
     });
 
     void it('does not retry an error that cannot clear by default', async () => {
@@ -1026,7 +1032,7 @@ void describe('Processors', () => {
       await processor.handle([recordedAt(1n)], {});
 
       // Then
-      assertEqual(attempts, 1);
+      assertEqual(1, attempts);
     });
 
     void it('reads its checkpoint again only before a retry', async () => {
@@ -1062,7 +1068,7 @@ void describe('Processors', () => {
       await processor.handle([recordedAt(1n)], {});
 
       // Then
-      assertEqual(reads, 1);
+      assertEqual(1, reads);
     });
 
     void it('handles only messages after the resolved checkpoint', async () => {
@@ -1104,9 +1110,9 @@ void describe('Processors', () => {
       await processor.handle(recordedEvents, {});
 
       // Then
-      assertEqual(handledMessages.length, 2);
-      assertDeepEqual(handledMessages[0], recordedEvents[2]);
-      assertDeepEqual(handledMessages[1], recordedEvents[3]);
+      assertEqual(2, handledMessages.length);
+      assertDeepEqual(recordedEvents[2], handledMessages[0]);
+      assertDeepEqual(recordedEvents[3], handledMessages[1]);
     });
 
     const recordedAt = (
@@ -1148,7 +1154,7 @@ void describe('Processors', () => {
       await processor.handle([first, first, recordedAt(2n)], {});
 
       // Then
-      assertDeepEqual(handledCounters, [1, 2]);
+      assertDeepEqual([1, 2], handledCounters);
     });
 
     void it('handles every delivery of a message delivered twice in one batch when it has no checkpoints', async () => {
@@ -1170,7 +1176,7 @@ void describe('Processors', () => {
       await processor.handle([first, first, recordedAt(2n)], {});
 
       // Then
-      assertDeepEqual(handledCounters, [1, 1, 2]);
+      assertDeepEqual([1, 1, 2], handledCounters);
     });
   });
 
@@ -1231,14 +1237,14 @@ void describe('Processors', () => {
       await Promise.resolve();
 
       // Then
-      assertEqual(resolved, false);
+      assertEqual(false, resolved);
 
       // When - reaching the target
       await processor.handle([recordedEvent(2n)], {});
       await whenProcessed;
 
       // Then
-      assertEqual(resolved, true);
+      assertEqual(true, resolved);
     });
 
     void it('does not hang when the messages were already processed before the wait', async () => {
@@ -1317,7 +1323,7 @@ void describe('Processors', () => {
       const heapGrowth = (await heapUsedAfterCollecting()) - heapBefore;
 
       // Then
-      assertEqual(processor.isActive, true);
+      assertEqual(true, processor.isActive);
       assertOk(
         heapGrowth < allCheckpointsSize / 4,
         `Heap grew by ${heapGrowth} bytes after ${waitCount} timed out waits`,
@@ -1346,7 +1352,7 @@ void describe('Processors', () => {
       await whenProcessed;
 
       // Then
-      assertEqual(resolved, true);
+      assertEqual(true, resolved);
     });
 
     void it('resolves a wait for the checkpoint where the processor stopped', async () => {
@@ -1531,8 +1537,8 @@ void describe('Processors', () => {
 
       // Then
       // the free order is skipped, so the reactor stays active and charges the next
-      assertEqual(processor.isActive, true);
-      assertDeepEqual(charged, [100]);
+      assertEqual(true, processor.isActive);
+      assertDeepEqual([100], charged);
     });
 
     void it('stops the reactor when the critical path fails', async () => {
@@ -1546,9 +1552,9 @@ void describe('Processors', () => {
 
       // Then
       // the stop halts the reactor, so the order after the failure never charges
-      assertMatches(result, { type: 'STOP' });
-      assertEqual(processor.isActive, false);
-      assertDeepEqual(charged, []);
+      assertMatches({ type: 'STOP' }, result);
+      assertEqual(false, processor.isActive);
+      assertDeepEqual([], charged);
     });
   });
 
@@ -1566,11 +1572,11 @@ void describe('Processors', () => {
       await processor.start({});
 
       assertDeepEqual(
+        { afterHandling: bigIntProcessorCheckpoint(2n), afterRestart: null },
         {
           afterHandling,
           afterRestart: processor.lastHandledCheckpoint,
         },
-        { afterHandling: bigIntProcessorCheckpoint(2n), afterRestart: null },
       );
       await processor.close({});
     });
@@ -1613,8 +1619,8 @@ void describe('Processors', () => {
       onTestFinished(() => processor.close());
 
       // Then
-      assertDeepEqual(startPosition, { lastCheckpoint: stored });
-      assertEqual(wasRead(), true);
+      assertDeepEqual({ lastCheckpoint: stored }, startPosition);
+      assertEqual(true, wasRead());
     });
 
     void it('resumes from the stored checkpoint when an explicit start position is specified', async () => {
@@ -1634,8 +1640,8 @@ void describe('Processors', () => {
       onTestFinished(() => processor.close());
 
       // Then
-      assertDeepEqual(startPosition, { lastCheckpoint: stored });
-      assertEqual(wasRead(), true);
+      assertDeepEqual({ lastCheckpoint: stored }, startPosition);
+      assertEqual(true, wasRead());
     });
 
     void it('resolves the default to BEGINNING when no checkpoint is stored', async () => {
@@ -1652,7 +1658,7 @@ void describe('Processors', () => {
       onTestFinished(() => processor.close());
 
       // Then
-      assertEqual(startPosition, 'BEGINNING');
+      assertEqual<unknown>('BEGINNING', startPosition);
     });
 
     void it('resolves the default to the stored checkpoint when present', async () => {
@@ -1670,7 +1676,7 @@ void describe('Processors', () => {
       onTestFinished(() => processor.close());
 
       // Then
-      assertDeepEqual(startPosition, { lastCheckpoint: stored });
+      assertDeepEqual({ lastCheckpoint: stored }, startPosition);
     });
 
     void it('treats CURRENT as a deprecated alias of the default', async () => {
@@ -1695,8 +1701,8 @@ void describe('Processors', () => {
       onTestFinished(() => withDefault.close());
 
       // Then
-      assertDeepEqual(currentPosition, defaultPosition);
-      assertDeepEqual(currentPosition, { lastCheckpoint: stored });
+      assertDeepEqual(defaultPosition, currentPosition);
+      assertDeepEqual({ lastCheckpoint: stored }, currentPosition);
     });
 
     void it('resumes from the stored checkpoint when startFrom END is specified', async () => {
@@ -1715,8 +1721,8 @@ void describe('Processors', () => {
       onTestFinished(() => processor.close());
 
       // Then
-      assertDeepEqual(startPosition, { lastCheckpoint: stored });
-      assertEqual(wasRead(), true);
+      assertDeepEqual({ lastCheckpoint: stored }, startPosition);
+      assertEqual(true, wasRead());
     });
 
     void it.each([
@@ -1738,8 +1744,8 @@ void describe('Processors', () => {
       onTestFinished(() => processor.close());
 
       // Then
-      assertDeepEqual(startPosition, startFrom);
-      assertEqual(wasRead(), true);
+      assertDeepEqual(startFrom, startPosition);
+      assertEqual(true, wasRead());
     });
   });
 
@@ -1758,10 +1764,13 @@ void describe('Processors', () => {
       });
 
       // Then
-      assertMatches(processor, {
-        id: `emt:processor:projector:${projectionName}`,
-        type: 'projector',
-      });
+      assertMatches(
+        {
+          id: `emt:processor:projector:${projectionName}`,
+          type: 'projector',
+        },
+        processor,
+      );
       assertOk(isString(processor.instanceId));
     });
 
@@ -1788,7 +1797,7 @@ void describe('Processors', () => {
       onTestFinished(() => processor.close());
 
       // Then
-      assertEqual(truncateCalled, true);
+      assertEqual(true, truncateCalled);
     });
 
     void it('should call projection handle for events it can handle', async () => {
@@ -1850,8 +1859,8 @@ void describe('Processors', () => {
       await processor.handle(recordedEvents, {});
 
       // Then
-      assertEqual(handledEvents.length, 1);
-      assertDeepEqual(handledEvents[0], recordedEvents[0]);
+      assertEqual(1, handledEvents.length);
+      assertDeepEqual(recordedEvents[0], handledEvents[0]);
     });
 
     void it('should use custom processorId when provided', () => {
@@ -1870,7 +1879,7 @@ void describe('Processors', () => {
       });
 
       // Then
-      assertEqual(processor.id, customProcessorId);
+      assertEqual(customProcessorId, processor.id);
     });
 
     void it('should not call truncate on start if truncateOnStart is false', async () => {
@@ -1896,7 +1905,7 @@ void describe('Processors', () => {
       onTestFinished(() => processor.close());
 
       // Then
-      assertEqual(truncateCalled, false);
+      assertEqual(false, truncateCalled);
     });
 
     void it('should not call truncate on start by default', async () => {
@@ -1921,7 +1930,7 @@ void describe('Processors', () => {
       onTestFinished(() => processor.close());
 
       // Then
-      assertEqual(truncateCalled, false);
+      assertEqual(false, truncateCalled);
     });
 
     void it('should call onStart hook before projection init', async () => {
@@ -1953,7 +1962,7 @@ void describe('Processors', () => {
       onTestFinished(() => processor.close());
 
       // Then
-      assertDeepEqual(callOrder, ['truncate', 'onStart']);
+      assertDeepEqual(['truncate', 'onStart'], callOrder);
     });
 
     void it('should generate unique instanceId for each projector', () => {
@@ -1997,7 +2006,7 @@ void describe('Processors', () => {
       });
 
       // Then
-      assertEqual(processor.instanceId, customInstanceId);
+      assertEqual(customInstanceId, processor.instanceId);
     });
   });
   void describe('an error result', () => {
@@ -2006,31 +2015,31 @@ void describe('Processors', () => {
     void it('is a stop that carries an error', () => {
       // When / Then
       assertEqual(
+        true,
         MessageProcessor.result.isError(
           MessageProcessor.result.stop({ error: failure }),
         ),
-        true,
       );
     });
 
     void it('is not a stop without an error', () => {
       // When / Then
       assertEqual(
+        false,
         MessageProcessor.result.isError(
           MessageProcessor.result.stop({ reason: 'Stop condition reached' }),
         ),
-        false,
       );
     });
 
     void it('is not an acknowledgement, a skip or no result', () => {
       // When / Then
-      assertEqual(MessageProcessor.result.isError({ type: 'ACK' }), false);
+      assertEqual(false, MessageProcessor.result.isError({ type: 'ACK' }));
       assertEqual(
-        MessageProcessor.result.isError(MessageProcessor.result.skip()),
         false,
+        MessageProcessor.result.isError(MessageProcessor.result.skip()),
       );
-      assertEqual(MessageProcessor.result.isError(undefined), false);
+      assertEqual(false, MessageProcessor.result.isError(undefined));
     });
   });
 
@@ -2056,7 +2065,7 @@ void describe('Processors', () => {
       await processor.handle([message(1), message(2)], {});
 
       // Then
-      assertDeepEqual(handled, [1, 2, 1, 2]);
+      assertDeepEqual([1, 2, 1, 2], handled);
     });
 
     void it('continues after the last succeeded message when the processing scope kept its writes', async () => {
@@ -2080,7 +2089,7 @@ void describe('Processors', () => {
       await processor.handle([message(1), message(2)], {});
 
       // Then
-      assertDeepEqual(handled, [1, 2, 2]);
+      assertDeepEqual([1, 2, 2], handled);
     });
   });
   void describe('a processor with a retry policy', () => {
@@ -2114,9 +2123,9 @@ void describe('Processors', () => {
       const result = await processor.handle([message(1), message(2)], {});
 
       // Then
-      assertEqual(result, undefined);
-      assertDeepEqual(handled, [1, 2, 1, 2]);
-      assertEqual(processor.isActive, true);
+      assertEqual(undefined, result);
+      assertDeepEqual([1, 2, 1, 2], handled);
+      assertEqual(true, processor.isActive);
     });
 
     void it('continues from the failing message when the processing scope kept the writes of the failed attempt', async () => {
@@ -2130,8 +2139,8 @@ void describe('Processors', () => {
       const result = await processor.handle([message(1), message(2)], {});
 
       // Then
-      assertEqual(result, undefined);
-      assertDeepEqual(handled, [1, 2, 2]);
+      assertEqual(undefined, result);
+      assertDeepEqual([1, 2, 2], handled);
     });
 
     void it('stops with the error after the last attempt', async () => {
@@ -2145,13 +2154,16 @@ void describe('Processors', () => {
       const result = await processor.handle([message(1), message(2)], {});
 
       // Then
-      assertMatches(result, {
-        type: 'STOP',
-        reason: 'Error during message processing',
-      });
-      assertEqual(MessageProcessor.result.isError(result), true);
-      assertDeepEqual(handled, [1, 2, 1, 2, 1, 2]);
-      assertEqual(processor.isActive, false);
+      assertMatches(
+        {
+          type: 'STOP',
+          reason: 'Error during message processing',
+        },
+        result,
+      );
+      assertEqual(true, MessageProcessor.result.isError(result));
+      assertDeepEqual([1, 2, 1, 2, 1, 2], handled);
+      assertEqual(false, processor.isActive);
     });
 
     void it('stops at the first error without a retry policy', async () => {
@@ -2165,8 +2177,8 @@ void describe('Processors', () => {
       const result = await processor.handle([message(1), message(2)], {});
 
       // Then
-      assertEqual(MessageProcessor.result.isError(result), true);
-      assertDeepEqual(handled, [1, 2]);
+      assertEqual(true, MessageProcessor.result.isError(result));
+      assertDeepEqual([1, 2], handled);
     });
 
     void it('retries only the errors that shouldRetryError accepts', async () => {
@@ -2189,10 +2201,10 @@ void describe('Processors', () => {
       const result = await processor.handle([message(1), message(2)], {});
 
       // Then
-      assertEqual(MessageProcessor.result.isError(result), true);
-      assertDeepEqual(handled, [1, 2]);
-      assertEqual(seenErrors.length, 1);
-      assertMatches(seenErrors[0], { message: 'boom' });
+      assertEqual(true, MessageProcessor.result.isError(result));
+      assertDeepEqual([1, 2], handled);
+      assertEqual(1, seenErrors.length);
+      assertMatches({ message: 'boom' }, seenErrors[0]);
     });
 
     void it('retries a version conflict on the version a handler read by default', async () => {
@@ -2224,8 +2236,8 @@ void describe('Processors', () => {
       const result = await processor.handle([message(1), message(2)], {});
 
       // Then
-      assertEqual(result, undefined);
-      assertDeepEqual(handled, [1, 2, 1, 2]);
+      assertEqual(undefined, result);
+      assertDeepEqual([1, 2, 1, 2], handled);
     });
 
     void it('makes no more attempts once the processor is closed', async () => {
@@ -2256,8 +2268,8 @@ void describe('Processors', () => {
       const result = await handling;
 
       // Then
-      assertEqual(MessageProcessor.result.isError(result), true);
-      assertDeepEqual(handled, [1, 2]);
+      assertEqual(true, MessageProcessor.result.isError(result));
+      assertDeepEqual([1, 2], handled);
     });
     void it('retries a failed batch of a projector', async () => {
       // Given
@@ -2285,8 +2297,8 @@ void describe('Processors', () => {
       const result = await processor.handle([message(1), message(2)], {});
 
       // Then
-      assertEqual(result, undefined);
-      assertDeepEqual(handled, [1, 2, 1, 2]);
+      assertEqual(undefined, result);
+      assertDeepEqual([1, 2, 1, 2], handled);
     });
   });
 });

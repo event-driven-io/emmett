@@ -104,11 +104,14 @@ void describe('SQLite event store started consumer', () => {
 
         await consumer.start();
 
-        assertMatches(await summaries.findOne((d) => d._id === streamName), {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity,
+          },
+          await summaries.findOne((d) => d._id === streamName),
+        );
       },
     );
 
@@ -139,11 +142,14 @@ void describe('SQLite event store started consumer', () => {
 
         await consumer.whenCaughtUp();
 
-        assertMatches(await summaries.findOne((d) => d._id === streamName), {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity,
+          },
+          await summaries.findOne((d) => d._id === streamName),
+        );
       },
     );
 
@@ -181,11 +187,14 @@ void describe('SQLite event store started consumer', () => {
 
         await consumer.whenCaughtUp();
 
-        assertMatches(await summaries.findOne((d) => d._id === streamName), {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity,
+          },
+          await summaries.findOne((d) => d._id === streamName),
+        );
       },
     );
 
@@ -222,11 +231,14 @@ void describe('SQLite event store started consumer', () => {
 
         await consumer.whenCaughtUp();
 
-        assertMatches(await summaries.findOne((d) => d._id === streamName), {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity * 3,
+          },
+          await summaries.findOne((d) => d._id === streamName),
+        );
       },
     );
 
@@ -268,11 +280,14 @@ void describe('SQLite event store started consumer', () => {
 
         await consumer.whenCaughtUp();
 
-        assertMatches(await summaries.findOne((d) => d._id === streamName), {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity * 3,
+          },
+          await summaries.findOne((d) => d._id === streamName),
+        );
       },
     );
 
@@ -326,11 +341,14 @@ void describe('SQLite event store started consumer', () => {
 
         await newConsumer.whenCaughtUp();
 
-        assertMatches(await summaries.findOne((d) => d._id === streamName), {
-          _id: streamName,
-          status: 'confirmed',
-          productItemsCount: productItem.quantity * 3,
-        });
+        assertMatches(
+          {
+            _id: streamName,
+            status: 'confirmed',
+            productItemsCount: productItem.quantity * 3,
+          },
+          await summaries.findOne((d) => d._id === streamName),
+        );
       },
     );
   });
@@ -380,18 +398,6 @@ void describe('SQLite event store started consumer', () => {
         await eventStore.readStream<ProductItemAdded>(orderStreamName);
       assertOk(handled);
       assertDeepEqual(
-        events.map(({ type, kind, schemaVersion, data, metadata }) => ({
-          type,
-          kind,
-          schemaVersion,
-          data,
-          streamName: metadata.streamName,
-          streamPosition: metadata.streamPosition,
-          globalPosition: metadata.globalPosition,
-          checkpoint: metadata.checkpoint,
-          correlationId: metadata.correlationId,
-          causationId: metadata.causationId,
-        })),
         [
           {
             type: 'ProductItemAdded',
@@ -406,6 +412,18 @@ void describe('SQLite event store started consumer', () => {
             causationId: handled.metadata.messageId,
           },
         ],
+        events.map(({ type, kind, schemaVersion, data, metadata }) => ({
+          type,
+          kind,
+          schemaVersion,
+          data,
+          streamName: metadata.streamName,
+          streamPosition: metadata.streamPosition,
+          globalPosition: metadata.globalPosition,
+          checkpoint: metadata.checkpoint,
+          correlationId: metadata.correlationId,
+          causationId: metadata.causationId,
+        })),
       );
     },
   );
@@ -465,24 +483,27 @@ void describe('SQLite event store started consumer', () => {
         events: [stored],
       } = await eventStore.readStream<ProductItemAdded>(orderStreamName);
       assertOk(stored);
-      assertDeepEqual(inlineProjected, [
-        {
-          type: 'ProductItemAdded',
-          kind: 'Event',
-          schemaVersion: 1,
-          data: { productItem },
-          metadata: {
-            streamName: orderStreamName,
-            streamPosition: 1n,
-            messageId: stored.metadata.messageId,
-            correlationId: stored.metadata.correlationId,
-            causationId: stored.metadata.causationId,
-            traceId: stored.metadata.traceId,
-            spanId: stored.metadata.spanId,
-            timestamp: stored.metadata.timestamp,
+      assertDeepEqual(
+        [
+          {
+            type: 'ProductItemAdded',
+            kind: 'Event',
+            schemaVersion: 1,
+            data: { productItem },
+            metadata: {
+              streamName: orderStreamName,
+              streamPosition: 1n,
+              messageId: stored.metadata.messageId,
+              correlationId: stored.metadata.correlationId,
+              causationId: stored.metadata.causationId,
+              traceId: stored.metadata.traceId,
+              spanId: stored.metadata.spanId,
+              timestamp: stored.metadata.timestamp,
+            },
           },
-        },
-      ]);
+        ],
+        inlineProjected,
+      );
     },
   );
 });

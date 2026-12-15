@@ -14,11 +14,11 @@ import {
 import { v4 as uuid } from 'uuid';
 import {
   afterAll,
-  afterEach,
   beforeAll,
   beforeEach,
   describe,
   it,
+  onTestFinished,
 } from 'vitest';
 import { createEventStoreSchema, PostgreSQLEventStoreCheckpoint } from '.';
 import {
@@ -76,12 +76,8 @@ void describe('readStream', () => {
   });
 
   afterAll(async () => {
-    try {
-      await pool?.close();
-      await database?.close();
-    } catch (error) {
-      console.log(error);
-    }
+    await pool?.close();
+    await database?.close();
   });
 
   const appendedAt = async (streamId: string) =>
@@ -129,8 +125,8 @@ void describe('readStream', () => {
     const result = await readStream(pool.execute, streamId);
 
     assertDeepEqual(
-      result.events.map((event) => event.metadata.timestamp),
       timestamps,
+      result.events.map((event) => event.metadata.timestamp),
     );
   });
   void it('reads the timestamp stored in the metadata instead of the created time', async () => {
@@ -146,8 +142,8 @@ void describe('readStream', () => {
     const result = await readStream(pool.execute, streamId);
 
     assertDeepEqual(
-      result.events.map((event) => event.metadata.timestamp),
       [stored],
+      result.events.map((event) => event.metadata.timestamp),
     );
   });
 
@@ -181,7 +177,7 @@ void describe('readStream', () => {
         ),
       },
     }));
-    assertMatches(result.events, expected);
+    assertMatches(expected, result.events);
     assertTrue(result.streamExists);
   });
 
@@ -228,8 +224,8 @@ void describe('readStream', () => {
 
     // Then
     assertDeepEqual(
-      result.events.map((e) => e.metadata.streamPosition),
       indexes.map((i) => BigInt(i)),
+      result.events.map((e) => e.metadata.streamPosition),
     );
   });
 
@@ -250,21 +246,18 @@ void describe('readStream', () => {
 
     beforeEach(async () => {
       database_0_43_0_rc_2 = await sharedPostgreSQLDatabase();
+      onTestFinished(() => database_0_43_0_rc_2.close());
       pool_0_43_0_rc_2 = dumbo({
         driver: pgDumboDriver,
         connectionString: database_0_43_0_rc_2.connectionString,
       });
+      onTestFinished(() => pool_0_43_0_rc_2.close());
       await runSQLMigrations(pool_0_43_0_rc_2, [
         ...migrations_0_36_0,
         ...migrations_0_38_7,
         ...migrations_0_42_0,
         ...migrations_0_43_0_rc_2,
       ]);
-    });
-
-    afterEach(async () => {
-      await pool_0_43_0_rc_2?.close();
-      await database_0_43_0_rc_2?.close();
     });
 
     const insertRow = async ({
@@ -327,7 +320,7 @@ void describe('readStream', () => {
 
       const result = await readVersions(streamId);
 
-      assertDeepEqual(result.events, [{ ...expected, schemaVersion: 2 }]);
+      assertDeepEqual([{ ...expected, schemaVersion: 2 }], result.events);
     });
 
     void it('reads schema version 1 when event metadata has no schema version', async () => {
@@ -341,7 +334,7 @@ void describe('readStream', () => {
 
       const result = await readVersions(streamId);
 
-      assertDeepEqual(result.events, [{ ...expected, schemaVersion: 1 }]);
+      assertDeepEqual([{ ...expected, schemaVersion: 1 }], result.events);
     });
 
     void it('reads version 1 when the metadata version is not numeric', async () => {
@@ -355,7 +348,7 @@ void describe('readStream', () => {
 
       const result = await readVersions(streamId);
 
-      assertDeepEqual(result.events, [{ ...expected, schemaVersion: 1 }]);
+      assertDeepEqual([{ ...expected, schemaVersion: 1 }], result.events);
     });
 
     void it('reads the metadata schema version when the stored schema version is not numeric', async () => {
@@ -369,7 +362,7 @@ void describe('readStream', () => {
 
       const result = await readVersions(streamId);
 
-      assertDeepEqual(result.events, [{ ...expected, schemaVersion: 3 }]);
+      assertDeepEqual([{ ...expected, schemaVersion: 3 }], result.events);
     });
 
     void it('reads the metadata version by the numeric value rule', async () => {
@@ -397,7 +390,7 @@ void describe('readStream', () => {
 
       const result = await readVersions(streamId);
 
-      assertDeepEqual(result.events, expected);
+      assertDeepEqual(expected, result.events);
     });
 
     void it('reads a too large digits-only column value as that number', async () => {
@@ -411,9 +404,10 @@ void describe('readStream', () => {
 
       const result = await readVersions(streamId);
 
-      assertDeepEqual(result.events, [
-        { ...expected, schemaVersion: 99999999999 },
-      ]);
+      assertDeepEqual(
+        [{ ...expected, schemaVersion: 99999999999 }],
+        result.events,
+      );
     });
   });
 
@@ -476,8 +470,7 @@ void describe('readStream', () => {
       { schema: { versioning: { upcast } } },
     );
 
-    assertDeepEqual(
-      result.events,
+    assertDeepEqual<unknown[]>(
       ['data1', 'data2'].map((meta, index) => {
         const globalPosition = checkpointOf(appendResult.checkpoints[index]!);
         return {
@@ -496,6 +489,7 @@ void describe('readStream', () => {
           },
         };
       }),
+      result.events,
     );
   });
 });

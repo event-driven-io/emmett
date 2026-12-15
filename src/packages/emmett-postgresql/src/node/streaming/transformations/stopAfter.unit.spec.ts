@@ -12,7 +12,7 @@ void describe('stopAfter transform', () => {
       sourceStream.pipeThrough(stopAfter((x) => x === 3)),
     );
 
-    assertDeepEqual(result, [1, 2, 3]);
+    assertDeepEqual([1, 2, 3], result);
   });
 
   void it('stops after a specific string', async () => {
@@ -22,7 +22,7 @@ void describe('stopAfter transform', () => {
       sourceStream.pipeThrough(stopAfter((str) => str === 'c')),
     );
 
-    assertDeepEqual(result, ['a', 'b', 'c']);
+    assertDeepEqual(['a', 'b', 'c'], result);
   });
 
   void it('stops after a condition with objects', async () => {
@@ -32,7 +32,7 @@ void describe('stopAfter transform', () => {
       sourceStream.pipeThrough(stopAfter(({ x }) => x > 1)),
     );
 
-    assertDeepEqual(result, [{ x: 1 }, { x: 2 }]);
+    assertDeepEqual([{ x: 1 }, { x: 2 }], result);
   });
 
   void it('handles an empty input stream', async () => {
@@ -42,7 +42,7 @@ void describe('stopAfter transform', () => {
       sourceStream.pipeThrough(stopAfter((x) => x === 3)),
     );
 
-    assertDeepEqual(result, []);
+    assertDeepEqual([], result);
   });
 
   void it('handles a single element input stream', async () => {
@@ -52,7 +52,7 @@ void describe('stopAfter transform', () => {
       sourceStream.pipeThrough(stopAfter((x) => x === 3)),
     );
 
-    assertDeepEqual(result, [5]);
+    assertDeepEqual([5], result);
   });
 
   void it('handles a single element that meets the stop condition', async () => {
@@ -62,7 +62,7 @@ void describe('stopAfter transform', () => {
       sourceStream.pipeThrough(stopAfter((x) => x === 3)),
     );
 
-    assertDeepEqual(result, [3]);
+    assertDeepEqual([3], result);
   });
 
   void it('handles no matching item in non-empty array', async () => {
@@ -72,6 +72,6 @@ void describe('stopAfter transform', () => {
       sourceStream.pipeThrough(stopAfter((x) => x === 6)),
     );
 
-    assertDeepEqual(result, [1, 2, 3, 4, 5]);
+    assertDeepEqual([1, 2, 3, 4, 5], result);
   });
 });

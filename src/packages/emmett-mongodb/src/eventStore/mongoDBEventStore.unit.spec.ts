@@ -177,8 +177,8 @@ void describe('getMongoDBEventStore', () => {
         assertOk(store);
       });
       assertEqual(
-        thrownError,
         null,
+        thrownError,
         'Expected no error when valid inline projections',
       );
     });
