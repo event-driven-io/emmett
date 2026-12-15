@@ -2,14 +2,15 @@ import {
   assertDeepEqual,
   assertEqual,
   assertThatArray,
+  Clock,
+  type Command,
   EmmettError,
+  type Event,
   EventStoreBehaviours,
   WorkflowHandler,
+  type WorkflowOptions,
   workflowOutputHandler,
   workflowStreamName,
-  type Command,
-  type Event,
-  type WorkflowOptions,
 } from '@event-driven-io/emmett';
 import {
   afterAll,
@@ -160,7 +161,7 @@ void describe('PostgreSQL event store workflow processor', () => {
         type: 'GuestCheckedOut',
         data: {
           guestStayAccountId: guestId,
-          checkedOutAt: new Date(),
+          checkedOutAt: Clock.nowDate(),
         },
       },
     ]);
@@ -178,7 +179,7 @@ void describe('PostgreSQL event store workflow processor', () => {
     async () => {
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid()];
-      const now = new Date();
+      const now = Clock.nowDate();
 
       const consumer = postgreSQLEventStoreConsumer({
         connectionString,
@@ -243,7 +244,7 @@ void describe('PostgreSQL event store workflow processor', () => {
     async () => {
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid(), uuid()];
-      const now = new Date();
+      const now = Clock.nowDate();
 
       const consumer = postgreSQLEventStoreConsumer({
         connectionString,
@@ -521,7 +522,7 @@ void describe('PostgreSQL event store workflow processor', () => {
     async () => {
       const groupCheckoutId = uuid();
       const guestStayAccountId = uuid();
-      const now = new Date();
+      const now = Clock.nowDate();
 
       const consumer = postgreSQLEventStoreConsumer({
         connectionString,
@@ -596,7 +597,7 @@ void describe('PostgreSQL event store workflow processor', () => {
     async () => {
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid(), uuid()];
-      const now = new Date();
+      const now = Clock.nowDate();
 
       const consumer = postgreSQLEventStoreConsumer({
         connectionString,
@@ -673,7 +674,7 @@ void describe('PostgreSQL event store workflow processor', () => {
     async () => {
       const groupCheckoutId = uuid();
       const guestId = uuid();
-      const now = new Date();
+      const now = Clock.nowDate();
 
       await handleWorkflow(eventStore, {
         type: 'InitiateGroupCheckout',

@@ -11,6 +11,7 @@ import type {
   ProductItemAdded,
   ShoppingCartConfirmed,
 } from '../../../testing/shoppingCart.domain';
+import { Clock } from '../../../utils';
 
 type ShoppingCartShortInfo = {
   productItemsCount: number;
@@ -100,7 +101,7 @@ void describe('InMemory handleProjections canHandle filtering', () => {
         // not in canHandle: must be filtered out before reaching evolve
         eventInStream(shoppingCartId, {
           type: 'ShoppingCartConfirmed',
-          data: { shoppingCartId, confirmedAt: new Date() },
+          data: { shoppingCartId, confirmedAt: Clock.nowDate() },
         }),
       ])
       .then(

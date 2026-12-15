@@ -12,6 +12,7 @@ import {
   assertEqual,
   assertFalse,
   asyncAwaiter,
+  Clock,
   getProjectorId,
   projections,
   type ReadEvent,
@@ -63,7 +64,7 @@ void describe('Rebuilding PostgreSQL Projections', () => {
   let summariesV2: PongoCollection<ShoppingCartSummary>;
   let otherSummariesV2: PongoCollection<ShoppingCartSummary>;
   const productItem = { price: 10, productId: uuid(), quantity: 10 };
-  const confirmedAt = new Date();
+  const confirmedAt = Clock.nowDate();
   let db: PongoDb;
   let pool: Dumbo;
 

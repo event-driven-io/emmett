@@ -1,8 +1,9 @@
 import {
   assertDeepEqual,
+  Clock,
+  type Event,
   getInMemoryEventStore,
   inMemorySingleStreamProjection,
-  type Event,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
 import { describe, it } from 'vitest';
@@ -47,7 +48,7 @@ void describe('In-memory consumer', () => {
 
     await eventStore.appendToStream<ShoppingCartEvent>(streamName, [
       { type: 'ProductItemAdded', data: { quantity: 2 } },
-      { type: 'ShoppingCartConfirmed', data: { at: new Date() } },
+      { type: 'ShoppingCartConfirmed', data: { at: Clock.nowDate() } },
     ]);
 
     // #region in-memory-consumer

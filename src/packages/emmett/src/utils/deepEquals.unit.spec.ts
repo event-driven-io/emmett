@@ -1,6 +1,7 @@
 import { describe, it } from 'vitest';
 import { assertFalse, assertTrue } from '../testing';
 import { deepEquals, type Equatable, isEquatable } from './deepEquals';
+import { Clock } from './clock';
 
 void describe('deepEquals', () => {
   void describe('primitive values', () => {
@@ -1172,7 +1173,7 @@ void describe('property-based testing', () => {
   });
 
   void it('null safety: comparing with null/undefined', () => {
-    const values = [0, false, '', [], {}, new Date()];
+    const values = [0, false, '', [], {}, Clock.nowDate()];
 
     values.forEach((value) => {
       assertFalse(deepEquals(value, null));

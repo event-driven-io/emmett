@@ -2,8 +2,9 @@ import {
   assertEqual,
   assertMatches,
   assertOk,
-  getInMemoryEventStore,
+  Clock,
   type EventStore,
+  getInMemoryEventStore,
 } from '@event-driven-io/emmett';
 import { getApplication } from '@event-driven-io/emmett-expressjs';
 import type { Application } from 'express';
@@ -24,7 +25,7 @@ void describe('Simple Api from getting started', () => {
   beforeEach(() => {
     eventStore = getInMemoryEventStore();
     app = getApplication({
-      apis: [shoppingCartApi(eventStore, getUnitPrice, () => new Date())],
+      apis: [shoppingCartApi(eventStore, getUnitPrice, () => Clock.nowDate())],
     });
   });
 

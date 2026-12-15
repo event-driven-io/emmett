@@ -19,6 +19,7 @@ import {
   stopOn,
   throwOn,
 } from './middleware';
+import { Clock } from '../utils';
 // Events & Entity
 
 type PricedProductItem = { productId: string; quantity: number; price: number };
@@ -225,7 +226,7 @@ void describe('CommandHandler middleware', () => {
     };
     const confirmCart: ConfirmShoppingCart = {
       type: 'ConfirmShoppingCart',
-      data: { now: new Date() },
+      data: { now: Clock.nowDate() },
     };
 
     // #region command-handler-reject-on
@@ -275,7 +276,7 @@ void describe('CommandHandler middleware', () => {
     };
     const confirmCart: ConfirmShoppingCart = {
       type: 'ConfirmShoppingCart',
-      data: { now: new Date() },
+      data: { now: Clock.nowDate() },
     };
 
     // #region command-handler-stop-on
@@ -327,7 +328,7 @@ void describe('CommandHandler middleware', () => {
     };
     const confirmCart: ConfirmShoppingCart = {
       type: 'ConfirmShoppingCart',
-      data: { now: new Date() },
+      data: { now: Clock.nowDate() },
     };
 
     // #region command-handler-skip-on

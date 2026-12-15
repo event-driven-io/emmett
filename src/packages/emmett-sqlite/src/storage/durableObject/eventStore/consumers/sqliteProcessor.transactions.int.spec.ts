@@ -3,9 +3,10 @@ import { cloudflareDurableObjectSQLitePool } from '@event-driven-io/dumbo/cloudf
 import {
   assertEqual,
   assertTrue,
+  Clock,
   WorkflowHandler,
-  workflowStreamName,
   type WorkflowOptions,
+  workflowStreamName,
 } from '@event-driven-io/emmett';
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -91,7 +92,7 @@ void describe('SQLite processor transaction handling', () => {
       // Given
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid()];
-      const now = new Date();
+      const now = Clock.nowDate();
 
       const consumer = sqliteEventStoreConsumer({
         driver: durableObjectEventStoreDriver,

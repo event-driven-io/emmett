@@ -7,6 +7,7 @@ import {
 import {
   assertDeepEqual,
   assertMatches,
+  Clock,
   type ReadEvent,
 } from '@event-driven-io/emmett';
 import { pongoClient } from '@event-driven-io/pongo';
@@ -32,7 +33,7 @@ const withDeadline = { timeout: 30000 };
 
 void describe('SQLite event store started consumer', () => {
   const productItem = { price: 10, productId: uuid(), quantity: 10 };
-  const confirmedAt = new Date();
+  const confirmedAt = Clock.nowDate();
 
   let mf: Miniflare;
   let database: D1Database;

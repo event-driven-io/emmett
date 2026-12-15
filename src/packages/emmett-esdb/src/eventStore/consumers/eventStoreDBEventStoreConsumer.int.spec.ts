@@ -8,10 +8,11 @@ import {
   assertThatArray,
   assertThrowsAsync,
   assertTrue,
+  Clock,
   DefaultConsumerReadRetryOptions,
   getInMemoryDatabase,
-  isTransientError,
   inMemorySingleStreamProjection,
+  isTransientError,
   type MessageProcessor,
   type ReadEvent,
 } from '@event-driven-io/emmett';
@@ -209,7 +210,7 @@ void describe('EventStoreDB event store consumer', () => {
       shoppingCartsSummaryCollectionName,
     );
     const productItem = { price: 10, productId: uuid(), quantity: 10 };
-    const confirmedAt = new Date();
+    const confirmedAt = Clock.nowDate();
     const summaryEvents: ShoppingCartSummaryEvent[] = [
       { type: 'ProductItemAdded', data: { productItem } },
       { type: 'ShoppingCartConfirmed', data: { confirmedAt } },

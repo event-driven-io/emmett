@@ -36,12 +36,14 @@ const noWallClock = [
   {
     object: 'Date',
     property: 'now',
-    message: 'Take a `Clock` and call `now()`, so tests can set the time with `Clock.fixed`.',
+    message:
+      'Take a `Clock` and call `now()`, so tests can set the time with `Clock.fixed`.',
   },
   {
     object: 'performance',
     property: 'now',
-    message: 'Take a `Clock` and call `now()`, so tests can set the time with `Clock.fixed`.',
+    message:
+      'Take a `Clock` and call `now()`, so tests can set the time with `Clock.fixed`.',
   },
 ];
 
@@ -259,12 +261,35 @@ export default [
     },
   },
   {
-    files: ['**/*.spec.ts', '**/*.testHelpers.ts', 'packages/**/src/testing/**'],
+    files: [
+      '**/*.spec.ts',
+      '**/*.testHelpers.ts',
+      'packages/**/src/testing/**',
+    ],
+    ignores: [
+      'packages/emmett/src/utils/clock.unit.spec.ts',
+      'packages/almanac/src/meters/clock.unit.spec.ts',
+    ],
     rules: {
       'no-restricted-globals': ['error', ...noTimers],
+      'no-restricted-syntax': [
+        'error',
+        dumboWithExplicitDriver,
+        {
+          ...noCurrentDate,
+          message:
+            'Use `Clock.nowDate()`, or `Clock.fixed` when the test needs a known time.',
+        },
+      ],
       'no-restricted-properties': [
         'error',
         ...noWallClock.filter(({ object }) => object === 'performance'),
+        {
+          object: 'Date',
+          property: 'now',
+          message:
+            'Use `Clock.now()`, or `Clock.fixed` when the test needs a known time. For a unique name, use `uuid()`.',
+        },
         {
           object: 'vi',
           property: 'useFakeTimers',

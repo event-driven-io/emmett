@@ -2,12 +2,13 @@ import {
   assertDeepEqual,
   assertMatches,
   assertOk,
+  Clock,
   getInMemoryDatabase,
+  type InMemoryDocumentsCollection,
   inMemoryProjector,
   inMemoryReactor,
   inMemorySingleStreamProjection,
   projections,
-  type InMemoryDocumentsCollection,
   type ReadEvent,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
@@ -36,7 +37,7 @@ void describe('PostgreSQL event store started consumer', () => {
   let eventStore: PostgresEventStore;
   let summaries: InMemoryDocumentsCollection<ShoppingCartSummary>;
   const productItem = { price: 10, productId: uuid(), quantity: 10 };
-  const confirmedAt = new Date();
+  const confirmedAt = Clock.nowDate();
   const database = getInMemoryDatabase();
 
   beforeAll(async () => {

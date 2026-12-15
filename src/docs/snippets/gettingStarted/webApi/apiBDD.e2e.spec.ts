@@ -19,6 +19,7 @@ import {
   type StartedPostgreSqlContainer,
 } from '@testcontainers/postgresql';
 import { randomUUID } from 'node:crypto';
+import { Clock } from '@event-driven-io/emmett';
 
 void describe('ShoppingCart E2E', () => {
   const unitPrice = 100;
@@ -96,7 +97,7 @@ void describe('ShoppingCart E2E', () => {
         ]));
   });
 
-  const now = new Date();
+  const now = Clock.nowDate();
 
   const getRandomProduct = (): PricedProductItem => {
     return {

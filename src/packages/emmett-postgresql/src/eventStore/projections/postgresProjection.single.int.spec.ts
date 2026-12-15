@@ -19,6 +19,7 @@ import type {
   DiscountApplied,
   ProductItemAdded,
 } from '../../testing/shoppingCart.domain';
+import { Clock } from '@event-driven-io/emmett';
 
 void describe('Postgres Projections', () => {
   let database: PostgreSQLTestDatabase;
@@ -179,7 +180,7 @@ void describe('Postgres Projections', () => {
   });
 
   void it('upcasts dates before comparing documents', () => {
-    const openedAt = new Date();
+    const openedAt = Clock.nowDate();
 
     return givenDatedDocument([])
       .when([
@@ -202,7 +203,7 @@ void describe('Postgres Projections', () => {
   });
 
   void it('can normalize dates when comparing raw documents', () => {
-    const openedAt = new Date();
+    const openedAt = Clock.nowDate();
 
     return givenDatedDocument([])
       .when([

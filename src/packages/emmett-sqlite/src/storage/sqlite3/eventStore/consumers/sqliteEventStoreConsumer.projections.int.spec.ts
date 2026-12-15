@@ -7,6 +7,7 @@ import {
 import {
   assertDeepEqual,
   assertMatches,
+  Clock,
   type ReadEvent,
 } from '@event-driven-io/emmett';
 import { pongoClient } from '@event-driven-io/pongo';
@@ -39,7 +40,7 @@ void describe('SQLite event store started consumer', () => {
   const testDatabasePath = path.dirname(fileURLToPath(import.meta.url));
   const fileName = path.resolve(testDatabasePath, 'projections.test.db');
   const productItem = { price: 10, productId: uuid(), quantity: 10 };
-  const confirmedAt = new Date();
+  const confirmedAt = Clock.nowDate();
 
   let pool: SQLitePool<SQLite3Connection>;
   let eventStore: SQLiteEventStore;

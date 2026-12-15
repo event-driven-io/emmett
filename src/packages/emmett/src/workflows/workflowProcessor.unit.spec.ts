@@ -44,6 +44,7 @@ import {
   workflowProcessor,
   type WorkflowProcessorContext,
 } from './workflowProcessor';
+import { Clock } from '../utils';
 
 const handleWorkflow = WorkflowHandler(workflowOptions);
 
@@ -171,7 +172,7 @@ void describe('Workflow Processor', () => {
       const eventStore = getInMemoryEventStore();
       const groupCheckoutId = randomUUID();
       const guestStayAccountIds = [randomUUID()];
-      const now = new Date();
+      const now = Clock.nowDate();
 
       const processor = workflowProcessor(workflowOptions);
 
@@ -237,7 +238,7 @@ void describe('Workflow Processor', () => {
               groupCheckoutId: randomUUID(),
               clerkId: 'clerk-1',
               guestStayAccountIds: [randomUUID()],
-              now: new Date(),
+              now: Clock.nowDate(),
             },
           }),
         ],
@@ -281,7 +282,7 @@ void describe('Workflow Processor', () => {
               groupCheckoutId: randomUUID(),
               clerkId: 'clerk-1',
               guestStayAccountIds: [randomUUID()],
-              now: new Date(),
+              now: Clock.nowDate(),
             },
           }),
         ],
@@ -332,7 +333,7 @@ void describe('Workflow Processor', () => {
               groupCheckoutId: randomUUID(),
               clerkId: 'clerk-1',
               guestStayAccountIds: [randomUUID()],
-              now: new Date(),
+              now: Clock.nowDate(),
             },
           }),
         ],
@@ -350,7 +351,7 @@ void describe('Workflow Processor', () => {
       const eventStore = getInMemoryEventStore();
       const groupCheckoutId = randomUUID();
       const guestStayAccountIds = [randomUUID()];
-      const now = new Date();
+      const now = Clock.nowDate();
 
       const processor = workflowProcessor({
         ...workflowOptions,
@@ -416,7 +417,7 @@ void describe('Workflow Processor', () => {
       const eventStore = getInMemoryEventStore();
       const groupCheckoutId = randomUUID();
       const guestStayAccountIds = [randomUUID()];
-      const now = new Date();
+      const now = Clock.nowDate();
 
       const processor = workflowProcessor({
         ...workflowOptions,
@@ -598,7 +599,7 @@ void describe('Workflow Processor', () => {
       const eventStore = getInMemoryEventStore();
       const groupCheckoutId = randomUUID();
       const guestStayAccountIds = [randomUUID()];
-      const now = new Date();
+      const now = Clock.nowDate();
 
       const processor = workflowProcessor(workflowOptions);
 
@@ -746,14 +747,18 @@ void describe('Workflow Processor', () => {
           groupCheckoutId,
           clerkId: 'clerk',
           guestStayAccountIds: [guestStayAccountId],
-          now: new Date(),
+          now: Clock.nowDate(),
         },
       });
 
       // An input-flagged GuestCheckedOut arriving in the workflow stream
       const inputMessage = {
         type: 'GuestCheckedOut',
-        data: { guestStayAccountId, checkedOutAt: new Date(), groupCheckoutId },
+        data: {
+          guestStayAccountId,
+          checkedOutAt: Clock.nowDate(),
+          groupCheckoutId,
+        },
         kind: 'Event',
         metadata: {
           streamName,
@@ -790,7 +795,11 @@ void describe('Workflow Processor', () => {
 
       const responseEvent: GuestCheckedOut = {
         type: 'GuestCheckedOut',
-        data: { guestStayAccountId, checkedOutAt: new Date(), groupCheckoutId },
+        data: {
+          guestStayAccountId,
+          checkedOutAt: Clock.nowDate(),
+          groupCheckoutId,
+        },
       };
 
       const processor = workflowProcessor({
@@ -862,7 +871,11 @@ void describe('Workflow Processor', () => {
       });
       const responseEvent: GuestCheckedOut = {
         type: 'GuestCheckedOut',
-        data: { guestStayAccountId, checkedOutAt: new Date(), groupCheckoutId },
+        data: {
+          guestStayAccountId,
+          checkedOutAt: Clock.nowDate(),
+          groupCheckoutId,
+        },
       };
       const processor = workflowProcessor({
         ...workflowOptions,
@@ -994,7 +1007,7 @@ void describe('Workflow Processor', () => {
       const eventStore = getInMemoryEventStore();
       const groupCheckoutId = randomUUID();
       const guestStayAccountId = randomUUID();
-      const now = new Date();
+      const now = Clock.nowDate();
       const streamName = workflowStreamName({
         workflowName: 'GroupCheckoutWorkflow',
         workflowId: groupCheckoutId,
@@ -1128,7 +1141,7 @@ void describe('Workflow Processor', () => {
           type: 'GuestCheckedOut',
           data: {
             guestStayAccountId: randomUUID(),
-            checkedOutAt: new Date(),
+            checkedOutAt: Clock.nowDate(),
             groupCheckoutId,
           },
           metadata: { input: true },
@@ -1182,7 +1195,11 @@ void describe('Workflow Processor', () => {
 
       const responseEvent: GuestCheckedOut = {
         type: 'GuestCheckedOut',
-        data: { guestStayAccountId, checkedOutAt: new Date(), groupCheckoutId },
+        data: {
+          guestStayAccountId,
+          checkedOutAt: Clock.nowDate(),
+          groupCheckoutId,
+        },
       };
 
       const processor = workflowProcessor({
@@ -1231,7 +1248,7 @@ void describe('Workflow Processor', () => {
         groupCheckoutId,
         clerkId: 'clerk-1',
         guestStayAccountIds: ['guest-1'],
-        now: new Date(),
+        now: Clock.nowDate(),
       },
     });
 

@@ -4,6 +4,7 @@ import {
   assertMatches,
   assertNotEqual,
   assertTrue,
+  Clock,
   type ReadEvent,
 } from '@event-driven-io/emmett';
 import {
@@ -40,7 +41,7 @@ void describe('PostgreSQL event store started consumer', () => {
   let pongo: PongoClient;
   let summaries: PongoCollection<ShoppingCartSummary>;
   const productItem = { price: 10, productId: uuid(), quantity: 10 };
-  const confirmedAt = new Date();
+  const confirmedAt = Clock.nowDate();
 
   beforeAll(async () => {
     database = await sharedPostgreSQLDatabase();

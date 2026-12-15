@@ -37,6 +37,7 @@ import type { EventStore } from '../eventStore';
 import { getInMemoryEventStore } from '../inMemoryEventStore';
 import { inMemorySingleStreamProjection } from '../projections';
 import { inMemoryEventStoreConsumer } from './inMemoryEventStoreConsumer';
+import { Clock } from '../../utils';
 
 type GuestCheckedIn = Event<'GuestCheckedIn', { guestId: string }>;
 type GuestCheckedOut = Event<'GuestCheckedOut', { guestId: string }>;
@@ -447,7 +448,7 @@ void describe('In-memory event store consumer with injected message source', () 
   void describe('workflow processor', () => {
     const groupCheckoutId = uuid();
     const guestStayAccountId = uuid();
-    const now = new Date();
+    const now = Clock.nowDate();
     const initiate: InitiateGroupCheckout = {
       type: 'InitiateGroupCheckout',
       kind: 'Command',

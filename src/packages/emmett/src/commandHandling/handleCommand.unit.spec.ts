@@ -29,7 +29,7 @@ import {
   type Command,
   type Event,
 } from '../typing';
-import { NoRetries } from '../utils';
+import { Clock, NoRetries } from '../utils';
 import { CommandHandler } from './handleCommand';
 
 // Events & Entity
@@ -325,7 +325,7 @@ void describe('Command Handler', () => {
     };
     const confirmCart: ConfirmShoppingCart = {
       type: 'ConfirmShoppingCart',
-      data: { now: new Date() },
+      data: { now: Clock.nowDate() },
     };
 
     // open, add an item, and confirm the cart
@@ -358,7 +358,7 @@ void describe('Command Handler', () => {
     const shoppingCartId = randomUUID();
     const cancelCart: CancelShoppingCart = {
       type: 'CancelShoppingCart',
-      data: { now: new Date() },
+      data: { now: Clock.nowDate() },
     };
 
     // When
@@ -447,7 +447,7 @@ void describe('Command Handler', () => {
     };
     const confirmCart: ConfirmShoppingCart = {
       type: 'ConfirmShoppingCart',
-      data: { now: new Date() },
+      data: { now: Clock.nowDate() },
     };
 
     // When
@@ -487,7 +487,7 @@ void describe('Command Handler', () => {
       quantity: 10,
       price: 3,
     };
-    const now = new Date();
+    const now = Clock.nowDate();
 
     // When
     const { newState, newEvents, nextExpectedStreamVersion } = await handle(

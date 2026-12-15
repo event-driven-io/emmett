@@ -17,6 +17,7 @@ import {
 } from '.';
 import type * as emmett from '../index';
 import type { MessageSchemaVersionOf } from './messageSchemaVersion';
+import { Clock } from '../utils';
 
 type ProductItem = { productId: string; quantity: number };
 type D1 = { productId: string };
@@ -237,7 +238,7 @@ void describe('Message factories with schema version', () => {
   const d1: D1 = { productId: 'product-123' };
   const d2: D2 = { productItem: { productId: 'product-123', quantity: 2 } };
   const metadata: Meta = { tenantId: 'tenant-a' };
-  const now = new Date();
+  const now = Clock.nowDate();
 
   void it('creates an event with the given schema version', () => {
     const result = event<V2>('ProductItemAdded', d2, 2);

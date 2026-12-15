@@ -5,6 +5,7 @@ import {
 } from '@event-driven-io/dumbo/cloudflare';
 import {
   assertDeepEqual,
+  Clock,
   projections,
   type ReadEvent,
 } from '@event-driven-io/emmett';
@@ -34,7 +35,7 @@ const withDeadline = { timeout: 30000 };
 
 void describe('Rebuilding SQLite projections', () => {
   const productItem = { price: 10, productId: uuid(), quantity: 10 };
-  const confirmedAt = new Date();
+  const confirmedAt = Clock.nowDate();
   const events: ShoppingCartSummaryEvent[] = [
     { type: 'ProductItemAdded', data: { productItem } },
     { type: 'ShoppingCartConfirmed', data: { confirmedAt } },

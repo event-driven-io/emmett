@@ -36,7 +36,7 @@ import {
 } from '../inMemoryEventStore';
 import { inMemorySingleStreamProjection } from '../projections';
 import { flushPendingCallbacks } from '../../taskProcessing/gatedWork.testHelpers';
-import { asyncAwaiter, Scheduler } from '../../utils';
+import { asyncAwaiter, Clock, Scheduler } from '../../utils';
 import type { InMemoryEventStoreConsumer } from './inMemoryEventStoreConsumer';
 
 type GuestCheckedIn = Event<'GuestCheckedIn', { guestId: string }>;
@@ -1056,7 +1056,7 @@ void describe('In-memory event store consumer', () => {
   });
 
   void describe('workflow processor', () => {
-    const now = new Date();
+    const now = Clock.nowDate();
     const initiateGroupCheckout = (
       groupCheckoutId: string,
       guestId: string,
