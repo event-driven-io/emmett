@@ -122,6 +122,11 @@ export type SQLiteEventStoreSessionOptions<
         | true;
     };
 
+/**
+ * A SQLite event store. Close it with `close()` or `await using`: it closes the
+ * pool it created. It also closes on SIGTERM or SIGINT in the `resources`
+ * shutdown step.
+ */
 export interface SQLiteEventStore<
   EventStoreDriver extends AnySQLiteEventStoreDriver =
     AnySQLiteEventStoreDriver,
@@ -175,6 +180,9 @@ export type SQLiteReadEvent<EventType extends Event = Event> = ReadEvent<
   SQLiteReadEventMetadata
 >;
 
+/**
+ * Hooks a SQLite event store calls around schema creation, commits and close.
+ */
 export type SQLiteEventStoreHooks<
   EventStoreDriver extends AnySQLiteEventStoreDriver =
     AnySQLiteEventStoreDriver,
@@ -229,6 +237,10 @@ export type SQLiteEventStoreOptions<
 } & PoolOrConnectionOptions<EventStoreDriver> &
   JSONSerializationOptions;
 
+/**
+ * Creates a SQLite event store. It closes only the pool it created, not a pool
+ * you pass in.
+ */
 export const getSQLiteEventStore = <
   Driver extends AnySQLiteEventStoreDriver = AnySQLiteEventStoreDriver,
 >(

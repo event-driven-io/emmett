@@ -40,6 +40,10 @@ export type InMemoryEventStoreConsumerConfig<
   };
 };
 
+/**
+ * Options of {@link inMemoryEventStoreConsumer}: the message source, the event
+ * store its processors append to, and the consumer options.
+ */
 export type InMemoryEventStoreConsumerOptions<
   ConsumerMessageType extends Message = Message,
 > = InMemoryEventStoreConsumerConfig<ConsumerMessageType> & {

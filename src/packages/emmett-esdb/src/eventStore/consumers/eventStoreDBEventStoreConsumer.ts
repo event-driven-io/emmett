@@ -130,6 +130,15 @@ export type EventStoreDBWorkflowProcessorFactory<
   >,
 ) => EventStoreDBProcessor<Input | Output>;
 
+/**
+ * Creates a consumer that reads messages from EventStoreDB and passes them to
+ * its processors. Closing it closes the client it created. A started consumer
+ * also closes on SIGTERM or SIGINT in the `work` shutdown step.
+ *
+ * @param options The connection string or client, the processors and the
+ * consumer options, such as `hooks`.
+ * @returns A consumer that is not started yet.
+ */
 export const eventStoreDBEventStoreConsumer = <
   ConsumerMessageType extends Message = AnyMessage,
 >(

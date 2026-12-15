@@ -126,3 +126,4 @@ Report which verification commands were run, whether they passed, and why any re
 - Never use `WeakMap`. Wanting a `WeakMap` means you are trying to hack around a design flaw — stop and reconsider the design instead.
 - Name spans, metrics, attributes and logs as described in [Telemetry naming](design/telemetry-naming.md). Add spans, metrics and attributes to the constants in `src/packages/emmett/src/observability/attributes.ts`. Name a log after the span definition of the operation it is about.
 - Keep telemetry in collectors (`*Collector`), which resolve local and default observability via `mergeWithDefaultObservability`. Low-level primitives (storage queries, checkpointers, locks) must not open spans or read global default observability; they only annotate `observabilityScope` passed in by their caller.
+- Add JSDoc to every public export you add or change: what it does, its parameters and options, and what it returns. Keep implementation details out of it.

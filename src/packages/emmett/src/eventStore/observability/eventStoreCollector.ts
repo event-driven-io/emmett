@@ -107,6 +107,10 @@ export const eventStoreObservability = (
   };
 };
 
+/**
+ * Records the spans and metrics of event store operations, such as reads,
+ * appends and close.
+ */
 export const eventStoreCollector = (
   observability: ResolvedEventStoreObservability,
   collectorOptions?: { destination?: EventStoreDestination },
@@ -416,6 +420,9 @@ export const eventStoreCollector = (
       }
     },
 
+    /**
+     * Runs the close of an event store in an `emmett.event_store.close` span.
+     */
     instrumentClose: (
       fn: (scope: ObservabilityScope) => Promise<void>,
     ): Promise<void> => startScope(EmmettSpans.eventStore.close, fn),

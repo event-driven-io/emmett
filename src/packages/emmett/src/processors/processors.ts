@@ -177,6 +177,11 @@ const raceWithTimeout = (
   return Promise.race([wait, timeoutPromise]).finally(() => timer?.cancel());
 };
 
+/**
+ * Handles the messages a consumer passes to it and stores its checkpoint.
+ * Create it with {@link reactor}, {@link projector} or a driver's factory, which
+ * fill in the defaults. Close it with `close()` or `await using`.
+ */
 export type MessageProcessor<
   MessageType extends AnyMessage = AnyMessage,
   MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
@@ -619,6 +624,14 @@ const acquireProcessorLock = async <HandlerContext extends DefaultRecord>(
   return acquired;
 };
 
+/**
+ * Creates a processor that calls `eachMessage` or `eachBatch` for the messages
+ * it handles.
+ *
+ * @param options The processor id, the handler, and optional checkpoints,
+ * hooks, retry and lock options.
+ * @returns A processor to pass to a consumer.
+ */
 export const reactor = <
   MessageType extends Message = AnyMessage,
   MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,

@@ -113,6 +113,11 @@ import type {
 export type PostgreSQLEventStoreSessionOptions =
   { connection: PgConnection } | { transaction: PgTransaction | true };
 
+/**
+ * A PostgreSQL event store. Close it with `close()` or `await using`: it closes
+ * the pool it created. It also closes on SIGTERM or SIGINT in the `resources`
+ * shutdown step.
+ */
 export interface PostgresEventStore
   extends
     EventStore<PostgresReadEventMetadata>,
@@ -247,6 +252,10 @@ export type PostgreSQLProjectionsOptions<
       onInlineProjectionRefused?: 'fail' | 'skip';
     };
 
+/**
+ * Options of {@link getPostgreSQLEventStore}: the driver with connection
+ * options or a pool, projections, observability, clock, schema and hooks.
+ */
 export type PostgresEventStoreOptions<
   Driver extends AnyPostgreSQLEventStoreDriver = AnyPostgreSQLEventStoreDriver,
 > = {
@@ -361,6 +370,10 @@ export function getPostgreSQLEventStore(
   connectionString: string,
   options?: PostgresEventStoreConnectionStringOptions,
 ): PostgresEventStore;
+/**
+ * Creates a PostgreSQL event store. It closes only the pool it created, not a
+ * pool you pass in.
+ */
 export function getPostgreSQLEventStore<
   Driver extends AnyPostgreSQLEventStoreDriver = AnyPostgreSQLEventStoreDriver,
 >(options: PostgresEventStoreOptions<Driver>): PostgresEventStore;
