@@ -1,6 +1,6 @@
 import { assertThatSpans } from '../testing/spanAssertions';
 import { counterDefinition } from '../meters/metricDefinition';
-import { describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi, onTestFinished } from 'vitest';
 import { alwaysSample, neverSample } from '../configuration/options';
 import { LogEvent, noopLogger, type AnyLogEvent } from '../loggers/logger';
 import {
@@ -1391,13 +1391,11 @@ describe('ObservabilityScope', () => {
       vi.resetModules();
       const getRandomValues = vi.spyOn(globalThis.crypto, 'getRandomValues');
 
-      try {
-        await import('../index');
+      onTestFinished(() => getRandomValues.mockRestore());
 
-        expect(getRandomValues).not.toHaveBeenCalled();
-      } finally {
-        getRandomValues.mockRestore();
-      }
+      await import('../index');
+
+      expect(getRandomValues).not.toHaveBeenCalled();
     });
   });
 });

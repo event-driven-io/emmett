@@ -14,7 +14,7 @@ import {
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { v4 as uuid } from 'uuid';
-import { aroundEach, describe, it } from 'vitest';
+import { aroundEach, describe, it, onTestFinished } from 'vitest';
 import { durableObjectEventStoreDriver } from '../..';
 import { getSQLiteEventStore } from '../../../../eventStore/SQLiteEventStore';
 import { createEventStoreSchema } from '../../../../eventStore/schema/index';
@@ -137,27 +137,27 @@ void describe('truncateTables', () => {
       },
     });
 
-    try {
-      await first.appendToStream(`shopping_cart-${uuid()}`, events);
-      await second.appendToStream(`shopping_cart-${uuid()}`, events);
-
-      assertEqual(1, await tableCount('events', streamsTable.name));
-      assertEqual(1, await tableCount('events', messagesTable.name));
-      assertEqual(1, await tableCount('other_events', streamsTable.name));
-      assertEqual(1, await tableCount('other_events', messagesTable.name));
-
-      // When
-      await first.schema.dangerous.truncate();
-
-      // Then
-      assertEqual(0, await tableCount('events', streamsTable.name));
-      assertEqual(0, await tableCount('events', messagesTable.name));
-      assertEqual(1, await tableCount('other_events', streamsTable.name));
-      assertEqual(1, await tableCount('other_events', messagesTable.name));
-    } finally {
+    onTestFinished(async () => {
       await first.close();
       await second.close();
-    }
+    });
+
+    await first.appendToStream(`shopping_cart-${uuid()}`, events);
+    await second.appendToStream(`shopping_cart-${uuid()}`, events);
+
+    assertEqual(1, await tableCount('events', streamsTable.name));
+    assertEqual(1, await tableCount('events', messagesTable.name));
+    assertEqual(1, await tableCount('other_events', streamsTable.name));
+    assertEqual(1, await tableCount('other_events', messagesTable.name));
+
+    // When
+    await first.schema.dangerous.truncate();
+
+    // Then
+    assertEqual(0, await tableCount('events', streamsTable.name));
+    assertEqual(0, await tableCount('events', messagesTable.name));
+    assertEqual(1, await tableCount('other_events', streamsTable.name));
+    assertEqual(1, await tableCount('other_events', messagesTable.name));
   });
 
   void it('restarts the global position at 1 after truncating', async () => {

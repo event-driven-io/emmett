@@ -16,7 +16,7 @@ import {
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { v4 as uuid } from 'uuid';
-import { beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { sqlite3EventStoreDriver } from '../../../../sqlite3';
 import { deleteSQLiteDatabaseFiles } from '../../testing/sqliteTestDatabase';
 import { getSQLiteEventStore } from '../../../../eventStore/SQLiteEventStore';
@@ -221,15 +221,15 @@ void describe('SQLite Projections', () => {
       });
       const pool = sqlite3Pool({ fileName });
 
-      try {
-        await eventStore.schema.migrate({ dryRun });
-
-        assertFalse(await tableExists(pool.execute, 'dry_run_projection'));
-      } finally {
+      onTestFinished(async () => {
         await eventStore.close();
         await pool.close();
         deleteSQLiteDatabaseFiles(fileName);
-      }
+      });
+
+      await eventStore.schema.migrate({ dryRun });
+
+      assertFalse(await tableExists(pool.execute, 'dry_run_projection'));
     });
   }
 
@@ -268,21 +268,21 @@ void describe('SQLite Projections', () => {
     });
     const pool = sqlite3Pool({ fileName });
 
-    try {
-      await assertRejects(
-        eventStore.schema.migrate(),
-        (error) =>
-          error instanceof Error &&
-          error.message === 'projection init failed on purpose',
-      );
-
-      assertFalse(await tableExists(pool.execute, 'reverted_projection'));
-      assertFalse(await tableExists(pool.execute, 'emt_streams'));
-    } finally {
+    onTestFinished(async () => {
       await eventStore.close();
       await pool.close();
       deleteSQLiteDatabaseFiles(fileName);
-    }
+    });
+
+    await assertRejects(
+      eventStore.schema.migrate(),
+      (error) =>
+        error instanceof Error &&
+        error.message === 'projection init failed on purpose',
+    );
+
+    assertFalse(await tableExists(pool.execute, 'reverted_projection'));
+    assertFalse(await tableExists(pool.execute, 'emt_streams'));
   });
 
   void it('passes the configured schema names to raw SQL projection handlers', async () => {

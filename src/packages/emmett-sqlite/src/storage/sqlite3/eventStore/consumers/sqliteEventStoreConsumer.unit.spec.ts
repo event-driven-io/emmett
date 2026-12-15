@@ -11,7 +11,7 @@ import {
   type RecordedMessage,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
-import { describe, it } from 'vitest';
+import { describe, it, onTestFinished } from 'vitest';
 import { sqlite3EventStoreDriver } from '../../../../sqlite3';
 import { getSQLiteEventStore } from '../../../../eventStore/SQLiteEventStore';
 import {
@@ -100,16 +100,11 @@ void describe('SQLite event store consumer with injected message source', () => 
       },
     });
 
-    let consumerPromise: Promise<void> | undefined;
-    try {
-      consumerPromise = consumer.start();
-      await consumer.whenCaughtUp();
+    void consumer.start();
+    onTestFinished(() => consumer.close());
+    await consumer.whenCaughtUp();
 
-      assertDeepEqual(result, messages);
-    } finally {
-      await consumer.close();
-      await consumerPromise;
-    }
+    assertDeepEqual(result, messages);
   });
 
   void it('does NOT close the injected source when consumer is closed', async () => {

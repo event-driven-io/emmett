@@ -16,7 +16,7 @@ import {
 } from '@event-driven-io/emmett';
 import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { d1EventStoreDriver, type D1EventStoreOptions } from '../..';
 import {
   GroupCheckoutWorkflow,
@@ -122,6 +122,10 @@ void describe('SQLite event store workflow processor', () => {
       database,
     };
     eventStore = getSQLiteEventStore(config);
+    onTestFinished(async () => {
+      await eventStore.close();
+      await mf.dispose();
+    });
     return createEventStoreSchema({
       pool: d1Pool({
         database,
@@ -129,11 +133,6 @@ void describe('SQLite event store workflow processor', () => {
         transactionOptions: { mode: 'session_based' },
       }),
     });
-  });
-
-  afterEach(async () => {
-    await eventStore.close();
-    await mf.dispose();
   });
 
   void it('ignores a message without a workflow id', withDeadline, async () => {
@@ -157,27 +156,25 @@ void describe('SQLite event store workflow processor', () => {
         message.data.guestStayAccountId === guestId,
     });
 
-    try {
-      const consumerPromise = consumer.start();
+    onTestFinished(() => consumer.close());
 
-      await eventStore.appendToStream(`guestStay-${guestId}`, [
-        {
-          type: 'GuestCheckedOut',
-          data: {
-            guestStayAccountId: guestId,
-            checkedOutAt: new Date(),
-          },
+    const consumerPromise = consumer.start();
+
+    await eventStore.appendToStream(`guestStay-${guestId}`, [
+      {
+        type: 'GuestCheckedOut',
+        data: {
+          guestStayAccountId: guestId,
+          checkedOutAt: new Date(),
         },
-      ]);
+      },
+    ]);
 
-      await consumerPromise;
+    await consumerPromise;
 
-      // No workflow stream should have been created
-      const { events } = await eventStore.readStream(nonExistentStreamId);
-      assertThatArray(events).isEmpty();
-    } finally {
-      await consumer.close();
-    }
+    // No workflow stream should have been created
+    const { events } = await eventStore.readStream(nonExistentStreamId);
+    assertThatArray(events).isEmpty();
   });
 
   void it(
@@ -205,49 +202,47 @@ void describe('SQLite event store workflow processor', () => {
           message.data.groupCheckoutId === groupCheckoutId,
       });
 
-      try {
-        const consumerPromise = consumer.start();
+      onTestFinished(() => consumer.close());
 
-        await eventStore.appendToStream(`groupCheckout-${groupCheckoutId}`, [
-          {
-            type: 'InitiateGroupCheckout',
-            kind: 'Command',
-            data: {
-              groupCheckoutId,
-              clerkId: 'clerk-1',
-              guestStayAccountIds,
-              now,
-            },
+      const consumerPromise = consumer.start();
+
+      await eventStore.appendToStream(`groupCheckout-${groupCheckoutId}`, [
+        {
+          type: 'InitiateGroupCheckout',
+          kind: 'Command',
+          data: {
+            groupCheckoutId,
+            clerkId: 'clerk-1',
+            guestStayAccountIds,
+            now,
           },
-        ] as unknown as Event[]);
+        },
+      ] as unknown as Event[]);
 
-        await consumerPromise;
+      await consumerPromise;
 
-        const { events } = await eventStore.readStream(
-          workflowStreamName({
-            workflowName: 'GroupCheckoutWorkflow',
-            workflowId: groupCheckoutId,
-          }),
-        );
+      const { events } = await eventStore.readStream(
+        workflowStreamName({
+          workflowName: 'GroupCheckoutWorkflow',
+          workflowId: groupCheckoutId,
+        }),
+      );
 
-        assertThatArray(events).isNotEmpty();
-        // In regular mode, input IS stored with workflow prefix, but together with outputs
-        // This is the single-operation: input + outputs appended together
-        assertEqual(
-          events[0]!.type,
-          'GroupCheckoutWorkflow:InitiateGroupCheckout',
-        );
-        assertEqual(events[0]!.kind, 'Command');
-        assertEqual(events[1]!.type, 'GroupCheckoutInitiated');
-        assertEqual(events[1]!.kind, 'Event');
-        assertEqual(events[2]!.type, 'CheckOut');
-        assertEqual(events[2]!.kind, 'Command');
+      assertThatArray(events).isNotEmpty();
+      // In regular mode, input IS stored with workflow prefix, but together with outputs
+      // This is the single-operation: input + outputs appended together
+      assertEqual(
+        events[0]!.type,
+        'GroupCheckoutWorkflow:InitiateGroupCheckout',
+      );
+      assertEqual(events[0]!.kind, 'Command');
+      assertEqual(events[1]!.type, 'GroupCheckoutInitiated');
+      assertEqual(events[1]!.kind, 'Event');
+      assertEqual(events[2]!.type, 'CheckOut');
+      assertEqual(events[2]!.kind, 'Command');
 
-        // Verify we got all messages in one operation (NOT double-hop)
-        assertThatArray(events).hasSize(3);
-      } finally {
-        await consumer.close();
-      }
+      // Verify we got all messages in one operation (NOT double-hop)
+      assertThatArray(events).hasSize(3);
     },
   );
 
@@ -276,46 +271,44 @@ void describe('SQLite event store workflow processor', () => {
           message.data.groupCheckoutId === groupCheckoutId,
       });
 
-      try {
-        const consumerPromise = consumer.start();
+      onTestFinished(() => consumer.close());
 
-        await handleWorkflowWithSeparateInbox(eventStore, {
-          type: 'InitiateGroupCheckout',
-          kind: 'Command',
-          data: {
-            groupCheckoutId,
-            clerkId: 'clerk-1',
-            guestStayAccountIds,
-            now,
-          },
-        });
+      const consumerPromise = consumer.start();
 
-        await consumerPromise;
+      await handleWorkflowWithSeparateInbox(eventStore, {
+        type: 'InitiateGroupCheckout',
+        kind: 'Command',
+        data: {
+          groupCheckoutId,
+          clerkId: 'clerk-1',
+          guestStayAccountIds,
+          now,
+        },
+      });
 
-        const { events } = await eventStore.readStream(
-          workflowStreamName({
-            workflowName: 'GroupCheckoutWorkflow',
-            workflowId: groupCheckoutId,
-          }),
-        );
+      await consumerPromise;
 
-        assertThatArray(events).isNotEmpty();
-        // In double-hop mode, first message should be the prefixed input
-        assertEqual(
-          events[0]!.type,
-          'GroupCheckoutWorkflow:InitiateGroupCheckout',
-        );
-        assertEqual(events[0]!.kind, 'Command');
-        // Then the workflow outputs
-        assertEqual(events[1]!.type, 'GroupCheckoutInitiated');
-        assertEqual(events[1]!.kind, 'Event');
-        assertEqual(events[2]!.type, 'CheckOut');
-        assertEqual(events[2]!.kind, 'Command');
-        assertEqual(events[3]!.type, 'CheckOut');
-        assertEqual(events[3]!.kind, 'Command');
-      } finally {
-        await consumer.close();
-      }
+      const { events } = await eventStore.readStream(
+        workflowStreamName({
+          workflowName: 'GroupCheckoutWorkflow',
+          workflowId: groupCheckoutId,
+        }),
+      );
+
+      assertThatArray(events).isNotEmpty();
+      // In double-hop mode, first message should be the prefixed input
+      assertEqual(
+        events[0]!.type,
+        'GroupCheckoutWorkflow:InitiateGroupCheckout',
+      );
+      assertEqual(events[0]!.kind, 'Command');
+      // Then the workflow outputs
+      assertEqual(events[1]!.type, 'GroupCheckoutInitiated');
+      assertEqual(events[1]!.kind, 'Event');
+      assertEqual(events[2]!.type, 'CheckOut');
+      assertEqual(events[2]!.kind, 'Command');
+      assertEqual(events[3]!.type, 'CheckOut');
+      assertEqual(events[3]!.kind, 'Command');
     },
   );
 
@@ -345,33 +338,28 @@ void describe('SQLite event store workflow processor', () => {
         stopAfter: (message) => message.data.paymentId === laterPaymentId,
       });
 
-      try {
-        const consumerPromise = consumer.start();
+      onTestFinished(() => consumer.close());
 
-        await handlePaymentCapture(eventStore, paymentAuthorized);
-        await handlePaymentCapture(eventStore, paymentAuthorized);
-        await handlePaymentCapture(eventStore, {
-          type: 'PaymentAuthorized',
-          data: { paymentId: laterPaymentId, amount: 100 },
-          metadata: { messageId: uuid() },
-        });
+      const consumerPromise = consumer.start();
 
-        await consumerPromise;
+      await handlePaymentCapture(eventStore, paymentAuthorized);
+      await handlePaymentCapture(eventStore, paymentAuthorized);
+      await handlePaymentCapture(eventStore, {
+        type: 'PaymentAuthorized',
+        data: { paymentId: laterPaymentId, amount: 100 },
+        metadata: { messageId: uuid() },
+      });
 
-        const { events } = await eventStore.readStream(
-          workflowStreamName({
-            workflowName: 'PaymentCaptureWorkflow',
-            workflowId: paymentId,
-          }),
-        );
+      await consumerPromise;
 
-        assertEqual(
-          1,
-          events.filter((e) => e.type === 'CapturePayment').length,
-        );
-      } finally {
-        await consumer.close();
-      }
+      const { events } = await eventStore.readStream(
+        workflowStreamName({
+          workflowName: 'PaymentCaptureWorkflow',
+          workflowId: paymentId,
+        }),
+      );
+
+      assertEqual(1, events.filter((e) => e.type === 'CapturePayment').length);
     },
   );
 
@@ -415,11 +403,9 @@ void describe('SQLite event store workflow processor', () => {
         stopAfter: (message) => message.data.paymentId === laterPaymentId,
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -475,11 +461,9 @@ void describe('SQLite event store workflow processor', () => {
 
       redelivery.times(1);
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -605,40 +589,38 @@ void describe('SQLite event store workflow processor', () => {
         },
       });
 
-      try {
-        const consumerPromise = consumer.start();
+      onTestFinished(() => consumer.close());
 
-        await handleWorkflow(eventStore, {
-          type: 'InitiateGroupCheckout',
-          kind: 'Command',
-          data: {
-            groupCheckoutId,
-            clerkId: 'clerk-1',
-            guestStayAccountIds: [guestStayAccountId],
-            now,
-          },
-        });
+      const consumerPromise = consumer.start();
 
-        await consumerPromise;
+      await handleWorkflow(eventStore, {
+        type: 'InitiateGroupCheckout',
+        kind: 'Command',
+        data: {
+          groupCheckoutId,
+          clerkId: 'clerk-1',
+          guestStayAccountIds: [guestStayAccountId],
+          now,
+        },
+      });
 
-        const { events } = await eventStore.readStream(
-          workflowStreamName({
-            workflowName: 'GroupCheckoutWorkflow',
-            workflowId: groupCheckoutId,
-          }),
-        );
+      await consumerPromise;
 
-        const eventTypes = events.map((e) => e.type);
-        assertThatArray(eventTypes).containsExactlyElementsOf([
-          'GroupCheckoutWorkflow:InitiateGroupCheckout',
-          'GroupCheckoutInitiated',
-          'CheckOut',
-          'GuestCheckedOut',
-          'GroupCheckoutCompleted',
-        ]);
-      } finally {
-        await consumer.close();
-      }
+      const { events } = await eventStore.readStream(
+        workflowStreamName({
+          workflowName: 'GroupCheckoutWorkflow',
+          workflowId: groupCheckoutId,
+        }),
+      );
+
+      const eventTypes = events.map((e) => e.type);
+      assertThatArray(eventTypes).containsExactlyElementsOf([
+        'GroupCheckoutWorkflow:InitiateGroupCheckout',
+        'GroupCheckoutInitiated',
+        'CheckOut',
+        'GuestCheckedOut',
+        'GroupCheckoutCompleted',
+      ]);
     },
   );
 
@@ -689,42 +671,40 @@ void describe('SQLite event store workflow processor', () => {
         },
       });
 
-      try {
-        const consumerPromise = consumer.start();
+      onTestFinished(() => consumer.close());
 
-        await handleWorkflow(eventStore, {
-          type: 'InitiateGroupCheckout',
-          kind: 'Command',
-          data: {
-            groupCheckoutId,
-            clerkId: 'clerk-1',
-            guestStayAccountIds,
-            now,
-          },
-        });
+      const consumerPromise = consumer.start();
 
-        await consumerPromise;
+      await handleWorkflow(eventStore, {
+        type: 'InitiateGroupCheckout',
+        kind: 'Command',
+        data: {
+          groupCheckoutId,
+          clerkId: 'clerk-1',
+          guestStayAccountIds,
+          now,
+        },
+      });
 
-        const { events } = await eventStore.readStream(
-          workflowStreamName({
-            workflowName: 'GroupCheckoutWorkflow',
-            workflowId: groupCheckoutId,
-          }),
-        );
+      await consumerPromise;
 
-        const eventTypes = events.map((e) => e.type);
-        assertThatArray(eventTypes).containsExactlyInAnyOrder([
-          'GroupCheckoutWorkflow:InitiateGroupCheckout',
-          'GroupCheckoutInitiated',
-          'CheckOut',
-          'CheckOut',
-          'GuestCheckedOut',
-          'GuestCheckedOut',
-          'GroupCheckoutCompleted',
-        ]);
-      } finally {
-        await consumer.close();
-      }
+      const { events } = await eventStore.readStream(
+        workflowStreamName({
+          workflowName: 'GroupCheckoutWorkflow',
+          workflowId: groupCheckoutId,
+        }),
+      );
+
+      const eventTypes = events.map((e) => e.type);
+      assertThatArray(eventTypes).containsExactlyInAnyOrder([
+        'GroupCheckoutWorkflow:InitiateGroupCheckout',
+        'GroupCheckoutInitiated',
+        'CheckOut',
+        'CheckOut',
+        'GuestCheckedOut',
+        'GuestCheckedOut',
+        'GroupCheckoutCompleted',
+      ]);
     },
   );
 
@@ -764,61 +744,59 @@ void describe('SQLite event store workflow processor', () => {
           message.data.groupCheckoutId === groupCheckoutId,
       });
 
-      try {
-        const consumerPromise = consumer.start();
+      onTestFinished(() => consumer.close());
 
-        await eventStore.appendToStream(`guestStay-${guestId}`, [
-          {
-            type: 'GuestCheckedOut',
-            data: {
-              guestStayAccountId: guestId,
-              checkedOutAt: now,
-              groupCheckoutId,
-            },
+      const consumerPromise = consumer.start();
+
+      await eventStore.appendToStream(`guestStay-${guestId}`, [
+        {
+          type: 'GuestCheckedOut',
+          data: {
+            guestStayAccountId: guestId,
+            checkedOutAt: now,
+            groupCheckoutId,
           },
-        ]);
+        },
+      ]);
 
-        await consumerPromise;
+      await consumerPromise;
 
-        const { events } = await eventStore.readStream(
-          workflowStreamName({
-            workflowName: 'GroupCheckoutWorkflow',
-            workflowId: groupCheckoutId,
-          }),
-        );
+      const { events } = await eventStore.readStream(
+        workflowStreamName({
+          workflowName: 'GroupCheckoutWorkflow',
+          workflowId: groupCheckoutId,
+        }),
+      );
 
-        const eventTypes = events.map((e) => e.type);
-        // Verify both prefixed inputs are stored
-        assertThatArray(eventTypes).containsElements([
-          'GroupCheckoutWorkflow:InitiateGroupCheckout',
-          'GroupCheckoutInitiated',
-          'GroupCheckoutWorkflow:GuestCheckedOut',
-          'GroupCheckoutCompleted',
-        ]);
+      const eventTypes = events.map((e) => e.type);
+      // Verify both prefixed inputs are stored
+      assertThatArray(eventTypes).containsElements([
+        'GroupCheckoutWorkflow:InitiateGroupCheckout',
+        'GroupCheckoutInitiated',
+        'GroupCheckoutWorkflow:GuestCheckedOut',
+        'GroupCheckoutCompleted',
+      ]);
 
-        // Verify the prefixed messages appear before their corresponding outputs
-        const initiateIndex = eventTypes.indexOf(
-          'GroupCheckoutWorkflow:InitiateGroupCheckout',
-        );
-        const initiatedIndex = eventTypes.indexOf('GroupCheckoutInitiated');
-        assertEqual(
-          initiateIndex < initiatedIndex,
-          true,
-          'Prefixed input should appear before its output',
-        );
+      // Verify the prefixed messages appear before their corresponding outputs
+      const initiateIndex = eventTypes.indexOf(
+        'GroupCheckoutWorkflow:InitiateGroupCheckout',
+      );
+      const initiatedIndex = eventTypes.indexOf('GroupCheckoutInitiated');
+      assertEqual(
+        initiateIndex < initiatedIndex,
+        true,
+        'Prefixed input should appear before its output',
+      );
 
-        const guestCheckedOutIndex = eventTypes.indexOf(
-          'GroupCheckoutWorkflow:GuestCheckedOut',
-        );
-        const completedIndex = eventTypes.indexOf('GroupCheckoutCompleted');
-        assertEqual(
-          guestCheckedOutIndex < completedIndex,
-          true,
-          'Prefixed external input should appear before completion output',
-        );
-      } finally {
-        await consumer.close();
-      }
+      const guestCheckedOutIndex = eventTypes.indexOf(
+        'GroupCheckoutWorkflow:GuestCheckedOut',
+      );
+      const completedIndex = eventTypes.indexOf('GroupCheckoutCompleted');
+      assertEqual(
+        guestCheckedOutIndex < completedIndex,
+        true,
+        'Prefixed external input should appear before completion output',
+      );
     },
   );
 });

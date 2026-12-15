@@ -4,7 +4,7 @@ import { cloudflareDurableObjectSQLiteDumboDriver } from '@event-driven-io/dumbo
 import { assertEqual } from '@event-driven-io/emmett';
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
-import { aroundEach, describe, it } from 'vitest';
+import { aroundEach, describe, it, onTestFinished } from 'vitest';
 
 void describe('Durable Object test runner', () => {
   let storage: DurableObjectStorage;
@@ -24,15 +24,13 @@ void describe('Durable Object test runner', () => {
       storage,
     });
 
-    try {
-      const result = await pool.execute.query<{ value: number }>(
-        SQL`SELECT ${1} AS value`,
-      );
+    onTestFinished(() => pool.close());
 
-      assertEqual(result.rowCount, 1);
-      assertEqual(result.rows[0]?.value, 1);
-    } finally {
-      await pool.close();
-    }
+    const result = await pool.execute.query<{ value: number }>(
+      SQL`SELECT ${1} AS value`,
+    );
+
+    assertEqual(result.rowCount, 1);
+    assertEqual(result.rows[0]?.value, 1);
   });
 });

@@ -10,7 +10,7 @@ import {
   type RecordedMessageMetadataWithGlobalPosition,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
-import { describe, expectTypeOf, it } from 'vitest';
+import { describe, expectTypeOf, it, onTestFinished } from 'vitest';
 import type { AnyPostgreSQLEventStoreDriver } from '..';
 import { getPostgreSQLEventStore } from '../postgreSQLEventStore';
 import {
@@ -73,11 +73,9 @@ void describe('PostgreSQL event store consumer', () => {
         schema: { autoMigration: 'None' },
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertDeepEqual(handled, [1, 2]);
     });
@@ -136,37 +134,35 @@ void describe('PostgreSQL event store consumer', () => {
   });
 
   void describe('created by the event store', () => {
-    void it('is the strongly typed PostgreSQL consumer', async () => {
+    void it('is the strongly typed PostgreSQL consumer', () => {
       const eventStore = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
       });
       const storeConsumer: PostgreSQLEventStoreConsumer = eventStore.consumer();
 
-      try {
-        assertEqual(typeof storeConsumer.projector, 'function');
-        assertEqual(typeof storeConsumer.reactor, 'function');
-        assertEqual(typeof storeConsumer.workflowProcessor, 'function');
-      } finally {
+      onTestFinished(async () => {
         await storeConsumer.close();
         await eventStore.close();
-      }
+      });
+
+      assertEqual(typeof storeConsumer.projector, 'function');
+      assertEqual(typeof storeConsumer.reactor, 'function');
+      assertEqual(typeof storeConsumer.workflowProcessor, 'function');
     });
   });
 
   void describe('created without a driver', () => {
-    void it('has a type that libraries can export without annotation', async () => {
+    void it('has a type that libraries can export without annotation', () => {
       const consumer = postgreSQLEventStoreConsumer<Tested>({
         connectionString,
       });
 
-      try {
-        expectTypeOf(consumer).toEqualTypeOf<
-          PostgreSQLEventStoreConsumer<Tested, AnyPostgreSQLEventStoreDriver>
-        >();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      expectTypeOf(consumer).toEqualTypeOf<
+        PostgreSQLEventStoreConsumer<Tested, AnyPostgreSQLEventStoreDriver>
+      >();
     });
   });
 });

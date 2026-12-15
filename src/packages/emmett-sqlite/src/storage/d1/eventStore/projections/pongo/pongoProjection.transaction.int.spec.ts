@@ -10,7 +10,7 @@ import { pongoClient } from '@event-driven-io/pongo';
 import { pongoDriver as d1PongoDriver } from '@event-driven-io/pongo/cloudflare';
 import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import { d1EventStoreDriver } from '../../..';
 import {
   getSQLiteEventStore,
@@ -62,27 +62,25 @@ void describe('Pongo projection sharing the event store transaction', () => {
       }
 
       const store = storeWith(collectionName, [failingProjection()]);
-      try {
-        const notRolledBackStream = `shopping_cart:${uuid()}`;
-        await assertRejects(
-          store.appendToStream<ProductItemAdded>(notRolledBackStream, [
-            { type: 'ProductItemAdded', data: { quantity: 3 } },
-          ]),
-        );
+      onTestFinished(() => store.close());
 
-        assertDeepEqual(await summaryIn(collectionName, notRolledBackStream), {
-          _id: notRolledBackStream,
-          _version: 1n,
-          productItemsCount: 3,
-        });
+      const notRolledBackStream = `shopping_cart:${uuid()}`;
+      await assertRejects(
+        store.appendToStream<ProductItemAdded>(notRolledBackStream, [
+          { type: 'ProductItemAdded', data: { quantity: 3 } },
+        ]),
+      );
 
-        const { streamExists, events } =
-          await store.readStream<ProductItemAdded>(notRolledBackStream);
-        assertTrue(streamExists);
-        assertEqual(1, events.length);
-      } finally {
-        await store.close();
-      }
+      assertDeepEqual(await summaryIn(collectionName, notRolledBackStream), {
+        _id: notRolledBackStream,
+        _version: 1n,
+        productItemsCount: 3,
+      });
+
+      const { streamExists, events } =
+        await store.readStream<ProductItemAdded>(notRolledBackStream);
+      assertTrue(streamExists);
+      assertEqual(1, events.length);
     },
   );
 
@@ -94,19 +92,17 @@ void describe('Pongo projection sharing the event store transaction', () => {
       const streamName = `shopping_cart:${uuid()}`;
       const store = storeWith(collectionName, [nestedTransactionProjection()]);
 
-      try {
-        await store.appendToStream<ProductItemAdded>(streamName, [
-          { type: 'ProductItemAdded', data: { quantity: 3 } },
-        ]);
+      onTestFinished(() => store.close());
 
-        assertDeepEqual(await summaryIn(collectionName, streamName), {
-          _id: streamName,
-          _version: 1n,
-          productItemsCount: 3,
-        });
-      } finally {
-        await store.close();
-      }
+      await store.appendToStream<ProductItemAdded>(streamName, [
+        { type: 'ProductItemAdded', data: { quantity: 3 } },
+      ]);
+
+      assertDeepEqual(await summaryIn(collectionName, streamName), {
+        _id: streamName,
+        _version: 1n,
+        productItemsCount: 3,
+      });
     },
   );
 
@@ -117,19 +113,17 @@ void describe('Pongo projection sharing the event store transaction', () => {
       nestedConnectionTransactionProjection(),
     ]);
 
-    try {
-      await store.appendToStream<ProductItemAdded>(streamName, [
-        { type: 'ProductItemAdded', data: { quantity: 3 } },
-      ]);
+    onTestFinished(() => store.close());
 
-      assertDeepEqual(await summaryIn(collectionName, streamName), {
-        _id: streamName,
-        _version: 1n,
-        productItemsCount: 3,
-      });
-    } finally {
-      await store.close();
-    }
+    await store.appendToStream<ProductItemAdded>(streamName, [
+      { type: 'ProductItemAdded', data: { quantity: 3 } },
+    ]);
+
+    assertDeepEqual(await summaryIn(collectionName, streamName), {
+      _id: streamName,
+      _version: 1n,
+      productItemsCount: 3,
+    });
   });
 
   void it('rejects a nested transaction and does NOT roll back when the caller disallows nesting', async () => {
@@ -141,23 +135,21 @@ void describe('Pongo projection sharing the event store transaction', () => {
       { allowNestedTransactions: false },
     );
 
-    try {
-      await assertRejects(
-        store.appendToStream<ProductItemAdded>(streamName, [
-          { type: 'ProductItemAdded', data: { quantity: 3 } },
-        ]),
-        isNestedTransactionsDisabledError,
-      );
+    onTestFinished(() => store.close());
 
-      assertDeepEqual(await summaryIn(collectionName, streamName), {
-        _id: streamName,
-        _version: 1n,
-        productItemsCount: 3,
-      });
-      assertTrue(await store.streamExists(streamName));
-    } finally {
-      await store.close();
-    }
+    await assertRejects(
+      store.appendToStream<ProductItemAdded>(streamName, [
+        { type: 'ProductItemAdded', data: { quantity: 3 } },
+      ]),
+      isNestedTransactionsDisabledError,
+    );
+
+    assertDeepEqual(await summaryIn(collectionName, streamName), {
+      _id: streamName,
+      _version: 1n,
+      productItemsCount: 3,
+    });
+    assertTrue(await store.streamExists(streamName));
   });
 
   const storeWith = (

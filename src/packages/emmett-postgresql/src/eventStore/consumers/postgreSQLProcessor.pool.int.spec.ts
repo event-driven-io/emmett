@@ -228,24 +228,22 @@ void describe('PostgreSQL processor pool', () => {
         transactionOptions: { allowNestedTransactions: true },
       });
 
-      try {
-        const { orderStreamName, committedInConsumerStore, seenPool } =
-          await appendedThroughMessageStore({
-            consumer: (messageStore) =>
-              postgreSQLEventStoreConsumer<GuestCheckedIn>({
-                driver: pgEventStoreDriver,
-                pool: consumerPool,
-                messageStore,
-                stopWhen: { noMessagesLeft: true },
-              }),
-            processorConnection: { dumbo: consumerPool },
-          });
+      onTestFinished(() => consumerPool.close());
 
-        assertTrue(seenPool === consumerPool);
-        assertDeepEqual(committedInConsumerStore, [orderStreamName]);
-      } finally {
-        await consumerPool.close();
-      }
+      const { orderStreamName, committedInConsumerStore, seenPool } =
+        await appendedThroughMessageStore({
+          consumer: (messageStore) =>
+            postgreSQLEventStoreConsumer<GuestCheckedIn>({
+              driver: pgEventStoreDriver,
+              pool: consumerPool,
+              messageStore,
+              stopWhen: { noMessagesLeft: true },
+            }),
+          processorConnection: { dumbo: consumerPool },
+        });
+
+      assertTrue(seenPool === consumerPool);
+      assertDeepEqual(committedInConsumerStore, [orderStreamName]);
     },
   );
 

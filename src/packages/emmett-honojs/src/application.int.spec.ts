@@ -13,7 +13,7 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, it, vi } from 'vitest';
+import { afterEach, describe, it, vi, onTestFinished } from 'vitest';
 import {
   configureApplication,
   getApplication,
@@ -385,30 +385,30 @@ void describe('observability', () => {
         logger: logger({ log: (event) => records.push(event) }),
       },
     });
-    try {
-      await once(server, 'listening');
-      const { port } = server.address() as AddressInfo;
-
-      assertDeepEqual(
-        records.map(({ name, data, metadata: { level } }) => ({
-          name,
-          data,
-          level,
-        })),
-        [
-          {
-            name: 'emmett.server.listening',
-            data: {
-              body: 'Server listening',
-              attributes: { 'server.port': port },
-            },
-            level: 'info',
-          },
-        ],
-      );
-    } finally {
+    onTestFinished(() => {
       server.close();
-    }
+    });
+
+    await once(server, 'listening');
+    const { port } = server.address() as AddressInfo;
+
+    assertDeepEqual(
+      records.map(({ name, data, metadata: { level } }) => ({
+        name,
+        data,
+        level,
+      })),
+      [
+        {
+          name: 'emmett.server.listening',
+          data: {
+            body: 'Server listening',
+            attributes: { 'server.port': port },
+          },
+          level: 'info',
+        },
+      ],
+    );
   });
 
   void it('startAPI logs Server listening to the globally registered logger', async () => {
@@ -419,29 +419,29 @@ void describe('observability', () => {
     const application = getApplication({ apis: [traceApi] });
 
     const server = startAPI(application, { port: 0 });
-    try {
-      await once(server, 'listening');
-
-      assertDeepEqual(
-        records.map(({ name }) => name),
-        ['emmett.server.listening'],
-      );
-    } finally {
+    onTestFinished(() => {
       server.close();
-    }
+    });
+
+    await once(server, 'listening');
+
+    assertDeepEqual(
+      records.map(({ name }) => name),
+      ['emmett.server.listening'],
+    );
   });
 
   void it('startAPI listens on port 3000 when the port is left out', async () => {
     const application = getApplication({ apis: [traceApi] });
 
     const server = startAPI(application, { observability: {} });
-    try {
-      await once(server, 'listening');
-
-      assertEqual((server.address() as AddressInfo).port, 3000);
-    } finally {
+    onTestFinished(() => {
       server.close();
-    }
+    });
+
+    await once(server, 'listening');
+
+    assertEqual((server.address() as AddressInfo).port, 3000);
   });
 
   void it('startAPI prints nothing when nothing is configured', async () => {
@@ -453,16 +453,16 @@ void describe('observability', () => {
     const application = getApplication({ apis: [traceApi] });
 
     const server = startAPI(application, { port: 0 });
-    try {
-      await once(server, 'listening');
-
-      assertDeepEqual(
-        [...consoleSpies, stdout, stderr].map((spy) => spy.mock.calls.length),
-        [0, 0, 0, 0, 0, 0, 0],
-      );
-    } finally {
+    onTestFinished(() => {
       server.close();
       for (const spy of [...consoleSpies, stdout, stderr]) spy.mockRestore();
-    }
+    });
+
+    await once(server, 'listening');
+
+    assertDeepEqual(
+      [...consoleSpies, stdout, stderr].map((spy) => spy.mock.calls.length),
+      [0, 0, 0, 0, 0, 0, 0],
+    );
   });
 });

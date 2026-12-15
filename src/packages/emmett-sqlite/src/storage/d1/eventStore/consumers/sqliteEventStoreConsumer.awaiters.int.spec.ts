@@ -10,7 +10,7 @@ import {
 } from '@event-driven-io/emmett';
 import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import type { D1Database } from '@cloudflare/workers-types';
 import { d1EventStoreDriver } from '../..';
 import { createEventStoreSchema } from '../../../../eventStore/schema';
@@ -63,12 +63,12 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
         },
       }),
     });
-  });
 
-  afterEach(async () => {
-    await eventStore.close();
-    await pool.close();
-    await mf.dispose();
+    onTestFinished(async () => {
+      await eventStore.close();
+      await pool.close();
+      await mf.dispose();
+    });
   });
 
   void it(
@@ -94,25 +94,20 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
         { type: 'GuestCheckedOut', data: { guestId } },
       ];
 
-      let consumerPromise: Promise<void> | undefined;
-      try {
-        // When
-        consumerPromise = consumer.start();
-        await consumer.whenStarted();
+      // When
+      void consumer.start();
+      onTestFinished(() => consumer.close());
+      await consumer.whenStarted();
 
-        await eventStore.appendToStream(`guestStay-${guestId}`, events);
+      await eventStore.appendToStream(`guestStay-${guestId}`, events);
 
-        await consumer.whenCaughtUp();
+      await consumer.whenCaughtUp();
 
-        // Then
-        const { events: stored } = await eventStore.readStream<GuestStayEvent>(
-          `guestStay-${guestId}`,
-        );
-        assertDeepEqual(processed, stored);
-      } finally {
-        await consumer.close();
-        await consumerPromise;
-      }
+      // Then
+      const { events: stored } = await eventStore.readStream<GuestStayEvent>(
+        `guestStay-${guestId}`,
+      );
+      assertDeepEqual(processed, stored);
     },
   );
 
@@ -139,28 +134,23 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
         { type: 'GuestCheckedOut', data: { guestId } },
       ];
 
-      let consumerPromise: Promise<void> | undefined;
-      try {
-        // When
-        consumerPromise = consumer.start();
-        await consumer.whenStarted();
+      // When
+      void consumer.start();
+      onTestFinished(() => consumer.close());
+      await consumer.whenStarted();
 
-        const appendResult = await eventStore.appendToStream(
-          `guestStay-${guestId}`,
-          events,
-        );
+      const appendResult = await eventStore.appendToStream(
+        `guestStay-${guestId}`,
+        events,
+      );
 
-        await consumer.whenProcessed(appendResult.lastEventGlobalPosition);
+      await consumer.whenProcessed(appendResult.lastEventGlobalPosition);
 
-        // Then
-        const { events: stored } = await eventStore.readStream<GuestStayEvent>(
-          `guestStay-${guestId}`,
-        );
-        assertDeepEqual(processed, stored);
-      } finally {
-        await consumer.close();
-        await consumerPromise;
-      }
+      // Then
+      const { events: stored } = await eventStore.readStream<GuestStayEvent>(
+        `guestStay-${guestId}`,
+      );
+      assertDeepEqual(processed, stored);
     },
   );
 
@@ -183,22 +173,17 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
         { type: 'GuestCheckedIn', data: { guestId } },
       ]);
 
-      let consumerPromise: Promise<void> | undefined;
-      try {
-        consumerPromise = consumer.start();
-        await consumer.whenStarted();
+      void consumer.start();
+      onTestFinished(() => consumer.close());
+      await consumer.whenStarted();
 
+      // When
+      await assertRejects(
         // When
-        await assertRejects(
-          // When
-          consumer.whenProcessed(bigIntProcessorCheckpoint(9_999_999_999n), {
-            timeout: 200,
-          }),
-        );
-      } finally {
-        await consumer.close();
-        await consumerPromise;
-      }
+        consumer.whenProcessed(bigIntProcessorCheckpoint(9_999_999_999n), {
+          timeout: 200,
+        }),
+      );
     },
   );
 });

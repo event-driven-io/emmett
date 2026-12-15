@@ -3,7 +3,7 @@ import { pgDumboDriver } from '@event-driven-io/dumbo/pg';
 import { assertEqual, assertTrue } from '@event-driven-io/emmett';
 import pg from 'pg';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import { getPostgreSQLEventStore, type PostgresEventStore } from '.';
 import { pgEventStoreDriver } from '../pg';
 import { clearRegisteredDumboDrivers } from '../testing/dumboDriverIsolation';
@@ -72,11 +72,9 @@ void describe('Postgres event store without registered dumbo drivers', () => {
       schema: { autoMigration: 'None' },
     });
 
-    try {
-      await migrateAppendAndRead(eventStore);
-    } finally {
-      await eventStore.close();
-    }
+    onTestFinished(() => eventStore.close());
+
+    await migrateAppendAndRead(eventStore);
   });
 
   void it('opens no pool of its own when handed a Dumbo instance', async () => {
@@ -91,11 +89,9 @@ void describe('Postgres event store without registered dumbo drivers', () => {
       }),
     });
 
-    try {
-      await migrateAppendAndRead(eventStore);
-    } finally {
-      await eventStore.close();
-    }
+    onTestFinished(() => eventStore.close());
+
+    await migrateAppendAndRead(eventStore);
   });
 
   void it('connects from driver options alone, with no top-level connection string', async () => {
@@ -105,11 +101,9 @@ void describe('Postgres event store without registered dumbo drivers', () => {
       connectionOptions: { connectionString },
     });
 
-    try {
-      await migrateAppendAndRead(eventStore);
-    } finally {
-      await eventStore.close();
-    }
+    onTestFinished(() => eventStore.close());
+
+    await migrateAppendAndRead(eventStore);
   });
 
   void it('opens no pool of its own when handed a native pg pool', async () => {
@@ -125,11 +119,11 @@ void describe('Postgres event store without registered dumbo drivers', () => {
       },
     });
 
-    try {
-      await migrateAppendAndRead(eventStore);
-    } finally {
+    onTestFinished(async () => {
       await eventStore.close();
       await nativePool.end();
-    }
+    });
+
+    await migrateAppendAndRead(eventStore);
   });
 });

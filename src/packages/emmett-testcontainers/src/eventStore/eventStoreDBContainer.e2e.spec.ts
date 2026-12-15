@@ -1,7 +1,7 @@
 import { assertDeepEqual, assertOk } from '@event-driven-io/emmett';
 import { jsonEvent } from '@eventstore/db-client';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import {
   EVENTSTOREDB_PORT,
   getEventStoreDBStartedContainer,
@@ -50,68 +50,62 @@ void describe('EventStoreDBContainer', () => {
     void it('should connect to shared EventStoreDB and append new event', async () => {
       const container = await getSharedEventStoreDBTestContainer();
 
-      try {
-        const client = container.getClient();
+      onTestFinished(() => releaseSharedEventStoreDBTestContainer());
 
-        const result = await client.appendToStream(
-          `test-${randomUUID()}`,
-          jsonEvent({ type: 'test-event', data: { test: 'test' } }),
-        );
+      const client = container.getClient();
 
-        assertOk(result.success);
-      } finally {
-        await releaseSharedEventStoreDBTestContainer();
-      }
+      const result = await client.appendToStream(
+        `test-${randomUUID()}`,
+        jsonEvent({ type: 'test-event', data: { test: 'test' } }),
+      );
+
+      assertOk(result.success);
     });
 
     void it('keeps the shared EventStoreDB running until every holder releases it', async () => {
       const container = await getSharedEventStoreDBTestContainer();
       await getSharedEventStoreDBTestContainer();
 
-      try {
-        await releaseSharedEventStoreDBTestContainer();
+      onTestFinished(() => releaseSharedEventStoreDBTestContainer());
 
-        const result = await container
-          .getClient()
-          .appendToStream(
-            `test-${randomUUID()}`,
-            jsonEvent({ type: 'test-event', data: { test: 'test' } }),
-          );
+      await releaseSharedEventStoreDBTestContainer();
 
-        assertOk(result.success);
-      } finally {
-        await releaseSharedEventStoreDBTestContainer();
-      }
+      const result = await container
+        .getClient()
+        .appendToStream(
+          `test-${randomUUID()}`,
+          jsonEvent({ type: 'test-event', data: { test: 'test' } }),
+        );
+
+      assertOk(result.success);
     });
 
     void it('waits as long as the client deadline before timing out writes', async () => {
       const container = await getSharedEventStoreDBTestContainer();
 
-      try {
-        const response = await fetch(
-          `http://${container.getHost()}:${container.getMappedPort(EVENTSTOREDB_PORT)}/info/options`,
-        );
-        const options = (await response.json()) as {
-          name: string;
-          value: string;
-        }[];
+      onTestFinished(() => releaseSharedEventStoreDBTestContainer());
 
-        const timeouts = options
-          .filter(({ name }) =>
-            ['PrepareTimeoutMs', 'CommitTimeoutMs', 'WriteTimeoutMs'].includes(
-              name,
-            ),
-          )
-          .map(({ name, value }) => ({ name, value }));
+      const response = await fetch(
+        `http://${container.getHost()}:${container.getMappedPort(EVENTSTOREDB_PORT)}/info/options`,
+      );
+      const options = (await response.json()) as {
+        name: string;
+        value: string;
+      }[];
 
-        assertDeepEqual(timeouts, [
-          { name: 'PrepareTimeoutMs', value: '10000' },
-          { name: 'CommitTimeoutMs', value: '10000' },
-          { name: 'WriteTimeoutMs', value: '10000' },
-        ]);
-      } finally {
-        await releaseSharedEventStoreDBTestContainer();
-      }
+      const timeouts = options
+        .filter(({ name }) =>
+          ['PrepareTimeoutMs', 'CommitTimeoutMs', 'WriteTimeoutMs'].includes(
+            name,
+          ),
+        )
+        .map(({ name, value }) => ({ name, value }));
+
+      assertDeepEqual(timeouts, [
+        { name: 'PrepareTimeoutMs', value: '10000' },
+        { name: 'CommitTimeoutMs', value: '10000' },
+        { name: 'WriteTimeoutMs', value: '10000' },
+      ]);
     });
 
     void it('should connect to multiple shared EventStoreDB and append new event', async () => {
@@ -121,21 +115,21 @@ void describe('EventStoreDBContainer', () => {
         await getSharedEventStoreDBTestContainer(),
       ];
 
-      try {
-        const container = containers[0]!;
-        const client = container.getClient();
-
-        const result = await client.appendToStream(
-          `test-${randomUUID()}`,
-          jsonEvent({ type: 'test-event', data: { test: 'test' } }),
-        );
-
-        assertOk(result.success);
-      } finally {
+      onTestFinished(async () => {
         for (let i = 0; i < containers.length; i++) {
           await releaseSharedEventStoreDBTestContainer();
         }
-      }
+      });
+
+      const container = containers[0]!;
+      const client = container.getClient();
+
+      const result = await client.appendToStream(
+        `test-${randomUUID()}`,
+        jsonEvent({ type: 'test-event', data: { test: 'test' } }),
+      );
+
+      assertOk(result.success);
     });
   });
 });

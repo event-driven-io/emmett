@@ -12,7 +12,7 @@ import {
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { v4 as uuid } from 'uuid';
-import { aroundEach, describe, it } from 'vitest';
+import { aroundEach, describe, it, onTestFinished } from 'vitest';
 import { durableObjectEventStoreDriver } from '../..';
 import {
   getSQLiteEventStore,
@@ -51,20 +51,18 @@ void describe('Durable Object event store schema migration', () => {
       schema: { autoMigration: 'None' },
     });
 
-    try {
-      await blockConcurrencyWhile(() => eventStore.schema.migrate());
+    onTestFinished(() => eventStore.close());
 
-      assertTrue(await messagesTableExists());
+    await blockConcurrencyWhile(() => eventStore.schema.migrate());
 
-      const shoppingCartId = `shopping_cart-${uuid()}`;
-      await eventStore.appendToStream<ShoppingCartEvent>(shoppingCartId, [
-        { type: 'ProductItemAdded', data: { productItem } },
-      ]);
+    assertTrue(await messagesTableExists());
 
-      await assertStreamHoldsOnly(eventStore, shoppingCartId);
-    } finally {
-      await eventStore.close();
-    }
+    const shoppingCartId = `shopping_cart-${uuid()}`;
+    await eventStore.appendToStream<ShoppingCartEvent>(shoppingCartId, [
+      { type: 'ProductItemAdded', data: { productItem } },
+    ]);
+
+    await assertStreamHoldsOnly(eventStore, shoppingCartId);
   });
 
   void it('creates the schema lazily on the first append by default', async () => {
@@ -73,19 +71,17 @@ void describe('Durable Object event store schema migration', () => {
       storage,
     });
 
-    try {
-      assertFalse(await messagesTableExists());
+    onTestFinished(() => eventStore.close());
 
-      const shoppingCartId = `shopping_cart-${uuid()}`;
-      await eventStore.appendToStream<ShoppingCartEvent>(shoppingCartId, [
-        { type: 'ProductItemAdded', data: { productItem } },
-      ]);
+    assertFalse(await messagesTableExists());
 
-      assertTrue(await messagesTableExists());
-      await assertStreamHoldsOnly(eventStore, shoppingCartId);
-    } finally {
-      await eventStore.close();
-    }
+    const shoppingCartId = `shopping_cart-${uuid()}`;
+    await eventStore.appendToStream<ShoppingCartEvent>(shoppingCartId, [
+      { type: 'ProductItemAdded', data: { productItem } },
+    ]);
+
+    assertTrue(await messagesTableExists());
+    await assertStreamHoldsOnly(eventStore, shoppingCartId);
   });
 
   void it('runs a single lazy migration for concurrent first appends', async () => {
@@ -94,24 +90,22 @@ void describe('Durable Object event store schema migration', () => {
       storage,
     });
 
-    try {
-      const firstCartId = `shopping_cart-${uuid()}`;
-      const secondCartId = `shopping_cart-${uuid()}`;
+    onTestFinished(() => eventStore.close());
 
-      await Promise.all([
-        eventStore.appendToStream<ShoppingCartEvent>(firstCartId, [
-          { type: 'ProductItemAdded', data: { productItem } },
-        ]),
-        eventStore.appendToStream<ShoppingCartEvent>(secondCartId, [
-          { type: 'ProductItemAdded', data: { productItem } },
-        ]),
-      ]);
+    const firstCartId = `shopping_cart-${uuid()}`;
+    const secondCartId = `shopping_cart-${uuid()}`;
 
-      await assertStreamHoldsOnly(eventStore, firstCartId);
-      await assertStreamHoldsOnly(eventStore, secondCartId);
-    } finally {
-      await eventStore.close();
-    }
+    await Promise.all([
+      eventStore.appendToStream<ShoppingCartEvent>(firstCartId, [
+        { type: 'ProductItemAdded', data: { productItem } },
+      ]),
+      eventStore.appendToStream<ShoppingCartEvent>(secondCartId, [
+        { type: 'ProductItemAdded', data: { productItem } },
+      ]),
+    ]);
+
+    await assertStreamHoldsOnly(eventStore, firstCartId);
+    await assertStreamHoldsOnly(eventStore, secondCartId);
   });
 
   const messagesTableExists = async (): Promise<boolean> => {

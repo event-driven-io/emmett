@@ -16,7 +16,7 @@ import {
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { v4 as uuid } from 'uuid';
-import { aroundEach, describe, it } from 'vitest';
+import { aroundEach, describe, it, onTestFinished } from 'vitest';
 import { durableObjectEventStoreDriver } from '../..';
 import type {
   ProductItemAdded,
@@ -107,19 +107,17 @@ void describe('Rebuilding SQLite projections', () => {
       projection: shoppingCartsSummaryProjectionNew,
     });
 
-    try {
-      await consumer.start();
+    onTestFinished(() => consumer.close());
 
-      // Then
-      assertDeepEqual(await summaries.findOne({ _id: streamName }), {
-        _id: streamName,
-        status: 'confirmed',
-        _version: 1n,
-        productItemsCount: productItem.quantity * v2QuantityMultiplier,
-      });
-    } finally {
-      await consumer.close();
-    }
+    await consumer.start();
+
+    // Then
+    assertDeepEqual(await summaries.findOne({ _id: streamName }), {
+      _id: streamName,
+      status: 'confirmed',
+      _version: 1n,
+      productItemsCount: productItem.quantity * v2QuantityMultiplier,
+    });
   });
 
   void it('rebuilds multiple inline projections', withDeadline, async () => {
@@ -145,22 +143,20 @@ void describe('Rebuilding SQLite projections', () => {
       ],
     });
 
-    try {
-      await consumer.start();
+    onTestFinished(() => consumer.close());
 
-      // Then
-      for (const collection of [summaries, otherSummaries]) {
-        for (const stream of [streamName, otherStreamName]) {
-          assertDeepEqual(await collection.findOne({ _id: stream }), {
-            _id: stream,
-            status: 'confirmed',
-            _version: 1n,
-            productItemsCount: productItem.quantity * v2QuantityMultiplier,
-          });
-        }
+    await consumer.start();
+
+    // Then
+    for (const collection of [summaries, otherSummaries]) {
+      for (const stream of [streamName, otherStreamName]) {
+        assertDeepEqual(await collection.findOne({ _id: stream }), {
+          _id: stream,
+          status: 'confirmed',
+          _version: 1n,
+          productItemsCount: productItem.quantity * v2QuantityMultiplier,
+        });
       }
-    } finally {
-      await consumer.close();
     }
   });
 
@@ -184,16 +180,14 @@ void describe('Rebuilding SQLite projections', () => {
         projection: shoppingCartsSummaryProjectionNew,
       });
 
-      try {
-        await consumer.start();
+      onTestFinished(() => consumer.close());
 
-        // Then
-        const documents = await summaries.find({});
+      await consumer.start();
 
-        assertDeepEqual(documents.length, streamNames.length);
-      } finally {
-        await consumer.close();
-      }
+      // Then
+      const documents = await summaries.find({});
+
+      assertDeepEqual(documents.length, streamNames.length);
     },
   );
 });

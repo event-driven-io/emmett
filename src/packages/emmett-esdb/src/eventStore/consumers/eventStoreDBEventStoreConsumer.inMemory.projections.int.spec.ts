@@ -13,7 +13,7 @@ import {
   type ReadEvent,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
-import { beforeAll, describe, it } from 'vitest';
+import { beforeAll, describe, it, onTestFinished } from 'vitest';
 import {
   getSharedEventStoreDB,
   type SharedEventStoreDB,
@@ -79,21 +79,19 @@ void describe('EventStoreDB event store started consumer', () => {
             processors: [inMemoryProcessor],
           });
 
-        try {
-          await consumer.start();
+        onTestFinished(() => consumer.close());
 
-          const summary = await summaries.findOne((d) => d._id === streamName);
+        await consumer.start();
 
-          assertMatches(summary, {
-            _id: streamName,
-            status: 'confirmed',
-            // TODO: ensure that _version and _id works like in Pongo
-            //_version: 2n,
-            productItemsCount: productItem.quantity,
-          });
-        } finally {
-          await consumer.close();
-        }
+        const summary = await summaries.findOne((d) => d._id === streamName);
+
+        assertMatches(summary, {
+          _id: streamName,
+          status: 'confirmed',
+          // TODO: ensure that _version and _id works like in Pongo
+          //_version: 2n,
+          productItemsCount: productItem.quantity,
+        });
       },
     );
 
@@ -129,27 +127,22 @@ void describe('EventStoreDB event store started consumer', () => {
           },
         ];
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, events);
+        await eventStore.appendToStream(streamName, events);
 
-          await consumer.whenCaughtUp();
+        await consumer.whenCaughtUp();
 
-          const summary = await summaries.findOne((d) => d._id === streamName);
+        const summary = await summaries.findOne((d) => d._id === streamName);
 
-          assertMatches(summary, {
-            _id: streamName,
-            status: 'confirmed',
-            //_version: 2n,
-            productItemsCount: productItem.quantity,
-          });
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        assertMatches(summary, {
+          _id: streamName,
+          status: 'confirmed',
+          //_version: 2n,
+          productItemsCount: productItem.quantity,
+        });
       },
     );
 
@@ -191,28 +184,22 @@ void describe('EventStoreDB event store started consumer', () => {
             processors: [inMemoryProcessor],
           });
 
-        // When
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, events);
+        await eventStore.appendToStream(streamName, events);
 
-          await consumer.whenCaughtUp({ timeout: 30000 });
+        await consumer.whenCaughtUp({ timeout: 30000 });
 
-          const summary = await summaries.findOne((d) => d._id === streamName);
+        const summary = await summaries.findOne((d) => d._id === streamName);
 
-          assertMatches(summary, {
-            _id: streamName,
-            status: 'confirmed',
-            _version: 2n,
-            productItemsCount: productItem.quantity,
-          });
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        assertMatches(summary, {
+          _id: streamName,
+          status: 'confirmed',
+          _version: 2n,
+          productItemsCount: productItem.quantity,
+        });
       },
     );
 
@@ -252,29 +239,22 @@ void describe('EventStoreDB event store started consumer', () => {
             processors: [inMemoryProcessor],
           });
 
-        // When
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+        await consumer.whenStarted();
 
-        let consumerPromise: Promise<void> | undefined;
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
+        await eventStore.appendToStream(streamName, events);
 
-          await eventStore.appendToStream(streamName, events);
+        await consumer.whenCaughtUp();
 
-          await consumer.whenCaughtUp();
+        const summary = await summaries.findOne((d) => d._id === streamName);
 
-          const summary = await summaries.findOne((d) => d._id === streamName);
-
-          assertMatches(summary, {
-            _id: streamName,
-            status: 'confirmed',
-            // _version: 4n,
-            productItemsCount: productItem.quantity * 3,
-          });
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        assertMatches(summary, {
+          _id: streamName,
+          status: 'confirmed',
+          // _version: 4n,
+          productItemsCount: productItem.quantity * 3,
+        });
       },
     );
 
@@ -319,26 +299,26 @@ void describe('EventStoreDB event store started consumer', () => {
         await consumer.stop();
         await consumerPromise;
 
-        try {
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
-
-          await eventStore.appendToStream(streamName, events);
-
-          await consumer.whenCaughtUp();
-
-          const summary = await summaries.findOne((d) => d._id === streamName);
-
-          assertMatches(summary, {
-            _id: streamName,
-            status: 'confirmed',
-            //_version: 4n,
-            productItemsCount: productItem.quantity * 3,
-          });
-        } finally {
+        onTestFinished(async () => {
           await consumer.close();
           await consumerPromise;
-        }
+        });
+
+        consumerPromise = consumer.start();
+        await consumer.whenStarted();
+
+        await eventStore.appendToStream(streamName, events);
+
+        await consumer.whenCaughtUp();
+
+        const summary = await summaries.findOne((d) => d._id === streamName);
+
+        assertMatches(summary, {
+          _id: streamName,
+          status: 'confirmed',
+          //_version: 4n,
+          productItemsCount: productItem.quantity * 3,
+        });
       },
     );
 
@@ -392,27 +372,22 @@ void describe('EventStoreDB event store started consumer', () => {
           processors: [inMemoryProcessor],
         });
 
-        let newConsumerPromise: Promise<void> | undefined;
-        try {
-          newConsumerPromise = newConsumer.start();
-          await newConsumer.whenStarted();
+        void newConsumer.start();
+        onTestFinished(() => newConsumer.close());
+        await newConsumer.whenStarted();
 
-          await eventStore.appendToStream(streamName, events);
+        await eventStore.appendToStream(streamName, events);
 
-          await newConsumer.whenCaughtUp();
+        await newConsumer.whenCaughtUp();
 
-          const summary = await summaries.findOne((d) => d._id === streamName);
+        const summary = await summaries.findOne((d) => d._id === streamName);
 
-          assertMatches(summary, {
-            _id: streamName,
-            status: 'confirmed',
-            //_version: 4n,
-            productItemsCount: productItem.quantity * 3,
-          });
-        } finally {
-          await newConsumer.close();
-          await newConsumerPromise;
-        }
+        assertMatches(summary, {
+          _id: streamName,
+          status: 'confirmed',
+          //_version: 4n,
+          productItemsCount: productItem.quantity * 3,
+        });
       },
     );
   });
@@ -452,11 +427,9 @@ void describe('EventStoreDB event store started consumer', () => {
         processors: [inMemoryProcessor],
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       const {
         events: [handled],
@@ -528,11 +501,9 @@ void describe('EventStoreDB event store started consumer', () => {
           event.metadata.globalPosition === lastEventGlobalPosition,
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertEqual(1, seenClients.length);
       assertEqual(client, seenClients[0]);
@@ -586,11 +557,9 @@ void describe('EventStoreDB event store started consumer', () => {
         processors: [inMemoryProcessor],
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       const {
         events: [stored],

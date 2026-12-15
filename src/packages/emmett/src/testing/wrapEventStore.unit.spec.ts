@@ -521,11 +521,8 @@ void describe('WrapEventStore', () => {
         },
       });
 
-      const consuming = consumer.start();
-      onTestFinished(async () => {
-        await consumer.close();
-        await consuming;
-      });
+      void consumer.start();
+      onTestFinished(() => consumer.close());
       await consumer.whenStarted();
 
       redelivery.times(1);

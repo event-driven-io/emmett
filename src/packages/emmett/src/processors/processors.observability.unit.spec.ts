@@ -9,7 +9,7 @@ import {
   type ObservabilityTestConfig,
   spanDefinition,
 } from '@event-driven-io/almanac';
-import { afterEach, describe, it, vi } from 'vitest';
+import { afterEach, describe, it, vi, onTestFinished } from 'vitest';
 import { EmmettError, TransientError } from '../errors';
 import { getInMemoryEventStore, type EventStore } from '../eventStore';
 import {
@@ -598,28 +598,26 @@ describe('processor message span in the console', () => {
     const log = vi
       .spyOn(console, 'log')
       .mockImplementation((line: string) => void lines.push(line));
-    try {
-      const processor = reactor({
-        processorId: 'cart-summary',
-        eachMessage: () => Promise.resolve(),
-        observability: {
-          tracer: consoleTracer({ mode: 'simple', suppressLogs: true }),
-        },
-      });
-      await processor.start({});
-      await processor.handle(
-        [
-          makeMessage('ProductItemAdded', {
-            messageId: 'msg-1',
-            correlationId: 'corr-1',
-          }),
-        ],
-        {},
-      );
-      await processor.close({});
-    } finally {
-      log.mockRestore();
-    }
+    onTestFinished(() => log.mockRestore());
+
+    const processor = reactor({
+      processorId: 'cart-summary',
+      eachMessage: () => Promise.resolve(),
+      observability: {
+        tracer: consoleTracer({ mode: 'simple', suppressLogs: true }),
+      },
+    });
+    await processor.start({});
+    await processor.handle(
+      [
+        makeMessage('ProductItemAdded', {
+          messageId: 'msg-1',
+          correlationId: 'corr-1',
+        }),
+      ],
+      {},
+    );
+    await processor.close({});
 
     const messageSpanLine = lines.find((line) =>
       line.startsWith(

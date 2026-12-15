@@ -21,7 +21,7 @@ import {
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { v4 as uuid } from 'uuid';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { sqlite3EventStoreDriver } from '../../../../../sqlite3';
 import { deleteSQLiteDatabaseFiles } from '../../../testing/sqliteTestDatabase';
 import { getSQLiteEventStore } from '../../../../../eventStore/SQLiteEventStore';
@@ -57,11 +57,11 @@ void describe('SQLite Pongo projection schema configuration', () => {
         allowNestedTransactions: true,
       },
     });
-  });
 
-  afterEach(async () => {
-    await pool.close();
-    deleteSQLiteDatabaseFiles(fileName);
+    onTestFinished(async () => {
+      await pool.close();
+      deleteSQLiteDatabaseFiles(fileName);
+    });
   });
 
   void it(
@@ -89,13 +89,11 @@ void describe('SQLite Pongo projection schema configuration', () => {
         ],
       });
 
-      try {
-        await eventStore.appendToStream(streamName, [
-          { type: 'ProductItemAdded', data: { quantity: 3 } },
-        ]);
-      } finally {
-        await eventStore.close();
-      }
+      onTestFinished(() => eventStore.close());
+
+      await eventStore.appendToStream(streamName, [
+        { type: 'ProductItemAdded', data: { quantity: 3 } },
+      ]);
 
       assertDeepEqual(
         await summaryIn(projectionsDatabaseSchemaName, streamName),
@@ -141,11 +139,9 @@ void describe('SQLite Pongo projection schema configuration', () => {
           ],
         });
 
-        try {
-          await eventStore.schema.migrate({ dryRun });
-        } finally {
-          await eventStore.close();
-        }
+        onTestFinished(() => eventStore.close());
+
+        await eventStore.schema.migrate({ dryRun });
 
         assertFalse(
           await tableExists(
@@ -191,16 +187,14 @@ void describe('SQLite Pongo projection schema configuration', () => {
         ],
       });
 
-      try {
-        await assertRejects(
-          eventStore.schema.migrate(),
-          (error) =>
-            error instanceof Error &&
-            error.message === 'projection init failed on purpose',
-        );
-      } finally {
-        await eventStore.close();
-      }
+      onTestFinished(() => eventStore.close());
+
+      await assertRejects(
+        eventStore.schema.migrate(),
+        (error) =>
+          error instanceof Error &&
+          error.message === 'projection init failed on purpose',
+      );
 
       assertFalse(
         await tableExists(
@@ -240,13 +234,11 @@ void describe('SQLite Pongo projection schema configuration', () => {
         ],
       });
 
-      try {
-        await eventStore.appendToStream(streamName, [
-          { type: 'ProductItemAdded', data: { quantity: 2 } },
-        ]);
-      } finally {
-        await eventStore.close();
-      }
+      onTestFinished(() => eventStore.close());
+
+      await eventStore.appendToStream(streamName, [
+        { type: 'ProductItemAdded', data: { quantity: 2 } },
+      ]);
 
       assertDeepEqual(await summaryIn(databaseSchemaName, streamName), {
         _id: streamName,
@@ -281,13 +273,11 @@ void describe('SQLite Pongo projection schema configuration', () => {
         ],
       });
 
-      try {
-        await eventStore.appendToStream(streamName, [
-          { type: 'ProductItemAdded', data: { quantity: 4 } },
-        ]);
-      } finally {
-        await eventStore.close();
-      }
+      onTestFinished(() => eventStore.close());
+
+      await eventStore.appendToStream(streamName, [
+        { type: 'ProductItemAdded', data: { quantity: 4 } },
+      ]);
 
       assertDeepEqual(await summaryIn(collectionSchemaName, streamName), {
         _id: streamName,
@@ -408,30 +398,26 @@ void describe('SQLite Pongo projection schema configuration', () => {
         ],
       });
 
-      try {
-        await eventStore.appendToStream(streamName, [
-          { type: 'ProductItemAdded', data: { quantity: 6 } },
-        ]);
+      onTestFinished(() => eventStore.close());
 
-        assertDeepEqual(
-          await summaryIn(projectionsDatabaseSchemaName, streamName),
-          {
-            _id: streamName,
-            _version: 1n,
-            productItemsCount: 6,
-          },
-        );
+      await eventStore.appendToStream(streamName, [
+        { type: 'ProductItemAdded', data: { quantity: 6 } },
+      ]);
 
-        await eventStore.schema.dangerous.truncate({
-          truncateProjections: true,
-        });
+      assertDeepEqual(
+        await summaryIn(projectionsDatabaseSchemaName, streamName),
+        {
+          _id: streamName,
+          _version: 1n,
+          productItemsCount: 6,
+        },
+      );
 
-        assertIsNull(
-          await summaryIn(projectionsDatabaseSchemaName, streamName),
-        );
-      } finally {
-        await eventStore.close();
-      }
+      await eventStore.schema.dangerous.truncate({
+        truncateProjections: true,
+      });
+
+      assertIsNull(await summaryIn(projectionsDatabaseSchemaName, streamName));
     },
   );
 
@@ -480,15 +466,13 @@ void describe('SQLite Pongo projection schema configuration', () => {
       }
 
       const ignoring = eventStore();
-      try {
-        await ignoring.schema.migrate({ ignoreMigrationHashMismatch: true });
+      onTestFinished(() => ignoring.close());
 
-        await ignoring.appendToStream(streamName, [
-          { type: 'ProductItemAdded', data: { quantity: 8 } },
-        ]);
-      } finally {
-        await ignoring.close();
-      }
+      await ignoring.schema.migrate({ ignoreMigrationHashMismatch: true });
+
+      await ignoring.appendToStream(streamName, [
+        { type: 'ProductItemAdded', data: { quantity: 8 } },
+      ]);
 
       assertDeepEqual(
         await summaryIn(projectionsDatabaseSchemaName, streamName),
@@ -533,11 +517,9 @@ void describe('SQLite Pongo projection schema configuration', () => {
         ],
       });
 
-      try {
-        await eventStore.schema.migrate();
-      } finally {
-        await eventStore.close();
-      }
+      onTestFinished(() => eventStore.close());
+
+      await eventStore.schema.migrate();
 
       assertTrue(
         await indexExists(

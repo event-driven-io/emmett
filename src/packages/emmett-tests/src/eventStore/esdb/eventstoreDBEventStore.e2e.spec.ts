@@ -9,7 +9,14 @@ import {
   releaseSharedEventStoreDBTestContainer,
 } from '@event-driven-io/emmett-testcontainers/esdb';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+} from 'vitest';
 import {
   testAggregateStream,
   testReadStream,
@@ -142,97 +149,91 @@ describe('EventStoreDBEventStore', () => {
     const container = await getSharedEventStoreDBTestContainer();
     const streamName = `observed-${uuid()}`;
 
-    try {
-      await given((observability) =>
-        getEventStoreDBEventStore(container.getClient(), {
-          observability,
-        }),
+    onTestFinished(() => releaseSharedEventStoreDBTestContainer());
+
+    await given((observability) =>
+      getEventStoreDBEventStore(container.getClient(), {
+        observability,
+      }),
+    )
+      .when((eventStore) =>
+        eventStore.appendToStream(streamName, [
+          { type: 'Observed', data: { observed: true } },
+        ]),
       )
-        .when((eventStore) =>
-          eventStore.appendToStream(streamName, [
-            { type: 'Observed', data: { observed: true } },
-          ]),
-        )
-        .then(({ spans }) => {
-          spans.hasSingleSpanNamed('emmett.stream.append').hasAttributes({
-            [EmmettAttributes.stream.operation]: 'append',
-            [EmmettAttributes.stream.name]: streamName,
-            [EmmettAttributes.stream.append.message.count]: 1,
-            [EmmettAttributes.stream.version.after]: 0,
-          });
+      .then(({ spans }) => {
+        spans.hasSingleSpanNamed('emmett.stream.append').hasAttributes({
+          [EmmettAttributes.stream.operation]: 'append',
+          [EmmettAttributes.stream.name]: streamName,
+          [EmmettAttributes.stream.append.message.count]: 1,
+          [EmmettAttributes.stream.version.after]: 0,
         });
-    } finally {
-      await releaseSharedEventStoreDBTestContainer();
-    }
+      });
   });
 
   it('records observability spans while reading with ESDB storage', async () => {
     const container = await getSharedEventStoreDBTestContainer();
     const streamName = `observed-${uuid()}`;
 
-    try {
-      await given(async (observability) => {
-        const eventStore = getEventStoreDBEventStore(container.getClient(), {
-          observability,
+    onTestFinished(() => releaseSharedEventStoreDBTestContainer());
+
+    await given(async (observability) => {
+      const eventStore = getEventStoreDBEventStore(container.getClient(), {
+        observability,
+      });
+      await eventStore.appendToStream(streamName, [
+        { type: 'Observed', data: { observed: true } },
+      ]);
+      return eventStore;
+    })
+      .when((eventStore) => eventStore.readStream(streamName))
+      .then(({ spans }) => {
+        spans.hasSingleSpanNamed('emmett.stream.read').hasAttributes({
+          [EmmettAttributes.stream.operation]: 'read',
+          [EmmettAttributes.stream.name]: streamName,
+          [EmmettAttributes.stream.read.message.count]: 1,
+          [EmmettAttributes.stream.read.message.types]: ['Observed'],
         });
-        await eventStore.appendToStream(streamName, [
-          { type: 'Observed', data: { observed: true } },
-        ]);
-        return eventStore;
-      })
-        .when((eventStore) => eventStore.readStream(streamName))
-        .then(({ spans }) => {
-          spans.hasSingleSpanNamed('emmett.stream.read').hasAttributes({
-            [EmmettAttributes.stream.operation]: 'read',
-            [EmmettAttributes.stream.name]: streamName,
-            [EmmettAttributes.stream.read.message.count]: 1,
-            [EmmettAttributes.stream.read.message.types]: ['Observed'],
-          });
-        });
-    } finally {
-      await releaseSharedEventStoreDBTestContainer();
-    }
+      });
   });
 
   it('records observability spans while aggregating with ESDB storage', async () => {
     const container = await getSharedEventStoreDBTestContainer();
     const streamName = `observed-${uuid()}`;
 
-    try {
-      await given(async (observability) => {
-        const eventStore = getEventStoreDBEventStore(container.getClient(), {
-          observability,
-        });
-        await eventStore.appendToStream(streamName, [
-          { type: 'Observed', data: { observed: true } },
-        ]);
-        return eventStore;
-      })
-        .when((eventStore) =>
-          eventStore.aggregateStream<{ observed: number }, Event>(streamName, {
-            initialState: () => ({ observed: 0 }),
-            evolve: (state: { observed: number }) => ({
-              observed: state.observed + 1,
-            }),
-          }),
-        )
-        .then(({ spans }) => {
-          spans.hasSingleSpanNamed('emmett.stream.aggregate').hasAttributes({
-            [EmmettAttributes.stream.operation]: 'aggregate',
-            [EmmettAttributes.stream.name]: streamName,
-            [EmmettAttributes.stream.version.after]: 0,
-          });
+    onTestFinished(() => releaseSharedEventStoreDBTestContainer());
 
-          spans.hasSingleSpanNamed('emmett.stream.read').hasAttributes({
-            [EmmettAttributes.stream.operation]: 'read',
-            [EmmettAttributes.stream.name]: streamName,
-            [EmmettAttributes.stream.read.message.count]: 1,
-            [EmmettAttributes.stream.read.message.types]: ['Observed'],
-          });
+    await given(async (observability) => {
+      const eventStore = getEventStoreDBEventStore(container.getClient(), {
+        observability,
+      });
+      await eventStore.appendToStream(streamName, [
+        { type: 'Observed', data: { observed: true } },
+      ]);
+      return eventStore;
+    })
+      .when((eventStore) =>
+        eventStore.aggregateStream<{ observed: number }, Event>(streamName, {
+          initialState: () => ({ observed: 0 }),
+          evolve: (state: { observed: number }) => ({
+            observed: state.observed + 1,
+          }),
+        }),
+      )
+      .then(({ spans }) => {
+        spans.hasSingleSpanNamed('emmett.stream.aggregate').hasAttributes({
+          [EmmettAttributes.stream.operation]: 'aggregate',
+          [EmmettAttributes.stream.name]: streamName,
+          [EmmettAttributes.stream.version.after]: 0,
         });
-    } finally {
-      await releaseSharedEventStoreDBTestContainer();
-    }
+
+        spans.hasSingleSpanNamed('emmett.stream.read').hasAttributes({
+          [EmmettAttributes.stream.operation]: 'read',
+          [EmmettAttributes.stream.name]: streamName,
+          [EmmettAttributes.stream.read.message.count]: 1,
+          [EmmettAttributes.stream.read.message.types]: ['Observed'],
+        });
+      });
   });
 
   // void it.skip('Successful subscription and processing of events', async () => {

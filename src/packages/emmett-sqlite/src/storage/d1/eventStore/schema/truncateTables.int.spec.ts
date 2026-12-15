@@ -13,7 +13,7 @@ import {
 } from '@event-driven-io/emmett';
 import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { d1EventStoreDriver } from '../..';
 import { getSQLiteEventStore } from '../../../../eventStore/SQLiteEventStore';
 import { createEventStoreSchema } from '../../../../eventStore/schema/index';
@@ -60,11 +60,11 @@ void describe('truncateTables', () => {
         mode: 'session_based',
       },
     });
-  });
 
-  afterEach(async () => {
-    await pool.close();
-    await mf.dispose();
+    onTestFinished(async () => {
+      await pool.close();
+      await mf.dispose();
+    });
   });
 
   void it('truncates all tables in the default database schema', async () => {
@@ -138,27 +138,27 @@ void describe('truncateTables', () => {
       },
     });
 
-    try {
-      await first.appendToStream(`shopping_cart-${uuid()}`, events);
-      await second.appendToStream(`shopping_cart-${uuid()}`, events);
-
-      assertEqual(1, await tableCount('events', streamsTable.name));
-      assertEqual(1, await tableCount('events', messagesTable.name));
-      assertEqual(1, await tableCount('other_events', streamsTable.name));
-      assertEqual(1, await tableCount('other_events', messagesTable.name));
-
-      // When
-      await first.schema.dangerous.truncate();
-
-      // Then
-      assertEqual(0, await tableCount('events', streamsTable.name));
-      assertEqual(0, await tableCount('events', messagesTable.name));
-      assertEqual(1, await tableCount('other_events', streamsTable.name));
-      assertEqual(1, await tableCount('other_events', messagesTable.name));
-    } finally {
+    onTestFinished(async () => {
       await first.close();
       await second.close();
-    }
+    });
+
+    await first.appendToStream(`shopping_cart-${uuid()}`, events);
+    await second.appendToStream(`shopping_cart-${uuid()}`, events);
+
+    assertEqual(1, await tableCount('events', streamsTable.name));
+    assertEqual(1, await tableCount('events', messagesTable.name));
+    assertEqual(1, await tableCount('other_events', streamsTable.name));
+    assertEqual(1, await tableCount('other_events', messagesTable.name));
+
+    // When
+    await first.schema.dangerous.truncate();
+
+    // Then
+    assertEqual(0, await tableCount('events', streamsTable.name));
+    assertEqual(0, await tableCount('events', messagesTable.name));
+    assertEqual(1, await tableCount('other_events', streamsTable.name));
+    assertEqual(1, await tableCount('other_events', messagesTable.name));
   });
 
   void it('restarts the global position at 1 after truncating', async () => {

@@ -16,7 +16,7 @@ import {
 } from '@event-driven-io/emmett';
 import { MongoClient } from 'mongodb';
 import { v4 as uuid } from 'uuid';
-import { describe, expectTypeOf, it, vi } from 'vitest';
+import { describe, expectTypeOf, it, vi, onTestFinished } from 'vitest';
 import { mongoDBEventStoreConsumer as packageRootConsumer } from '../../index';
 import {
   GroupCheckoutWorkflow,
@@ -124,15 +124,13 @@ void describe('mongoDB event store consumer', () => {
       ],
     });
 
-    try {
-      await consumer.start();
+    onTestFinished(() => consumer.close());
 
-      assertThatArray(
-        handled.map((m) => m.data.number),
-      ).containsExactlyElementsOf([1, 2]);
-    } finally {
-      await consumer.close();
-    }
+    await consumer.start();
+
+    assertThatArray(
+      handled.map((m) => m.data.number),
+    ).containsExactlyElementsOf([1, 2]);
   });
 
   void it('does NOT close the injected message source', async () => {
@@ -188,37 +186,35 @@ void describe('mongoDB workflow processor client ownership', () => {
   void it('closes the client it creates from a connection string', async () => {
     const close = vi.spyOn(MongoClient.prototype, 'close').mockResolvedValue();
 
-    try {
-      const processor = mongoDBWorkflowProcessor({
-        ...workflowProcessorOptions,
-        connectionOptions: { connectionString },
-      });
+    onTestFinished(() => close.mockRestore());
 
-      await processor.close();
+    const processor = mongoDBWorkflowProcessor({
+      ...workflowProcessorOptions,
+      connectionOptions: { connectionString },
+    });
 
-      assertEqual(1, close.mock.calls.length);
-    } finally {
-      close.mockRestore();
-    }
+    await processor.close();
+
+    assertEqual(1, close.mock.calls.length);
   });
 
   void it('leaves an injected client to its owner', async () => {
     const client = new MongoClient(connectionString);
     const close = vi.spyOn(client, 'close').mockResolvedValue();
 
-    try {
-      const processor = mongoDBWorkflowProcessor({
-        ...workflowProcessorOptions,
-        connectionOptions: { client },
-      });
-
-      await processor.close();
-
-      assertEqual(0, close.mock.calls.length);
-    } finally {
+    onTestFinished(async () => {
       close.mockRestore();
       await client.close();
-    }
+    });
+
+    const processor = mongoDBWorkflowProcessor({
+      ...workflowProcessorOptions,
+      connectionOptions: { client },
+    });
+
+    await processor.close();
+
+    assertEqual(0, close.mock.calls.length);
   });
 });
 
@@ -226,61 +222,57 @@ void describe('mongoDB reactor and projector client ownership', () => {
   void it('reactor closes the client it creates from a connection string', async () => {
     const close = vi.spyOn(MongoClient.prototype, 'close').mockResolvedValue();
 
-    try {
-      const processor = changeStreamReactor<NumberRecorded>({
-        processorId: uuid(),
-        connectionOptions: { connectionString },
-        eachMessage: () => {},
-      });
+    onTestFinished(() => close.mockRestore());
 
-      await processor.close();
+    const processor = changeStreamReactor<NumberRecorded>({
+      processorId: uuid(),
+      connectionOptions: { connectionString },
+      eachMessage: () => {},
+    });
 
-      assertEqual(1, close.mock.calls.length);
-    } finally {
-      close.mockRestore();
-    }
+    await processor.close();
+
+    assertEqual(1, close.mock.calls.length);
   });
 
   void it('projector closes the client it creates from a connection string', async () => {
     const close = vi.spyOn(MongoClient.prototype, 'close').mockResolvedValue();
 
-    try {
-      const processor = mongoDBProjector<NumberRecorded>({
-        processorId: uuid(),
-        connectionOptions: { connectionString },
-        projection: {
-          name: uuid(),
-          canHandle: ['NumberRecorded'],
-          handle: () => {},
-        },
-      });
+    onTestFinished(() => close.mockRestore());
 
-      await processor.close();
+    const processor = mongoDBProjector<NumberRecorded>({
+      processorId: uuid(),
+      connectionOptions: { connectionString },
+      projection: {
+        name: uuid(),
+        canHandle: ['NumberRecorded'],
+        handle: () => {},
+      },
+    });
 
-      assertEqual(1, close.mock.calls.length);
-    } finally {
-      close.mockRestore();
-    }
+    await processor.close();
+
+    assertEqual(1, close.mock.calls.length);
   });
 
   void it('reactor leaves an injected client to its owner', async () => {
     const client = new MongoClient(connectionString);
     const close = vi.spyOn(client, 'close').mockResolvedValue();
 
-    try {
-      const processor = changeStreamReactor<NumberRecorded>({
-        processorId: uuid(),
-        connectionOptions: { client },
-        eachMessage: () => {},
-      });
-
-      await processor.close();
-
-      assertEqual(0, close.mock.calls.length);
-    } finally {
+    onTestFinished(async () => {
       close.mockRestore();
       await client.close();
-    }
+    });
+
+    const processor = changeStreamReactor<NumberRecorded>({
+      processorId: uuid(),
+      connectionOptions: { client },
+      eachMessage: () => {},
+    });
+
+    await processor.close();
+
+    assertEqual(0, close.mock.calls.length);
   });
 });
 
@@ -303,32 +295,28 @@ void describe('mongoDB processor without a client', () => {
 });
 
 void describe('mongoDB event store consumer created by the event store', () => {
-  void it('returns a strongly typed MongoDB consumer', async () => {
+  void it('returns a strongly typed MongoDB consumer', () => {
     const eventStore = getMongoDBEventStore({ connectionString });
 
-    try {
-      const consumer: MongoDBEventStoreConsumer = eventStore.consumer();
+    onTestFinished(() => eventStore.close());
 
-      assertEqual(typeof consumer.reactor, 'function');
-      assertEqual(typeof consumer.projector, 'function');
-      assertEqual(typeof consumer.workflowProcessor, 'function');
-    } finally {
-      await eventStore.close();
-    }
+    const consumer: MongoDBEventStoreConsumer = eventStore.consumer();
+
+    assertEqual(typeof consumer.reactor, 'function');
+    assertEqual(typeof consumer.projector, 'function');
+    assertEqual(typeof consumer.workflowProcessor, 'function');
   });
 
-  void it('returns a NEW consumer instance on each call', async () => {
+  void it('returns a NEW consumer instance on each call', () => {
     const eventStore = getMongoDBEventStore({ connectionString });
 
-    try {
-      const first = eventStore.consumer();
-      const second = eventStore.consumer();
+    onTestFinished(() => eventStore.close());
 
-      assertFalse(first === second);
-      assertFalse(first.consumerId === second.consumerId);
-    } finally {
-      await eventStore.close();
-    }
+    const first = eventStore.consumer();
+    const second = eventStore.consumer();
+
+    assertFalse(first === second);
+    assertFalse(first.consumerId === second.consumerId);
   });
 
   void it('forwards the store clock to consumers even when clock is undefined and lets consumer options override it', async () => {
@@ -351,58 +339,56 @@ void describe('mongoDB event store consumer created by the event store', () => {
         },
       });
 
-    try {
-      let inheritedAttempts = 0;
-      const inheritedConsumer = eventStore.consumer({
-        clock: undefined,
-        processors: [
-          failingInitProcessor(() => {
-            inheritedAttempts++;
-          }),
-        ],
-        resilience: {
-          retryOptions: {
-            forever: true,
-            minTimeout: 0,
-            maxRetryTime: 500,
-            shouldRetryError: () => true,
-            onRetry: () => {
-              storeNow += 300;
-            },
+    onTestFinished(() => eventStore.close());
+
+    let inheritedAttempts = 0;
+    const inheritedConsumer = eventStore.consumer({
+      clock: undefined,
+      processors: [
+        failingInitProcessor(() => {
+          inheritedAttempts++;
+        }),
+      ],
+      resilience: {
+        retryOptions: {
+          forever: true,
+          minTimeout: 0,
+          maxRetryTime: 500,
+          shouldRetryError: () => true,
+          onRetry: () => {
+            storeNow += 300;
           },
         },
-      });
+      },
+    });
 
-      await assertRejects(inheritedConsumer.start(), failure);
-      assertEqual(inheritedAttempts, 3);
+    await assertRejects(inheritedConsumer.start(), failure);
+    assertEqual(inheritedAttempts, 3);
 
-      let overrideNow = 1_000;
-      let overrideAttempts = 0;
-      const overrideConsumer = eventStore.consumer({
-        clock: { now: () => overrideNow },
-        processors: [
-          failingInitProcessor(() => {
-            overrideAttempts++;
-          }),
-        ],
-        resilience: {
-          retryOptions: {
-            forever: true,
-            minTimeout: 0,
-            maxRetryTime: 500,
-            shouldRetryError: () => true,
-            onRetry: () => {
-              overrideNow += 600;
-            },
+    let overrideNow = 1_000;
+    let overrideAttempts = 0;
+    const overrideConsumer = eventStore.consumer({
+      clock: { now: () => overrideNow },
+      processors: [
+        failingInitProcessor(() => {
+          overrideAttempts++;
+        }),
+      ],
+      resilience: {
+        retryOptions: {
+          forever: true,
+          minTimeout: 0,
+          maxRetryTime: 500,
+          shouldRetryError: () => true,
+          onRetry: () => {
+            overrideNow += 600;
           },
         },
-      });
+      },
+    });
 
-      await assertRejects(overrideConsumer.start(), failure);
-      assertEqual(overrideAttempts, 2);
-    } finally {
-      await eventStore.close();
-    }
+    await assertRejects(overrideConsumer.start(), failure);
+    assertEqual(overrideAttempts, 2);
   });
 });
 

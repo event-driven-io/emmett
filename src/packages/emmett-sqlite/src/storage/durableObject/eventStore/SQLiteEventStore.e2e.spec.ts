@@ -28,7 +28,7 @@ import {
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { v4 as uuid } from 'uuid';
-import { aroundEach, describe, it } from 'vitest';
+import { aroundEach, describe, it, onTestFinished } from 'vitest';
 import {
   durableObjectEventStoreDriver,
   type DurableObjectEventStoreDriver,
@@ -865,17 +865,15 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
 
     const pool = cloudflareDurableObjectSQLitePool({ storage });
 
-    try {
-      const { lastProcessedCheckpoint } = await readProcessorCheckpoint(
-        pool.execute,
-        { processorId, databaseSchemaName: 'events' },
-      );
+    onTestFinished(() => pool.close());
 
-      assertIsNotNull(lastProcessedCheckpoint);
-      assertFalse(await tableExists(pool.execute, 'emt_processors'));
-    } finally {
-      await pool.close();
-    }
+    const { lastProcessedCheckpoint } = await readProcessorCheckpoint(
+      pool.execute,
+      { processorId, databaseSchemaName: 'events' },
+    );
+
+    assertIsNotNull(lastProcessedCheckpoint);
+    assertFalse(await tableExists(pool.execute, 'emt_processors'));
   });
 
   void it('should keep the default schema tables uncreated', async () => {
@@ -892,20 +890,18 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
 
     const pool = cloudflareDurableObjectSQLitePool({ storage });
 
-    try {
-      assertTrue(
-        await tableExists(
-          pool.execute,
-          sqliteTableName({
-            databaseSchemaName: 'events',
-            tableName: 'emt_messages',
-          }),
-        ),
-      );
-      assertFalse(await tableExists(pool.execute, 'emt_messages'));
-    } finally {
-      await pool.close();
-    }
+    onTestFinished(() => pool.close());
+
+    assertTrue(
+      await tableExists(
+        pool.execute,
+        sqliteTableName({
+          databaseSchemaName: 'events',
+          tableName: 'emt_messages',
+        }),
+      ),
+    );
+    assertFalse(await tableExists(pool.execute, 'emt_messages'));
   });
 });
 

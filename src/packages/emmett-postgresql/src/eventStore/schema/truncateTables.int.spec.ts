@@ -7,7 +7,7 @@ import {
   type Event,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import { createEventStoreSchema } from '.';
 import {
   sharedPostgreSQLDatabase,
@@ -366,55 +366,51 @@ void describe('truncateTables', () => {
       },
     });
 
-    try {
-      await first.appendToStream(`shopping_cart-${uuid()}`, [
-        createTestEvent(),
-      ]);
-      await second.appendToStream(`shopping_cart-${uuid()}`, [
-        createTestEvent(),
-      ]);
-
-      assertEqual(
-        1,
-        await getSchemaTableCount(truncatedSchemaName, streamsTable.name),
-      );
-      assertEqual(
-        1,
-        await getSchemaTableCount(truncatedSchemaName, messagesTable.name),
-      );
-      assertEqual(
-        1,
-        await getSchemaTableCount(otherSchemaName, streamsTable.name),
-      );
-      assertEqual(
-        1,
-        await getSchemaTableCount(otherSchemaName, messagesTable.name),
-      );
-
-      // When
-      await first.schema.dangerous.truncate();
-
-      // Then
-      assertEqual(
-        0,
-        await getSchemaTableCount(truncatedSchemaName, streamsTable.name),
-      );
-      assertEqual(
-        0,
-        await getSchemaTableCount(truncatedSchemaName, messagesTable.name),
-      );
-      assertEqual(
-        1,
-        await getSchemaTableCount(otherSchemaName, streamsTable.name),
-      );
-      assertEqual(
-        1,
-        await getSchemaTableCount(otherSchemaName, messagesTable.name),
-      );
-    } finally {
+    onTestFinished(async () => {
       await first.close();
       await second.close();
-    }
+    });
+
+    await first.appendToStream(`shopping_cart-${uuid()}`, [createTestEvent()]);
+    await second.appendToStream(`shopping_cart-${uuid()}`, [createTestEvent()]);
+
+    assertEqual(
+      1,
+      await getSchemaTableCount(truncatedSchemaName, streamsTable.name),
+    );
+    assertEqual(
+      1,
+      await getSchemaTableCount(truncatedSchemaName, messagesTable.name),
+    );
+    assertEqual(
+      1,
+      await getSchemaTableCount(otherSchemaName, streamsTable.name),
+    );
+    assertEqual(
+      1,
+      await getSchemaTableCount(otherSchemaName, messagesTable.name),
+    );
+
+    // When
+    await first.schema.dangerous.truncate();
+
+    // Then
+    assertEqual(
+      0,
+      await getSchemaTableCount(truncatedSchemaName, streamsTable.name),
+    );
+    assertEqual(
+      0,
+      await getSchemaTableCount(truncatedSchemaName, messagesTable.name),
+    );
+    assertEqual(
+      1,
+      await getSchemaTableCount(otherSchemaName, streamsTable.name),
+    );
+    assertEqual(
+      1,
+      await getSchemaTableCount(otherSchemaName, messagesTable.name),
+    );
   });
 });
 

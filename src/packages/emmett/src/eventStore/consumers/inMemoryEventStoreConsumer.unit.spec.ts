@@ -3,7 +3,7 @@ import {
   testObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
 import { v4 as uuid } from 'uuid';
-import { afterEach, beforeEach, describe, expectTypeOf, it } from 'vitest';
+import { beforeEach, describe, expectTypeOf, it, onTestFinished } from 'vitest';
 import type { EmmettError } from '../../errors';
 import { getInMemoryDatabase } from '../../database';
 import {
@@ -122,9 +122,9 @@ void describe('In-memory event store consumer', () => {
 
     beforeEach(() => {
       consumer = eventStore.consumer({ processors: [dummyProcessor] });
-    });
 
-    afterEach(() => consumer.stop());
+      onTestFinished(() => consumer.stop());
+    });
 
     void it('fails to start if there are no processors', async () => {
       const consumerWithoutProcessors = eventStore.consumer({
@@ -149,31 +149,27 @@ void describe('In-memory event store consumer', () => {
       const startedConsumer = eventStore.consumer({
         processors: [dummyProcessor],
       });
-      try {
-        void startedConsumer.start();
-        await startedConsumer.whenStarted();
-        assertTrue(startedConsumer.isRunning);
-      } finally {
-        await startedConsumer.stop();
-      }
+      onTestFinished(() => startedConsumer.stop());
+
+      void startedConsumer.start();
+      await startedConsumer.whenStarted();
+      assertTrue(startedConsumer.isRunning);
     });
 
     void it('whenStarted rejects if there are no processors', async () => {
       const consumerWithoutProcessors = eventStore.consumer({
         processors: [],
       });
-      try {
-        consumerWithoutProcessors.start().catch(() => {});
+      onTestFinished(() => consumerWithoutProcessors.stop());
 
-        await assertThrowsAsync<EmmettError>(
-          () => consumerWithoutProcessors.whenStarted(),
-          (error) =>
-            error.message ===
-            'Cannot start consumer without at least a single processor',
-        );
-      } finally {
-        await consumerWithoutProcessors.stop();
-      }
+      consumerWithoutProcessors.start().catch(() => {});
+
+      await assertThrowsAsync<EmmettError>(
+        () => consumerWithoutProcessors.whenStarted(),
+        (error) =>
+          error.message ===
+          'Cannot start consumer without at least a single processor',
+      );
     });
 
     void it(`stopping not started consumer doesn't fail`, async () => {
@@ -197,8 +193,9 @@ void describe('In-memory event store consumer', () => {
       consumer = eventStore.consumer({ processors: [dummyProcessor] });
       void consumer.start();
       await consumer.whenStarted();
+
+      onTestFinished(() => consumer.stop());
     });
-    afterEach(() => consumer.stop());
 
     void it('stops started consumer', async () => {
       await consumer.stop();
@@ -216,27 +213,26 @@ void describe('In-memory event store consumer', () => {
       const running = eventStore.consumer();
       const runningReceived = collectingReactor(running);
 
-      const runningPromise = running.start();
-      try {
-        const stoppedPromise = stopped.start();
-        await Promise.all([stopped.whenStarted(), running.whenStarted()]);
-
-        await stopped.stop();
-        await stoppedPromise;
-
-        const { streamName, events } = guestStay();
-        const result = await eventStore.appendToStream(streamName, events);
-        await running.whenProcessed(result.lastEventGlobalPosition);
-
-        const { events: stored } =
-          await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(runningReceived, stored);
-        assertThatArray(stoppedReceived).isEmpty();
-      } finally {
+      void running.start();
+      onTestFinished(async () => {
         await stopped.close();
         await running.close();
-        await runningPromise;
-      }
+      });
+
+      const stoppedPromise = stopped.start();
+      await Promise.all([stopped.whenStarted(), running.whenStarted()]);
+
+      await stopped.stop();
+      await stoppedPromise;
+
+      const { streamName, events } = guestStay();
+      const result = await eventStore.appendToStream(streamName, events);
+      await running.whenProcessed(result.lastEventGlobalPosition);
+
+      const { events: stored } =
+        await eventStore.readStream<GuestStayEvent>(streamName);
+      assertDeepEqual(runningReceived, stored);
+      assertThatArray(stoppedReceived).isEmpty();
     },
   );
 
@@ -252,16 +248,14 @@ void describe('In-memory event store consumer', () => {
       });
       const received = collectingReactor(consumer);
 
-      try {
-        await consumer.start();
+      onTestFinished(() => consumer.close());
 
-        const { events: stored } =
-          await eventStore.readStream<GuestStayEvent>(streamName);
-        assertDeepEqual(received, stored);
-        assertFalse(consumer.isRunning);
-      } finally {
-        await consumer.close();
-      }
+      await consumer.start();
+
+      const { events: stored } =
+        await eventStore.readStream<GuestStayEvent>(streamName);
+      assertDeepEqual(received, stored);
+      assertFalse(consumer.isRunning);
     },
   );
 
@@ -291,25 +285,22 @@ void describe('In-memory event store consumer', () => {
 
         await eventStore.appendToStream(first.streamName, first.events);
 
-        const consumerPromise = consumer.start();
-        try {
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
 
-          const result = await eventStore.appendToStream(
-            second.streamName,
-            second.events,
-          );
-          await consumer.whenProcessed(result.lastEventGlobalPosition);
+        await consumer.whenStarted();
 
-          const { events: firstStored } =
-            await eventStore.readStream<GuestStayEvent>(first.streamName);
-          const { events: secondStored } =
-            await eventStore.readStream<GuestStayEvent>(second.streamName);
-          assertDeepEqual(received, [...firstStored, ...secondStored]);
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        const result = await eventStore.appendToStream(
+          second.streamName,
+          second.events,
+        );
+        await consumer.whenProcessed(result.lastEventGlobalPosition);
+
+        const { events: firstStored } =
+          await eventStore.readStream<GuestStayEvent>(first.streamName);
+        const { events: secondStored } =
+          await eventStore.readStream<GuestStayEvent>(second.streamName);
+        assertDeepEqual(received, [...firstStored, ...secondStored]);
       },
     );
 
@@ -323,34 +314,34 @@ void describe('In-memory event store consumer', () => {
         const second = guestStay();
 
         let consumerPromise = consumer.start();
-        try {
-          await consumer.whenStarted();
-          const firstResult = await eventStore.appendToStream(
-            first.streamName,
-            first.events,
-          );
-          await consumer.whenProcessed(firstResult.lastEventGlobalPosition);
-
-          await consumer.stop();
-          await consumerPromise;
-
-          const secondResult = await eventStore.appendToStream(
-            second.streamName,
-            second.events,
-          );
-          consumerPromise = consumer.start();
-          await consumer.whenStarted();
-          await consumer.whenProcessed(secondResult.lastEventGlobalPosition);
-
-          const { events: firstStored } =
-            await eventStore.readStream<GuestStayEvent>(first.streamName);
-          const { events: secondStored } =
-            await eventStore.readStream<GuestStayEvent>(second.streamName);
-          assertDeepEqual(received, [...firstStored, ...secondStored]);
-        } finally {
+        onTestFinished(async () => {
           await consumer.close();
           await consumerPromise;
-        }
+        });
+
+        await consumer.whenStarted();
+        const firstResult = await eventStore.appendToStream(
+          first.streamName,
+          first.events,
+        );
+        await consumer.whenProcessed(firstResult.lastEventGlobalPosition);
+
+        await consumer.stop();
+        await consumerPromise;
+
+        const secondResult = await eventStore.appendToStream(
+          second.streamName,
+          second.events,
+        );
+        consumerPromise = consumer.start();
+        await consumer.whenStarted();
+        await consumer.whenProcessed(secondResult.lastEventGlobalPosition);
+
+        const { events: firstStored } =
+          await eventStore.readStream<GuestStayEvent>(first.streamName);
+        const { events: secondStored } =
+          await eventStore.readStream<GuestStayEvent>(second.streamName);
+        assertDeepEqual(received, [...firstStored, ...secondStored]);
       },
     );
 
@@ -375,24 +366,21 @@ void describe('In-memory event store consumer', () => {
           },
         });
 
-        const consumerPromise = consumer.start();
-        try {
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
 
-          await eventStore.appendToStream(streamName, [
-            { type: 'GuestCheckedIn', data: { guestId } },
-          ]);
-          await consumer.whenProcessed(
-            bigIntProcessorCheckpoint(BigInt(appends + 1)),
-          );
+        await consumer.whenStarted();
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(received, stored);
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        await eventStore.appendToStream(streamName, [
+          { type: 'GuestCheckedIn', data: { guestId } },
+        ]);
+        await consumer.whenProcessed(
+          bigIntProcessorCheckpoint(BigInt(appends + 1)),
+        );
+
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(received, stored);
       },
     );
 
@@ -406,24 +394,21 @@ void describe('In-memory event store consumer', () => {
         const runningReceived = collectingReactor(running);
 
         const closedPromise = closed.start();
-        const runningPromise = running.start();
-        try {
-          await Promise.all([closed.whenStarted(), running.whenStarted()]);
+        void running.start();
+        onTestFinished(() => running.close());
 
-          await closed.close();
-          await closedPromise;
+        await Promise.all([closed.whenStarted(), running.whenStarted()]);
 
-          const { streamName, events } = guestStay();
-          const result = await eventStore.appendToStream(streamName, events);
-          await running.whenProcessed(result.lastEventGlobalPosition);
+        await closed.close();
+        await closedPromise;
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(runningReceived, stored);
-        } finally {
-          await running.close();
-          await runningPromise;
-        }
+        const { streamName, events } = guestStay();
+        const result = await eventStore.appendToStream(streamName, events);
+        await running.whenProcessed(result.lastEventGlobalPosition);
+
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(runningReceived, stored);
       },
     );
   });
@@ -437,27 +422,24 @@ void describe('In-memory event store consumer', () => {
         const received = collectingReactor(consumer);
         const { streamName, events } = guestStay();
 
-        const consumerPromise = consumer.start();
-        try {
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
 
-          const result = await eventStore.appendToStream(streamName, events);
+        await consumer.whenStarted();
 
-          assertDeepEqual(result, {
-            nextExpectedStreamVersion: 2n,
-            lastEventGlobalPosition: bigIntProcessorCheckpoint(2n),
-            createdNewStream: true,
-          });
+        const result = await eventStore.appendToStream(streamName, events);
 
-          await consumer.whenProcessed(result.lastEventGlobalPosition);
+        assertDeepEqual(result, {
+          nextExpectedStreamVersion: 2n,
+          lastEventGlobalPosition: bigIntProcessorCheckpoint(2n),
+          createdNewStream: true,
+        });
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(received, stored);
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        await consumer.whenProcessed(result.lastEventGlobalPosition);
+
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(received, stored);
       },
     );
 
@@ -590,83 +572,68 @@ void describe('In-memory event store consumer', () => {
         const first = guestStay();
         const second = guestStay();
 
-        const consumerPromise = consumer.start();
-        try {
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
 
-          await eventStore.appendToStream(first.streamName, [first.events[0]!]);
-          await eventStore.appendToStream(second.streamName, second.events);
-          await eventStore.appendToStream(first.streamName, [first.events[1]!]);
+        await consumer.whenStarted();
 
-          await consumer.whenCaughtUp();
+        await eventStore.appendToStream(first.streamName, [first.events[0]!]);
+        await eventStore.appendToStream(second.streamName, second.events);
+        await eventStore.appendToStream(first.streamName, [first.events[1]!]);
 
-          const { events: firstStored } =
-            await eventStore.readStream<GuestStayEvent>(first.streamName);
-          const { events: secondStored } =
-            await eventStore.readStream<GuestStayEvent>(second.streamName);
+        await consumer.whenCaughtUp();
 
-          const expected = (
-            stored: ReadEvent<GuestStayEvent>,
-            event: GuestStayEvent,
-            streamName: string,
-            streamPosition: bigint,
-            globalPosition: bigint,
-          ) => ({
-            ...event,
-            kind: 'Event' as const,
-            schemaVersion: 1 as const,
-            metadata: {
-              streamName,
-              messageId: stored.metadata.messageId,
-              streamPosition,
-              globalPosition: bigIntProcessorCheckpoint(globalPosition),
-              checkpoint: bigIntProcessorCheckpoint(globalPosition),
-              correlationId: stored.metadata.correlationId,
-              causationId: stored.metadata.causationId,
-              traceId: stored.metadata.traceId,
-              spanId: stored.metadata.spanId,
-              timestamp: stored.metadata.timestamp,
-            },
-          });
+        const { events: firstStored } =
+          await eventStore.readStream<GuestStayEvent>(first.streamName);
+        const { events: secondStored } =
+          await eventStore.readStream<GuestStayEvent>(second.streamName);
 
-          assertDeepEqual(received, [
-            expected(
-              firstStored[0]!,
-              first.events[0]!,
-              first.streamName,
-              1n,
-              1n,
-            ),
-            expected(
-              secondStored[0]!,
-              second.events[0]!,
-              second.streamName,
-              1n,
-              2n,
-            ),
-            expected(
-              secondStored[1]!,
-              second.events[1]!,
-              second.streamName,
-              2n,
-              3n,
-            ),
-            expected(
-              firstStored[1]!,
-              first.events[1]!,
-              first.streamName,
-              2n,
-              4n,
-            ),
-          ]);
-          assertEqual(
-            new Set(received.map((event) => event.metadata.messageId)).size,
-            4,
-          );
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        const expected = (
+          stored: ReadEvent<GuestStayEvent>,
+          event: GuestStayEvent,
+          streamName: string,
+          streamPosition: bigint,
+          globalPosition: bigint,
+        ) => ({
+          ...event,
+          kind: 'Event' as const,
+          schemaVersion: 1 as const,
+          metadata: {
+            streamName,
+            messageId: stored.metadata.messageId,
+            streamPosition,
+            globalPosition: bigIntProcessorCheckpoint(globalPosition),
+            checkpoint: bigIntProcessorCheckpoint(globalPosition),
+            correlationId: stored.metadata.correlationId,
+            causationId: stored.metadata.causationId,
+            traceId: stored.metadata.traceId,
+            spanId: stored.metadata.spanId,
+            timestamp: stored.metadata.timestamp,
+          },
+        });
+
+        assertDeepEqual(received, [
+          expected(firstStored[0]!, first.events[0]!, first.streamName, 1n, 1n),
+          expected(
+            secondStored[0]!,
+            second.events[0]!,
+            second.streamName,
+            1n,
+            2n,
+          ),
+          expected(
+            secondStored[1]!,
+            second.events[1]!,
+            second.streamName,
+            2n,
+            3n,
+          ),
+          expected(firstStored[1]!, first.events[1]!, first.streamName, 2n, 4n),
+        ]);
+        assertEqual(
+          new Set(received.map((event) => event.metadata.messageId)).size,
+          4,
+        );
       },
     );
 
@@ -683,37 +650,34 @@ void describe('In-memory event store consumer', () => {
         const guestId = uuid();
         const streamName = `guestStay-${guestId}`;
 
-        const consumerPromise = consumer.start();
-        try {
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
 
-          const result = await eventStore.appendToStream<
-            GuestCheckedInV2,
-            GuestCheckedIn
-          >(
-            streamName,
-            [{ type: 'GuestCheckedIn', data: { guestId, roomId: '101' } }],
-            {
-              schema: {
-                versioning: {
-                  downcast: (event) => ({
-                    type: 'GuestCheckedIn',
-                    data: { guestId: event.data.guestId },
-                  }),
-                },
+        await consumer.whenStarted();
+
+        const result = await eventStore.appendToStream<
+          GuestCheckedInV2,
+          GuestCheckedIn
+        >(
+          streamName,
+          [{ type: 'GuestCheckedIn', data: { guestId, roomId: '101' } }],
+          {
+            schema: {
+              versioning: {
+                downcast: (event) => ({
+                  type: 'GuestCheckedIn',
+                  data: { guestId: event.data.guestId },
+                }),
               },
             },
-          );
-          await consumer.whenProcessed(result.lastEventGlobalPosition);
+          },
+        );
+        await consumer.whenProcessed(result.lastEventGlobalPosition);
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(received, stored);
-          assertDeepEqual(received[0]!.data, { guestId });
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(received, stored);
+        assertDeepEqual(received[0]!.data, { guestId });
       },
     );
 
@@ -725,33 +689,30 @@ void describe('In-memory event store consumer', () => {
         const received = collectingReactor(consumer);
         const { guestId, streamName } = guestStay();
 
-        const consumerPromise = consumer.start();
-        try {
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
 
-          const result = await eventStore.appendToStream<GuestCheckedIn>(
-            streamName,
-            [{ type: 'GuestCheckedIn', data: { guestId } }],
-            {
-              schema: {
-                versioning: {
-                  downcast: (event) => ({
-                    ...event,
-                    metadata: { schemaVersion: 2 },
-                  }),
-                },
+        await consumer.whenStarted();
+
+        const result = await eventStore.appendToStream<GuestCheckedIn>(
+          streamName,
+          [{ type: 'GuestCheckedIn', data: { guestId } }],
+          {
+            schema: {
+              versioning: {
+                downcast: (event) => ({
+                  ...event,
+                  metadata: { schemaVersion: 2 },
+                }),
               },
             },
-          );
-          await consumer.whenProcessed(result.lastEventGlobalPosition);
+          },
+        );
+        await consumer.whenProcessed(result.lastEventGlobalPosition);
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(received, stored);
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(received, stored);
       },
     );
 
@@ -769,22 +730,19 @@ void describe('In-memory event store consumer', () => {
         });
         const { streamName, events } = guestStay();
 
-        const consumerPromise = consumer.start();
-        try {
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
 
-          const result = await eventStore.appendToStream(streamName, events);
-          const { events: beforeHandling } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          await consumer.whenProcessed(result.lastEventGlobalPosition);
+        await consumer.whenStarted();
 
-          const { events: afterHandling } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(afterHandling, beforeHandling);
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        const result = await eventStore.appendToStream(streamName, events);
+        const { events: beforeHandling } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        await consumer.whenProcessed(result.lastEventGlobalPosition);
+
+        const { events: afterHandling } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(afterHandling, beforeHandling);
       },
     );
 
@@ -810,24 +768,21 @@ void describe('In-memory event store consumer', () => {
         const received = collectingReactor(consumer);
         const { streamName, events } = guestStay();
 
-        const consumerPromise = consumer.start();
-        try {
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
 
-          await assertThrowsAsync(() =>
-            failingStore.appendToStream(streamName, events),
-          );
+        await consumer.whenStarted();
 
-          await consumer.whenCaughtUp();
+        await assertThrowsAsync(() =>
+          failingStore.appendToStream(streamName, events),
+        );
 
-          const { events: stored } =
-            await failingStore.readStream<GuestStayEvent>(streamName);
-          assertThatArray(stored).hasSize(2);
-          assertDeepEqual(received, stored);
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        await consumer.whenCaughtUp();
+
+        const { events: stored } =
+          await failingStore.readStream<GuestStayEvent>(streamName);
+        assertThatArray(stored).hasSize(2);
+        assertDeepEqual(received, stored);
       },
     );
 
@@ -839,28 +794,25 @@ void describe('In-memory event store consumer', () => {
         const received = collectingReactor(consumer);
         const { streamName, events } = guestStay();
 
-        const consumerPromise = consumer.start();
-        try {
-          await consumer.whenStarted();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
 
-          await assertThrowsAsync(() =>
-            eventStore.appendToStream(streamName, events, {
-              expectedStreamVersion: 5n,
-            }),
-          );
-          const result = await eventStore.appendToStream(streamName, [
-            events[0]!,
-          ]);
-          await consumer.whenProcessed(result.lastEventGlobalPosition);
+        await consumer.whenStarted();
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertThatArray(stored).hasSize(1);
-          assertDeepEqual(received, stored);
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        await assertThrowsAsync(() =>
+          eventStore.appendToStream(streamName, events, {
+            expectedStreamVersion: 5n,
+          }),
+        );
+        const result = await eventStore.appendToStream(streamName, [
+          events[0]!,
+        ]);
+        await consumer.whenProcessed(result.lastEventGlobalPosition);
+
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertThatArray(stored).hasSize(1);
+        assertDeepEqual(received, stored);
       },
     );
 
@@ -873,25 +825,22 @@ void describe('In-memory event store consumer', () => {
         collectingReactor(consumer, processorId);
         const { streamName, events } = guestStay();
 
-        const consumerPromise = consumer.start();
-        try {
-          await consumer.whenStarted();
-          const result = await eventStore.appendToStream(streamName, events);
-          await consumer.whenProcessed(result.lastEventGlobalPosition);
+        void consumer.start();
+        onTestFinished(() => consumer.close());
 
-          const checkpoint = await eventStore.database
-            .collection<CheckpointDocument>('emt_processor_checkpoints')
-            .findOne((d) => d._id === processorId);
+        await consumer.whenStarted();
+        const result = await eventStore.appendToStream(streamName, events);
+        await consumer.whenProcessed(result.lastEventGlobalPosition);
 
-          assertDeepEqual(checkpoint, {
-            _id: processorId,
-            lastCheckpoint: result.lastEventGlobalPosition,
-            _version: 1n,
-          });
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        const checkpoint = await eventStore.database
+          .collection<CheckpointDocument>('emt_processor_checkpoints')
+          .findOne((d) => d._id === processorId);
+
+        assertDeepEqual(checkpoint, {
+          _id: processorId,
+          lastCheckpoint: result.lastEventGlobalPosition,
+          _version: 1n,
+        });
       },
     );
   });
@@ -914,18 +863,15 @@ void describe('In-memory event store consumer', () => {
       }));
       await eventStore.appendToStream(streamName, events);
 
-      const consumerPromise = consumer.start();
-      try {
-        await consumer.whenCaughtUp();
+      void consumer.start();
+      onTestFinished(() => consumer.close());
 
-        const { events: stored } =
-          await eventStore.readStream<GuestStayEvent>(streamName);
-        assertTrue(batches.every((batch) => batch.length <= 2));
-        assertDeepEqual(batches.flat(), stored);
-      } finally {
-        await consumer.close();
-        await consumerPromise;
-      }
+      await consumer.whenCaughtUp();
+
+      const { events: stored } =
+        await eventStore.readStream<GuestStayEvent>(streamName);
+      assertTrue(batches.every((batch) => batch.length <= 2));
+      assertDeepEqual(batches.flat(), stored);
     });
 
     void it(
@@ -952,20 +898,17 @@ void describe('In-memory event store consumer', () => {
           { type: 'GuestCheckedIn', data: { guestId } },
         ];
 
-        const consumerPromise = consumer.start();
-        try {
-          await consumer.whenStarted();
-          await eventStore.appendToStream(streamName, events);
+        void consumer.start();
+        onTestFinished(() => consumer.close());
 
-          await scheduler.advanceBy(20);
+        await consumer.whenStarted();
+        await eventStore.appendToStream(streamName, events);
 
-          const { events: stored } =
-            await eventStore.readStream<GuestStayEvent>(streamName);
-          assertDeepEqual(batches, [stored]);
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        await scheduler.advanceBy(20);
+
+        const { events: stored } =
+          await eventStore.readStream<GuestStayEvent>(streamName);
+        assertDeepEqual(batches, [stored]);
       },
     );
   });
@@ -980,25 +923,22 @@ void describe('In-memory event store consumer', () => {
         const first = guestStay();
         const second = guestStay();
 
-        const consumerPromise = consumer.start();
-        try {
-          await eventStore.appendToStream(first.streamName, first.events);
-          await consumer.whenCaughtUp();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
 
-          const { events: firstStored } =
-            await eventStore.readStream<GuestStayEvent>(first.streamName);
-          assertDeepEqual(received, firstStored);
+        await eventStore.appendToStream(first.streamName, first.events);
+        await consumer.whenCaughtUp();
 
-          await eventStore.appendToStream(second.streamName, second.events);
-          await consumer.whenCaughtUp();
+        const { events: firstStored } =
+          await eventStore.readStream<GuestStayEvent>(first.streamName);
+        assertDeepEqual(received, firstStored);
 
-          const { events: secondStored } =
-            await eventStore.readStream<GuestStayEvent>(second.streamName);
-          assertDeepEqual(received, [...firstStored, ...secondStored]);
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        await eventStore.appendToStream(second.streamName, second.events);
+        await consumer.whenCaughtUp();
+
+        const { events: secondStored } =
+          await eventStore.readStream<GuestStayEvent>(second.streamName);
+        assertDeepEqual(received, [...firstStored, ...secondStored]);
       },
     );
   });
@@ -1035,25 +975,22 @@ void describe('In-memory event store consumer', () => {
         });
         const { streamName, events } = guestStay();
 
-        const consumerPromise = consumer.start();
-        try {
-          await eventStore.appendToStream(streamName, events);
-          await consumer.whenCaughtUp();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
 
-          const summary = await eventStore.database
-            .collection<GuestSummary>('guestSummaries')
-            .findOne((d) => d._id === streamName);
+        await eventStore.appendToStream(streamName, events);
+        await consumer.whenCaughtUp();
 
-          assertDeepEqual(summary, {
-            _id: streamName,
-            _version: 2n,
-            checkIns: 1,
-            checkOuts: 1,
-          });
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        const summary = await eventStore.database
+          .collection<GuestSummary>('guestSummaries')
+          .findOne((d) => d._id === streamName);
+
+        assertDeepEqual(summary, {
+          _id: streamName,
+          _version: 2n,
+          checkIns: 1,
+          checkOuts: 1,
+        });
       },
     );
 
@@ -1070,29 +1007,26 @@ void describe('In-memory event store consumer', () => {
         });
         const { streamName, events } = guestStay();
 
-        const consumerPromise = consumer.start();
-        try {
-          await eventStore.appendToStream(streamName, events);
-          await consumer.whenCaughtUp();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
 
-          const own = await ownDatabase
-            .collection<GuestSummary>('guestSummaries')
-            .findOne((d) => d._id === streamName);
-          const inStore = await eventStore.database
-            .collection<GuestSummary>('guestSummaries')
-            .findOne((d) => d._id === streamName);
+        await eventStore.appendToStream(streamName, events);
+        await consumer.whenCaughtUp();
 
-          assertDeepEqual(own, {
-            _id: streamName,
-            _version: 2n,
-            checkIns: 1,
-            checkOuts: 1,
-          });
-          assertEqual(inStore, null);
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        const own = await ownDatabase
+          .collection<GuestSummary>('guestSummaries')
+          .findOne((d) => d._id === streamName);
+        const inStore = await eventStore.database
+          .collection<GuestSummary>('guestSummaries')
+          .findOne((d) => d._id === streamName);
+
+        assertDeepEqual(own, {
+          _id: streamName,
+          _version: 2n,
+          checkIns: 1,
+          checkOuts: 1,
+        });
+        assertEqual(inStore, null);
       },
     );
   });
@@ -1159,107 +1093,104 @@ void describe('In-memory event store consumer', () => {
           },
         });
 
-        const consumerPromise = consumer.start();
-        try {
-          await WorkflowHandler({
-            ...workflowOptions,
-            separateInputInboxFromProcessing: true,
-            observability: {
-              tracer: noopTracer(),
-              contextGenerator: testObservabilityContextGenerator({
-                traceIds: handlerTrace.traceId,
-                spanIds: handlerTrace.spanId,
-                messageIds: inputMessageId,
-                correlationIds: correlationId,
-              }),
+        void consumer.start();
+        onTestFinished(() => consumer.close());
+
+        await WorkflowHandler({
+          ...workflowOptions,
+          separateInputInboxFromProcessing: true,
+          observability: {
+            tracer: noopTracer(),
+            contextGenerator: testObservabilityContextGenerator({
+              traceIds: handlerTrace.traceId,
+              spanIds: handlerTrace.spanId,
+              messageIds: inputMessageId,
+              correlationIds: correlationId,
+            }),
+          },
+        })(store, initiateGroupCheckout(groupCheckoutId, guestId));
+        await consumer.whenCaughtUp();
+
+        const workflowStream = workflowStreamName({
+          workflowName: GroupCheckoutWorkflow.name,
+          workflowId: groupCheckoutId,
+        });
+        const { events: output } = await store.readStream(workflowStream);
+
+        const stored = (
+          index: number,
+          type: string,
+          kind: 'Command' | 'Event',
+          data: unknown,
+          metadata: Record<string, unknown>,
+        ) => {
+          const globalPosition = bigIntProcessorCheckpoint(BigInt(index + 1));
+          return {
+            type,
+            data,
+            kind,
+            schemaVersion: 1,
+            metadata: {
+              ...metadata,
+              streamName: workflowStream,
+              messageId: storedMessageIds[index],
+              streamPosition: BigInt(index + 1),
+              globalPosition,
+              checkpoint: globalPosition,
+              correlationId,
+              timestamp: appendedAt,
             },
-          })(store, initiateGroupCheckout(groupCheckoutId, guestId));
-          await consumer.whenCaughtUp();
-
-          const workflowStream = workflowStreamName({
-            workflowName: GroupCheckoutWorkflow.name,
-            workflowId: groupCheckoutId,
-          });
-          const { events: output } = await store.readStream(workflowStream);
-
-          const stored = (
-            index: number,
-            type: string,
-            kind: 'Command' | 'Event',
-            data: unknown,
-            metadata: Record<string, unknown>,
-          ) => {
-            const globalPosition = bigIntProcessorCheckpoint(BigInt(index + 1));
-            return {
-              type,
-              data,
-              kind,
-              schemaVersion: 1,
-              metadata: {
-                ...metadata,
-                streamName: workflowStream,
-                messageId: storedMessageIds[index],
-                streamPosition: BigInt(index + 1),
-                globalPosition,
-                checkpoint: globalPosition,
-                correlationId,
-                timestamp: appendedAt,
-              },
-            };
           };
+        };
 
-          assertDeepEqual<unknown>(output, [
-            stored(
-              0,
-              'GroupCheckoutWorkflow:InitiateGroupCheckout',
-              'Command',
-              {
-                groupCheckoutId,
-                clerkId: 'clerk-1',
-                guestStayAccountIds: [guestId],
-                now,
-              },
-              {
-                originalMessageId: inputMessageId,
-                input: true,
-                action: 'InitiatedBy',
-                causationId: inputMessageId,
-                ...handlerTrace,
-              },
-            ),
-            stored(
-              1,
-              'GroupCheckoutInitiated',
-              'Event',
-              {
-                groupCheckoutId,
-                guestStayAccountIds: [guestId],
-                initiatedAt: now,
-                clerkId: 'clerk-1',
-              },
-              {
-                action: 'Published',
-                causationId: storedInputMessageId,
-                ...processorTrace,
-              },
-            ),
-            stored(
-              2,
-              'CheckOut',
-              'Command',
-              { guestStayAccountId: guestId, groupCheckoutId },
-              {
-                now,
-                action: 'Sent',
-                causationId: storedInputMessageId,
-                ...processorTrace,
-              },
-            ),
-          ]);
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        assertDeepEqual<unknown>(output, [
+          stored(
+            0,
+            'GroupCheckoutWorkflow:InitiateGroupCheckout',
+            'Command',
+            {
+              groupCheckoutId,
+              clerkId: 'clerk-1',
+              guestStayAccountIds: [guestId],
+              now,
+            },
+            {
+              originalMessageId: inputMessageId,
+              input: true,
+              action: 'InitiatedBy',
+              causationId: inputMessageId,
+              ...handlerTrace,
+            },
+          ),
+          stored(
+            1,
+            'GroupCheckoutInitiated',
+            'Event',
+            {
+              groupCheckoutId,
+              guestStayAccountIds: [guestId],
+              initiatedAt: now,
+              clerkId: 'clerk-1',
+            },
+            {
+              action: 'Published',
+              causationId: storedInputMessageId,
+              ...processorTrace,
+            },
+          ),
+          stored(
+            2,
+            'CheckOut',
+            'Command',
+            { guestStayAccountId: guestId, groupCheckoutId },
+            {
+              now,
+              action: 'Sent',
+              causationId: storedInputMessageId,
+              ...processorTrace,
+            },
+          ),
+        ]);
       },
     );
 
@@ -1280,27 +1211,24 @@ void describe('In-memory event store consumer', () => {
           processorId,
         });
 
-        const consumerPromise = consumer.start();
-        try {
-          await handleWorkflow(
-            eventStore,
-            initiateGroupCheckout(groupCheckoutId, uuid()),
-          );
-          await consumer.whenCaughtUp();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
 
-          const checkpoint = await eventStore.database
-            .collection<CheckpointDocument>('emt_processor_checkpoints')
-            .findOne((d) => d._id === processorId);
+        await handleWorkflow(
+          eventStore,
+          initiateGroupCheckout(groupCheckoutId, uuid()),
+        );
+        await consumer.whenCaughtUp();
 
-          assertDeepEqual(checkpoint, {
-            _id: processorId,
-            lastCheckpoint: bigIntProcessorCheckpoint(1n),
-            _version: 1n,
-          });
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        const checkpoint = await eventStore.database
+          .collection<CheckpointDocument>('emt_processor_checkpoints')
+          .findOne((d) => d._id === processorId);
+
+        assertDeepEqual(checkpoint, {
+          _id: processorId,
+          lastCheckpoint: bigIntProcessorCheckpoint(1n),
+          _version: 1n,
+        });
       },
     );
 
@@ -1322,23 +1250,20 @@ void describe('In-memory event store consumer', () => {
           checkpoints: 'DISABLED',
         });
 
-        const consumerPromise = consumer.start();
-        try {
-          await handleWorkflow(
-            eventStore,
-            initiateGroupCheckout(groupCheckoutId, uuid()),
-          );
-          await consumer.whenCaughtUp();
+        void consumer.start();
+        onTestFinished(() => consumer.close());
 
-          const checkpoint = await eventStore.database
-            .collection<CheckpointDocument>('emt_processor_checkpoints')
-            .findOne((d) => d._id === processorId);
+        await handleWorkflow(
+          eventStore,
+          initiateGroupCheckout(groupCheckoutId, uuid()),
+        );
+        await consumer.whenCaughtUp();
 
-          assertEqual(checkpoint, null);
-        } finally {
-          await consumer.close();
-          await consumerPromise;
-        }
+        const checkpoint = await eventStore.database
+          .collection<CheckpointDocument>('emt_processor_checkpoints')
+          .findOne((d) => d._id === processorId);
+
+        assertEqual(checkpoint, null);
       },
     );
   });

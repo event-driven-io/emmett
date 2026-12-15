@@ -6,7 +6,14 @@ import {
   type ReadEvent,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  it,
+  onTestFinished,
+} from 'vitest';
 import { clearRegisteredDumboDrivers } from '../../testing/dumboDriverIsolation';
 import {
   isolatedPostgreSQLDatabase,
@@ -126,11 +133,9 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
         },
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertEqual(1, handled.length);
       assertEqual('ProductItemAdded', handled[0]);
@@ -166,12 +171,12 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
         },
       });
 
-      try {
-        await consumer.start();
-      } finally {
+      onTestFinished(async () => {
         await consumer.close();
         await pool.close();
-      }
+      });
+
+      await consumer.start();
 
       assertEqual(1, handled.length);
       assertEqual('ProductItemAdded', handled[0]);
@@ -205,11 +210,9 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
         },
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       await withVerificationPool(async (pool) => {
         const reactions = await single<{ count: number }>(
@@ -242,11 +245,9 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
         }),
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       await withVerificationPool(async (pool) => {
         const projected = await single<{ count: number }>(
@@ -281,11 +282,9 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
         },
       });
 
-      try {
-        await consumer.start();
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertEqual(1, handled.length);
     },

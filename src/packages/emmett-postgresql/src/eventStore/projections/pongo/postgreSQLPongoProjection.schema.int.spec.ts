@@ -10,7 +10,7 @@ import {
 } from '@event-driven-io/emmett';
 import { pongoClient, type PongoCollection } from '@event-driven-io/pongo';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import {
   sharedPostgreSQLDatabase,
   type PostgreSQLTestDatabase,
@@ -82,27 +82,25 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
         ],
       });
 
-      try {
-        await store.appendToStream(streamName, [
-          { type: 'ProductItemAdded', data: { quantity: 3 } },
-        ]);
+      onTestFinished(() => store.close());
 
-        assertDeepEqual(
-          await summaryIn(projectionSchemaName, collectionName, streamName),
-          { _id: streamName, _version: 1n, productItemsCount: 3 },
-        );
-        assertFalse(
-          await tableExists(pool.execute, collectionName, eventSchemaName),
-        );
-        assertFalse(await tableExists(pool.execute, collectionName));
-        assertTrue(
-          (await migrationRows(migrationSchemaName, migrationTableName)).some(
-            (name) => name.includes(collectionName),
-          ),
-        );
-      } finally {
-        await store.close();
-      }
+      await store.appendToStream(streamName, [
+        { type: 'ProductItemAdded', data: { quantity: 3 } },
+      ]);
+
+      assertDeepEqual(
+        await summaryIn(projectionSchemaName, collectionName, streamName),
+        { _id: streamName, _version: 1n, productItemsCount: 3 },
+      );
+      assertFalse(
+        await tableExists(pool.execute, collectionName, eventSchemaName),
+      );
+      assertFalse(await tableExists(pool.execute, collectionName));
+      assertTrue(
+        (await migrationRows(migrationSchemaName, migrationTableName)).some(
+          (name) => name.includes(collectionName),
+        ),
+      );
     },
   );
 
@@ -129,19 +127,13 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
           ],
         });
 
-        try {
-          await store.schema.migrate({ dryRun });
+        onTestFinished(() => store.close());
 
-          assertFalse(
-            await tableExists(
-              pool.execute,
-              collectionName,
-              projectionSchemaName,
-            ),
-          );
-        } finally {
-          await store.close();
-        }
+        await store.schema.migrate({ dryRun });
+
+        assertFalse(
+          await tableExists(pool.execute, collectionName, projectionSchemaName),
+        );
       },
     );
   }
@@ -180,23 +172,21 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
         ],
       });
 
-      try {
-        await assertRejects(
-          store.schema.migrate(),
-          (error) =>
-            error instanceof Error &&
-            error.message === 'projection init failed on purpose',
-        );
+      onTestFinished(() => store.close());
 
-        assertFalse(
-          await tableExists(pool.execute, collectionName, projectionSchemaName),
-        );
-        assertFalse(
-          await tableExists(pool.execute, 'emt_streams', eventSchemaName),
-        );
-      } finally {
-        await store.close();
-      }
+      await assertRejects(
+        store.schema.migrate(),
+        (error) =>
+          error instanceof Error &&
+          error.message === 'projection init failed on purpose',
+      );
+
+      assertFalse(
+        await tableExists(pool.execute, collectionName, projectionSchemaName),
+      );
+      assertFalse(
+        await tableExists(pool.execute, 'emt_streams', eventSchemaName),
+      );
     },
   );
 
@@ -227,24 +217,22 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
         ],
       });
 
-      try {
-        await store.appendToStream(streamName, [
-          { type: 'ProductItemAdded', data: { quantity: 4 } },
-        ]);
+      onTestFinished(() => store.close());
 
-        assertDeepEqual(
-          await summaryIn(collectionSchemaName, collectionName, streamName),
-          { _id: streamName, _version: 1n, productItemsCount: 4 },
-        );
-        assertFalse(
-          await tableExists(pool.execute, collectionName, projectionSchemaName),
-        );
-        assertFalse(
-          await tableExists(pool.execute, collectionName, eventSchemaName),
-        );
-      } finally {
-        await store.close();
-      }
+      await store.appendToStream(streamName, [
+        { type: 'ProductItemAdded', data: { quantity: 4 } },
+      ]);
+
+      assertDeepEqual(
+        await summaryIn(collectionSchemaName, collectionName, streamName),
+        { _id: streamName, _version: 1n, productItemsCount: 4 },
+      );
+      assertFalse(
+        await tableExists(pool.execute, collectionName, projectionSchemaName),
+      );
+      assertFalse(
+        await tableExists(pool.execute, collectionName, eventSchemaName),
+      );
     },
   );
 
@@ -279,27 +267,25 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
         ],
       });
 
-      try {
-        await store.appendToStream(streamName, [
-          { type: 'ProductItemAdded', data: { quantity: 7 } },
-        ]);
+      onTestFinished(() => store.close());
 
-        assertDeepEqual(
-          await summaryIn(projectionSchemaName, collectionName, streamName),
-          { _id: streamName, _version: 1n, productItemsCount: 7 },
-        );
-        assertFalse(
-          await tableExists(pool.execute, collectionName, eventSchemaName),
-        );
-        assertFalse(await tableExists(pool.execute, collectionName));
-        assertTrue(
-          (await migrationRows(migrationSchemaName, migrationTableName)).some(
-            (name) => name.includes(collectionName),
-          ),
-        );
-      } finally {
-        await store.close();
-      }
+      await store.appendToStream(streamName, [
+        { type: 'ProductItemAdded', data: { quantity: 7 } },
+      ]);
+
+      assertDeepEqual(
+        await summaryIn(projectionSchemaName, collectionName, streamName),
+        { _id: streamName, _version: 1n, productItemsCount: 7 },
+      );
+      assertFalse(
+        await tableExists(pool.execute, collectionName, eventSchemaName),
+      );
+      assertFalse(await tableExists(pool.execute, collectionName));
+      assertTrue(
+        (await migrationRows(migrationSchemaName, migrationTableName)).some(
+          (name) => name.includes(collectionName),
+        ),
+      );
     },
   );
 
@@ -335,26 +321,24 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
           ],
         });
 
-        try {
-          await store.appendToStream(streamName, [
-            { type: 'ProductItemAdded', data: { quantity: 8 } },
-          ]);
+        onTestFinished(() => store.close());
 
-          assertDeepEqual(
-            await summaryIn(projectionSchemaName, collectionName, streamName),
-            { _id: streamName, _version: 1n, productItemsCount: 8 },
-          );
-          assertFalse(
-            await tableExists(pool.execute, collectionName, eventSchemaName),
-          );
-          assertTrue(
-            (await migrationRows(migrationSchemaName, migrationTableName)).some(
-              (name) => name.includes(collectionName),
-            ),
-          );
-        } finally {
-          await store.close();
-        }
+        await store.appendToStream(streamName, [
+          { type: 'ProductItemAdded', data: { quantity: 8 } },
+        ]);
+
+        assertDeepEqual(
+          await summaryIn(projectionSchemaName, collectionName, streamName),
+          { _id: streamName, _version: 1n, productItemsCount: 8 },
+        );
+        assertFalse(
+          await tableExists(pool.execute, collectionName, eventSchemaName),
+        );
+        assertTrue(
+          (await migrationRows(migrationSchemaName, migrationTableName)).some(
+            (name) => name.includes(collectionName),
+          ),
+        );
       },
     );
   }
@@ -427,19 +411,17 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
         ],
       });
 
-      try {
-        await store.appendToStream(streamName, [
-          { type: 'ProductItemAdded', data: { quantity: 2 } },
-        ]);
+      onTestFinished(() => store.close());
 
-        assertDeepEqual(
-          await summaryIn(eventSchemaName, collectionName, streamName),
-          { _id: streamName, _version: 1n, productItemsCount: 2 },
-        );
-        assertFalse(await tableExists(pool.execute, collectionName));
-      } finally {
-        await store.close();
-      }
+      await store.appendToStream(streamName, [
+        { type: 'ProductItemAdded', data: { quantity: 2 } },
+      ]);
+
+      assertDeepEqual(
+        await summaryIn(eventSchemaName, collectionName, streamName),
+        { _id: streamName, _version: 1n, productItemsCount: 2 },
+      );
+      assertFalse(await tableExists(pool.execute, collectionName));
     },
   );
 
@@ -501,23 +483,21 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
         ],
       });
 
-      try {
-        await store.appendToStream(streamName, [
-          { type: 'ProductItemAdded', data: { quantity: 6 } },
-        ]);
-        assertDeepEqual(
-          await summaryIn(projectionSchemaName, collectionName, streamName),
-          { _id: streamName, _version: 1n, productItemsCount: 6 },
-        );
+      onTestFinished(() => store.close());
 
-        await store.schema.dangerous.truncate({ truncateProjections: true });
+      await store.appendToStream(streamName, [
+        { type: 'ProductItemAdded', data: { quantity: 6 } },
+      ]);
+      assertDeepEqual(
+        await summaryIn(projectionSchemaName, collectionName, streamName),
+        { _id: streamName, _version: 1n, productItemsCount: 6 },
+      );
 
-        assertIsNull(
-          await summaryIn(projectionSchemaName, collectionName, streamName),
-        );
-      } finally {
-        await store.close();
-      }
+      await store.schema.dangerous.truncate({ truncateProjections: true });
+
+      assertIsNull(
+        await summaryIn(projectionSchemaName, collectionName, streamName),
+      );
     },
   );
 
@@ -576,15 +556,13 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
       }
 
       const ignoring = eventStore();
-      try {
-        await ignoring.schema.migrate({ ignoreMigrationHashMismatch: true });
+      onTestFinished(() => ignoring.close());
 
-        await ignoring.appendToStream(streamName, [
-          { type: 'ProductItemAdded', data: { quantity: 8 } },
-        ]);
-      } finally {
-        await ignoring.close();
-      }
+      await ignoring.schema.migrate({ ignoreMigrationHashMismatch: true });
+
+      await ignoring.appendToStream(streamName, [
+        { type: 'ProductItemAdded', data: { quantity: 8 } },
+      ]);
 
       assertDeepEqual(
         await summaryIn(projectionSchemaName, collectionName, streamName),

@@ -34,7 +34,7 @@ import {
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { v4 as uuid } from 'uuid';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { afterEach, beforeEach, describe, it, onTestFinished } from 'vitest';
 import { sqlite3EventStoreDriver, type SQLite3EventStoreDriver } from '..';
 import type {
   DiscountApplied,
@@ -120,8 +120,8 @@ void describe('SQLiteEventStore', () => {
   const fileName = path.resolve(testDatabasePath, 'test.db');
   let eventStore: SQLiteEventStore;
 
-  afterEach(() => {
-    deleteSQLiteDatabaseFiles(fileName);
+  beforeEach(() => {
+    onTestFinished(() => deleteSQLiteDatabaseFiles(fileName));
   });
 
   void describe('With manual Schema Creation', () => {
@@ -136,10 +136,8 @@ void describe('SQLiteEventStore', () => {
     beforeEach(async () => {
       eventStore = getSQLiteEventStore(config);
       await eventStore.schema.migrate();
-    });
 
-    afterEach(async () => {
-      await eventStore.close();
+      onTestFinished(() => eventStore.close());
     });
 
     void it('should append events', async () => {
@@ -249,17 +247,15 @@ void describe('SQLiteEventStore', () => {
         data: { productItem: { productId: '123', quantity: 10, price: 3 } },
       };
 
-      try {
-        await pool.withTransaction((transaction) =>
-          eventStore.withSession(
-            ({ eventStore: session }) =>
-              session.appendToStream(streamName, [added]),
-            { transaction },
-          ),
-        );
-      } finally {
-        await pool.close();
-      }
+      onTestFinished(() => pool.close());
+
+      await pool.withTransaction((transaction) =>
+        eventStore.withSession(
+          ({ eventStore: session }) =>
+            session.appendToStream(streamName, [added]),
+          { transaction },
+        ),
+      );
 
       const { events } = await eventStore.readStream(streamName);
       assertDeepEqual(
@@ -279,23 +275,21 @@ void describe('SQLiteEventStore', () => {
         data: { productItem: { productId: '123', quantity: 10, price: 3 } },
       };
 
-      try {
-        await assertThrowsAsync(
-          () =>
-            pool.withTransaction(async (transaction) => {
-              await eventStore.withSession(
-                ({ eventStore: session }) =>
-                  session.appendToStream(streamName, [added]),
-                { transaction },
-              );
+      onTestFinished(() => pool.close());
 
-              throw new Error('You shall not pass!');
-            }),
-          (error) => error.message === 'You shall not pass!',
-        );
-      } finally {
-        await pool.close();
-      }
+      await assertThrowsAsync(
+        () =>
+          pool.withTransaction(async (transaction) => {
+            await eventStore.withSession(
+              ({ eventStore: session }) =>
+                session.appendToStream(streamName, [added]),
+              { transaction },
+            );
+
+            throw new Error('You shall not pass!');
+          }),
+        (error) => error.message === 'You shall not pass!',
+      );
 
       const { events } = await eventStore.readStream(streamName);
       assertEqual(0, events.length);
@@ -1374,48 +1368,44 @@ void describe('SQLiteEventStore', () => {
     void it('reads the timestamp a stored row keeps in its metadata before its created time', async () => {
       const store = storeAt(appendedAt);
       const streamName = `shopping_cart-${uuid()}`;
-      try {
-        await store.schema.migrate();
-        await storeRow(
-          streamName,
-          { timestamp: '2026-12-01T08:00:00.000Z' },
-          '2026-12-05 09:00:00',
-        );
+      onTestFinished(() => store.close());
 
-        const { events } = await store.readStream(streamName);
-        const { messages } = await readAllMessages();
+      await store.schema.migrate();
+      await storeRow(
+        streamName,
+        { timestamp: '2026-12-01T08:00:00.000Z' },
+        '2026-12-05 09:00:00',
+      );
 
-        assertDeepEqual(
-          events.map((event) => event.metadata.timestamp),
-          [new Date('2026-12-01T08:00:00Z')],
-        );
-        assertDeepEqual(
-          messages
-            .filter((message) => message.metadata.streamName === streamName)
-            .map((message) => message.metadata.timestamp),
-          [new Date('2026-12-01T08:00:00Z')],
-        );
-      } finally {
-        await store.close();
-      }
+      const { events } = await store.readStream(streamName);
+      const { messages } = await readAllMessages();
+
+      assertDeepEqual(
+        events.map((event) => event.metadata.timestamp),
+        [new Date('2026-12-01T08:00:00Z')],
+      );
+      assertDeepEqual(
+        messages
+          .filter((message) => message.metadata.streamName === streamName)
+          .map((message) => message.metadata.timestamp),
+        [new Date('2026-12-01T08:00:00Z')],
+      );
     });
 
     void it('reads the created time of a row the database timestamped as UTC', async () => {
       const store = storeAt(appendedAt);
       const streamName = `shopping_cart-${uuid()}`;
-      try {
-        await store.schema.migrate();
-        await storeRow(streamName, {}, '2026-12-05 09:00:00');
+      onTestFinished(() => store.close());
 
-        const { events } = await store.readStream(streamName);
+      await store.schema.migrate();
+      await storeRow(streamName, {}, '2026-12-05 09:00:00');
 
-        assertDeepEqual(
-          events.map((event) => event.metadata.timestamp),
-          [new Date('2026-12-05T09:00:00Z')],
-        );
-      } finally {
-        await store.close();
-      }
+      const { events } = await store.readStream(streamName);
+
+      assertDeepEqual(
+        events.map((event) => event.metadata.timestamp),
+        [new Date('2026-12-05T09:00:00Z')],
+      );
     });
   });
 });
@@ -1470,11 +1460,11 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
       },
       fileName,
     });
-  });
 
-  afterEach(async () => {
-    await eventStore.close();
-    deleteSQLiteDatabaseFiles(fileName);
+    onTestFinished(async () => {
+      await eventStore.close();
+      deleteSQLiteDatabaseFiles(fileName);
+    });
   });
 
   void it('should append and read events from the configured schema', async () => {
@@ -1513,20 +1503,18 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
 
     const pool: Sqlite3Pool = sqlite3Pool({ fileName });
 
-    try {
-      assertTrue(
-        await tableExists(
-          pool.execute,
-          sqliteTableName({
-            databaseSchemaName: 'events',
-            tableName: 'emt_messages',
-          }),
-        ),
-      );
-      assertFalse(await tableExists(pool.execute, 'emt_messages'));
-    } finally {
-      await pool.close();
-    }
+    onTestFinished(() => pool.close());
+
+    assertTrue(
+      await tableExists(
+        pool.execute,
+        sqliteTableName({
+          databaseSchemaName: 'events',
+          tableName: 'emt_messages',
+        }),
+      ),
+    );
+    assertFalse(await tableExists(pool.execute, 'emt_messages'));
   });
 });
 

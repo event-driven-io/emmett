@@ -5,7 +5,7 @@ import {
 } from '@event-driven-io/emmett';
 import { trace, type Span } from '@opentelemetry/api';
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
-import { afterEach, describe, it, vi } from 'vitest';
+import { afterEach, describe, it, vi, onTestFinished } from 'vitest';
 import { getApplication, startAPI, traceIdHook } from '.';
 
 const registerTraceRoute = (app: FastifyInstance) =>
@@ -31,15 +31,15 @@ void describe('Fastify logger', () => {
     const output = spyOnOutput();
     const app = await getApplication({ registerRoutes: registerTraceRoute });
 
-    try {
-      await startAPI(app, { port: 0 });
-      await app.inject({ method: 'GET', url: '/trace' });
-
-      assertDeepEqual(output.callCounts(), [0, 0, 0, 0, 0, 0, 0]);
-    } finally {
+    onTestFinished(async () => {
       output.restore();
       await app.close();
-    }
+    });
+
+    await startAPI(app, { port: 0 });
+    await app.inject({ method: 'GET', url: '/trace' });
+
+    assertDeepEqual(output.callCounts(), [0, 0, 0, 0, 0, 0, 0]);
   });
 
   void it("a loggerInstance passed in serverOptions receives Fastify's logs", async () => {
@@ -66,27 +66,25 @@ void describe('Fastify logger', () => {
       registerRoutes: registerTraceRoute,
     });
 
-    try {
-      await app.inject({ method: 'GET', url: '/trace' });
+    onTestFinished(() => app.close());
 
-      assertDeepEqual(messages, ['incoming request', 'request completed']);
-    } finally {
-      await app.close();
-    }
+    await app.inject({ method: 'GET', url: '/trace' });
+
+    assertDeepEqual(messages, ['incoming request', 'request completed']);
   });
 
   void it('startAPI writes nothing to the console when the logger is off', async () => {
     const output = spyOnOutput();
     const app = await getApplication({ serverOptions: { logger: false } });
 
-    try {
-      await startAPI(app, { port: 0 });
-
-      assertDeepEqual(output.callCounts(), [0, 0, 0, 0, 0, 0, 0]);
-    } finally {
+    onTestFinished(async () => {
       output.restore();
       await app.close();
-    }
+    });
+
+    await startAPI(app, { port: 0 });
+
+    assertDeepEqual(output.callCounts(), [0, 0, 0, 0, 0, 0, 0]);
   });
 });
 
@@ -154,15 +152,13 @@ void describe('observability', () => {
     app.addHook('onRequest', traceIdHook);
     registerTraceRoute(app);
 
-    try {
-      const response = await withActiveSpan(() =>
-        app.inject({ method: 'GET', url: '/trace' }),
-      );
+    onTestFinished(() => app.close());
 
-      assertEqual(response.headers['x-trace-id'], traceId);
-    } finally {
-      await app.close();
-    }
+    const response = await withActiveSpan(() =>
+      app.inject({ method: 'GET', url: '/trace' }),
+    );
+
+    assertEqual(response.headers['x-trace-id'], traceId);
   });
 
   void it('does not add x-trace-id when no observability is registered', async () => {

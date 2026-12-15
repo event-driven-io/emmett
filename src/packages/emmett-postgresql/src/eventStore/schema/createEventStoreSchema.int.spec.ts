@@ -375,49 +375,47 @@ void describe('createEventStoreSchema with configured database schemas', () => {
         },
       });
 
-      try {
-        const dryRunResult = await store.schema.migrate({ dryRun });
+      onTestFinished(() => store.close());
 
-        assertDeepEqual(dryRunResult.applied, [
-          migration_0_43_0_enforceStreamExistenceFor(schemaOptions),
-          migration_0_43_0_addNumericSchemaVersionAppendFor(schemaOptions),
-          migration_0_43_0_addMessageTimestampsAppendFor(schemaOptions),
-          migration_1_0_0_processorLockFencingFor(schemaOptions),
-          schemaMigrationFor(schemaOptions),
-        ]);
-        assertFalse(
-          await schemaExists(pool.execute, schemaOptions.databaseSchemaName),
-        );
-        assertFalse(
-          await schemaExists(
-            pool.execute,
-            schemaOptions.migrationTable.schemaName,
-          ),
-        );
+      const dryRunResult = await store.schema.migrate({ dryRun });
 
-        const actualMigration = await store.schema.migrate();
+      assertDeepEqual(dryRunResult.applied, [
+        migration_0_43_0_enforceStreamExistenceFor(schemaOptions),
+        migration_0_43_0_addNumericSchemaVersionAppendFor(schemaOptions),
+        migration_0_43_0_addMessageTimestampsAppendFor(schemaOptions),
+        migration_1_0_0_processorLockFencingFor(schemaOptions),
+        schemaMigrationFor(schemaOptions),
+      ]);
+      assertFalse(
+        await schemaExists(pool.execute, schemaOptions.databaseSchemaName),
+      );
+      assertFalse(
+        await schemaExists(
+          pool.execute,
+          schemaOptions.migrationTable.schemaName,
+        ),
+      );
 
-        assertDeepEqual(actualMigration.applied, [
-          migration_0_43_0_enforceStreamExistenceFor(schemaOptions),
-          migration_0_43_0_addNumericSchemaVersionAppendFor(schemaOptions),
-          migration_0_43_0_addMessageTimestampsAppendFor(schemaOptions),
-          migration_1_0_0_processorLockFencingFor(schemaOptions),
-          schemaMigrationFor(schemaOptions),
-        ]);
-        assertTrue(
-          await schemaExists(pool.execute, schemaOptions.databaseSchemaName),
-        );
-        assertEqual(
-          1,
-          await migrationRows({
-            schemaName: schemaOptions.migrationTable.schemaName,
-            tableName: schemaOptions.migrationTable.tableName,
-            migrationName: schemaMigrationFor(schemaOptions).name,
-          }),
-        );
-      } finally {
-        await store.close();
-      }
+      const actualMigration = await store.schema.migrate();
+
+      assertDeepEqual(actualMigration.applied, [
+        migration_0_43_0_enforceStreamExistenceFor(schemaOptions),
+        migration_0_43_0_addNumericSchemaVersionAppendFor(schemaOptions),
+        migration_0_43_0_addMessageTimestampsAppendFor(schemaOptions),
+        migration_1_0_0_processorLockFencingFor(schemaOptions),
+        schemaMigrationFor(schemaOptions),
+      ]);
+      assertTrue(
+        await schemaExists(pool.execute, schemaOptions.databaseSchemaName),
+      );
+      assertEqual(
+        1,
+        await migrationRows({
+          schemaName: schemaOptions.migrationTable.schemaName,
+          tableName: schemaOptions.migrationTable.tableName,
+          migrationName: schemaMigrationFor(schemaOptions).name,
+        }),
+      );
     });
   }
 
@@ -443,15 +441,13 @@ void describe('createEventStoreSchema with configured database schemas', () => {
       },
     });
 
-    try {
-      await store.schema.migrate({ dryRun: 'transactional' });
+    onTestFinished(() => store.close());
 
-      assertFalse(await tableExists(pool.execute, beforeHookTable));
-      assertFalse(await tableExists(pool.execute, afterHookTable));
-      assertFalse(await schemaExists(pool.execute, eventSchemaName));
-    } finally {
-      await store.close();
-    }
+    await store.schema.migrate({ dryRun: 'transactional' });
+
+    assertFalse(await tableExists(pool.execute, beforeHookTable));
+    assertFalse(await tableExists(pool.execute, afterHookTable));
+    assertFalse(await schemaExists(pool.execute, eventSchemaName));
   });
 
   void it('does not run schema hooks when the user runs a diff dry run', async () => {
@@ -473,13 +469,11 @@ void describe('createEventStoreSchema with configured database schemas', () => {
       },
     });
 
-    try {
-      await store.schema.migrate({ dryRun: 'diff' });
+    onTestFinished(() => store.close());
 
-      assertEqual(hookCalls, 0);
-    } finally {
-      await store.close();
-    }
+    await store.schema.migrate({ dryRun: 'diff' });
+
+    assertEqual(hookCalls, 0);
   });
 
   void it('rejects operations when the user requires an already migrated schema and it is not migrated', async () => {
@@ -493,15 +487,13 @@ void describe('createEventStoreSchema with configured database schemas', () => {
       },
     });
 
-    try {
-      await assertThrowsAsync(
-        () => store.readStream(`shopping_cart-${uuid()}`),
-        (error) => error instanceof PendingMigrationsError,
-      );
-      assertFalse(await schemaExists(pool.execute, eventSchemaName));
-    } finally {
-      await store.close();
-    }
+    onTestFinished(() => store.close());
+
+    await assertThrowsAsync(
+      () => store.readStream(`shopping_cart-${uuid()}`),
+      (error) => error instanceof PendingMigrationsError,
+    );
+    assertFalse(await schemaExists(pool.execute, eventSchemaName));
   });
 
   void it('stores and reads events when the user requires an already migrated schema and migrated it first', async () => {
@@ -515,21 +507,19 @@ void describe('createEventStoreSchema with configured database schemas', () => {
       },
     });
 
-    try {
-      await store.schema.migrate();
+    onTestFinished(() => store.close());
 
-      await store.appendToStream<ProductItemAdded>(streamName, [
-        {
-          type: 'ProductItemAdded',
-          data: { productItem: { productId: 'sku-1', quantity: 1, price: 10 } },
-        },
-      ]);
-      const readResult = await store.readStream<ProductItemAdded>(streamName);
+    await store.schema.migrate();
 
-      assertEqual(readResult.events.length, 1);
-    } finally {
-      await store.close();
-    }
+    await store.appendToStream<ProductItemAdded>(streamName, [
+      {
+        type: 'ProductItemAdded',
+        data: { productItem: { productId: 'sku-1', quantity: 1, price: 10 } },
+      },
+    ]);
+    const readResult = await store.readStream<ProductItemAdded>(streamName);
+
+    assertEqual(readResult.events.length, 1);
   });
 
   void it('passes the configured schema names to schema creation hooks', async () => {
@@ -581,28 +571,26 @@ void describe('createEventStoreSchema with configured database schemas', () => {
       },
     });
 
-    try {
-      const appendResult = await eventStore.appendToStream(streamName, [
-        {
-          type: 'ProductItemAdded',
-          data: { productItem: { productId: 'sku-1', quantity: 1, price: 10 } },
-        },
-      ]);
+    onTestFinished(() => eventStore.close());
 
-      const readResult = await eventStore.readStream(streamName);
-      const exists = await eventStore.streamExists(streamName);
+    const appendResult = await eventStore.appendToStream(streamName, [
+      {
+        type: 'ProductItemAdded',
+        data: { productItem: { productId: 'sku-1', quantity: 1, price: 10 } },
+      },
+    ]);
 
-      assertEqual(appendResult.nextExpectedStreamVersion, 1n);
-      assertTrue(readResult.streamExists);
-      assertEqual(readResult.events.length, 1);
-      assertTrue(exists);
-      assertTrue(
-        await tableExists(pool.execute, 'emt_messages', configuredSchemaName),
-      );
-      assertFalse(await tableExists(pool.execute, 'emt_messages', 'public'));
-    } finally {
-      await eventStore.close();
-    }
+    const readResult = await eventStore.readStream(streamName);
+    const exists = await eventStore.streamExists(streamName);
+
+    assertEqual(appendResult.nextExpectedStreamVersion, 1n);
+    assertTrue(readResult.streamExists);
+    assertEqual(readResult.events.length, 1);
+    assertTrue(exists);
+    assertTrue(
+      await tableExists(pool.execute, 'emt_messages', configuredSchemaName),
+    );
+    assertFalse(await tableExists(pool.execute, 'emt_messages', 'public'));
   });
 
   for (const { description, nameWith } of trickyNameStyles) {
@@ -624,41 +612,39 @@ void describe('createEventStoreSchema with configured database schemas', () => {
         },
       });
 
-      try {
-        await store.appendToStream(streamName, [
-          {
-            type: 'ProductItemAdded',
-            data: {
-              productItem: { productId: 'sku-quoted', quantity: 1, price: 10 },
-            },
+      onTestFinished(() => store.close());
+
+      await store.appendToStream(streamName, [
+        {
+          type: 'ProductItemAdded',
+          data: {
+            productItem: { productId: 'sku-quoted', quantity: 1, price: 10 },
           },
-        ]);
+        },
+      ]);
 
-        const readResult = await store.readStream<ProductItemAdded>(streamName);
+      const readResult = await store.readStream<ProductItemAdded>(streamName);
 
-        assertTrue(readResult.streamExists);
-        assertEqual(readResult.events.length, 1);
-        assertEqual(
-          readResult.events[0]?.data.productItem.productId,
-          'sku-quoted',
-        );
-        assertTrue(
-          await tableExists(pool.execute, 'emt_messages', eventSchemaName),
-        );
-        assertTrue(
-          await tableExists(
-            pool.execute,
-            migrationTableName,
-            migrationSchemaName,
-          ),
-        );
-        assertFalse(await tableExists(pool.execute, 'emt_messages', 'public'));
-        assertFalse(
-          await tableExists(pool.execute, migrationTableName, 'public'),
-        );
-      } finally {
-        await store.close();
-      }
+      assertTrue(readResult.streamExists);
+      assertEqual(readResult.events.length, 1);
+      assertEqual(
+        readResult.events[0]?.data.productItem.productId,
+        'sku-quoted',
+      );
+      assertTrue(
+        await tableExists(pool.execute, 'emt_messages', eventSchemaName),
+      );
+      assertTrue(
+        await tableExists(
+          pool.execute,
+          migrationTableName,
+          migrationSchemaName,
+        ),
+      );
+      assertFalse(await tableExists(pool.execute, 'emt_messages', 'public'));
+      assertFalse(
+        await tableExists(pool.execute, migrationTableName, 'public'),
+      );
     });
   }
 
@@ -683,45 +669,42 @@ void describe('createEventStoreSchema with configured database schemas', () => {
       },
     });
 
-    try {
-      await firstEventStore.appendToStream(streamName, [
-        {
-          type: 'ProductItemAdded',
-          data: {
-            productItem: { productId: 'sku-first', quantity: 1, price: 10 },
-          },
-        },
-      ]);
-      await secondEventStore.appendToStream(streamName, [
-        {
-          type: 'ProductItemAdded',
-          data: {
-            productItem: { productId: 'sku-second', quantity: 1, price: 20 },
-          },
-        },
-      ]);
-
-      const firstRead =
-        await firstEventStore.readStream<ProductItemAdded>(streamName);
-      const secondRead =
-        await secondEventStore.readStream<ProductItemAdded>(streamName);
-
-      assertTrue(firstRead.streamExists);
-      assertTrue(secondRead.streamExists);
-      assertEqual(firstRead.events.length, 1);
-      assertEqual(secondRead.events.length, 1);
-      assertEqual(firstRead.events[0]?.data.productItem.productId, 'sku-first');
-      assertEqual(
-        secondRead.events[0]?.data.productItem.productId,
-        'sku-second',
-      );
-      assertEqual(1, await messagesCountInSchema(firstSchemaName));
-      assertEqual(1, await messagesCountInSchema(secondSchemaName));
-      assertFalse(await tableExists(pool.execute, 'emt_messages', 'public'));
-    } finally {
+    onTestFinished(async () => {
       await firstEventStore.close();
       await secondEventStore.close();
-    }
+    });
+
+    await firstEventStore.appendToStream(streamName, [
+      {
+        type: 'ProductItemAdded',
+        data: {
+          productItem: { productId: 'sku-first', quantity: 1, price: 10 },
+        },
+      },
+    ]);
+    await secondEventStore.appendToStream(streamName, [
+      {
+        type: 'ProductItemAdded',
+        data: {
+          productItem: { productId: 'sku-second', quantity: 1, price: 20 },
+        },
+      },
+    ]);
+
+    const firstRead =
+      await firstEventStore.readStream<ProductItemAdded>(streamName);
+    const secondRead =
+      await secondEventStore.readStream<ProductItemAdded>(streamName);
+
+    assertTrue(firstRead.streamExists);
+    assertTrue(secondRead.streamExists);
+    assertEqual(firstRead.events.length, 1);
+    assertEqual(secondRead.events.length, 1);
+    assertEqual(firstRead.events[0]?.data.productItem.productId, 'sku-first');
+    assertEqual(secondRead.events[0]?.data.productItem.productId, 'sku-second');
+    assertEqual(1, await messagesCountInSchema(firstSchemaName));
+    assertEqual(1, await messagesCountInSchema(secondSchemaName));
+    assertFalse(await tableExists(pool.execute, 'emt_messages', 'public'));
   });
 
   const messagesCountInSchema = async (schemaName: string): Promise<number> => {
@@ -870,28 +853,26 @@ void describe('createEventStoreSchema sharing a database with a configured schem
       schema: { autoMigration: 'CreateOrUpdate' },
     });
 
-    try {
-      await defaultStore.appendToStream(streamName, [
-        {
-          type: 'ProductItemAdded',
-          data: {
-            productItem: { productId: 'sku-default', quantity: 1, price: 20 },
-          },
+    onTestFinished(() => defaultStore.close());
+
+    await defaultStore.appendToStream(streamName, [
+      {
+        type: 'ProductItemAdded',
+        data: {
+          productItem: { productId: 'sku-default', quantity: 1, price: 20 },
         },
-      ]);
+      },
+    ]);
 
-      const readResult =
-        await defaultStore.readStream<ProductItemAdded>(streamName);
+    const readResult =
+      await defaultStore.readStream<ProductItemAdded>(streamName);
 
-      assertTrue(readResult.streamExists);
-      assertEqual(readResult.events.length, 1);
-      assertEqual(
-        readResult.events[0]?.data.productItem.productId,
-        'sku-default',
-      );
-    } finally {
-      await defaultStore.close();
-    }
+    assertTrue(readResult.streamExists);
+    assertEqual(readResult.events.length, 1);
+    assertEqual(
+      readResult.events[0]?.data.productItem.productId,
+      'sku-default',
+    );
   });
 });
 

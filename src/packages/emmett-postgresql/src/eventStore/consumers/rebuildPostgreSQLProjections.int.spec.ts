@@ -23,7 +23,14 @@ import {
   type PongoDb,
 } from '@event-driven-io/pongo';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  it,
+  onTestFinished,
+} from 'vitest';
 import {
   isolatedPostgreSQLDatabase,
   type PostgreSQLTestDatabase,
@@ -132,60 +139,56 @@ void describe('Rebuilding PostgreSQL Projections', () => {
           },
         });
 
-        try {
-          await schemaStore.schema.migrate();
-          await schemaStore.appendToStream(streamName, [
-            { type: 'ProductItemAdded', data: { productItem } },
-          ]);
+        onTestFinished(() => schemaStore.close());
 
-          const consumer = rebuildPostgreSQLProjections({
-            connectionString,
-            schema: {
-              databaseSchemaName: eventSchemaName,
-              projectionsDatabaseSchemaName: projectionSchemaName,
-            },
-            projection: pongoSingleStreamProjection<
-              ShoppingCartSummary,
-              ProductItemAdded
-            >({
-              collectionName,
-              canHandle: ['ProductItemAdded'],
-              evolve: (
-                document: ShoppingCartSummary,
-                event: ReadEvent<ProductItemAdded>,
-              ): ShoppingCartSummary => ({
-                ...document,
-                productItemsCount:
-                  document.productItemsCount + event.data.productItem.quantity,
-              }),
-              initialState: () => ({
-                status: 'pending',
-                productItemsCount: 0,
-              }),
+        await schemaStore.schema.migrate();
+        await schemaStore.appendToStream(streamName, [
+          { type: 'ProductItemAdded', data: { productItem } },
+        ]);
+
+        const consumer = rebuildPostgreSQLProjections({
+          connectionString,
+          schema: {
+            databaseSchemaName: eventSchemaName,
+            projectionsDatabaseSchemaName: projectionSchemaName,
+          },
+          projection: pongoSingleStreamProjection<
+            ShoppingCartSummary,
+            ProductItemAdded
+          >({
+            collectionName,
+            canHandle: ['ProductItemAdded'],
+            evolve: (
+              document: ShoppingCartSummary,
+              event: ReadEvent<ProductItemAdded>,
+            ): ShoppingCartSummary => ({
+              ...document,
+              productItemsCount:
+                document.productItemsCount + event.data.productItem.quantity,
             }),
-          });
+            initialState: () => ({
+              status: 'pending',
+              productItemsCount: 0,
+            }),
+          }),
+        });
 
-          try {
-            await consumer.start();
-          } finally {
-            await consumer.close();
-          }
+        onTestFinished(() => consumer.close());
 
-          assertEqual(
-            1,
-            await count(
-              pool.execute.query<{ count: number }>(
-                SQL`SELECT COUNT(*)::integer AS count FROM ${SQLTableReference.from({ databaseSchemaName: projectionSchemaName, tableName: collectionName })}`,
-              ),
+        await consumer.start();
+
+        assertEqual(
+          1,
+          await count(
+            pool.execute.query<{ count: number }>(
+              SQL`SELECT COUNT(*)::integer AS count FROM ${SQLTableReference.from({ databaseSchemaName: projectionSchemaName, tableName: collectionName })}`,
             ),
-          );
-          assertFalse(
-            await tableExists(pool.execute, collectionName, eventSchemaName),
-          );
-          assertFalse(await tableExists(pool.execute, collectionName));
-        } finally {
-          await schemaStore.close();
-        }
+          ),
+        );
+        assertFalse(
+          await tableExists(pool.execute, collectionName, eventSchemaName),
+        );
+        assertFalse(await tableExists(pool.execute, collectionName));
       },
     );
 
@@ -296,33 +299,31 @@ void describe('Rebuilding PostgreSQL Projections', () => {
         ],
       });
 
-      try {
-        await consumer.start();
+      onTestFinished(() => consumer.close());
 
-        p1Summary = await summaries.findOne({ _id: streamName });
-        p1OtherSummary = await summaries.findOne({ _id: otherStreamName });
-        p2Summary = await otherSummaries.findOne({ _id: streamName });
-        p2OtherSummary = await otherSummaries.findOne({
-          _id: otherStreamName,
-        });
+      await consumer.start();
 
-        assertDeepEqual(p1Summary, {
-          _id: streamName,
-          status: 'confirmed',
-          _version: 1n, // because it captures the whole batch of events as one operation
-          productItemsCount: productItem.quantity * v2QuantityMultiplier,
-        });
-        assertDeepEqual(p1OtherSummary, {
-          _id: otherStreamName,
-          status: 'confirmed',
-          _version: 1n, // because it captures the whole batch of events as one operation
-          productItemsCount: productItem.quantity * v2QuantityMultiplier,
-        });
-        assertDeepEqual(p1Summary, p2Summary);
-        assertDeepEqual(p1OtherSummary, p2OtherSummary);
-      } finally {
-        await consumer.close();
-      }
+      p1Summary = await summaries.findOne({ _id: streamName });
+      p1OtherSummary = await summaries.findOne({ _id: otherStreamName });
+      p2Summary = await otherSummaries.findOne({ _id: streamName });
+      p2OtherSummary = await otherSummaries.findOne({
+        _id: otherStreamName,
+      });
+
+      assertDeepEqual(p1Summary, {
+        _id: streamName,
+        status: 'confirmed',
+        _version: 1n, // because it captures the whole batch of events as one operation
+        productItemsCount: productItem.quantity * v2QuantityMultiplier,
+      });
+      assertDeepEqual(p1OtherSummary, {
+        _id: otherStreamName,
+        status: 'confirmed',
+        _version: 1n, // because it captures the whole batch of events as one operation
+        productItemsCount: productItem.quantity * v2QuantityMultiplier,
+      });
+      assertDeepEqual(p1Summary, p2Summary);
+      assertDeepEqual(p1OtherSummary, p2OtherSummary);
     });
 
     void it(
@@ -376,60 +377,58 @@ void describe('Rebuilding PostgreSQL Projections', () => {
           ],
         });
 
-        try {
-          await consumer.start();
+        onTestFinished(() => consumer.close());
 
-          const p1SummaryV2 = await summariesV2.findOne({ _id: streamName });
-          const p1OtherSummaryV2 = await summariesV2.findOne({
+        await consumer.start();
+
+        const p1SummaryV2 = await summariesV2.findOne({ _id: streamName });
+        const p1OtherSummaryV2 = await summariesV2.findOne({
+          _id: otherStreamName,
+        });
+        const p2SummaryV2 = await otherSummariesV2.findOne({
+          _id: streamName,
+        });
+        const p2OtherSummaryV2 = await otherSummariesV2.findOne({
+          _id: otherStreamName,
+        });
+
+        assertDeepEqual(p1SummaryV2, {
+          _id: streamName,
+          status: 'confirmed',
+          _version: 1n, // because it captures the whole batch of events as one operation
+          productItemsCount: productItem.quantity * v2QuantityMultiplier,
+        });
+        assertDeepEqual(p1OtherSummaryV2, {
+          _id: otherStreamName,
+          status: 'confirmed',
+          _version: 1n, // because it captures the whole batch of events as one operation
+          productItemsCount: productItem.quantity * v2QuantityMultiplier,
+        });
+        assertDeepEqual(p1SummaryV2, p2SummaryV2);
+        assertDeepEqual(p1OtherSummaryV2, p2OtherSummaryV2);
+
+        // Ensure old is not touched
+
+        assertDeepEqual(
+          p1Summary,
+          await summaries.findOne({ _id: streamName }),
+        );
+        assertDeepEqual(
+          p1OtherSummary,
+          await summaries.findOne({
             _id: otherStreamName,
-          });
-          const p2SummaryV2 = await otherSummariesV2.findOne({
-            _id: streamName,
-          });
-          const p2OtherSummaryV2 = await otherSummariesV2.findOne({
+          }),
+        );
+        assertDeepEqual(
+          p2Summary,
+          await otherSummaries.findOne({ _id: streamName }),
+        );
+        assertDeepEqual(
+          p2OtherSummary,
+          await otherSummaries.findOne({
             _id: otherStreamName,
-          });
-
-          assertDeepEqual(p1SummaryV2, {
-            _id: streamName,
-            status: 'confirmed',
-            _version: 1n, // because it captures the whole batch of events as one operation
-            productItemsCount: productItem.quantity * v2QuantityMultiplier,
-          });
-          assertDeepEqual(p1OtherSummaryV2, {
-            _id: otherStreamName,
-            status: 'confirmed',
-            _version: 1n, // because it captures the whole batch of events as one operation
-            productItemsCount: productItem.quantity * v2QuantityMultiplier,
-          });
-          assertDeepEqual(p1SummaryV2, p2SummaryV2);
-          assertDeepEqual(p1OtherSummaryV2, p2OtherSummaryV2);
-
-          // Ensure old is not touched
-
-          assertDeepEqual(
-            p1Summary,
-            await summaries.findOne({ _id: streamName }),
-          );
-          assertDeepEqual(
-            p1OtherSummary,
-            await summaries.findOne({
-              _id: otherStreamName,
-            }),
-          );
-          assertDeepEqual(
-            p2Summary,
-            await otherSummaries.findOne({ _id: streamName }),
-          );
-          assertDeepEqual(
-            p2OtherSummary,
-            await otherSummaries.findOne({
-              _id: otherStreamName,
-            }),
-          );
-        } finally {
-          await consumer.close();
-        }
+          }),
+        );
       },
     );
 
@@ -488,11 +487,9 @@ void describe('Rebuilding PostgreSQL Projections', () => {
           projection,
         });
 
-        try {
-          await consumer2.start();
-        } finally {
-          await consumer2.close();
-        }
+        onTestFinished(() => consumer2.close());
+
+        await consumer2.start();
 
         assertDeepEqual(processedCount(), 3);
         assertDeepEqual(await rowCount(pool), 5);

@@ -13,7 +13,6 @@ import {
 } from '@event-driven-io/emmett';
 import {
   afterAll,
-  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -120,8 +119,9 @@ void describe('PostgreSQL event store consumer', () => {
         connectionString,
         processors: [dummyProcessor],
       });
+
+      onTestFinished(() => consumer.close());
     });
-    afterEach(() => consumer.close());
 
     void it('subscribes to existing event store', () => {
       consumer.start().catch(() => assertFails());
@@ -193,13 +193,11 @@ void describe('PostgreSQL event store consumer', () => {
           connectionString,
           processors: [dummyProcessor],
         });
-        try {
-          void startedConsumer.start();
-          await startedConsumer.whenStarted();
-          assertTrue(startedConsumer.isRunning);
-        } finally {
-          await startedConsumer.close();
-        }
+        onTestFinished(() => startedConsumer.close());
+
+        void startedConsumer.start();
+        await startedConsumer.whenStarted();
+        assertTrue(startedConsumer.isRunning);
       },
     );
 
@@ -211,21 +209,19 @@ void describe('PostgreSQL event store consumer', () => {
           connectionString,
           processors: [],
         });
+        onTestFinished(() => consumerWithoutProcessors.close());
+
         try {
-          try {
-            consumerWithoutProcessors.start().catch(() => {});
-          } catch {
-            // start() may throw synchronously on validation failure
-          }
-          await assertThrowsAsync<EmmettError>(
-            () => consumerWithoutProcessors.whenStarted(),
-            (error) =>
-              error.message ===
-              'Cannot start consumer without at least a single processor',
-          );
-        } finally {
-          await consumerWithoutProcessors.close();
+          consumerWithoutProcessors.start().catch(() => {});
+        } catch {
+          // start() may throw synchronously on validation failure
         }
+        await assertThrowsAsync<EmmettError>(
+          () => consumerWithoutProcessors.whenStarted(),
+          (error) =>
+            error.message ===
+            'Cannot start consumer without at least a single processor',
+        );
       },
     );
 
@@ -272,11 +268,9 @@ void describe('PostgreSQL event store consumer', () => {
         },
       });
 
-      try {
-        await assertThrowsAsync(() => consumer.start());
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await assertThrowsAsync(() => consumer.start());
 
       assertEqual(2, retried.length);
     },
@@ -295,11 +289,9 @@ void describe('PostgreSQL event store consumer', () => {
         processors: [{ ...dummyProcessor, id: uuid(), isActive: true }],
       });
 
-      try {
-        await assertThrowsAsync(() => consumer.start());
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await assertThrowsAsync(() => consumer.start());
     },
   );
 
@@ -323,11 +315,9 @@ void describe('PostgreSQL event store consumer', () => {
         },
       });
 
-      try {
-        await assertThrowsAsync(() => consumer.start());
-      } finally {
-        await consumer.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await assertThrowsAsync(() => consumer.start());
 
       assertEqual(2, retried.length);
     },
@@ -342,8 +332,9 @@ void describe('PostgreSQL event store consumer', () => {
         processors: [dummyProcessor],
       });
       void consumer.start();
+
+      onTestFinished(() => consumer.close());
     });
-    afterEach(() => consumer.close());
 
     void it('stops started consumer', async () => {
       await consumer.stop();

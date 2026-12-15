@@ -1,5 +1,5 @@
 import { v4 as uuid } from 'uuid';
-import { beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { bigIntProcessorCheckpoint, inMemoryReactor } from '../../processors';
 import { assertDeepEqual, assertNotEqual, assertOk } from '../../testing';
 import type { Event } from '../../typing';
@@ -87,19 +87,16 @@ void describe('In-memory event store consumer message store', () => {
         },
       });
 
-      const consumerPromise = consumer.start();
-      try {
-        const { lastEventGlobalPosition } = await eventStore.appendToStream(
-          streamName,
-          [event],
-        );
-        await consumer.whenProcessed(lastEventGlobalPosition);
+      void consumer.start();
+      onTestFinished(() => consumer.close());
 
-        await assertWelcomed(streamName, welcomeStreamName, guestId);
-      } finally {
-        await consumer.close();
-        await consumerPromise;
-      }
+      const { lastEventGlobalPosition } = await eventStore.appendToStream(
+        streamName,
+        [event],
+      );
+      await consumer.whenProcessed(lastEventGlobalPosition);
+
+      await assertWelcomed(streamName, welcomeStreamName, guestId);
     },
   );
 
@@ -123,38 +120,35 @@ void describe('In-memory event store consumer message store', () => {
         },
       });
 
-      const consumerPromise = consumer.start();
-      try {
-        const { lastEventGlobalPosition } = await eventStore.appendToStream(
-          streamName,
-          [event],
-        );
-        await consumer.whenProcessed(lastEventGlobalPosition);
+      void consumer.start();
+      onTestFinished(() => consumer.close());
 
-        const {
-          events: [handled],
-        } = await eventStore.readStream<GuestCheckedIn>(streamName);
-        const {
-          events: [appended],
-        } = await eventStore.readStream<GuestWelcomed>(welcomeStreamName);
-        assertOk(handled);
-        assertOk(appended);
-        assertOk(handled.metadata.correlationId);
-        assertNotEqual(appended.metadata.messageId, handled.metadata.messageId);
-        assertDeepEqual(
-          {
-            correlationId: appended.metadata.correlationId,
-            causationId: appended.metadata.causationId,
-          },
-          {
-            correlationId: handled.metadata.correlationId,
-            causationId: handled.metadata.messageId,
-          },
-        );
-      } finally {
-        await consumer.close();
-        await consumerPromise;
-      }
+      const { lastEventGlobalPosition } = await eventStore.appendToStream(
+        streamName,
+        [event],
+      );
+      await consumer.whenProcessed(lastEventGlobalPosition);
+
+      const {
+        events: [handled],
+      } = await eventStore.readStream<GuestCheckedIn>(streamName);
+      const {
+        events: [appended],
+      } = await eventStore.readStream<GuestWelcomed>(welcomeStreamName);
+      assertOk(handled);
+      assertOk(appended);
+      assertOk(handled.metadata.correlationId);
+      assertNotEqual(appended.metadata.messageId, handled.metadata.messageId);
+      assertDeepEqual(
+        {
+          correlationId: appended.metadata.correlationId,
+          causationId: appended.metadata.causationId,
+        },
+        {
+          correlationId: handled.metadata.correlationId,
+          causationId: handled.metadata.messageId,
+        },
+      );
     },
   );
 
@@ -179,19 +173,16 @@ void describe('In-memory event store consumer message store', () => {
       });
       consumer.reactor(reactor);
 
-      const consumerPromise = consumer.start();
-      try {
-        const { lastEventGlobalPosition } = await eventStore.appendToStream(
-          streamName,
-          [event],
-        );
-        await consumer.whenProcessed(lastEventGlobalPosition);
+      void consumer.start();
+      onTestFinished(() => consumer.close());
 
-        await assertWelcomed(streamName, welcomeStreamName, guestId);
-      } finally {
-        await consumer.close();
-        await consumerPromise;
-      }
+      const { lastEventGlobalPosition } = await eventStore.appendToStream(
+        streamName,
+        [event],
+      );
+      await consumer.whenProcessed(lastEventGlobalPosition);
+
+      await assertWelcomed(streamName, welcomeStreamName, guestId);
     },
   );
 });

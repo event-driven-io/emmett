@@ -15,7 +15,7 @@ import {
 } from '@event-driven-io/emmett';
 import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { d1EventStoreDriver } from '../..';
 import { createEventStoreSchema } from '../../../../eventStore/schema';
 import {
@@ -65,11 +65,11 @@ void describe('SQLite event store consumer', () => {
     await createEventStoreSchema({
       pool,
     });
-  });
 
-  afterEach(async () => {
-    await connection.close();
-    await mf.dispose();
+    onTestFinished(async () => {
+      await connection.close();
+      await mf.dispose();
+    });
   });
 
   void it('creates not-started consumer for the specified connection string', () => {
@@ -92,9 +92,9 @@ void describe('SQLite event store consumer', () => {
         processors: [dummyProcessor],
         connectionOptions: { connection },
       });
-    });
 
-    afterEach(() => consumer.stop());
+      onTestFinished(() => consumer.stop());
+    });
 
     void it('fails to start if there are no processors', async () => {
       const consumerToNotExistingServer = sqliteEventStoreConsumer({
@@ -121,13 +121,11 @@ void describe('SQLite event store consumer', () => {
         processors: [dummyProcessor],
         connectionOptions: { connection },
       });
-      try {
-        void startedConsumer.start();
-        await startedConsumer.whenStarted();
-        assertTrue(startedConsumer.isRunning);
-      } finally {
-        await startedConsumer.stop();
-      }
+      onTestFinished(() => startedConsumer.stop());
+
+      void startedConsumer.start();
+      await startedConsumer.whenStarted();
+      assertTrue(startedConsumer.isRunning);
     });
 
     void it('whenStarted rejects if there are no processors', async () => {
@@ -137,21 +135,19 @@ void describe('SQLite event store consumer', () => {
         processors: [],
         connectionOptions: { connection },
       });
+      onTestFinished(() => consumerWithoutProcessors.stop());
+
       try {
-        try {
-          consumerWithoutProcessors.start().catch(() => {});
-        } catch {
-          // start() may throw synchronously on validation failure
-        }
-        await assertThrowsAsync<EmmettError>(
-          () => consumerWithoutProcessors.whenStarted(),
-          (error) =>
-            error.message ===
-            'Cannot start consumer without at least a single processor',
-        );
-      } finally {
-        await consumerWithoutProcessors.stop();
+        consumerWithoutProcessors.start().catch(() => {});
+      } catch {
+        // start() may throw synchronously on validation failure
       }
+      await assertThrowsAsync<EmmettError>(
+        () => consumerWithoutProcessors.whenStarted(),
+        (error) =>
+          error.message ===
+          'Cannot start consumer without at least a single processor',
+      );
     });
 
     void it(`stopping not started consumer doesn't fail`, async () => {
@@ -180,8 +176,9 @@ void describe('SQLite event store consumer', () => {
       });
       void consumer.start();
       await consumer.whenStarted();
+
+      onTestFinished(() => consumer.stop());
     });
-    afterEach(() => consumer.stop());
 
     void it('stops started consumer', async () => {
       await consumer.stop();

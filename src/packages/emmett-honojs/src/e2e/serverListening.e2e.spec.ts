@@ -6,7 +6,7 @@ import {
 } from '@event-driven-io/emmett';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
-import { describe, it } from 'vitest';
+import { describe, it, onTestFinished } from 'vitest';
 import { getApplication, startAPI } from '..';
 import { shoppingCartApi } from './decider/api';
 
@@ -25,29 +25,29 @@ void describe('Server listening E2E', () => {
       },
     });
 
-    try {
-      await once(server, 'listening');
-      const { port } = server.address() as AddressInfo;
-
-      assertDeepEqual(
-        records.map(({ name, data, metadata: { level } }) => ({
-          name,
-          data,
-          level,
-        })),
-        [
-          {
-            name: 'emmett.server.listening',
-            data: {
-              body: 'Server listening',
-              attributes: { 'server.port': port },
-            },
-            level: 'info',
-          },
-        ],
-      );
-    } finally {
+    onTestFinished(() => {
       server.close();
-    }
+    });
+
+    await once(server, 'listening');
+    const { port } = server.address() as AddressInfo;
+
+    assertDeepEqual(
+      records.map(({ name, data, metadata: { level } }) => ({
+        name,
+        data,
+        level,
+      })),
+      [
+        {
+          name: 'emmett.server.listening',
+          data: {
+            body: 'Server listening',
+            attributes: { 'server.port': port },
+          },
+          level: 'info',
+        },
+      ],
+    );
   });
 });

@@ -13,7 +13,14 @@ import {
 } from '@event-driven-io/emmett';
 import { postgreSQLProjection } from '../projections';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  it,
+  onTestFinished,
+} from 'vitest';
 import {
   postgreSQLConnectionModes,
   sharedPostgreSQLDatabase,
@@ -106,11 +113,9 @@ void describe.each(postgreSQLConnectionModes)(
           },
         });
 
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+        onTestFinished(() => consumer.close());
+
+        await consumer.start();
 
         // Then
         assertEqual(1, visibleToOtherConnectionsDuringHandling.length);
@@ -153,11 +158,9 @@ void describe.each(postgreSQLConnectionModes)(
         });
 
         // When
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+        onTestFinished(() => consumer.close());
+
+        await consumer.start();
 
         // Then
         const reactions = await eventStore.readStream(reactionStream);
@@ -213,11 +216,9 @@ void describe.each(postgreSQLConnectionModes)(
         );
 
         // When
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+        onTestFinished(() => consumer.close());
+
+        await consumer.start();
 
         // Then
         const reactions = await eventStore.readStream(reactionStream);
@@ -275,11 +276,9 @@ void describe.each(postgreSQLConnectionModes)(
         conflicts.times(1);
 
         // When
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+        onTestFinished(() => consumer.close());
+
+        await consumer.start();
 
         // Then
         const { events } = await eventStore.readStream(reactionStream);
@@ -330,11 +329,9 @@ void describe.each(postgreSQLConnectionModes)(
         conflicts.times(1);
 
         // When
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+        onTestFinished(() => consumer.close());
+
+        await consumer.start();
 
         // Then
         const { events } = await eventStore.readStream(reactionStream);
@@ -378,11 +375,9 @@ void describe.each(postgreSQLConnectionModes)(
         });
 
         // When
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+        onTestFinished(() => consumer.close());
+
+        await consumer.start();
 
         // Then
         const rows = await observerPool.execute.query<{
@@ -429,12 +424,10 @@ void describe.each(postgreSQLConnectionModes)(
         });
 
         // When
-        try {
-          await consumer.start();
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+        onTestFinished(() => consumer.close());
+
+        await consumer.start();
+        await consumer.start();
 
         // Then
         const { events } = await eventStore.readStream(reactionStream);
@@ -497,12 +490,12 @@ void describe.each(postgreSQLConnectionModes)(
         });
 
         // When
-        try {
-          await consumer.start();
-        } finally {
+        onTestFinished(async () => {
           await consumer.close();
           await store.close();
-        }
+        });
+
+        await consumer.start();
 
         // Then
         assertEqual(true, handled);

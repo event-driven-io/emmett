@@ -27,7 +27,7 @@ import {
 } from '@event-driven-io/emmett';
 import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
-import { afterEach, beforeEach, describe, it } from 'vitest';
+import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { d1EventStoreDriver } from '../..';
 import {
   getSQLiteEventStore,
@@ -57,11 +57,11 @@ void describe('SQLite projection schema', () => {
     });
     database = await mf.getD1Database('DB');
     pool = d1Pool({ database });
-  });
 
-  afterEach(async () => {
-    await pool.close();
-    await mf.dispose();
+    onTestFinished(async () => {
+      await pool.close();
+      await mf.dispose();
+    });
   });
 
   const eventStore = (
@@ -87,11 +87,9 @@ void describe('SQLite projection schema', () => {
         ],
       });
 
-      try {
-        await store.schema.migrate();
-      } finally {
-        await store.close();
-      }
+      onTestFinished(() => store.close());
+
+      await store.schema.migrate();
 
       assertTrue(await tableExists(pool.execute, collectionName));
     },
@@ -116,13 +114,11 @@ void describe('SQLite projection schema', () => {
         },
       });
 
-      try {
-        await assertRejects(store.schema.migrate(), failure);
+      onTestFinished(() => store.close());
 
-        await store.schema.migrate();
-      } finally {
-        await store.close();
-      }
+      await assertRejects(store.schema.migrate(), failure);
+
+      await store.schema.migrate();
 
       assertTrue(await tableExists(pool.execute, collectionName));
     },
@@ -153,11 +149,9 @@ void describe('SQLite projection schema', () => {
         ],
       });
 
-      try {
-        await store.schema.migrate();
-      } finally {
-        await store.close();
-      }
+      onTestFinished(() => store.close());
+
+      await store.schema.migrate();
 
       assertTrue(await tableExists(pool.execute, tableName));
       assertTrue((await migrationNames()).includes(migrationName));
@@ -206,11 +200,9 @@ void describe('SQLite projection schema', () => {
         ],
       });
 
-      try {
-        await store.schema.migrate();
-      } finally {
-        await store.close();
-      }
+      onTestFinished(() => store.close());
+
+      await store.schema.migrate();
 
       assertTrue(
         await tableExists(
@@ -272,11 +264,9 @@ void describe('SQLite projection schema', () => {
         ],
       });
 
-      try {
-        await store.schema.migrate();
-      } finally {
-        await store.close();
-      }
+      onTestFinished(() => store.close());
+
+      await store.schema.migrate();
 
       assertTrue(
         await tableExists(
@@ -326,13 +316,11 @@ void describe('SQLite projection schema', () => {
       }
 
       const changed = storeWith(SQL`id TEXT PRIMARY KEY, total INTEGER`);
-      try {
-        await assertRejects(changed.schema.migrate(), (error: Error) =>
-          error.message.includes('Migration hash mismatch'),
-        );
-      } finally {
-        await changed.close();
-      }
+      onTestFinished(() => changed.close());
+
+      await assertRejects(changed.schema.migrate(), (error: Error) =>
+        error.message.includes('Migration hash mismatch'),
+      );
     },
   );
 
@@ -373,11 +361,9 @@ void describe('SQLite projection schema', () => {
       }
 
       const changed = storeWith(SQL`id TEXT PRIMARY KEY, total INTEGER`);
-      try {
-        await changed.schema.migrate();
-      } finally {
-        await changed.close();
-      }
+      onTestFinished(() => changed.close());
+
+      await changed.schema.migrate();
     },
   );
 
@@ -402,16 +388,14 @@ void describe('SQLite projection schema', () => {
         ],
       });
 
-      try {
-        await assertRejects(
-          store.appendToStream(`shopping_cart-${uuid()}`, [
-            { type: 'ProductItemAdded', data: { quantity: 1 } },
-          ]),
-          isPendingMigrationOf(collectionName),
-        );
-      } finally {
-        await store.close();
-      }
+      onTestFinished(() => store.close());
+
+      await assertRejects(
+        store.appendToStream(`shopping_cart-${uuid()}`, [
+          { type: 'ProductItemAdded', data: { quantity: 1 } },
+        ]),
+        isPendingMigrationOf(collectionName),
+      );
 
       assertFalse(await tableExists(pool.execute, collectionName));
     },
@@ -423,26 +407,22 @@ void describe('SQLite projection schema', () => {
     async () => {
       const store = eventStore({ schema: { autoMigration: 'None' } });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>({
-          stopWhen: { noMessagesLeft: true },
-          schema: { autoMigration: 'None' },
-        });
-        consumer.projector({
-          processorId: `processor:${uuid()}`,
-          projection: shoppingCartProjection(collectionName),
-        });
+      await store.schema.migrate();
 
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
-      } finally {
-        await store.close();
-      }
+      const consumer = store.consumer<ProductItemAdded>({
+        stopWhen: { noMessagesLeft: true },
+        schema: { autoMigration: 'None' },
+      });
+      consumer.projector({
+        processorId: `processor:${uuid()}`,
+        projection: shoppingCartProjection(collectionName),
+      });
+
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertFalse(await tableExists(pool.execute, collectionName));
     },
@@ -454,25 +434,21 @@ void describe('SQLite projection schema', () => {
     async () => {
       const store = eventStore({ schema: { autoMigration: 'None' } });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>({
-          stopWhen: { noMessagesLeft: true },
-        });
-        consumer.projector({
-          processorId: `processor:${uuid()}`,
-          projection: shoppingCartProjection(collectionName),
-        });
+      await store.schema.migrate();
 
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
-      } finally {
-        await store.close();
-      }
+      const consumer = store.consumer<ProductItemAdded>({
+        stopWhen: { noMessagesLeft: true },
+      });
+      consumer.projector({
+        processorId: `processor:${uuid()}`,
+        projection: shoppingCartProjection(collectionName),
+      });
+
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertFalse(await tableExists(pool.execute, collectionName));
     },
@@ -484,29 +460,25 @@ void describe('SQLite projection schema', () => {
     async () => {
       const store = eventStore({ schema: { autoMigration: 'None' } });
 
-      try {
-        await store.schema.migrate();
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>({
-          stopWhen: { noMessagesLeft: true },
-          schema: { autoMigration: 'EnsureMigrated' },
-        });
-        consumer.projector({
-          processorId: `processor:${uuid()}`,
-          projection: shoppingCartProjection(collectionName),
-        });
+      await store.schema.migrate();
 
-        try {
-          await assertRejects(
-            consumer.start(),
-            isPendingMigrationOf(collectionName),
-          );
-        } finally {
-          await consumer.close();
-        }
-      } finally {
-        await store.close();
-      }
+      const consumer = store.consumer<ProductItemAdded>({
+        stopWhen: { noMessagesLeft: true },
+        schema: { autoMigration: 'EnsureMigrated' },
+      });
+      consumer.projector({
+        processorId: `processor:${uuid()}`,
+        projection: shoppingCartProjection(collectionName),
+      });
+
+      onTestFinished(() => consumer.close());
+
+      await assertRejects(
+        consumer.start(),
+        isPendingMigrationOf(collectionName),
+      );
 
       assertFalse(await tableExists(pool.execute, collectionName));
     },
@@ -523,25 +495,21 @@ void describe('SQLite projection schema', () => {
         ],
       });
 
-      try {
-        await store.schema.migrate();
-        await store.appendToStream(`shopping_cart-${uuid()}`, [
-          { type: 'ProductItemAdded', data: { quantity: 1 } },
-        ]);
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>({
-          includeAsyncProjections: true,
-          stopWhen: { noMessagesLeft: true },
-        });
+      await store.schema.migrate();
+      await store.appendToStream(`shopping_cart-${uuid()}`, [
+        { type: 'ProductItemAdded', data: { quantity: 1 } },
+      ]);
 
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
-      } finally {
-        await store.close();
-      }
+      const consumer = store.consumer<ProductItemAdded>({
+        includeAsyncProjections: true,
+        stopWhen: { noMessagesLeft: true },
+      });
+
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertEqual(
         1,
@@ -557,50 +525,46 @@ void describe('SQLite projection schema', () => {
   void it(
     'rejects registering a projector for an event store async projection that the consumer already includes',
     withDeadline,
-    async () => {
+    () => {
       const projection = shoppingCartProjection(collectionName);
       const store = eventStore({
         schema: { autoMigration: 'None' },
         projections: [{ type: 'async', projection }],
       });
 
-      try {
-        const consumer = store.consumer<ProductItemAdded>({
-          includeAsyncProjections: true,
-        });
+      onTestFinished(() => store.close());
 
-        assertThrows(
-          () => consumer.projector({ projection }),
-          (error) => error instanceof EmmettError,
-        );
-      } finally {
-        await store.close();
-      }
+      const consumer = store.consumer<ProductItemAdded>({
+        includeAsyncProjections: true,
+      });
+
+      assertThrows(
+        () => consumer.projector({ projection }),
+        (error) => error instanceof EmmettError,
+      );
     },
   );
 
   void it(
     'rejects creating a consumer that includes the event store async projections and gets a projector for one of them',
     withDeadline,
-    async () => {
+    () => {
       const projection = shoppingCartProjection(collectionName);
       const store = eventStore({
         schema: { autoMigration: 'None' },
         projections: [{ type: 'async', projection }],
       });
 
-      try {
-        assertThrows(
-          () =>
-            store.consumer<ProductItemAdded>({
-              includeAsyncProjections: true,
-              processors: [sqliteProjector({ projection })],
-            }),
-          (error) => error instanceof EmmettError,
-        );
-      } finally {
-        await store.close();
-      }
+      onTestFinished(() => store.close());
+
+      assertThrows(
+        () =>
+          store.consumer<ProductItemAdded>({
+            includeAsyncProjections: true,
+            processors: [sqliteProjector({ projection })],
+          }),
+        (error) => error instanceof EmmettError,
+      );
     },
   );
 
@@ -614,27 +578,23 @@ void describe('SQLite projection schema', () => {
         projections: [{ type: 'async', projection }],
       });
 
-      try {
-        await store.schema.migrate();
-        await store.appendToStream(`shopping_cart-${uuid()}`, [
-          { type: 'ProductItemAdded', data: { quantity: 1 } },
-        ]);
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>({
-          stopWhen: { noMessagesLeft: true },
-        });
-        consumer.projector({ projection });
+      await store.schema.migrate();
+      await store.appendToStream(`shopping_cart-${uuid()}`, [
+        { type: 'ProductItemAdded', data: { quantity: 1 } },
+      ]);
 
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
+      const consumer = store.consumer<ProductItemAdded>({
+        stopWhen: { noMessagesLeft: true },
+      });
+      consumer.projector({ projection });
 
-        assertEqual(1, consumer.processors.length);
-      } finally {
-        await store.close();
-      }
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
+
+      assertEqual(1, consumer.processors.length);
 
       assertEqual(
         1,
@@ -658,28 +618,24 @@ void describe('SQLite projection schema', () => {
         ],
       });
 
-      try {
-        await store.schema.migrate();
-        await store.appendToStream(`shopping_cart-${uuid()}`, [
-          { type: 'ProductItemAdded', data: { quantity: 1 } },
-        ]);
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>({
-          stopWhen: { noMessagesLeft: true },
-        });
-        consumer.reactor({
-          processorId: `processor:${uuid()}`,
-          eachMessage: () => {},
-        });
+      await store.schema.migrate();
+      await store.appendToStream(`shopping_cart-${uuid()}`, [
+        { type: 'ProductItemAdded', data: { quantity: 1 } },
+      ]);
 
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
-      } finally {
-        await store.close();
-      }
+      const consumer = store.consumer<ProductItemAdded>({
+        stopWhen: { noMessagesLeft: true },
+      });
+      consumer.reactor({
+        processorId: `processor:${uuid()}`,
+        eachMessage: () => {},
+      });
+
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertEqual(
         0,
@@ -703,31 +659,27 @@ void describe('SQLite projection schema', () => {
         ],
       });
 
-      try {
-        await store.schema.migrate();
-        await store.appendToStream(`shopping_cart-${uuid()}`, [
-          { type: 'ProductItemAdded', data: { quantity: 1 } },
-        ]);
+      onTestFinished(() => store.close());
 
-        const consumer = store.consumer<ProductItemAdded>({
-          includeAsyncProjections: true,
-          stopWhen: { noMessagesLeft: true },
-          processors: [
-            inMemoryReactor<ProductItemAdded>({
-              processorId: `processor:${uuid()}`,
-              eachMessage: () => {},
-            }),
-          ],
-        });
+      await store.schema.migrate();
+      await store.appendToStream(`shopping_cart-${uuid()}`, [
+        { type: 'ProductItemAdded', data: { quantity: 1 } },
+      ]);
 
-        try {
-          await consumer.start();
-        } finally {
-          await consumer.close();
-        }
-      } finally {
-        await store.close();
-      }
+      const consumer = store.consumer<ProductItemAdded>({
+        includeAsyncProjections: true,
+        stopWhen: { noMessagesLeft: true },
+        processors: [
+          inMemoryReactor<ProductItemAdded>({
+            processorId: `processor:${uuid()}`,
+            eachMessage: () => {},
+          }),
+        ],
+      });
+
+      onTestFinished(() => consumer.close());
+
+      await consumer.start();
 
       assertEqual(
         1,
@@ -795,25 +747,21 @@ void describe('SQLite projection schema', () => {
         const reopened = eventStore({
           schema: { autoMigration: 'None', migrations: [migration, next] },
         });
-        try {
-          const result = await reopened.schema.migrate();
-          assertEqual(1, result.applied.length);
-          assertEqual(next.name, result.applied[0]?.name);
-          assertTrue(
-            result.skipped.some(({ name }) => name === migration.name),
-          );
-          await reopened.schema.ensureMigrated();
-          assertEqual(
-            2,
-            await count(
-              pool.execute.query<{ count: number }>(
-                SQL`SELECT COUNT(*) AS count FROM ${settingsTable()}`,
-              ),
+        onTestFinished(() => reopened.close());
+
+        const result = await reopened.schema.migrate();
+        assertEqual(1, result.applied.length);
+        assertEqual(next.name, result.applied[0]?.name);
+        assertTrue(result.skipped.some(({ name }) => name === migration.name));
+        await reopened.schema.ensureMigrated();
+        assertEqual(
+          2,
+          await count(
+            pool.execute.query<{ count: number }>(
+              SQL`SELECT COUNT(*) AS count FROM ${settingsTable()}`,
             ),
-          );
-        } finally {
-          await reopened.close();
-        }
+          ),
+        );
       },
     );
 
@@ -859,22 +807,18 @@ void describe('SQLite projection schema', () => {
         const store = eventStore({
           schema: { autoMigration: 'None', migrations: [migration] },
         });
-        try {
-          const pending = await store.schema.migrate({ dryRun: 'diff' });
-          assertTrue(
-            pending.applied.some(({ name }) => name === migration.name),
-          );
-          assertFalse(await settingsExist());
-          await assertRejects(
-            store.schema.ensureMigrated(),
-            isCustomMigrationPending,
-          );
-          await store.schema.migrate();
-          await store.schema.ensureMigrated();
-          assertTrue(await settingsExist());
-        } finally {
-          await store.close();
-        }
+        onTestFinished(() => store.close());
+
+        const pending = await store.schema.migrate({ dryRun: 'diff' });
+        assertTrue(pending.applied.some(({ name }) => name === migration.name));
+        assertFalse(await settingsExist());
+        await assertRejects(
+          store.schema.ensureMigrated(),
+          isCustomMigrationPending,
+        );
+        await store.schema.migrate();
+        await store.schema.ensureMigrated();
+        assertTrue(await settingsExist());
       },
     );
 
@@ -901,16 +845,14 @@ void describe('SQLite projection schema', () => {
             ],
           },
         });
-        try {
-          await assertRejects(
-            store.schema.migrate(),
-            (error) =>
-              error instanceof Error &&
-              error.message.includes('Migration hash mismatch'),
-          );
-        } finally {
-          await store.close();
-        }
+        onTestFinished(() => store.close());
+
+        await assertRejects(
+          store.schema.migrate(),
+          (error) =>
+            error instanceof Error &&
+            error.message.includes('Migration hash mismatch'),
+        );
       },
     );
 
@@ -929,25 +871,22 @@ void describe('SQLite projection schema', () => {
             ],
           },
         });
-        try {
-          await assertRejects(
-            store.schema.migrate(),
-            (error) =>
-              error instanceof Error &&
-              error.message.includes('app_dependency'),
-          );
-          assertFalse(await settingsExist());
-          await pool.execute.command(
-            SQL`CREATE TABLE ${dependencyTable()} (id TEXT PRIMARY KEY)`,
-          );
-          const result = await store.schema.migrate();
-          assertTrue(
-            result.applied.some(({ name }) => name === 'app:settings:create'),
-          );
-          assertTrue(await settingsExist());
-        } finally {
-          await store.close();
-        }
+        onTestFinished(() => store.close());
+
+        await assertRejects(
+          store.schema.migrate(),
+          (error) =>
+            error instanceof Error && error.message.includes('app_dependency'),
+        );
+        assertFalse(await settingsExist());
+        await pool.execute.command(
+          SQL`CREATE TABLE ${dependencyTable()} (id TEXT PRIMARY KEY)`,
+        );
+        const result = await store.schema.migrate();
+        assertTrue(
+          result.applied.some(({ name }) => name === 'app:settings:create'),
+        );
+        assertTrue(await settingsExist());
       },
     );
 
@@ -1074,22 +1013,20 @@ void describe('SQLite projection schema', () => {
           await store.close();
         }
         const reopened = eventStore(options);
-        try {
-          const result = await reopened.schema.migrate();
-          assertEqual(0, result.applied.length);
-          assertTrue(result.skipped.some(({ name }) => name === seed.name));
-          assertTrue(
-            await tableExists(
-              pool.execute,
-              sqliteTableName({
-                databaseSchemaName: applicationSchemaName,
-                tableName: 'settings',
-              }),
-            ),
-          );
-        } finally {
-          await reopened.close();
-        }
+        onTestFinished(() => reopened.close());
+
+        const result = await reopened.schema.migrate();
+        assertEqual(0, result.applied.length);
+        assertTrue(result.skipped.some(({ name }) => name === seed.name));
+        assertTrue(
+          await tableExists(
+            pool.execute,
+            sqliteTableName({
+              databaseSchemaName: applicationSchemaName,
+              tableName: 'settings',
+            }),
+          ),
+        );
       },
     );
 

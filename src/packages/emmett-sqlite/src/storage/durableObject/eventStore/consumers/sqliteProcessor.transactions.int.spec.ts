@@ -10,7 +10,7 @@ import {
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { v4 as uuid } from 'uuid';
-import { aroundEach, describe, it } from 'vitest';
+import { aroundEach, describe, it, onTestFinished } from 'vitest';
 import {
   durableObjectEventStoreDriver,
   type DurableObjectEventStoreOptions,
@@ -127,24 +127,22 @@ void describe('SQLite processor transaction handling', () => {
       });
 
       // When
-      try {
-        const consumerPromise = consumer.start();
+      onTestFinished(() => consumer.close());
 
-        await handleWorkflowWithSeparateInbox(eventStore, {
-          type: 'InitiateGroupCheckout',
-          kind: 'Command',
-          data: {
-            groupCheckoutId,
-            clerkId: 'clerk-1',
-            guestStayAccountIds,
-            now,
-          },
-        });
+      const consumerPromise = consumer.start();
 
-        await consumerPromise;
-      } finally {
-        await consumer.close();
-      }
+      await handleWorkflowWithSeparateInbox(eventStore, {
+        type: 'InitiateGroupCheckout',
+        kind: 'Command',
+        data: {
+          groupCheckoutId,
+          clerkId: 'clerk-1',
+          guestStayAccountIds,
+          now,
+        },
+      });
+
+      await consumerPromise;
 
       // Then
       assertEqual(1, reactorMessageStores.length);
