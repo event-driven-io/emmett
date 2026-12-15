@@ -11,7 +11,6 @@ import {
   type AnyEvent,
   type AnyMessage,
   type AnyRecordedMessageMetadata,
-  type ConsumerHooks,
   type JSONSerializationOptions,
   type Message,
   type MessageConsumer,
@@ -85,7 +84,6 @@ export type PostgreSQLEventStoreConsumerConnectionOptions<
     NoInfer<ConsumerMessageType>,
     RecordedMessageMetadataWithGlobalPosition
   >;
-  hooks?: Pick<ConsumerHooks, 'onInit'>;
   messageStore?: PostgresEventStore;
 } & {
   /**
@@ -320,7 +318,11 @@ export const postgreSQLEventStoreConsumer = <
         else await schemaMigrator.migrate();
       },
       onClose: async () => {
-        if (isOwnPool) await pool.close();
+        try {
+          if (options.hooks?.onClose) await options.hooks.onClose();
+        } finally {
+          if (isOwnPool) await pool.close();
+        }
       },
     },
   });

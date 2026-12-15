@@ -88,13 +88,12 @@ void describe('mongoDB event store started consumer', () => {
         });
 
         // When
-        const consumer = mongoDBEventStoreConsumer<ShoppingCartSummaryEvent>({
-          connectionString,
-          clientOptions: { directConnection: true },
-          processors: [inMemoryProcessor],
-        });
-
-        onTestFinished(() => consumer.close());
+        await using consumer =
+          mongoDBEventStoreConsumer<ShoppingCartSummaryEvent>({
+            connectionString,
+            clientOptions: { directConnection: true },
+            processors: [inMemoryProcessor],
+          });
 
         await consumer.start();
 
@@ -448,7 +447,7 @@ void describe('mongoDB event store started consumer', () => {
         );
 
         // When
-        const consumer = eventStore.consumer<ShoppingCartSummaryEvent>({
+        await using consumer = eventStore.consumer<ShoppingCartSummaryEvent>({
           processors: [
             inMemoryProjector<ShoppingCartSummaryEvent>({
               processorId: uuid(),
@@ -461,8 +460,6 @@ void describe('mongoDB event store started consumer', () => {
             }),
           ],
         });
-
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -632,13 +629,11 @@ void describe('mongoDB event store started consumer', () => {
           event.metadata.streamPosition === 1n,
       });
 
-      const consumer = mongoDBEventStoreConsumer({
+      await using consumer = mongoDBEventStoreConsumer({
         connectionString,
         clientOptions: { directConnection: true },
         processors: [inMemoryProcessor],
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 

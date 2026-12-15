@@ -212,6 +212,28 @@ void describe('Processors', () => {
       assertEqual(1, closeHookCalls);
     });
 
+    void it('runs the close hook when it leaves an await using block', async () => {
+      // Given
+      let closeHookCalls = 0;
+      {
+        await using processor = reactor({
+          processorId: uuid(),
+          eachMessage: () => Promise.resolve(),
+          hooks: {
+            onClose: () => {
+              closeHookCalls++;
+              return Promise.resolve();
+            },
+          },
+        });
+
+        await processor.start();
+      }
+
+      // Then
+      assertEqual(1, closeHookCalls);
+    });
+
     void it('runs the close hook again when it is closed after it was started again', async () => {
       // Given
       let closeHookCalls = 0;
@@ -2098,13 +2120,12 @@ void describe('Processors', () => {
       const { checkpointer, processingScope } = database({
         rollsBackErrors: true,
       });
-      const processor = reactor<TestEvent, Metadata>({
+      await using processor = reactor<TestEvent, Metadata>({
         processorId: uuid(),
         processingScope,
         checkpoints: checkpointer,
         eachMessage: failingOnTheSecondMessage(handled, 1),
       });
-      onTestFinished(() => processor.close());
 
       // When
       await processor.start({});
@@ -2122,13 +2143,12 @@ void describe('Processors', () => {
       const { checkpointer, processingScope } = database({
         rollsBackErrors: false,
       });
-      const processor = reactor<TestEvent, Metadata>({
+      await using processor = reactor<TestEvent, Metadata>({
         processorId: uuid(),
         processingScope,
         checkpoints: checkpointer,
         eachMessage: failingOnTheSecondMessage(handled, 1),
       });
-      onTestFinished(() => processor.close());
 
       // When
       await processor.start({});
@@ -2163,8 +2183,7 @@ void describe('Processors', () => {
     void it('handles the whole batch again when the processing scope rolled the failed attempt back', async () => {
       // Given
       const handled: number[] = [];
-      const processor = retrying(true, handled, 1);
-      onTestFinished(() => processor.close());
+      await using processor = retrying(true, handled, 1);
       await processor.start({});
 
       // When
@@ -2179,8 +2198,7 @@ void describe('Processors', () => {
     void it('continues from the failing message when the processing scope kept the writes of the failed attempt', async () => {
       // Given
       const handled: number[] = [];
-      const processor = retrying(false, handled, 1);
-      onTestFinished(() => processor.close());
+      await using processor = retrying(false, handled, 1);
       await processor.start({});
 
       // When
@@ -2194,8 +2212,7 @@ void describe('Processors', () => {
     void it('stops with the error after the last attempt', async () => {
       // Given
       const handled: number[] = [];
-      const processor = retrying(true, handled, Infinity);
-      onTestFinished(() => processor.close());
+      await using processor = retrying(true, handled, Infinity);
       await processor.start({});
 
       // When
@@ -2217,8 +2234,7 @@ void describe('Processors', () => {
     void it('stops at the first error without a retry policy', async () => {
       // Given
       const handled: number[] = [];
-      const processor = retrying(true, handled, 1, {});
-      onTestFinished(() => processor.close());
+      await using processor = retrying(true, handled, 1, {});
       await processor.start({});
 
       // When
@@ -2233,7 +2249,7 @@ void describe('Processors', () => {
       // Given
       const handled: number[] = [];
       const seenErrors: unknown[] = [];
-      const processor = retrying(true, handled, Infinity, {
+      await using processor = retrying(true, handled, Infinity, {
         retry: {
           ...retry,
           shouldRetryError: (error) => {
@@ -2242,7 +2258,6 @@ void describe('Processors', () => {
           },
         },
       });
-      onTestFinished(() => processor.close());
       await processor.start({});
 
       // When
@@ -2262,7 +2277,7 @@ void describe('Processors', () => {
         rollsBackErrors: true,
       });
       let conflicted = false;
-      const processor = reactor<TestEvent, Metadata>({
+      await using processor = reactor<TestEvent, Metadata>({
         processorId: uuid(),
         processingScope,
         checkpoints: checkpointer,
@@ -2277,7 +2292,6 @@ void describe('Processors', () => {
           );
         },
       });
-      onTestFinished(() => processor.close());
       await processor.start({});
 
       // When
@@ -2326,7 +2340,7 @@ void describe('Processors', () => {
         rollsBackErrors: true,
       });
       const failing = failingOnTheSecondMessage(handled, 1);
-      const processor = projector<TestEvent, Metadata>({
+      await using processor = projector<TestEvent, Metadata>({
         processingScope,
         checkpoints: checkpointer,
         retry,
@@ -2338,7 +2352,6 @@ void describe('Processors', () => {
           },
         },
       });
-      onTestFinished(() => processor.close());
       await processor.start({});
 
       // When

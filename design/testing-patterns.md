@@ -99,19 +99,34 @@ Why: a fault used once stays next to its test. A fault used again gets one teste
 
 ## Cleanup
 
-### Register the cleanup where the resource is created
+### Declare the resource with `await using` in the test body
 
 ```ts
-const eventStore = getPostgreSQLEventStore({
+await using eventStore = getPostgreSQLEventStore({
   driver: pgEventStoreDriver,
   connectionString,
 });
-onTestFinished(() => eventStore.close());
 ```
 
-In `beforeEach`, register the cleanup there too, right after the resource is created, instead of in `afterEach`. Vitest runs `onTestFinished` callbacks in reverse order of registration, so resources close in the reverse order of creation.
+Event stores, consumers and processors have `[Symbol.asyncDispose]`, so `await using` closes them when the test body ends, also when it fails. Resources declared with `await using` close in the reverse order of declaration.
 
-Why: the cleanup sits next to the line it undoes, runs even when the test fails, and needs no `let`, no `try/finally` and no extra nesting. `afterEach` runs before `onTestFinished`, so mixing the two can close a resource that a later cleanup still needs; a Miniflare instance disposed in `afterEach` broke the D1 cleanups that way.
+Why: the declaration is also the cleanup, so it cannot be forgotten, and it needs no `let`, no `try/finally` and no extra nesting.
+
+### Register the cleanup with `onTestFinished` when `await using` does not fit
+
+Use `onTestFinished` right after the resource is created when:
+
+- the resource has no `[Symbol.asyncDispose]`, for example a Dumbo pool;
+- the resource is created in `beforeEach` or in a helper, because `await using` closes at the end of the block it is declared in.
+
+```ts
+const pool = dumbo({ driver: pgDumboDriver, connectionString });
+onTestFinished(() => pool.close());
+```
+
+Do not register an `onTestFinished` cleanup after an `await using` declaration in the same test. `await using` closes when the test body ends, before any `onTestFinished` callback, so that resource would close after the one declared later. In `beforeEach`, register the cleanup there, not in `afterEach`. Vitest runs `onTestFinished` callbacks in reverse order of registration, so resources close in the reverse order of creation.
+
+Why: the cleanup sits next to the line it undoes and runs even when the test fails. `afterEach` runs before `onTestFinished`, so mixing the two can close a resource that a later cleanup still needs; a Miniflare instance disposed in `afterEach` broke the D1 cleanups that way.
 
 ### Close a pool that you pass in yourself
 
@@ -121,12 +136,11 @@ An event store or a consumer closes only the pool it created. When the test crea
 const pool = dumbo({ driver: pgDumboDriver, connectionString });
 onTestFinished(() => pool.close());
 
-const eventStore = getPostgreSQLEventStore({
+await using eventStore = getPostgreSQLEventStore({
   driver: pgEventStoreDriver,
   connectionString,
   pool,
 });
-onTestFinished(() => eventStore.close());
 ```
 
 Why: the code that creates a resource owns it. A pool that another part of the application shares stays open when one store closes.
@@ -139,18 +153,17 @@ Why: a swallowed error hides a leaked connection or a broken teardown, and leave
 
 ### Close inline only when the next step needs the resource stopped
 
-Register the cleanup at creation, and also call `close()` in the test when the next step depends on it, for example when a second consumer takes over a processor:
+Declare the resource with `await using` or register the cleanup at creation, and also call `close()` in the test when the next step depends on it, for example when a second consumer takes over a processor:
 
 ```ts
-const first = postgreSQLEventStoreConsumer({ connectionString });
-onTestFinished(() => first.close());
+await using first = postgreSQLEventStoreConsumer({ connectionString });
 // ...
 await first.close();
 
 const second = postgreSQLEventStoreConsumer({ connectionString });
 ```
 
-Why: consumers and event stores can be closed twice. The second call returns the first call's result and releases nothing again, so the registered cleanup is safe.
+Why: consumers, processors and event stores can be closed twice. The second call returns the first call's result and releases nothing again, so the cleanup at the end of the test is safe.
 
 ## Time
 
@@ -199,7 +212,7 @@ Why: the test asserts exact moments, such as "nothing at 49 ms, the batch at 50 
 
 The code under test already tells you when its work is done. Check what the setup has before you add anything:
 
-- A consumer has `whenStarted()`, `whenProcessed(position)` and `whenCaughtUp()`, and takes `hooks.onInit` and `hooks.onClose`.
+- A consumer has `whenStarted()`, `whenProcessed(position)` and `whenCaughtUp()`, and takes `hooks.onInit` and `hooks.onClose`. This holds for every driver consumer and for `eventStore.consumer()`.
 - A processor has `whenProcessed(position)`, and takes the hooks `onInit`, `onStart`, `onClose`, `onLockRenewed` and `onLockTakenOver`.
 - An event store takes the hooks `onBeforeCommit` and `onAfterCommit`, and the PostgreSQL store also `onBeforeSchemaCreated` and `onAfterSchemaCreated`.
 
@@ -207,7 +220,7 @@ When the moment you need has only a callback hook, resolve an `asyncAwaiter` in 
 
 ```ts
 const closed = asyncAwaiter<void>();
-const messageConsumer = testConsumer({
+await using messageConsumer = testConsumer({
   source,
   processors: [processor],
   hooks: {
@@ -217,7 +230,6 @@ const messageConsumer = testConsumer({
     },
   },
 });
-onTestFinished(() => messageConsumer.close());
 
 void messageConsumer.start();
 await messageConsumer.whenStarted();

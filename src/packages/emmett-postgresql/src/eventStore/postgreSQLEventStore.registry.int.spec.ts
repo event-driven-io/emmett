@@ -66,13 +66,11 @@ void describe('Postgres event store without registered dumbo drivers', () => {
   });
 
   void it('builds its own pool from a connection string alone', async () => {
-    const eventStore = getPostgreSQLEventStore({
+    await using eventStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: connectionString,
       schema: { autoMigration: 'None' },
     });
-
-    onTestFinished(() => eventStore.close());
 
     await migrateAppendAndRead(eventStore);
   });
@@ -85,26 +83,22 @@ void describe('Postgres event store without registered dumbo drivers', () => {
     });
     onTestFinished(() => pool.close());
 
-    const eventStore = getPostgreSQLEventStore({
+    await using eventStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString,
       schema: { autoMigration: 'None' },
       pool,
     });
 
-    onTestFinished(() => eventStore.close());
-
     await migrateAppendAndRead(eventStore);
   });
 
   void it('connects from driver options alone, with no top-level connection string', async () => {
-    const eventStore = getPostgreSQLEventStore({
+    await using eventStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       schema: { autoMigration: 'None' },
       connectionOptions: { connectionString },
     });
-
-    onTestFinished(() => eventStore.close());
 
     await migrateAppendAndRead(eventStore);
   });

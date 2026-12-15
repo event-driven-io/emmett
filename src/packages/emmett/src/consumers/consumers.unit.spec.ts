@@ -239,6 +239,7 @@ const testProcessor = (
         state.contexts.push(context);
         return Promise.resolve(options?.startFrom);
       },
+      [Symbol.asyncDispose]: () => Promise.resolve(),
       close: (context: unknown) => {
         state.closes++;
         state.contexts.push(context);
@@ -1010,12 +1011,34 @@ void describe('consumer', () => {
     assertEqual(1, closeHookCalls);
   });
 
+  void it('closes the source and runs the close hook when it leaves an await using block', async () => {
+    const { source, state: sourceState } = testSource([]);
+    const { processor } = testProcessor('a');
+
+    let closeHookCalls = 0;
+    {
+      await using _messageConsumer = testConsumer({
+        source,
+        processors: [processor],
+        hooks: {
+          onClose: () => {
+            closeHookCalls++;
+            return Promise.resolve();
+          },
+        },
+      });
+    }
+
+    assertEqual(1, sourceState.closed);
+    assertEqual(1, closeHookCalls);
+  });
+
   void it('closes a started consumer when the process receives SIGTERM', async () => {
     const { source, state: sourceState } = testSource([]);
     const { processor } = testProcessor('a');
     const closed = asyncAwaiter<void>();
 
-    const messageConsumer = testConsumer({
+    await using messageConsumer = testConsumer({
       source,
       processors: [processor],
       hooks: {
@@ -1025,7 +1048,6 @@ void describe('consumer', () => {
         },
       },
     });
-    onTestFinished(() => messageConsumer.close());
 
     void messageConsumer.start();
     await messageConsumer.whenStarted();

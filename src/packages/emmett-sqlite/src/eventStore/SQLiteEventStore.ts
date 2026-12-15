@@ -24,7 +24,7 @@ import {
   mergeObservability,
   NO_CONCURRENCY_CHECK,
   noopScope,
-  onShutdown,
+  closeable,
   prepareMessagesToAppend,
   systemClock,
   withOperationScope,
@@ -131,7 +131,8 @@ export interface SQLiteEventStore<
     EventStoreSessionFactory<
       SQLiteEventStore<EventStoreDriver>,
       SQLiteEventStoreSessionOptions<EventStoreDriver>
-    > {
+    >,
+    AsyncDisposable {
   appendToStream<
     EventType extends Event,
     EventPayloadType extends Event = EventType,
@@ -294,21 +295,20 @@ export const getSQLiteEventStore = <
   });
   const clock = options.clock ?? systemClock;
 
-  let closing: Promise<void> | undefined;
-  const close = (): Promise<void> => {
-    stopClosingOnShutdown();
-    return (closing ??= collector.instrumentClose(async (scope) => {
-      if (isOwnPool) await pool.close();
+  const storeResource = closeable(
+    () =>
+      collector.instrumentClose(async (scope) => {
+        if (isOwnPool) await pool.close();
 
-      const onClose = options.hooks?.onClose;
-      if (onClose) {
-        await scope.scope(EmmettSpans.eventStore.hooks.onClose, () =>
-          Promise.resolve(onClose()),
-        );
-      }
-    }));
-  };
-  const stopClosingOnShutdown = onShutdown(close, { stage: 'resources' });
+        const onClose = options.hooks?.onClose;
+        if (onClose) {
+          await scope.scope(EmmettSpans.eventStore.hooks.onClose, () =>
+            Promise.resolve(onClose()),
+          );
+        }
+      }),
+    { stage: 'resources' },
+  );
 
   const onBeforeCommitHook = options.hooks?.onBeforeCommit;
 
@@ -628,13 +628,14 @@ export const getSQLiteEventStore = <
         ),
         pool,
         messageStore: eventStore,
-        hooks: storeMigrates
-          ? {
-              onInit: async () => {
-                await ensureSchemaExists();
-              },
-            }
-          : undefined,
+        hooks: {
+          onInit: async () => {
+            if (storeMigrates) await ensureSchemaExists();
+            if (consumerOptions?.hooks?.onInit)
+              await consumerOptions.hooks.onInit();
+          },
+          onClose: consumerOptions?.hooks?.onClose,
+        },
       });
 
       if (consumerOptions?.includeAsyncProjections)
@@ -712,7 +713,7 @@ export const getSQLiteEventStore = <
       );
     },
 
-    close,
+    ...storeResource,
     schema: {
       component: schemaMigrator.component,
       get migrations() {

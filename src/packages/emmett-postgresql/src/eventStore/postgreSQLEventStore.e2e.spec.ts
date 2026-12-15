@@ -233,6 +233,23 @@ void describe('PostgreSQLEventStore', () => {
       });
   });
 
+  void it('closes the store when it leaves an await using block', async () => {
+    let closeHookCalls = 0;
+    {
+      await using _store = getPostgreSQLEventStore({
+        driver: pgEventStoreDriver,
+        connectionString,
+        hooks: {
+          onClose: () => {
+            closeHookCalls++;
+          },
+        },
+      });
+    }
+
+    assertEqual(1, closeHookCalls);
+  });
+
   void it('should create schema only once with session', async () => {
     await eventStore.appendToStream<ShoppingCartEvent>(shoppingCartId, [
       {
@@ -567,7 +584,7 @@ void describe('PostgreSQLEventStore', () => {
 
   void it('should allow events to be processed in the onBeforeCommit hook', async () => {
     const savedEvents: ReadEvent[] = [];
-    const hookedStore = getPostgreSQLEventStore({
+    await using hookedStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString,
       schema: { autoMigration: 'None' },
@@ -577,8 +594,6 @@ void describe('PostgreSQLEventStore', () => {
         },
       },
     });
-
-    onTestFinished(() => hookedStore.close());
 
     await hookedStore.appendToStream<ShoppingCartEvent>(
       `shopping_cart-${uuid()}`,
@@ -1667,7 +1682,7 @@ void describe('PostgreSQLEventStore', () => {
     void it('rolls back a failed nested savepoint without aborting the outer withSession transaction', async () => {
       // Given
       const streamId = `shopping_cart-savepoint-${uuid()}`;
-      const savepointStore = getPostgreSQLEventStore({
+      await using savepointStore = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: pooledDatabase.connectionString,
         connectionOptions: {
@@ -1678,7 +1693,6 @@ void describe('PostgreSQLEventStore', () => {
         },
         schema: { autoMigration: 'None' },
       });
-      onTestFinished(() => savepointStore.close());
 
       // When
       await savepointStore.withSession(

@@ -71,7 +71,7 @@ void describe('SQLite Pongo projection schema configuration', () => {
     withDeadline,
     async () => {
       const streamName = `shopping_cart-${uuid()}`;
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: d1EventStoreDriver,
         database,
         schema: {
@@ -90,8 +90,6 @@ void describe('SQLite Pongo projection schema configuration', () => {
           },
         ],
       });
-
-      onTestFinished(() => eventStore.close());
 
       await eventStore.appendToStream(streamName, [
         { type: 'ProductItemAdded', data: { quantity: 3 } },
@@ -125,7 +123,7 @@ void describe('SQLite Pongo projection schema configuration', () => {
     withDeadline,
     async () => {
       const streamName = `shopping_cart-${uuid()}`;
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: d1EventStoreDriver,
         database,
         schema: {
@@ -139,8 +137,6 @@ void describe('SQLite Pongo projection schema configuration', () => {
           },
         ],
       });
-
-      onTestFinished(() => eventStore.close());
 
       await eventStore.appendToStream(streamName, [
         { type: 'ProductItemAdded', data: { quantity: 2 } },
@@ -164,7 +160,7 @@ void describe('SQLite Pongo projection schema configuration', () => {
     async () => {
       const collectionSchemaName = 'custom_read_models';
       const streamName = `shopping_cart-${uuid()}`;
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: d1EventStoreDriver,
         database,
         schema: {
@@ -181,8 +177,6 @@ void describe('SQLite Pongo projection schema configuration', () => {
           },
         ],
       });
-
-      onTestFinished(() => eventStore.close());
 
       await eventStore.appendToStream(streamName, [
         { type: 'ProductItemAdded', data: { quantity: 4 } },
@@ -294,7 +288,7 @@ void describe('SQLite Pongo projection schema configuration', () => {
     withDeadline,
     async () => {
       const streamName = `shopping_cart-${uuid()}`;
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: d1EventStoreDriver,
         database,
         schema: {
@@ -309,8 +303,6 @@ void describe('SQLite Pongo projection schema configuration', () => {
           },
         ],
       });
-
-      onTestFinished(() => eventStore.close());
 
       await eventStore.appendToStream(streamName, [
         { type: 'ProductItemAdded', data: { quantity: 6 } },
@@ -359,22 +351,19 @@ void describe('SQLite Pongo projection schema configuration', () => {
           ],
         });
 
-      const migrated = eventStore();
-      onTestFinished(() => migrated.close());
+      await using migrated = eventStore();
 
       await migrated.schema.migrate();
 
       await changeCollectionMigrationHash();
 
-      const rejecting = eventStore();
-      onTestFinished(() => rejecting.close());
+      await using rejecting = eventStore();
 
       await assertRejects(rejecting.schema.migrate(), (error: Error) =>
         error.message.includes('Migration hash mismatch'),
       );
 
-      const ignoring = eventStore();
-      onTestFinished(() => ignoring.close());
+      await using ignoring = eventStore();
 
       await ignoring.schema.migrate({ ignoreMigrationHashMismatch: true });
 
@@ -398,7 +387,7 @@ void describe('SQLite Pongo projection schema configuration', () => {
     withDeadline,
     async () => {
       const indexName = 'shopping_cart_summary_items_count_idx';
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: d1EventStoreDriver,
         database,
         schema: {
@@ -424,8 +413,6 @@ void describe('SQLite Pongo projection schema configuration', () => {
           },
         ],
       });
-
-      onTestFinished(() => eventStore.close());
 
       await eventStore.schema.migrate();
 

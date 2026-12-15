@@ -115,11 +115,10 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
           );
           assertDeepEqual(0, beforeRebuild.rows.length);
 
-          const consumer = rebuildPostgreSQLProjections({
+          await using consumer = rebuildPostgreSQLProjections({
             connectionString,
             projection,
           });
-          onTestFinished(() => consumer.close());
 
           // When
           await consumer.start();
@@ -174,13 +173,11 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
               },
             );
 
-          const consumer1 = rebuildPostgreSQLProjections({
+          await using consumer1 = rebuildPostgreSQLProjections({
             connectionString,
             projection,
             pulling: { batchSize: 1 },
           });
-
-          onTestFinished(() => consumer1.close());
 
           await consumer1.start();
 
@@ -200,12 +197,11 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
           reset();
           shouldCrash = false;
 
-          const consumer2 = rebuildPostgreSQLProjections({
+          await using consumer2 = rebuildPostgreSQLProjections({
             connectionString,
             projection,
             pulling: { batchSize: 1 },
           });
-          onTestFinished(() => consumer2.close());
 
           // When
           await consumer2.start();

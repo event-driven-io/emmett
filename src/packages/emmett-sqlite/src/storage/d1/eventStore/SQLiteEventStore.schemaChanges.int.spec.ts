@@ -55,13 +55,12 @@ void describe('SQLite event store schema changes after the user migrated the sch
       const projection = guestStaySummaryProjection(collectionName);
       await migrate(projection);
 
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: d1EventStoreDriver,
         database,
         schema: { autoMigration: 'None', databaseSchemaName },
         projections: [{ type: 'async', projection }],
       });
-      onTestFinished(() => eventStore.close());
 
       const schemaChanges = await schemaChangesDuring(() =>
         projectEvent(eventStore),
@@ -80,13 +79,12 @@ void describe('SQLite event store schema changes after the user migrated the sch
       const projection = guestStaySummaryProjection(collectionName);
       await migrate(projection);
 
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: d1EventStoreDriver,
         database,
         schema: { autoMigration: 'CreateOrUpdate', databaseSchemaName },
         projections: [{ type: 'async', projection }],
       });
-      onTestFinished(() => eventStore.close());
 
       const schemaChanges = await schemaChangesDuring(() =>
         projectEvent(eventStore),
@@ -104,7 +102,7 @@ void describe('SQLite event store schema changes after the user migrated the sch
       const collectionName = 'guest_stay_summary';
       await migrate();
 
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: d1EventStoreDriver,
         database,
         schema: { autoMigration: 'None', databaseSchemaName },
@@ -115,13 +113,11 @@ void describe('SQLite event store schema changes after the user migrated the sch
           },
         ],
       });
-      onTestFinished(() => eventStore.close());
 
-      const consumer = eventStore.consumer<GuestCheckedIn>({
+      await using consumer = eventStore.consumer<GuestCheckedIn>({
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
       });
-      onTestFinished(() => consumer.close());
 
       const schemaChanges = await schemaChangesDuring(() => consumer.start());
 
@@ -137,7 +133,7 @@ void describe('SQLite event store schema changes after the user migrated the sch
       const collectionName = 'guest_stay_summary';
       await migrate();
 
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: d1EventStoreDriver,
         database,
         schema: { autoMigration: 'EnsureMigrated', databaseSchemaName },
@@ -148,13 +144,11 @@ void describe('SQLite event store schema changes after the user migrated the sch
           },
         ],
       });
-      onTestFinished(() => eventStore.close());
 
-      const consumer = eventStore.consumer<GuestCheckedIn>({
+      await using consumer = eventStore.consumer<GuestCheckedIn>({
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
       });
-      onTestFinished(() => consumer.close());
 
       const schemaChanges = await schemaChangesDuring(async () => {
         await assertRejects(
@@ -178,7 +172,7 @@ void describe('SQLite event store schema changes after the user migrated the sch
       const collectionName = 'guest_stay_summary';
       let pendingMigrationNames: string[] = [];
 
-      const eventStore = getSQLiteEventStore({
+      await using eventStore = getSQLiteEventStore({
         driver: d1EventStoreDriver,
         database,
         schema: { autoMigration: 'None', databaseSchemaName },
@@ -189,7 +183,6 @@ void describe('SQLite event store schema changes after the user migrated the sch
           },
         ],
       });
-      onTestFinished(() => eventStore.close());
 
       const schemaChanges = await schemaChangesDuring(async () => {
         const result = await eventStore.schema.migrate({ dryRun: 'diff' });

@@ -47,6 +47,7 @@ import {
 } from '../typing';
 import { systemClock, type Clock } from '../utils/clock';
 import { Scheduler, type ScheduledTask } from '../utils/scheduler';
+import { asyncDisposable } from '../utils/closeable';
 import { onShutdown } from '../utils/lifecycle';
 import { asyncAwaiter } from '../utils/promises';
 import { asyncRetry, type AsyncRetryOptions } from '../utils/retry';
@@ -215,7 +216,7 @@ export type MessageProcessor<
     MessageMetadataType,
     PartialHandlerContext<HandlerContext>
   >;
-};
+} & AsyncDisposable;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyMessageProcessor<MessageType extends AnyMessage = any> =
@@ -1465,7 +1466,7 @@ export const reactor = <
         return stoppedBy(err);
       });
 
-  return {
+  return asyncDisposable({
     // TODO: Consider whether not make it optional or add URN prefix
     id: processorId,
     instanceId,
@@ -1652,7 +1653,7 @@ export const reactor = <
         callerOptions.observabilityScope,
       );
     },
-    close: async (partialOptions) => {
+    close: async (partialOptions?) => {
       partialOptions ??= {};
       await close({
         ...partialOptions,
@@ -1678,7 +1679,7 @@ export const reactor = <
 
       return handleBatch(messages, partialContext);
     },
-  };
+  });
 };
 
 export const projector = <

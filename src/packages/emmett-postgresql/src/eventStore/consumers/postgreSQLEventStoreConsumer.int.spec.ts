@@ -53,6 +53,7 @@ void describe('PostgreSQL event store consumer', () => {
     instanceId: uuid(),
     init: () => Promise.resolve(),
     start: () => Promise.resolve('BEGINNING'),
+    [Symbol.asyncDispose]: () => Promise.resolve(),
     close: () => Promise.resolve(),
     handle: () => Promise.resolve(),
     whenProcessed: () => Promise.resolve(),
@@ -89,6 +90,51 @@ void describe('PostgreSQL event store consumer', () => {
       await consumer.close();
     },
   );
+
+  void it('runs the init and close hooks it was given', async () => {
+    const calls: string[] = [];
+    const consumer = postgreSQLEventStoreConsumer({
+      connectionString,
+      processors: [dummyProcessor],
+      hooks: {
+        onInit: () => {
+          calls.push('init');
+          return Promise.resolve();
+        },
+        onClose: () => {
+          calls.push('close');
+          return Promise.resolve();
+        },
+      },
+    });
+
+    await consumer.init();
+    await consumer.close();
+
+    assertDeepEqual(['init', 'close'], calls);
+  });
+
+  void it('runs the init and close hooks given to a consumer created by the event store', async () => {
+    const calls: string[] = [];
+    const consumer = eventStore.consumer({
+      processors: [dummyProcessor],
+      hooks: {
+        onInit: () => {
+          calls.push('init');
+          return Promise.resolve();
+        },
+        onClose: () => {
+          calls.push('close');
+          return Promise.resolve();
+        },
+      },
+    });
+
+    await consumer.init();
+    await consumer.close();
+
+    assertDeepEqual(['init', 'close'], calls);
+  });
 
   void it(
     'creates not-started consumer if connection string targets not existing PostgreSQL database',
@@ -185,11 +231,10 @@ void describe('PostgreSQL event store consumer', () => {
       'started resolves after successful start',
       withDeadline,
       async () => {
-        const startedConsumer = postgreSQLEventStoreConsumer({
+        await using startedConsumer = postgreSQLEventStoreConsumer({
           connectionString,
           processors: [dummyProcessor],
         });
-        onTestFinished(() => startedConsumer.close());
 
         void startedConsumer.start();
         await startedConsumer.whenStarted();
@@ -201,11 +246,10 @@ void describe('PostgreSQL event store consumer', () => {
       'started rejects if there are no processors',
       withDeadline,
       async () => {
-        const consumerWithoutProcessors = postgreSQLEventStoreConsumer({
+        await using consumerWithoutProcessors = postgreSQLEventStoreConsumer({
           connectionString,
           processors: [],
         });
-        onTestFinished(() => consumerWithoutProcessors.close());
 
         try {
           consumerWithoutProcessors.start().catch(() => {});
@@ -248,7 +292,7 @@ void describe('PostgreSQL event store consumer', () => {
     withDeadline,
     async () => {
       const retried: unknown[] = [];
-      const consumer = postgreSQLEventStoreConsumer({
+      await using consumer = postgreSQLEventStoreConsumer({
         connectionString,
         schema: {
           autoMigration: 'None',
@@ -264,8 +308,6 @@ void describe('PostgreSQL event store consumer', () => {
         },
       });
 
-      onTestFinished(() => consumer.close());
-
       await assertThrowsAsync(() => consumer.start());
 
       assertEqual(2, retried.length);
@@ -276,7 +318,7 @@ void describe('PostgreSQL event store consumer', () => {
     'stops at once on a read that cannot succeed',
     withDeadline,
     async () => {
-      const consumer = postgreSQLEventStoreConsumer({
+      await using consumer = postgreSQLEventStoreConsumer({
         connectionString,
         schema: {
           autoMigration: 'None',
@@ -284,8 +326,6 @@ void describe('PostgreSQL event store consumer', () => {
         },
         processors: [{ ...dummyProcessor, id: uuid(), isActive: true }],
       });
-
-      onTestFinished(() => consumer.close());
 
       await assertThrowsAsync(() => consumer.start());
     },
@@ -296,7 +336,7 @@ void describe('PostgreSQL event store consumer', () => {
     withDeadline,
     async () => {
       const retried: unknown[] = [];
-      const consumer = postgreSQLEventStoreConsumer({
+      await using consumer = postgreSQLEventStoreConsumer({
         connectionString: 'postgresql://postgres:postgres@127.0.0.1:1/postgres',
         schema: { autoMigration: 'None' },
         processors: [{ ...dummyProcessor, id: uuid(), isActive: true }],
@@ -310,8 +350,6 @@ void describe('PostgreSQL event store consumer', () => {
           },
         },
       });
-
-      onTestFinished(() => consumer.close());
 
       await assertThrowsAsync(() => consumer.start());
 

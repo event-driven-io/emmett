@@ -123,7 +123,7 @@ void describe('MongoDB event store started consumer', () => {
       >[] = [];
 
       // When
-      const consumer = mongoDBEventStoreConsumer({
+      await using consumer = mongoDBEventStoreConsumer({
         connectionString,
         processors: [
           inMemoryReactor<NumberRecorded>({
@@ -142,8 +142,6 @@ void describe('MongoDB event store started consumer', () => {
         ],
         clientOptions: { directConnection: true },
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -193,7 +191,7 @@ void describe('MongoDB event store started consumer', () => {
         let shouldThrowRandomError = false;
 
         // When
-        const consumer = mongoDBEventStoreConsumer({
+        await using consumer = mongoDBEventStoreConsumer({
           connectionString,
           processors: [
             inMemoryReactor<NumberRecorded>({
@@ -219,8 +217,6 @@ void describe('MongoDB event store started consumer', () => {
           ],
           clientOptions: { directConnection: true },
         });
-
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -255,7 +251,7 @@ void describe('MongoDB event store started consumer', () => {
       >[] = [];
 
       // When
-      const consumer = mongoDBEventStoreConsumer({
+      await using consumer = mongoDBEventStoreConsumer({
         connectionString,
         processors: [
           inMemoryReactor<GuestStayEvent>({
@@ -275,8 +271,6 @@ void describe('MongoDB event store started consumer', () => {
         ],
         clientOptions: { directConnection: true },
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -1246,7 +1240,7 @@ void describe('MongoDB event store started consumer', () => {
         >[] = [];
 
         // When
-        const consumer = mongoDBEventStoreConsumer({
+        await using consumer = mongoDBEventStoreConsumer({
           connectionString,
           clientOptions: { directConnection: true },
           processors: [
@@ -1265,8 +1259,6 @@ void describe('MongoDB event store started consumer', () => {
             }),
           ],
         });
-
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -2070,12 +2062,11 @@ void describe('MongoDB event store started consumer', () => {
 
         onTestFinished(() => outputs.forEach((o) => o.mockRestore()));
 
-        const consumer = mongoDBEventStoreConsumer({
+        await using consumer = mongoDBEventStoreConsumer({
           connectionString,
           processors: [reactor],
           clientOptions: { directConnection: true },
         });
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 

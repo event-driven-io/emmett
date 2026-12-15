@@ -185,8 +185,13 @@ export const eventStoreDBEventStoreConsumer = <
     batchDeadlineInMs: options.pulling?.batchDeadlineInMs,
     scope: (handler) => handler({ session: { client, messageStore } }),
     hooks: {
+      onInit: options.hooks?.onInit,
       onClose: async () => {
-        if (isOwnClient) await client.dispose();
+        try {
+          if (options.hooks?.onClose) await options.hooks.onClose();
+        } finally {
+          if (isOwnClient) await client.dispose();
+        }
       },
     },
   });

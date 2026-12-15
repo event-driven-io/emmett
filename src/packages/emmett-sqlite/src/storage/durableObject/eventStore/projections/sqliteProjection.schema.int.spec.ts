@@ -79,14 +79,12 @@ void describe('SQLite projection schema', () => {
     'creates the Pongo collection of an async projection when the user migrates the event store schema',
     withDeadline,
     async () => {
-      const store = eventStore({
+      await using store = eventStore({
         schema: { autoMigration: 'None' },
         projections: [
           { type: 'async', projection: shoppingCartProjection(collectionName) },
         ],
       });
-
-      onTestFinished(() => store.close());
 
       await store.schema.migrate();
 
@@ -100,7 +98,7 @@ void describe('SQLite projection schema', () => {
     async () => {
       const failure = new Error('Transient failure');
       let attempts = 0;
-      const store = eventStore({
+      await using store = eventStore({
         schema: { autoMigration: 'None' },
         projections: [
           { type: 'async', projection: shoppingCartProjection(collectionName) },
@@ -112,8 +110,6 @@ void describe('SQLite projection schema', () => {
           },
         },
       });
-
-      onTestFinished(() => store.close());
 
       await assertRejects(store.schema.migrate(), failure);
 
@@ -129,7 +125,7 @@ void describe('SQLite projection schema', () => {
     async () => {
       const tableName = 'product_sales';
       const migrationName = `test:${tableName}:create`;
-      const store = eventStore({
+      await using store = eventStore({
         schema: { autoMigration: 'None' },
         projections: [
           {
@@ -148,8 +144,6 @@ void describe('SQLite projection schema', () => {
         ],
       });
 
-      onTestFinished(() => store.close());
-
       await store.schema.migrate();
 
       assertTrue(await tableExists(pool.execute, tableName));
@@ -164,7 +158,7 @@ void describe('SQLite projection schema', () => {
       const projectionsDatabaseSchemaName = 'read_models';
       const salesTableName = 'product_sales';
       const totalsTableName = 'product_totals';
-      const store = eventStore({
+      await using store = eventStore({
         schema: { autoMigration: 'None', databaseSchemaName: 'events' },
         projections: [
           {
@@ -199,8 +193,6 @@ void describe('SQLite projection schema', () => {
         ],
       });
 
-      onTestFinished(() => store.close());
-
       await store.schema.migrate();
 
       assertTrue(
@@ -231,7 +223,7 @@ void describe('SQLite projection schema', () => {
       const databaseSchemaName = 'events';
       const projectionsDatabaseSchemaName = 'read_models';
       const salesTableName = 'product_sales';
-      const store = eventStore({
+      await using store = eventStore({
         schema: {
           autoMigration: 'None',
           databaseSchemaName,
@@ -262,8 +254,6 @@ void describe('SQLite projection schema', () => {
           },
         ],
       });
-
-      onTestFinished(() => store.close());
 
       await store.schema.migrate();
 
@@ -307,13 +297,11 @@ void describe('SQLite projection schema', () => {
           ],
         });
 
-      const migrated = storeWith(SQL`id TEXT PRIMARY KEY`);
-      onTestFinished(() => migrated.close());
+      await using migrated = storeWith(SQL`id TEXT PRIMARY KEY`);
 
       await migrated.schema.migrate();
 
-      const changed = storeWith(SQL`id TEXT PRIMARY KEY, total INTEGER`);
-      onTestFinished(() => changed.close());
+      await using changed = storeWith(SQL`id TEXT PRIMARY KEY, total INTEGER`);
 
       await assertRejects(changed.schema.migrate(), (error: Error) =>
         error.message.includes('Migration hash mismatch'),
@@ -343,18 +331,17 @@ void describe('SQLite projection schema', () => {
           ],
         });
 
-      const migrated = storeWith(SQL`id TEXT PRIMARY KEY`);
-      onTestFinished(() => migrated.close());
+      await using migrated = storeWith(SQL`id TEXT PRIMARY KEY`);
 
       await migrated.schema.migrate();
 
-      const overridden = storeWith(SQL`id TEXT PRIMARY KEY, total INTEGER`);
-      onTestFinished(() => overridden.close());
+      await using overridden = storeWith(
+        SQL`id TEXT PRIMARY KEY, total INTEGER`,
+      );
 
       await overridden.schema.migrate({ overrideMigrationHashes: true });
 
-      const changed = storeWith(SQL`id TEXT PRIMARY KEY, total INTEGER`);
-      onTestFinished(() => changed.close());
+      await using changed = storeWith(SQL`id TEXT PRIMARY KEY, total INTEGER`);
 
       await changed.schema.migrate();
     },
@@ -364,12 +351,13 @@ void describe('SQLite projection schema', () => {
     'rejects appending events when projection migrations are pending and the store ensures migrations',
     withDeadline,
     async () => {
-      const provisioning = eventStore({ schema: { autoMigration: 'None' } });
-      onTestFinished(() => provisioning.close());
+      await using provisioning = eventStore({
+        schema: { autoMigration: 'None' },
+      });
 
       await provisioning.schema.migrate();
 
-      const store = eventStore({
+      await using store = eventStore({
         schema: { autoMigration: 'EnsureMigrated' },
         projections: [
           {
@@ -378,8 +366,6 @@ void describe('SQLite projection schema', () => {
           },
         ],
       });
-
-      onTestFinished(() => store.close());
 
       await assertRejects(
         store.appendToStream(`shopping_cart-${uuid()}`, [
@@ -479,26 +465,22 @@ void describe('SQLite projection schema', () => {
     'projects events with the async projections registered on the event store',
     withDeadline,
     async () => {
-      const store = eventStore({
+      await using store = eventStore({
         schema: { autoMigration: 'None' },
         projections: [
           { type: 'async', projection: shoppingCartProjection(collectionName) },
         ],
       });
 
-      onTestFinished(() => store.close());
-
       await store.schema.migrate();
       await store.appendToStream(`shopping_cart-${uuid()}`, [
         { type: 'ProductItemAdded', data: { quantity: 1 } },
       ]);
 
-      const consumer = store.consumer<ProductItemAdded>({
+      await using consumer = store.consumer<ProductItemAdded>({
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -643,21 +625,19 @@ void describe('SQLite projection schema', () => {
     'runs the event store async projections next to the processors passed to the consumer when it includes them',
     withDeadline,
     async () => {
-      const store = eventStore({
+      await using store = eventStore({
         schema: { autoMigration: 'None' },
         projections: [
           { type: 'async', projection: shoppingCartProjection(collectionName) },
         ],
       });
 
-      onTestFinished(() => store.close());
-
       await store.schema.migrate();
       await store.appendToStream(`shopping_cart-${uuid()}`, [
         { type: 'ProductItemAdded', data: { quantity: 1 } },
       ]);
 
-      const consumer = store.consumer<ProductItemAdded>({
+      await using consumer = store.consumer<ProductItemAdded>({
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
         processors: [
@@ -667,8 +647,6 @@ void describe('SQLite projection schema', () => {
           }),
         ],
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -721,11 +699,10 @@ void describe('SQLite projection schema', () => {
           ],
           evolve: () => SQL`SELECT 1`,
         });
-        const first = eventStore({
+        await using first = eventStore({
           schema: { autoMigration: 'None', migrations: [migration] },
           projections: [{ type: 'inline', projection }],
         });
-        onTestFinished(() => first.close());
 
         const migrated = await first.schema.migrate();
         assertEqual('app:settings:create', migrated.applied.at(-1)?.name);
@@ -733,10 +710,9 @@ void describe('SQLite projection schema', () => {
         const next = sqlMigration('app:settings:next', [
           SQL`INSERT INTO ${settingsTable()} (id, value) VALUES ('next', 'ready')`,
         ]);
-        const reopened = eventStore({
+        await using reopened = eventStore({
           schema: { autoMigration: 'None', migrations: [migration, next] },
         });
-        onTestFinished(() => reopened.close());
 
         const remigrated = await reopened.schema.migrate();
         assertEqual(1, remigrated.applied.length);
@@ -760,17 +736,15 @@ void describe('SQLite projection schema', () => {
       'handles pending custom migrations on the first read with %s',
       withDeadline,
       async (autoMigration) => {
-        const provisioningStore = eventStore({
+        await using provisioningStore = eventStore({
           schema: { autoMigration: 'None' },
         });
-        onTestFinished(() => provisioningStore.close());
 
         await provisioningStore.schema.migrate();
 
-        const store = eventStore({
+        await using store = eventStore({
           schema: { autoMigration, migrations: [createSettings()] },
         });
-        onTestFinished(() => store.close());
 
         if (autoMigration === 'EnsureMigrated') {
           await assertRejects(
@@ -789,10 +763,9 @@ void describe('SQLite projection schema', () => {
       withDeadline,
       async () => {
         const migration = createSettings();
-        const store = eventStore({
+        await using store = eventStore({
           schema: { autoMigration: 'None', migrations: [migration] },
         });
-        onTestFinished(() => store.close());
 
         const pending = await store.schema.migrate({ dryRun: 'diff' });
         assertTrue(pending.applied.some(({ name }) => name === migration.name));
@@ -812,14 +785,13 @@ void describe('SQLite projection schema', () => {
       withDeadline,
       async () => {
         const migration = createSettings();
-        const first = eventStore({
+        await using first = eventStore({
           schema: { autoMigration: 'None', migrations: [migration] },
         });
-        onTestFinished(() => first.close());
 
         await first.schema.migrate();
 
-        const store = eventStore({
+        await using store = eventStore({
           schema: {
             autoMigration: 'None',
             migrations: [
@@ -829,7 +801,6 @@ void describe('SQLite projection schema', () => {
             ],
           },
         });
-        onTestFinished(() => store.close());
 
         await assertRejects(
           store.schema.migrate(),
@@ -844,7 +815,7 @@ void describe('SQLite projection schema', () => {
       'retries a failed custom migration without retaining its partial changes',
       withDeadline,
       async () => {
-        const store = eventStore({
+        await using store = eventStore({
           schema: {
             autoMigration: 'None',
             migrations: [
@@ -855,7 +826,6 @@ void describe('SQLite projection schema', () => {
             ],
           },
         });
-        onTestFinished(() => store.close());
 
         await assertRejects(
           store.schema.migrate(),
@@ -963,8 +933,7 @@ void describe('SQLite projection schema', () => {
           },
           projections: [{ type: 'inline' as const, projection }],
         };
-        const store = eventStore(options);
-        onTestFinished(() => store.close());
+        await using store = eventStore(options);
 
         const pending = await store.schema.migrate({ dryRun: 'diff' });
         assertTrue(pending.applied.some(({ name }) => name === seed.name));
@@ -994,8 +963,7 @@ void describe('SQLite projection schema', () => {
           ).rows[0]?.value,
         );
 
-        const reopened = eventStore(options);
-        onTestFinished(() => reopened.close());
+        await using reopened = eventStore(options);
 
         const result = await reopened.schema.migrate();
         assertEqual(0, result.applied.length);
@@ -1016,14 +984,13 @@ void describe('SQLite projection schema', () => {
       'handles pending schema components on the first read with %s',
       withDeadline,
       async (autoMigration) => {
-        const provisioningStore = eventStore({
+        await using provisioningStore = eventStore({
           schema: { autoMigration: 'None' },
         });
-        onTestFinished(() => provisioningStore.close());
 
         await provisioningStore.schema.migrate();
 
-        const store = eventStore({
+        await using store = eventStore({
           schema: {
             autoMigration,
             components: [
@@ -1033,7 +1000,6 @@ void describe('SQLite projection schema', () => {
             ],
           },
         });
-        onTestFinished(() => store.close());
 
         if (autoMigration === 'EnsureMigrated') {
           await assertRejects(

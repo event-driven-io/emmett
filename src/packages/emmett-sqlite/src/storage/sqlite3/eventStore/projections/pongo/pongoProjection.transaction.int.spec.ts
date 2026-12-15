@@ -45,16 +45,14 @@ void describe('Pongo projection sharing the event store transaction', () => {
     async () => {
       const collectionName = uniqueCollectionName();
 
-      const migratingStore = storeWith(collectionName, []);
-      onTestFinished(() => migratingStore.close());
+      await using migratingStore = storeWith(collectionName, []);
 
       await migratingStore.appendToStream<ProductItemAdded>(
         `shopping_cart:${uuid()}`,
         [{ type: 'ProductItemAdded', data: { quantity: 1 } }],
       );
 
-      const store = storeWith(collectionName, [failingProjection()]);
-      onTestFinished(() => store.close());
+      await using store = storeWith(collectionName, [failingProjection()]);
 
       const rolledBackStream = `shopping_cart:${uuid()}`;
       await assertRejects(
@@ -78,9 +76,9 @@ void describe('Pongo projection sharing the event store transaction', () => {
     async () => {
       const collectionName = uniqueCollectionName();
       const streamName = `shopping_cart:${uuid()}`;
-      const store = storeWith(collectionName, [nestedTransactionProjection()]);
-
-      onTestFinished(() => store.close());
+      await using store = storeWith(collectionName, [
+        nestedTransactionProjection(),
+      ]);
 
       await store.appendToStream<ProductItemAdded>(streamName, [
         { type: 'ProductItemAdded', data: { quantity: 3 } },
@@ -100,11 +98,9 @@ void describe('Pongo projection sharing the event store transaction', () => {
   void it('lets a projection handler nest a transaction on the event store connection', async () => {
     const collectionName = uniqueCollectionName();
     const streamName = `shopping_cart:${uuid()}`;
-    const store = storeWith(collectionName, [
+    await using store = storeWith(collectionName, [
       nestedConnectionTransactionProjection(),
     ]);
-
-    onTestFinished(() => store.close());
 
     await store.appendToStream<ProductItemAdded>(streamName, [
       { type: 'ProductItemAdded', data: { quantity: 3 } },
@@ -124,21 +120,18 @@ void describe('Pongo projection sharing the event store transaction', () => {
     const collectionName = uniqueCollectionName();
     const streamName = `shopping_cart:${uuid()}`;
 
-    const migratingStore = storeWith(collectionName, []);
-    onTestFinished(() => migratingStore.close());
+    await using migratingStore = storeWith(collectionName, []);
 
     await migratingStore.appendToStream<ProductItemAdded>(
       `shopping_cart:${uuid()}`,
       [{ type: 'ProductItemAdded', data: { quantity: 1 } }],
     );
 
-    const store = storeWith(
+    await using store = storeWith(
       collectionName,
       [nestedConnectionTransactionProjection()],
       { allowNestedTransactions: false },
     );
-
-    onTestFinished(() => store.close());
 
     await assertRejects(
       store.appendToStream<ProductItemAdded>(streamName, [

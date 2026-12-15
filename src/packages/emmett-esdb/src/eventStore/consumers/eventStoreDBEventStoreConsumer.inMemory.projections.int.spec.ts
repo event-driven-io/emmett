@@ -74,13 +74,11 @@ void describe('EventStoreDB event store started consumer', () => {
         });
 
         // When
-        const consumer =
+        await using consumer =
           eventStoreDBEventStoreConsumer<ShoppingCartSummaryEvent>({
             connectionString,
             processors: [inMemoryProcessor],
           });
-
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 
@@ -438,12 +436,10 @@ void describe('EventStoreDB event store started consumer', () => {
           event.metadata.globalPosition === lastEventGlobalPosition,
       });
 
-      const consumer = eventStoreDBEventStoreConsumer({
+      await using consumer = eventStoreDBEventStoreConsumer({
         connectionString,
         processors: [inMemoryProcessor],
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 
@@ -569,11 +565,9 @@ void describe('EventStoreDB event store started consumer', () => {
           event.metadata.globalPosition === lastEventGlobalPosition,
       });
 
-      const consumer = storeWithContextGenerator.consumer({
+      await using consumer = storeWithContextGenerator.consumer({
         processors: [inMemoryProcessor],
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 

@@ -49,11 +49,9 @@ void describe('In-memory event store started consumer', () => {
             appendResult.lastEventGlobalPosition,
         });
 
-        const consumer = eventStore.consumer({
+        await using consumer = eventStore.consumer({
           processors: [inMemoryProcessor],
         });
-
-        onTestFinished(() => consumer.close());
 
         await consumer.start();
 

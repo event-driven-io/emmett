@@ -28,12 +28,11 @@ void describe('MongoDBEventStore on process shutdown', () => {
 
   void it('closes the store when the process receives SIGTERM', async () => {
     const closed = asyncAwaiter();
-    const eventStore = getMongoDBEventStore({
+    await using eventStore = getMongoDBEventStore({
       connectionString: database.connectionString,
       clientOptions: { directConnection: true },
       hooks: { onClose: () => closed.resolve() },
     });
-    onTestFinished(() => eventStore.close());
     await assertCanAppend(eventStore);
 
     process.emit('SIGTERM');

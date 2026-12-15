@@ -83,14 +83,11 @@ void describe('PostgreSQL event store started consumer', () => {
         });
 
         // When
-        const consumer = postgreSQLEventStoreConsumer<ShoppingCartSummaryEvent>(
-          {
+        await using consumer =
+          postgreSQLEventStoreConsumer<ShoppingCartSummaryEvent>({
             connectionString,
             processors: [inMemoryProcessor],
-          },
-        );
-
-        onTestFinished(() => consumer.close());
+          });
 
         await consumer.start();
 
@@ -451,12 +448,10 @@ void describe('PostgreSQL event store started consumer', () => {
           event.metadata.globalPosition === lastEventGlobalPosition,
       });
 
-      const consumer = postgreSQLEventStoreConsumer({
+      await using consumer = postgreSQLEventStoreConsumer({
         connectionString,
         processors: [inMemoryProcessor],
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 

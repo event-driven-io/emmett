@@ -1,6 +1,5 @@
 import {
   consumer,
-  type ConsumerHooks,
   type MessageConsumer,
   type MessageConsumerOptions,
 } from '../../consumers/consumers';
@@ -49,7 +48,6 @@ export type InMemoryEventStoreConsumerOptions<
     ReadEventMetadataWithGlobalPosition
   >;
   messageStore: EventStore;
-  hooks?: ConsumerHooks;
 };
 
 export type InMemoryReactorFactory<

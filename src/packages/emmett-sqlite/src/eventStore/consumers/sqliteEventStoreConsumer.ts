@@ -11,7 +11,6 @@ import {
   type AnyEvent,
   type AnyMessage,
   type AnyRecordedMessageMetadata,
-  type ConsumerHooks,
   type JSONSerializationOptions,
   type Message,
   type MessageConsumer,
@@ -84,7 +83,6 @@ export type SQLiteEventStoreConsumerConnectionOptions<
     ConsumerMessageType,
     ReadEventMetadataWithGlobalPosition
   >;
-  hooks?: Pick<ConsumerHooks, 'onInit'>;
   messageStore?: SQLiteEventStore<Driver>;
 } & PoolOrConnectionOptions<Driver>;
 
@@ -314,7 +312,11 @@ export const sqliteEventStoreConsumer = <
         else await schemaMigrator.migrate();
       },
       onClose: async () => {
-        if (isOwnPool) await pool.close();
+        try {
+          if (options.hooks?.onClose) await options.hooks.onClose();
+        } finally {
+          if (isOwnPool) await pool.close();
+        }
       },
     },
   });

@@ -31,7 +31,7 @@ import {
   mergeObservability,
   NO_CONCURRENCY_CHECK,
   noopScope,
-  onShutdown,
+  closeable,
   prepareMessagesToAppend,
   unknownTag,
   withOperationScope,
@@ -119,7 +119,8 @@ export interface PostgresEventStore
     EventStoreSessionFactory<
       PostgresEventStore,
       PostgreSQLEventStoreSessionOptions
-    > {
+    >,
+    AsyncDisposable {
   appendToStream<
     EventType extends Event,
     EventPayloadType extends Event = EventType,
@@ -422,7 +423,6 @@ export function getPostgreSQLEventStore(
   };
 
   let migrateSchema: Promise<RunSQLMigrationsResult> | undefined = undefined;
-  let closing: Promise<void> | undefined;
 
   const autoGenerateSchema =
     options.schema?.autoMigration === undefined ||
@@ -473,20 +473,20 @@ export function getPostgreSQLEventStore(
   });
   const clock = options.clock ?? systemClock;
 
-  const close = (): Promise<void> => {
-    stopClosingOnShutdown();
-    return (closing ??= collector.instrumentClose(async (scope) => {
-      if (isOwnPool) await pool.close();
+  const storeResource = closeable(
+    () =>
+      collector.instrumentClose(async (scope) => {
+        if (isOwnPool) await pool.close();
 
-      const onClose = options.hooks?.onClose;
-      if (onClose) {
-        await scope.scope(EmmettSpans.eventStore.hooks.onClose, () =>
-          Promise.resolve(onClose()),
-        );
-      }
-    }));
-  };
-  const stopClosingOnShutdown = onShutdown(close, { stage: 'resources' });
+        const onClose = options.hooks?.onClose;
+        if (onClose) {
+          await scope.scope(EmmettSpans.eventStore.hooks.onClose, () =>
+            Promise.resolve(onClose()),
+          );
+        }
+      }),
+    { stage: 'resources' },
+  );
 
   const migrate = async (
     migrationOptions?: Omit<SchemaComponentMigrateOptions, 'execute'>,
@@ -840,13 +840,14 @@ export function getPostgreSQLEventStore(
          * specific, so it is read back out of the pg connection context.
          */
         connectionString: dumboOptions.connectionString,
-        hooks: storeMigrates
-          ? {
-              onInit: async () => {
-                await ensureSchemaExists();
-              },
-            }
-          : undefined,
+        hooks: {
+          onInit: async () => {
+            if (storeMigrates) await ensureSchemaExists();
+            if (consumerOptions?.hooks?.onInit)
+              await consumerOptions.hooks.onInit();
+          },
+          onClose: consumerOptions?.hooks?.onClose,
+        },
       });
 
       if (consumerOptions?.includeAsyncProjections)
@@ -864,7 +865,7 @@ export function getPostgreSQLEventStore(
       return consumer;
     },
 
-    close,
+    ...storeResource,
 
     async withSession<T = unknown>(
       callback: (session: EventStoreSession<PostgresEventStore>) => Promise<T>,

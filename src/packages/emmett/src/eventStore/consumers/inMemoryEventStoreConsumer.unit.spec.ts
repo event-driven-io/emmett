@@ -58,6 +58,7 @@ void describe('In-memory event store consumer', () => {
     instanceId: uuid(),
     init: () => Promise.resolve(),
     start: () => Promise.resolve('BEGINNING'),
+    [Symbol.asyncDispose]: () => Promise.resolve(),
     close: () => Promise.resolve(),
     handle: () => Promise.resolve(),
     isActive: false,

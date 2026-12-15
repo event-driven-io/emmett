@@ -61,12 +61,10 @@ void describe('Fastify logger', () => {
       silent: log(),
       child: () => loggerInstance,
     };
-    const app = await getApplication({
+    await using app = await getApplication({
       serverOptions: { loggerInstance },
       registerRoutes: registerTraceRoute,
     });
-
-    onTestFinished(() => app.close());
 
     await app.inject({ method: 'GET', url: '/trace' });
 

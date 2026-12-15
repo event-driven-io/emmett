@@ -358,7 +358,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
           tableName: schemaName('emmett_migrations'),
         },
       } satisfies EventStoreDatabaseSchemaOptions;
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
         schema: {
@@ -366,8 +366,6 @@ void describe('createEventStoreSchema with configured database schemas', () => {
           ...schemaOptions,
         },
       });
-
-      onTestFinished(() => store.close());
 
       const dryRunResult = await store.schema.migrate({ dryRun });
 
@@ -421,7 +419,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
     const eventSchemaName = schemaName('events');
     const beforeHookTable = schemaName('before_hook_table');
     const afterHookTable = schemaName('after_hook_table');
-    const store = getPostgreSQLEventStore({
+    await using store = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: connectionString,
       schema: { autoMigration: 'None', databaseSchemaName: eventSchemaName },
@@ -439,8 +437,6 @@ void describe('createEventStoreSchema with configured database schemas', () => {
       },
     });
 
-    onTestFinished(() => store.close());
-
     await store.schema.migrate({ dryRun: 'transactional' });
 
     assertFalse(await tableExists(pool.execute, beforeHookTable));
@@ -450,7 +446,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
 
   void it('does not run schema hooks when the user runs a diff dry run', async () => {
     let hookCalls = 0;
-    const store = getPostgreSQLEventStore({
+    await using store = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: connectionString,
       schema: {
@@ -467,8 +463,6 @@ void describe('createEventStoreSchema with configured database schemas', () => {
       },
     });
 
-    onTestFinished(() => store.close());
-
     await store.schema.migrate({ dryRun: 'diff' });
 
     assertEqual(0, hookCalls);
@@ -476,7 +470,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
 
   void it('rejects operations when the user requires an already migrated schema and it is not migrated', async () => {
     const eventSchemaName = schemaName('events');
-    const store = getPostgreSQLEventStore({
+    await using store = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: connectionString,
       schema: {
@@ -484,8 +478,6 @@ void describe('createEventStoreSchema with configured database schemas', () => {
         databaseSchemaName: eventSchemaName,
       },
     });
-
-    onTestFinished(() => store.close());
 
     await assertThrowsAsync(
       () => store.readStream(`shopping_cart-${uuid()}`),
@@ -496,7 +488,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
 
   void it('stores and reads events when the user requires an already migrated schema and migrated it first', async () => {
     const streamName = `shopping_cart-${uuid()}`;
-    const store = getPostgreSQLEventStore({
+    await using store = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: connectionString,
       schema: {
@@ -504,8 +496,6 @@ void describe('createEventStoreSchema with configured database schemas', () => {
         databaseSchemaName: schemaName('events'),
       },
     });
-
-    onTestFinished(() => store.close());
 
     await store.schema.migrate();
 
@@ -560,7 +550,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
   void it('stores and reads events from the schema configured by the user', async () => {
     const configuredSchemaName = 'configured_runtime';
     const streamName = `shopping_cart-${uuid()}`;
-    const eventStore = getPostgreSQLEventStore({
+    await using eventStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: connectionString,
       schema: {
@@ -568,8 +558,6 @@ void describe('createEventStoreSchema with configured database schemas', () => {
         databaseSchemaName: configuredSchemaName,
       },
     });
-
-    onTestFinished(() => eventStore.close());
 
     const appendResult = await eventStore.appendToStream(streamName, [
       {
@@ -597,7 +585,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
       const migrationSchemaName = nameWith('infrastructure');
       const migrationTableName = nameWith('emmett_migrations');
       const streamName = `shopping_cart-${uuid()}`;
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
         schema: {
@@ -609,8 +597,6 @@ void describe('createEventStoreSchema with configured database schemas', () => {
           },
         },
       });
-
-      onTestFinished(() => store.close());
 
       await store.appendToStream(streamName, [
         {
@@ -813,7 +799,7 @@ void describe('createEventStoreSchema sharing a database with a configured schem
     const configuredSchemaName = schemaName('events');
     const streamName = `shopping_cart-${uuid()}`;
 
-    const configuredStore = getPostgreSQLEventStore({
+    await using configuredStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: connectionString,
       schema: {
@@ -821,8 +807,6 @@ void describe('createEventStoreSchema sharing a database with a configured schem
         databaseSchemaName: configuredSchemaName,
       },
     });
-
-    onTestFinished(() => configuredStore.close());
 
     await configuredStore.appendToStream(streamName, [
       {
@@ -837,13 +821,11 @@ void describe('createEventStoreSchema sharing a database with a configured schem
       },
     ]);
 
-    const defaultStore = getPostgreSQLEventStore({
+    await using defaultStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString: connectionString,
       schema: { autoMigration: 'CreateOrUpdate' },
     });
-
-    onTestFinished(() => defaultStore.close());
 
     await defaultStore.appendToStream(streamName, [
       {

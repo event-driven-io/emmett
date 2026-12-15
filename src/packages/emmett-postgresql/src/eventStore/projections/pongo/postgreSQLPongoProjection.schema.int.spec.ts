@@ -58,7 +58,7 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
       const collectionName = schemaName('shopping_cart_summary');
       const streamName = `shopping_cart:${uuid()}`;
 
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
         schema: {
@@ -77,8 +77,6 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
           },
         ],
       });
-
-      onTestFinished(() => store.close());
 
       await store.appendToStream(streamName, [
         { type: 'ProductItemAdded', data: { quantity: 3 } },
@@ -107,7 +105,7 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
       async () => {
         const projectionSchemaName = schemaName('read_models');
         const collectionName = schemaName('shopping_cart_summary');
-        const store = getPostgreSQLEventStore({
+        await using store = getPostgreSQLEventStore({
           driver: pgEventStoreDriver,
           connectionString: connectionString,
           schema: {
@@ -122,8 +120,6 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
             },
           ],
         });
-
-        onTestFinished(() => store.close());
 
         await store.schema.migrate({ dryRun });
 
@@ -141,7 +137,7 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
       const eventSchemaName = schemaName('events');
       const projectionSchemaName = schemaName('read_models');
       const collectionName = schemaName('shopping_cart_summary');
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
         schema: {
@@ -168,8 +164,6 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
         ],
       });
 
-      onTestFinished(() => store.close());
-
       await assertRejects(
         store.schema.migrate(),
         (error) =>
@@ -195,7 +189,7 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
       const collectionSchemaName = schemaName('custom_read_models');
       const collectionName = schemaName('shopping_cart_summary');
       const streamName = `shopping_cart:${uuid()}`;
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
         schema: {
@@ -212,8 +206,6 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
           },
         ],
       });
-
-      onTestFinished(() => store.close());
 
       await store.appendToStream(streamName, [
         { type: 'ProductItemAdded', data: { quantity: 4 } },
@@ -243,7 +235,7 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
       const collectionName = tableNameRequiringQuotes('Shopping-Cart-Summary');
       const streamName = `shopping_cart:${uuid()}`;
 
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
         schema: {
@@ -262,8 +254,6 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
           },
         ],
       });
-
-      onTestFinished(() => store.close());
 
       await store.appendToStream(streamName, [
         { type: 'ProductItemAdded', data: { quantity: 7 } },
@@ -297,7 +287,7 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
         const collectionName = schemaName('shopping_cart_summary');
         const streamName = `shopping_cart:${uuid()}`;
 
-        const store = getPostgreSQLEventStore({
+        await using store = getPostgreSQLEventStore({
           driver: pgEventStoreDriver,
           connectionString: connectionString,
           schema: {
@@ -316,8 +306,6 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
             },
           ],
         });
-
-        onTestFinished(() => store.close());
 
         await store.appendToStream(streamName, [
           { type: 'ProductItemAdded', data: { quantity: 8 } },
@@ -392,7 +380,7 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
       const collectionName = schemaName('shopping_cart_summary');
       const streamName = `shopping_cart:${uuid()}`;
 
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
         schema: {
@@ -406,8 +394,6 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
           },
         ],
       });
-
-      onTestFinished(() => store.close());
 
       await store.appendToStream(streamName, [
         { type: 'ProductItemAdded', data: { quantity: 2 } },
@@ -463,7 +449,7 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
       const projectionSchemaName = schemaName('read_models');
       const collectionName = schemaName('shopping_cart_summary');
       const streamName = `shopping_cart:${uuid()}`;
-      const store = getPostgreSQLEventStore({
+      await using store = getPostgreSQLEventStore({
         driver: pgEventStoreDriver,
         connectionString: connectionString,
         schema: {
@@ -478,8 +464,6 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
           },
         ],
       });
-
-      onTestFinished(() => store.close());
 
       await store.appendToStream(streamName, [
         { type: 'ProductItemAdded', data: { quantity: 6 } },
@@ -529,8 +513,7 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
           ],
         });
 
-      const migrated = eventStore();
-      onTestFinished(() => migrated.close());
+      await using migrated = eventStore();
 
       await migrated.schema.migrate();
 
@@ -540,15 +523,13 @@ void describe('PostgreSQL Pongo projection schema configuration', () => {
         collectionName,
       );
 
-      const rejecting = eventStore();
-      onTestFinished(() => rejecting.close());
+      await using rejecting = eventStore();
 
       await assertRejects(rejecting.schema.migrate(), (error: Error) =>
         error.message.includes('Migration hash mismatch'),
       );
 
-      const ignoring = eventStore();
-      onTestFinished(() => ignoring.close());
+      await using ignoring = eventStore();
 
       await ignoring.schema.migrate({ ignoreMigrationHashMismatch: true });
 

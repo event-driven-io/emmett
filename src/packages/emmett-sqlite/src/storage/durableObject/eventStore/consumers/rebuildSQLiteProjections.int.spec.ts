@@ -17,7 +17,7 @@ import {
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { v4 as uuid } from 'uuid';
-import { aroundEach, describe, it, onTestFinished } from 'vitest';
+import { aroundEach, describe, it } from 'vitest';
 import { durableObjectEventStoreDriver } from '../..';
 import type {
   ProductItemAdded,
@@ -105,13 +105,11 @@ void describe('Rebuilding SQLite projections', () => {
     );
 
     // When
-    const consumer = rebuildSQLiteProjections({
+    await using consumer = rebuildSQLiteProjections({
       driver: durableObjectEventStoreDriver,
       storage,
       projection: shoppingCartsSummaryProjectionNew,
     });
-
-    onTestFinished(() => consumer.close());
 
     await consumer.start();
 
@@ -141,7 +139,7 @@ void describe('Rebuilding SQLite projections', () => {
     );
 
     // When
-    const consumer = rebuildSQLiteProjections({
+    await using consumer = rebuildSQLiteProjections({
       driver: durableObjectEventStoreDriver,
       storage,
       projections: [
@@ -149,8 +147,6 @@ void describe('Rebuilding SQLite projections', () => {
         otherShoppingCartsSummaryProjectionNew,
       ],
     });
-
-    onTestFinished(() => consumer.close());
 
     await consumer.start();
 
@@ -184,13 +180,11 @@ void describe('Rebuilding SQLite projections', () => {
         await eventStore.appendToStream(streamName, events);
 
       // When
-      const consumer = rebuildSQLiteProjections({
+      await using consumer = rebuildSQLiteProjections({
         driver: durableObjectEventStoreDriver,
         storage,
         projection: shoppingCartsSummaryProjectionNew,
       });
-
-      onTestFinished(() => consumer.close());
 
       await consumer.start();
 

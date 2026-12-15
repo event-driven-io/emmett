@@ -110,7 +110,7 @@ void describe('mongoDB event store consumer', () => {
     const { source } = borrowedSource([messageAt(1), messageAt(2)]);
     const handled: NumberRecorded[] = [];
 
-    const consumer = mongoDBEventStoreConsumer<NumberRecorded>({
+    await using consumer = mongoDBEventStoreConsumer<NumberRecorded>({
       connectionString,
       source,
       until: { noMessagesLeft: true },
@@ -123,8 +123,6 @@ void describe('mongoDB event store consumer', () => {
         }),
       ],
     });
-
-    onTestFinished(() => consumer.close());
 
     await consumer.start();
 
