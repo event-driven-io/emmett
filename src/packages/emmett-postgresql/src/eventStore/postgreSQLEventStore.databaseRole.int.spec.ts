@@ -302,6 +302,17 @@ void describe('PostgreSQL event store used by a database role that cannot create
     return url.toString();
   };
 
+  const serverLogged = (marker: string): Promise<void> =>
+    new Promise((resolve) => {
+      const onLogged = () => {
+        if (!loggedText.includes(marker)) return;
+        containerLogs.off('data', onLogged);
+        resolve();
+      };
+      containerLogs.on('data', onLogged);
+      onLogged();
+    });
+
   const ddlSentBy = async (
     roleConnectionString: string,
     action: () => Promise<void>,
@@ -320,10 +331,7 @@ void describe('PostgreSQL event store used by a database role that cannot create
       await role.close();
     }
 
-    const deadline = Date.now() + 10000;
-    while (!loggedText.includes(endMarker) && Date.now() < deadline)
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    assertTrue(loggedText.includes(endMarker));
+    await serverLogged(endMarker);
 
     return loggedText
       .slice(loggedText.indexOf(startMarker), loggedText.indexOf(endMarker))

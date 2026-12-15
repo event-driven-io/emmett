@@ -7,6 +7,7 @@ import {
 import { systemClock, type Clock } from '../utils/clock';
 import type { AnyReadEventMetadata, Message } from '../typing';
 import { delayOrAbort, type AsyncRetryOptions } from '../utils';
+import type { Scheduler } from '../utils/scheduler';
 import type {
   MessageSource,
   MessageSourceMessage,
@@ -45,6 +46,7 @@ type ConsumerRetryOptions = {
   retryOptions?: AsyncRetryOptions;
   onRetry?: (error: unknown, attempt: number) => void;
   clock?: Clock;
+  scheduler?: Scheduler;
 };
 
 const consumerRetry = ({
@@ -52,6 +54,7 @@ const consumerRetry = ({
   retryOptions: options,
   onRetry,
   clock = systemClock,
+  scheduler,
 }: ConsumerRetryOptions) => {
   const retryOptions = options ?? DefaultConsumerReadRetryOptions;
   const shouldRetryError = retryOptions.shouldRetryError ?? (() => true);
@@ -86,6 +89,7 @@ const consumerRetry = ({
         signal,
         {
           unref: retryOptions.unref,
+          scheduler,
         },
       );
     },

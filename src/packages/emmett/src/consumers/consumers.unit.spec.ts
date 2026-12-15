@@ -32,7 +32,8 @@ import {
 } from '../observability';
 import { reactor } from '../processors';
 import { DefaultMessageHandlerRetryOptions } from '../typing';
-import { NoRetries } from '../utils';
+import { asyncAwaiter, NoRetries } from '../utils';
+import { Scheduler } from '../utils/scheduler';
 import type {
   AnyEvent,
   AnyMessage,
@@ -578,12 +579,14 @@ void describe('consumer', () => {
       type PaymentConfirmed = Event<'PaymentConfirmed', { paymentId: string }>;
       const eventStore = getInMemoryEventStore();
       const forwarded: string[] = [];
+      const paymentForwarded = asyncAwaiter();
       let brokerCalls = 0;
       let auditCalls = 0;
       const forwardToBroker = (message: PaymentConfirmed) => {
         if (++brokerCalls <= 4)
           return Promise.reject(new TransientError('The broker is down'));
         forwarded.push(message.data.paymentId);
+        paymentForwarded.resolve();
         return Promise.resolve();
       };
       const audit = () => {
@@ -621,9 +624,7 @@ void describe('consumer', () => {
       await eventStore.appendToStream<PaymentConfirmed>('payment-1', [
         { type: 'PaymentConfirmed', data: { paymentId: 'payment-1' } },
       ]);
-      await vi.waitFor(() => assertDeepEqual(forwarded, ['payment-1']), {
-        timeout: 5_000,
-      });
+      await paymentForwarded.wait;
 
       // Then
       assertEqual(brokerCalls, 5);
@@ -740,37 +741,33 @@ void describe('consumer', () => {
   });
 
   void it('hands over a message that arrived alone once the batch deadline passes', async () => {
-    vi.useFakeTimers();
+    const scheduler = Scheduler.fixed();
+    const { source } = testSource([messageAt('1')]);
+    const { processor, state } = testProcessor('a');
 
-    try {
-      const { source } = testSource([messageAt('1')]);
-      const { processor, state } = testProcessor('a');
+    const messageConsumer = testConsumer({
+      source,
+      processors: [processor],
+      batchSize: 100,
+      batchDeadlineInMs: 50,
+      scheduler,
+    });
 
-      const messageConsumer = testConsumer({
-        source,
-        processors: [processor],
-        batchSize: 100,
-        batchDeadlineInMs: 50,
-      });
+    void messageConsumer.start();
+    await messageConsumer.whenStarted();
 
-      void messageConsumer.start();
-      await messageConsumer.whenStarted();
+    await scheduler.advanceBy(49);
 
-      await vi.advanceTimersByTimeAsync(49);
+    assertDeepEqual(state.handled, []);
 
-      assertDeepEqual(state.handled, []);
+    await scheduler.advanceBy(1);
 
-      await vi.advanceTimersByTimeAsync(1);
+    assertDeepEqual(
+      state.handled.flat().map((m) => m.metadata.checkpoint),
+      [ProcessorCheckpoint('1')],
+    );
 
-      assertDeepEqual(
-        state.handled.flat().map((m) => m.metadata.checkpoint),
-        [ProcessorCheckpoint('1')],
-      );
-
-      await messageConsumer.stop();
-    } finally {
-      vi.useRealTimers();
-    }
+    await messageConsumer.stop();
   });
 
   void it('reports started as soon as messages appended from now on will be picked up', async () => {
@@ -1177,6 +1174,7 @@ void describe('consumer reading the source again', () => {
       { messages: [], error: new TransientError('Lost') },
     ]);
     const { processor } = testProcessor('a');
+    const firstReadFailed = asyncAwaiter();
     const consumer = testConsumer({
       source,
       processors: [processor],
@@ -1184,13 +1182,13 @@ void describe('consumer reading the source again', () => {
         retryOptions: {
           ...DefaultConsumerReadRetryOptions,
           minTimeout: 60_000,
+          onRetry: () => firstReadFailed.resolve(),
         },
       },
     });
 
     const started = consumer.start();
-    await consumer.whenStarted();
-    await vi.waitFor(() => assertEqual(reads.length, 1));
+    await firstReadFailed.wait;
 
     await consumer.stop();
     await started;

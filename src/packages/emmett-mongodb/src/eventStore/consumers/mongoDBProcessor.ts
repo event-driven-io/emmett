@@ -282,6 +282,8 @@ export const mongoDBWorkflowProcessor = <
   const hooks: ProcessorHooks<HandlerContext> = {
     ...(options.hooks ?? {}),
     onClose: connection.onClose(options.hooks?.onClose),
+    onLockRenewed: options.hooks?.onLockRenewed,
+    onLockTakenOver: options.hooks?.onLockTakenOver,
   };
 
   return workflowProcessor({
@@ -318,6 +320,8 @@ export const mongoDBProjector = <EventType extends Event = Event>(
     onInit: options.hooks?.onInit,
     onStart: options.hooks?.onStart,
     onClose: connection.onClose(options.hooks?.onClose),
+    onLockRenewed: options.hooks?.onLockRenewed,
+    onLockTakenOver: options.hooks?.onLockTakenOver,
   };
 
   return projector<
@@ -353,6 +357,8 @@ export const changeStreamReactor = <
   const hooks = {
     onStart: options.hooks?.onStart,
     onClose: connection.onClose(options.hooks?.onClose),
+    onLockRenewed: options.hooks?.onLockRenewed,
+    onLockTakenOver: options.hooks?.onLockTakenOver,
   };
 
   return reactor({

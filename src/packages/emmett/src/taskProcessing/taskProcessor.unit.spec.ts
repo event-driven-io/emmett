@@ -7,8 +7,10 @@ import {
   heapUsedAfterCollecting,
   retainedIndexes,
 } from '../testing/garbageCollection.testHelpers';
-import { systemClock } from '../utils/clock';
-import { taskProcessor, type TaskProcessor, type Task } from './taskProcessor';
+import { Clock } from '../utils/clock';
+import { Scheduler } from '../utils/scheduler';
+import { taskProcessor, type Task, type TaskProcessor } from './taskProcessor';
+import { gatedWork } from './gatedWork.testHelpers';
 
 describe('TaskProcessor', () => {
   let processor: TaskProcessor;
@@ -20,7 +22,7 @@ describe('TaskProcessor', () => {
     });
   });
 
-  it('should enqueue and process a task', async () => {
+  it('runs an enqueued task and resolves with its result', async () => {
     const task: Task<string> = ({ release }: { release: () => void }) => {
       release();
       return Promise.resolve('Task should be processed successfully');
@@ -30,68 +32,53 @@ describe('TaskProcessor', () => {
     assert.ok(result, 'Task should be processed successfully');
   });
 
-  it('should process multiple tasks concurrently', async () => {
-    const taskResults: string[] = [];
+  it('runs a second task while the first one still runs when two tasks may be active', async () => {
+    const log: string[] = [];
+    const first = gatedWork('first', log);
+    const second = gatedWork('second', log);
+
     const tasks = [
-      processor.enqueue(async ({ release }) => {
-        await new Promise((resolve) => setTimeout(resolve, 100)); // Simulate task work
-        taskResults.push('Task 1 completed');
-        release();
-      }),
-      processor.enqueue(async ({ release }) => {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        taskResults.push('Task 2 completed');
-        release();
-      }),
+      processor.enqueue(first.work),
+      processor.enqueue(second.work),
     ];
 
+    assert.deepStrictEqual(log, ['first started', 'second started']);
+
+    first.finish();
+    second.finish();
     await Promise.all(tasks);
-
-    assert.deepStrictEqual(
-      taskResults,
-      ['Task 1 completed', 'Task 2 completed'],
-      'All tasks should be processed concurrently',
-    );
   });
 
-  it('should process queued tasks once active tasks are completed', async () => {
-    const tasks: string[] = [];
+  it('starts a waiting task once one of the two active tasks finished', async () => {
+    const log: string[] = [];
+    const first = gatedWork('first', log);
+    const second = gatedWork('second', log);
+    const waiting = gatedWork('waiting', log);
 
-    // Enqueue 2 active tasks
-    const task1 = processor.enqueue(async ({ release }) => {
-      await new Promise((resolve) => setTimeout(resolve, 200)); // Simulate task work
-      tasks.push('Task 1 completed');
-      release();
-    });
-
-    const task2 = processor.enqueue(async ({ release }) => {
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      tasks.push('Task 2 completed');
-      release();
-    });
-
-    // Enqueue a queued task, should only process after one of the above tasks finishes
-    const queuedTask = processor.enqueue(({ release }) => {
-      tasks.push('Queued Task completed');
-      release();
-      return Promise.resolve();
-    });
-
-    await Promise.all([task1, task2, queuedTask]);
-
-    const expected = [
-      'Task 1 completed',
-      'Task 2 completed',
-      'Queued Task completed',
+    const tasks = [
+      processor.enqueue(first.work),
+      processor.enqueue(second.work),
+      processor.enqueue(waiting.work),
     ];
 
-    assert.ok(
-      tasks.every((task) => expected.includes(task)),
-      'Queued task should be processed after active tasks are completed',
-    );
+    assert.deepStrictEqual(log, ['first started', 'second started']);
+
+    first.finish();
+    await waiting.started;
+
+    assert.deepStrictEqual(log, [
+      'first started',
+      'second started',
+      'first finished',
+      'waiting started',
+    ]);
+
+    second.finish();
+    waiting.finish();
+    await Promise.all(tasks);
   });
 
-  it('should process tasks in FIFO order without taskGroupId', async () => {
+  it('runs ungrouped tasks in the order they were enqueued', async () => {
     const taskResults: string[] = [];
     const tasks = [
       processor.enqueue(async ({ release }) => {
@@ -120,94 +107,74 @@ describe('TaskProcessor', () => {
     );
   });
 
-  it('should process tasks with taskGroupId sequentially', async () => {
-    const taskResults: string[] = [];
+  it('runs tasks of the same group one after another, in the order they were enqueued', async () => {
+    const log: string[] = [];
+    const first = gatedWork('group 1 first', log);
+    const second = gatedWork('group 1 second', log);
+
     const tasks = [
-      processor.enqueue(
-        async ({ release }) => {
-          taskResults.push('Group 1 - Task 1');
-          release();
-          return Promise.resolve();
-        },
-        { taskGroupId: 'group1' },
-      ),
-      processor.enqueue(
-        async ({ release }) => {
-          taskResults.push('Group 1 - Task 2');
-          release();
-          return Promise.resolve();
-        },
-        { taskGroupId: 'group1' },
-      ),
+      processor.enqueue(first.work, { taskGroupId: 'group1' }),
+      processor.enqueue(second.work, { taskGroupId: 'group1' }),
     ];
 
+    assert.deepStrictEqual(log, ['group 1 first started']);
+
+    first.finish();
+    await second.started;
+    second.finish();
     await Promise.all(tasks);
 
-    assert.deepStrictEqual(
-      taskResults,
-      ['Group 1 - Task 1', 'Group 1 - Task 2'],
-      'Tasks with the same taskGroupId should be processed sequentially',
-    );
+    assert.deepStrictEqual(log, [
+      'group 1 first started',
+      'group 1 first finished',
+      'group 1 second started',
+      'group 1 second finished',
+    ]);
   });
 
-  it('should process tasks from different taskGroupIds concurrently', async () => {
-    const taskResults: string[] = [];
+  it('runs a task of another group ahead of a task that waits for its own group', async () => {
+    const log: string[] = [];
+    const first = gatedWork('group 1 first', log);
+    const second = gatedWork('group 1 second', log);
+    const otherGroup = gatedWork('group 2', log);
+
     const tasks = [
-      processor.enqueue(
-        async ({ release }) => {
-          await new Promise((resolve) => setTimeout(resolve, 100)); // Simulate work
-          taskResults.push('Group 1 - Task 1');
-          release();
-        },
-        { taskGroupId: 'group1' },
-      ),
-      processor.enqueue(
-        async ({ release }) => {
-          await new Promise((resolve) => setTimeout(resolve, 100));
-          taskResults.push('Group 2 - Task 1');
-          release();
-        },
-        { taskGroupId: 'group2' },
-      ),
+      processor.enqueue(first.work, { taskGroupId: 'group1' }),
+      processor.enqueue(second.work, { taskGroupId: 'group1' }),
+      processor.enqueue(otherGroup.work, { taskGroupId: 'group2' }),
     ];
 
-    await Promise.all(tasks);
+    assert.deepStrictEqual(log, ['group 1 first started', 'group 2 started']);
 
-    assert.deepStrictEqual(
-      taskResults.sort(), // Sorting because concurrent order may vary
-      ['Group 1 - Task 1', 'Group 2 - Task 1'],
-      'Tasks with different taskGroupIds should be processed concurrently',
-    );
+    first.finish();
+    await second.started;
+    second.finish();
+    otherGroup.finish();
+    await Promise.all(tasks);
   });
 
-  it('should process ungrouped tasks concurrently with grouped tasks', async () => {
-    const taskResults: string[] = [];
+  it('runs an ungrouped task ahead of a task that waits for its own group', async () => {
+    const log: string[] = [];
+    const first = gatedWork('group 1 first', log);
+    const second = gatedWork('group 1 second', log);
+    const ungrouped = gatedWork('ungrouped', log);
+
     const tasks = [
-      processor.enqueue(
-        async ({ release }) => {
-          await new Promise((resolve) => setTimeout(resolve, 100)); // Simulate work
-          taskResults.push('Grouped Task');
-          release();
-        },
-        { taskGroupId: 'group1' },
-      ),
-      processor.enqueue(async ({ release }) => {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        taskResults.push('Ungrouped Task');
-        release();
-      }),
+      processor.enqueue(first.work, { taskGroupId: 'group1' }),
+      processor.enqueue(second.work, { taskGroupId: 'group1' }),
+      processor.enqueue(ungrouped.work),
     ];
 
-    await Promise.all(tasks);
+    assert.deepStrictEqual(log, ['group 1 first started', 'ungrouped started']);
 
-    assert.deepStrictEqual(
-      taskResults.sort(),
-      ['Grouped Task', 'Ungrouped Task'],
-      'Ungrouped tasks should be processed concurrently with grouped tasks',
-    );
+    first.finish();
+    await second.started;
+    second.finish();
+    ungrouped.finish();
+    await Promise.all(tasks);
   });
 
-  it('should respect queue size limit and reject tasks when exceeded', async () => {
+  it('rejects a task enqueued when the queue is already full', async () => {
     const tasks = [
       processor.enqueue(({ release }) => {
         release();
@@ -241,213 +208,6 @@ describe('TaskProcessor', () => {
       /Too many pending tasks/,
       'Should reject tasks when queue size is exceeded',
     );
-  });
-
-  it('should process tasks from blocked groups in FIFO order after unblocking', async () => {
-    const taskResults: string[] = [];
-    const tasks = [
-      processor.enqueue(
-        async ({ release }) => {
-          taskResults.push('Group 1 - Task 1');
-          await new Promise((resolve) => setTimeout(resolve, 200));
-          release();
-        },
-        { taskGroupId: 'group1' },
-      ),
-      processor.enqueue(
-        async ({ release }) => {
-          taskResults.push('Group 1 - Task 2');
-          release();
-          return Promise.resolve();
-        },
-        { taskGroupId: 'group1' },
-      ),
-    ];
-
-    await Promise.all(tasks);
-
-    assert.deepStrictEqual(
-      taskResults,
-      ['Group 1 - Task 1', 'Group 1 - Task 2'],
-      'Tasks from a blocked group should be processed in FIFO order after unblocking',
-    );
-  });
-
-  // with delays
-
-  it('should process tasks in strict FIFO order without taskGroupId', async () => {
-    const taskResults: string[] = [];
-    const tasks = [
-      processor.enqueue(async ({ release }) => {
-        await new Promise((resolve) => setTimeout(resolve, 50)); // Delay to simulate processing
-        taskResults.push('Task 1 completed');
-        release();
-      }),
-      processor.enqueue(async ({ release }) => {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        taskResults.push('Task 2 completed');
-        release();
-      }),
-      processor.enqueue(async ({ release }) => {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        taskResults.push('Task 3 completed');
-        release();
-      }),
-    ];
-
-    await Promise.all(tasks);
-
-    assert.deepStrictEqual(
-      taskResults,
-      ['Task 1 completed', 'Task 2 completed', 'Task 3 completed'],
-      'Tasks should be processed in strict FIFO order without taskGroupId',
-    );
-  });
-
-  it('should process tasks with taskGroupId in strict FIFO order within the group', async () => {
-    const taskResults: string[] = [];
-    const tasks = [
-      processor.enqueue(
-        async ({ release }) => {
-          await new Promise((resolve) => setTimeout(resolve, 20)); // Simulate work
-          taskResults.push('Group 1 - Task 1');
-          release();
-        },
-        { taskGroupId: 'group1' },
-      ),
-      processor.enqueue(
-        async ({ release }) => {
-          await new Promise((resolve) => setTimeout(resolve, 10));
-          taskResults.push('Group 1 - Task 2');
-          release();
-        },
-        { taskGroupId: 'group1' },
-      ),
-      processor.enqueue(
-        async ({ release }) => {
-          await new Promise((resolve) => setTimeout(resolve, 50));
-          taskResults.push('Group 2 - Task 1');
-          release();
-        },
-        { taskGroupId: 'group2' },
-      ),
-    ];
-
-    await Promise.all(tasks);
-
-    assert.deepStrictEqual(taskResults, [
-      'Group 1 - Task 1',
-      'Group 1 - Task 2',
-      'Group 2 - Task 1',
-    ]);
-  });
-
-  it('should delay tasks from the same taskGroupId but allow other groups to process', async () => {
-    const taskResults: string[] = [];
-    const tasks = [
-      processor.enqueue(
-        async ({ release }) => {
-          await new Promise((resolve) => setTimeout(resolve, 50)); // Simulate longer work
-          taskResults.push('Group 1 - Task 1');
-          release();
-        },
-        { taskGroupId: 'group1' },
-      ),
-      processor.enqueue(
-        async ({ release }) => {
-          await new Promise((resolve) => setTimeout(resolve, 50));
-          taskResults.push('Group 2 - Task 1');
-          release();
-        },
-        { taskGroupId: 'group2' },
-      ),
-      processor.enqueue(
-        async ({ release }) => {
-          await new Promise((resolve) => setTimeout(resolve, 50));
-          taskResults.push('Group 1 - Task 2');
-          release();
-        },
-        { taskGroupId: 'group1' },
-      ),
-    ];
-
-    await Promise.all(tasks);
-
-    assert.deepStrictEqual(taskResults, [
-      'Group 1 - Task 1',
-      'Group 2 - Task 1',
-      'Group 1 - Task 2',
-    ]);
-  });
-
-  it('should ensure ungrouped tasks interleave with grouped tasks based on availability', async () => {
-    const taskResults: string[] = [];
-    const tasks = [
-      processor.enqueue(
-        async ({ release }) => {
-          await new Promise((resolve) => setTimeout(resolve, 50)); // Simulate longer work
-          taskResults.push('Group 1 - Task 1');
-          release();
-        },
-        { taskGroupId: 'group1' },
-      ),
-      processor.enqueue(async ({ release }) => {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        taskResults.push('Ungrouped Task 1');
-        release();
-      }),
-      processor.enqueue(
-        async ({ release }) => {
-          await new Promise((resolve) => setTimeout(resolve, 50));
-          taskResults.push('Group 1 - Task 2');
-          release();
-        },
-        { taskGroupId: 'group1' },
-      ),
-    ];
-
-    await Promise.all(tasks);
-
-    assert.deepStrictEqual(taskResults, [
-      'Group 1 - Task 1',
-      'Ungrouped Task 1',
-      'Group 1 - Task 2',
-    ]);
-  });
-
-  it('should ensure blocked tasks from an active group are eventually processed', async () => {
-    const taskResults: string[] = [];
-    const tasks = [
-      processor.enqueue(
-        async ({ release }) => {
-          await new Promise((resolve) => setTimeout(resolve, 100)); // Simulate work
-          taskResults.push('Group 1 - Task 1');
-          release();
-        },
-        { taskGroupId: 'group1' },
-      ),
-      processor.enqueue(async ({ release }) => {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        taskResults.push('Ungrouped Task');
-        release();
-      }),
-      processor.enqueue(
-        async ({ release }) => {
-          await new Promise((resolve) => setTimeout(resolve, 20));
-          taskResults.push('Group 1 - Task 2');
-          release();
-        },
-        { taskGroupId: 'group1' },
-      ),
-    ];
-
-    await Promise.all(tasks);
-
-    assert.deepStrictEqual(taskResults, [
-      'Ungrouped Task',
-      'Group 1 - Task 1',
-      'Group 1 - Task 2',
-    ]);
   });
 
   it('rejects queued tasks on stop without orphaning promises', async () => {
@@ -509,38 +269,37 @@ describe('TaskProcessor', () => {
     await assert.doesNotReject(activeTask);
   });
 
-  it('lets already started work run beyond the queue idle timeout', async () => {
+  it('lets a started task run longer than the maximum waiting time', async () => {
+    const clock = Clock.fixed(0);
+    const scheduler = Scheduler.fixed(clock);
     const singleTaskProcessor = taskProcessor({
       maxActiveTasks: 1,
       maxQueueSize: 10,
       maxTaskIdleTime: 10,
+      clock,
+      scheduler,
     });
+    const active = gatedWork('active', []);
 
-    await assert.doesNotReject(() =>
-      singleTaskProcessor.enqueue(async ({ release }) => {
-        await new Promise((resolve) => setTimeout(resolve, 30));
-        release();
-        return 'active';
-      }),
-    );
+    const activeTask = singleTaskProcessor.enqueue(active.work);
+    await scheduler.advanceBy(30);
+    active.finish();
+
+    await assert.doesNotReject(activeTask);
   });
 
-  it('does not start waiting work after the caller has timed out', async () => {
+  it('rejects a waiting task once its maximum waiting time passed and never starts it', async () => {
+    const clock = Clock.fixed(0);
+    const scheduler = Scheduler.fixed(clock);
     const singleTaskProcessor = taskProcessor({
       maxActiveTasks: 1,
       maxQueueSize: 10,
       maxTaskIdleTime: 10,
+      clock,
+      scheduler,
     });
-
-    let releaseActiveTask: () => void = () => {};
-    const activeTaskCanFinish = new Promise<void>((resolve) => {
-      releaseActiveTask = resolve;
-    });
-    const activeTask = singleTaskProcessor.enqueue(async ({ release }) => {
-      await activeTaskCanFinish;
-      release();
-      return 'active';
-    });
+    const active = gatedWork('active', []);
+    const activeTask = singleTaskProcessor.enqueue(active.work);
 
     let queuedTaskRan = false;
     const queuedTask = singleTaskProcessor.enqueue(({ release }) => {
@@ -548,8 +307,7 @@ describe('TaskProcessor', () => {
       release();
       return Promise.resolve('queued');
     });
-
-    await assert.rejects(queuedTask, (error) => {
+    const rejected = assert.rejects(queuedTask, (error) => {
       assert.ok(error instanceof EmmettError);
       assert.strictEqual(
         error.message,
@@ -557,61 +315,27 @@ describe('TaskProcessor', () => {
       );
       return true;
     });
+    await scheduler.advanceBy(10);
+    await rejected;
 
-    releaseActiveTask();
+    active.finish();
     await activeTask;
     await singleTaskProcessor.waitForEndOfProcessing();
 
     assert.strictEqual(queuedTaskRan, false);
   });
 
-  it('does not start waiting work whose timeout elapsed before the scheduler ran', async () => {
-    const singleTaskProcessor = taskProcessor({
-      maxActiveTasks: 1,
-      maxQueueSize: 10,
-      maxTaskIdleTime: 10,
-    });
-
-    const activeTask = singleTaskProcessor.enqueue(async ({ release }) => {
-      await Promise.resolve();
-      blockEventLoopFor(30);
-      release();
-      return 'active';
-    });
-
-    let queuedTaskRan = false;
-    const queuedTask = singleTaskProcessor.enqueue(({ release }) => {
-      queuedTaskRan = true;
-      release();
-      return Promise.resolve('queued');
-    });
-
-    assert.strictEqual(await activeTask, 'active');
-    await assert.rejects(
-      queuedTask,
-      /Task was not started within the maximum waiting time/,
-    );
-    assert.strictEqual(queuedTaskRan, false);
-  });
-
-  it('expires waiting work once its clock passes the maximum waiting time', async () => {
-    let now = 0;
+  it('does not start a waiting task whose maximum waiting time passed on the clock before its expiry timer ran', async () => {
+    const clock = Clock.fixed(0);
     const singleTaskProcessor = taskProcessor({
       maxActiveTasks: 1,
       maxQueueSize: 10,
       maxTaskIdleTime: 60_000,
-      clock: { now: () => now },
+      clock,
+      scheduler: Scheduler.fixed(clock),
     });
-
-    let releaseActiveTask: () => void = () => {};
-    const activeTaskCanFinish = new Promise<void>((resolve) => {
-      releaseActiveTask = resolve;
-    });
-    const activeTask = singleTaskProcessor.enqueue(async ({ release }) => {
-      await activeTaskCanFinish;
-      release();
-      return 'active';
-    });
+    const active = gatedWork('active', []);
+    const activeTask = singleTaskProcessor.enqueue(active.work);
 
     let queuedTaskRan = false;
     const queuedTask = singleTaskProcessor.enqueue(({ release }) => {
@@ -620,10 +344,10 @@ describe('TaskProcessor', () => {
       return Promise.resolve('queued');
     });
 
-    now = 60_001;
-    releaseActiveTask();
+    clock.advanceBy(60_001);
+    active.finish();
 
-    assert.strictEqual(await activeTask, 'active');
+    await activeTask;
     await assert.rejects(
       queuedTask,
       /Task was not started within the maximum waiting time/,
@@ -631,19 +355,17 @@ describe('TaskProcessor', () => {
     assert.strictEqual(queuedTaskRan, false);
   });
 
-  it('continues with the next waiting task after a timed out task is skipped', async () => {
+  it('starts the next waiting task after skipping one whose maximum waiting time passed', async () => {
+    const clock = Clock.fixed(0);
     const singleTaskProcessor = taskProcessor({
       maxActiveTasks: 1,
       maxQueueSize: 10,
       maxTaskIdleTime: 10,
+      clock,
+      scheduler: Scheduler.fixed(clock),
     });
-    const activeTaskCanFinish = Promise.withResolvers<void>();
-
-    const activeTask = singleTaskProcessor.enqueue(async ({ release }) => {
-      await activeTaskCanFinish.promise;
-      release();
-      return 'active';
-    });
+    const active = gatedWork('active', []);
+    const activeTask = singleTaskProcessor.enqueue(active.work);
 
     let timedOutTaskRan = false;
     const timedOutTask = singleTaskProcessor.enqueue(({ release }) => {
@@ -652,32 +374,33 @@ describe('TaskProcessor', () => {
       return Promise.resolve('timed out');
     });
 
-    blockEventLoopFor(30);
+    clock.advanceBy(30);
 
-    let nextTaskRan = false;
     const nextTask = singleTaskProcessor.enqueue(({ release }) => {
-      nextTaskRan = true;
       release();
       return Promise.resolve('next');
     });
 
-    activeTaskCanFinish.resolve();
+    active.finish();
 
-    assert.strictEqual(await activeTask, 'active');
+    await activeTask;
     await assert.rejects(
       timedOutTask,
       /Task was not started within the maximum waiting time/,
     );
     assert.strictEqual(await nextTask, 'next');
     assert.strictEqual(timedOutTaskRan, false);
-    assert.strictEqual(nextTaskRan, true);
   });
 
   it('lets another caller wait after a previous waiting caller times out', async () => {
+    const clock = Clock.fixed(0);
+    const scheduler = Scheduler.fixed(clock);
     const singleTaskProcessor = taskProcessor({
       maxActiveTasks: 1,
       maxQueueSize: 1,
       maxTaskIdleTime: 10,
+      clock,
+      scheduler,
     });
 
     let releaseActiveTask: () => void = () => {};
@@ -694,11 +417,12 @@ describe('TaskProcessor', () => {
       release();
       return Promise.resolve('timed out');
     });
-
-    await assert.rejects(
+    const rejected = assert.rejects(
       timedOutTask,
       /Task was not started within the maximum waiting time/,
     );
+    await scheduler.advanceBy(10);
+    await rejected;
 
     const replacementTask = singleTaskProcessor.enqueue(({ release }) => {
       release();
@@ -1030,12 +754,14 @@ describe('TaskProcessor', () => {
     );
   });
 
-  it('stop with a close deadline returns and releases the task that did not finish', async () => {
+  it('stop with a close deadline returns once the deadline passed and releases the task that did not finish', async () => {
+    const clock = Clock.fixed(0);
+    const scheduler = Scheduler.fixed(clock);
     const closingProcessor = taskProcessor({
       maxActiveTasks: 1,
       maxQueueSize: 10,
+      scheduler,
     });
-    const closeDeadline = 20;
     const startedIds: string[] = [];
 
     const enqueueNeverSettlingTask = (): WeakRef<object> => {
@@ -1050,17 +776,17 @@ describe('TaskProcessor', () => {
     };
     const handled = enqueueNeverSettlingTask();
 
-    const startedAt = systemClock.now();
-    await closingProcessor.stop({ closeDeadline });
-    const stopDuration = systemClock.now() - startedAt;
+    let stoppedAt: number | undefined;
+    const stopping = closingProcessor.stop({ closeDeadline: 20 }).then(() => {
+      stoppedAt = clock.now();
+    });
+    await scheduler.advanceBy(100);
+    await stopping;
 
     await collectGarbage();
 
     assert.deepStrictEqual(startedIds, ['never-settles']);
-    assert.ok(
-      stopDuration >= closeDeadline - 1,
-      `Stop returned after ${stopDuration}ms, before the ${closeDeadline}ms deadline`,
-    );
+    assert.strictEqual(stoppedAt, 20);
     assert.strictEqual(
       retainedIndexes([handled]).length,
       0,
@@ -1107,13 +833,6 @@ describe('TaskProcessor', () => {
     );
   });
 });
-
-const blockEventLoopFor = (timeoutMs: number): void => {
-  const startedAt = systemClock.now();
-  while (systemClock.now() - startedAt < timeoutMs) {
-    // Keep the event loop busy so pending timers cannot run first.
-  }
-};
 
 describe('TaskProcessor observability', () => {
   it('a failing task rejects its caller and is not logged through the configured observability', async () => {

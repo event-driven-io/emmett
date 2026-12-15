@@ -4,6 +4,8 @@ import { MessageSourceCaughtUp } from '../../eventStore/events';
 import { ProcessorCheckpoint } from '../../processors';
 import { assertDeepEqual, assertEqual, assertTrue } from '../../testing';
 import type { AnyMessage, RecordedMessage } from '../../typing';
+import { Clock } from '../../utils/clock';
+import { Scheduler } from '../../utils/scheduler';
 import {
   DefaultPollingBackoffCeilingInMs,
   nextPollingWaitTime,
@@ -24,6 +26,7 @@ const scriptedReads = (
     checkpoints: string[];
     areMessagesLeft?: boolean;
   }[],
+  clock: Clock = Clock.fixed(0),
 ) => {
   const calls: PollingReadBatchOptions[] = [];
   const readAt: number[] = [];
@@ -36,7 +39,7 @@ const scriptedReads = (
       options: PollingReadBatchOptions,
     ): MaybePromise<PollingReadBatchResult<AnyMessage, never>> => {
       calls.push(options);
-      readAt.push(performance.now());
+      readAt.push(clock.now());
       const result = results[index++] ?? { checkpoints: [] };
       const last = result.checkpoints[result.checkpoints.length - 1];
 
@@ -223,87 +226,110 @@ void describe('pollingMessageSource', () => {
   });
 
   void it('polls at the frequency again after a read that found fewer messages than the batch size', async () => {
-    const reads = scriptedReads([
-      { checkpoints: [], areMessagesLeft: false },
-      { checkpoints: [], areMessagesLeft: false },
-      { checkpoints: [], areMessagesLeft: false },
-      { checkpoints: ['1'], areMessagesLeft: false },
-      { checkpoints: ['2'], areMessagesLeft: false },
-    ]);
+    const clock = Clock.fixed(0);
+    const scheduler = Scheduler.fixed(clock);
+    const reads = scriptedReads(
+      [
+        { checkpoints: [], areMessagesLeft: false },
+        { checkpoints: [], areMessagesLeft: false },
+        { checkpoints: [], areMessagesLeft: false },
+        { checkpoints: ['1'], areMessagesLeft: false },
+        { checkpoints: ['2'], areMessagesLeft: false },
+      ],
+      clock,
+    );
 
     const source = pollingMessageSource({
       readBatch: reads.readBatch,
       readLastMessageCheckpoint: () => Promise.resolve(null),
       pullingFrequencyInMs: 5,
       backoff: { initialInMs: 50, maxInMs: 400 },
+      scheduler,
     });
 
-    await readAll(source, 'BEGINNING', 6);
+    const reading = readAll(source, 'BEGINNING', 6);
+    await scheduler.advanceBy(1_000);
+    await reading;
 
-    const [, , , foundFirst, foundSecond] = reads.readAt;
-
-    assertTrue(foundSecond! - foundFirst! < 50);
+    assertDeepEqual(reads.readAt, [0, 50, 150, 350, 355]);
   });
 
   void it('waits the configured initial backoff before the second read of an empty store', async () => {
-    const reads = scriptedReads([{ checkpoints: [], areMessagesLeft: false }]);
+    const clock = Clock.fixed(0);
+    const scheduler = Scheduler.fixed(clock);
+    const reads = scriptedReads(
+      [{ checkpoints: [], areMessagesLeft: false }],
+      clock,
+    );
 
     const source = pollingMessageSource({
       readBatch: reads.readBatch,
       readLastMessageCheckpoint: () => Promise.resolve(null),
       pullingFrequencyInMs: 5,
       backoff: { initialInMs: 10, multiplier: 10 },
+      scheduler,
     });
 
-    await readAll(source, 'BEGINNING', 3);
+    const reading = readAll(source, 'BEGINNING', 3);
+    await scheduler.advanceBy(1_000);
+    await reading;
 
-    const [first, second] = reads.readAt;
-
-    assertTrue(second! - first! < 50);
+    assertDeepEqual(reads.readAt, [0, 10, 110]);
   });
 
   void it('waits the configured initial backoff after the first read that finds nothing once messages stop', async () => {
-    const reads = scriptedReads([
-      { checkpoints: ['1'], areMessagesLeft: false },
-      { checkpoints: [], areMessagesLeft: false },
-      { checkpoints: [], areMessagesLeft: false },
-    ]);
+    const clock = Clock.fixed(0);
+    const scheduler = Scheduler.fixed(clock);
+    const reads = scriptedReads(
+      [
+        { checkpoints: ['1'], areMessagesLeft: false },
+        { checkpoints: [], areMessagesLeft: false },
+        { checkpoints: [], areMessagesLeft: false },
+      ],
+      clock,
+    );
 
     const source = pollingMessageSource({
       readBatch: reads.readBatch,
       readLastMessageCheckpoint: () => Promise.resolve(null),
       pullingFrequencyInMs: 5,
       backoff: { initialInMs: 10, multiplier: 20 },
+      scheduler,
     });
 
-    await readAll(source, 'BEGINNING', 5);
+    const reading = readAll(source, 'BEGINNING', 5);
+    await scheduler.advanceBy(1_000);
+    await reading;
 
-    const [, firstEmpty, secondEmpty] = reads.readAt;
-
-    assertTrue(secondEmpty! - firstEmpty! < 50);
+    assertDeepEqual(reads.readAt, [0, 5, 15, 215]);
   });
 
   void it('stops iterating once the signal is aborted mid wait', async () => {
+    const scheduler = Scheduler.fixed();
     const reads = scriptedReads([{ checkpoints: [], areMessagesLeft: false }]);
 
     const source = pollingMessageSource({
       readBatch: reads.readBatch,
       readLastMessageCheckpoint: () => Promise.resolve(null),
       pullingFrequencyInMs: 100,
+      scheduler,
     });
 
     const controller = new AbortController();
     const received = [];
+    const reading = (async () => {
+      for await (const message of source.read({
+        from: 'BEGINNING',
+        signal: controller.signal,
+      }))
+        received.push(message);
+    })();
+    await scheduler.advanceBy(99);
 
-    setTimeout(() => controller.abort(), 5);
+    controller.abort();
+    await reading;
 
-    for await (const message of source.read({
-      from: 'BEGINNING',
-      signal: controller.signal,
-    })) {
-      received.push(message);
-    }
-
-    assertTrue(received.length >= 1);
+    assertEqual(1, reads.calls.length);
+    assertEqual(1, received.length);
   });
 });

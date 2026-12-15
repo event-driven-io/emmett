@@ -16,6 +16,7 @@ import {
   EmmettSpans,
   EmmettTelemetryNaming,
   pollingMessageSource,
+  Scheduler,
   unknownTag,
   type Event,
   type ProcessorLock,
@@ -65,8 +66,10 @@ export const registerSQLiteProcessorLockTests = <
     const processorId = 'sqlite-taken-over-renew-live';
     const instanceA = `${processorId}:a`;
     const instanceB = `${processorId}:b`;
-    const lockTimeoutSeconds = 1;
-    const clock = Clock.fixed(1_000);
+    const lockTimeoutSeconds = 30;
+    const clockA = Clock.fixed(1_000);
+    const clockB = Clock.fixed(1_000);
+    const schedulerA = Scheduler.fixed(clockA);
 
     const lockB = sqliteProcessorLock({
       processorId,
@@ -74,7 +77,7 @@ export const registerSQLiteProcessorLockTests = <
       version: 1,
       processorInstanceId: instanceB,
       lockTimeoutSeconds,
-      clock,
+      clock: clockB,
     });
 
     await givenObservability((config) => {
@@ -94,7 +97,7 @@ export const registerSQLiteProcessorLockTests = <
         pool,
         ...fixture.getConsumerConnectionOptions(),
         source,
-        clock,
+        clock: clockA,
         pulling: { batchSize: 1, batchDeadlineInMs: 0 },
         schema: { autoMigration: 'None' },
         observability: config,
@@ -103,6 +106,7 @@ export const registerSQLiteProcessorLockTests = <
       const processorA = consumerInstance.reactor({
         processorId,
         processorInstanceId: instanceA,
+        scheduler: schedulerA,
         lock: { timeoutSeconds: lockTimeoutSeconds },
         eachMessage: () => Promise.resolve(),
       });
@@ -113,9 +117,10 @@ export const registerSQLiteProcessorLockTests = <
         const runPromise = consumerInstance.start();
         await consumerInstance.whenStarted();
 
-        clock.advanceBy(5_000);
+        clockB.advanceBy(lockTimeoutSeconds * 1000 + 1);
         const lockBAcquired = await lockB.tryAcquire({ execute: pool.execute });
         assertTrue(lockBAcquired);
+        await schedulerA.advanceBy((lockTimeoutSeconds * 1000) / 3);
 
         await runPromise;
         await lockB.release({ execute: pool.execute });

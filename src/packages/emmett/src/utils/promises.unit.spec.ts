@@ -1,7 +1,39 @@
 import { getEventListeners } from 'node:events';
 import { describe, it } from 'vitest';
 import { assertEqual, assertThrowsAsync } from '../testing';
-import { Aborted, orAborted } from './promises';
+import { Clock } from './clock';
+import { Aborted, delayOrAbort, orAborted } from './promises';
+import { Scheduler } from './scheduler';
+
+void describe('delayOrAbort', () => {
+  const startedAt = Date.parse('2026-12-14T10:00:00.000Z');
+
+  void it('resolves once the given scheduler reaches the end of the delay', async () => {
+    const clock = Clock.fixed(startedAt);
+    const scheduler = Scheduler.fixed(clock);
+    let resolvedAt: number | undefined;
+
+    void delayOrAbort(100, new AbortController().signal, { scheduler }).then(
+      () => {
+        resolvedAt = clock.now() - startedAt;
+      },
+    );
+    await scheduler.advanceBy(500);
+
+    assertEqual(100, resolvedAt);
+  });
+
+  void it('resolves at once when the signal aborts before the delay passed', async () => {
+    const controller = new AbortController();
+    const waiting = delayOrAbort(100, controller.signal, {
+      scheduler: Scheduler.fixed(),
+    });
+
+    controller.abort();
+
+    await waiting;
+  });
+});
 
 void describe('orAborted', () => {
   void it('resolves with the promise result when the signal does not abort', async () => {

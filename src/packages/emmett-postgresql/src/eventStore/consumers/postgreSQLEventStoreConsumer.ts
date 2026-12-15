@@ -218,6 +218,7 @@ export const postgreSQLEventStoreConsumer = <
         batchSize: options.pulling?.batchSize,
         pullingFrequencyInMs: options.pulling?.pullingFrequencyInMs,
         backoff: options.pulling?.backoff,
+        scheduler: options.scheduler,
         databaseSchemaName: databaseSchema.databaseSchemaName,
       });
 

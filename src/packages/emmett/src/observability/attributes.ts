@@ -264,6 +264,10 @@ export const EmmettSpans = {
     },
     hooks: {
       onStart: spanDefinition('emmett.processor.hooks.on_start'),
+      onLockRenewed: spanDefinition('emmett.processor.hooks.on_lock_renewed'),
+      onLockTakenOver: spanDefinition(
+        'emmett.processor.hooks.on_lock_taken_over',
+      ),
     },
   },
   consumer: {

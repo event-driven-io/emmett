@@ -98,14 +98,7 @@ void describe('boundedMessageQueue', () => {
     controller.abort();
     await reading;
 
-    const pushes = Promise.all([queue.push(1), queue.push(2)]).then(
-      () => 'settled',
-    );
-    const timeout = new Promise<string>((resolve) =>
-      setTimeout(() => resolve('blocked'), 50),
-    );
-
-    assertEqual('settled', await Promise.race([pushes, timeout]));
+    await Promise.all([queue.push(1), queue.push(2)]);
   });
 
   void it('ends a new read at once when an earlier read was aborted', async () => {
@@ -128,11 +121,7 @@ void describe('boundedMessageQueue', () => {
     })();
     await queue.push(1);
 
-    const timeout = new Promise<string>((resolve) =>
-      setTimeout(() => resolve('blocked'), 50),
-    );
-
-    assertDeepEqual(await Promise.race([secondReading, timeout]), []);
+    assertDeepEqual(await secondReading, []);
   });
 });
 

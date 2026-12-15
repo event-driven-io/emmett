@@ -206,6 +206,7 @@ export const sqliteEventStoreConsumer = <
         batchSize: options.pulling?.batchSize,
         pullingFrequencyInMs: options.pulling?.pullingFrequencyInMs,
         backoff: options.pulling?.backoff,
+        scheduler: options.scheduler,
         serialization: options.serialization,
         databaseSchemaName: databaseSchema.databaseSchemaName,
       });

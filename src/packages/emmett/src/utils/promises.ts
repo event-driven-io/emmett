@@ -1,3 +1,5 @@
+import { startTimer, type Scheduler } from './scheduler';
+
 export type MaybePromise<T> = T | PromiseLike<T>;
 
 export const delay = (ms: number): Promise<void> => {
@@ -11,7 +13,7 @@ export const delay = (ms: number): Promise<void> => {
 export const delayOrAbort = (
   ms: number,
   signal: AbortSignal,
-  options?: { unref?: boolean },
+  options?: { unref?: boolean; scheduler?: Scheduler },
 ): Promise<void> =>
   new Promise<void>((resolve) => {
     if (signal.aborted || ms <= 0) {
@@ -19,14 +21,17 @@ export const delayOrAbort = (
       return;
     }
 
-    const timeout = setTimeout(() => {
+    const delayed = () => {
       signal.removeEventListener('abort', onAbort);
       resolve();
-    }, ms);
-    if (options?.unref) timeout.unref();
+    };
+
+    const wait = options?.scheduler
+      ? options.scheduler.schedule(delayed, ms)
+      : startTimer(delayed, ms, { unref: options?.unref });
 
     const onAbort = () => {
-      clearTimeout(timeout);
+      wait.cancel();
       resolve();
     };
 

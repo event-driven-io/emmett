@@ -7,7 +7,6 @@ import {
   asyncAwaiter,
   asyncRetry,
   bigIntProcessorCheckpoint,
-  delay,
   EmmettAttributes,
   EmmettMetrics,
   EmmettSpans,
@@ -816,7 +815,8 @@ void describe('EventStoreDB event store started consumer', () => {
           event.metadata.checkpoint ===
           bigIntProcessorCheckpoint(appendResult.nextExpectedStreamVersion),
         eachMessage: async (event) => {
-          await delay(Math.floor(Math.random() * 200));
+          for (let turn = event.data.number; turn < events.length; turn++)
+            await new Promise((resolve) => setImmediate(resolve));
 
           result.push(event);
         },

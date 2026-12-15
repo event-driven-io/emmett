@@ -1,27 +1,27 @@
-import { assertDeepEqual, assertEqual } from '@event-driven-io/emmett';
+import {
+  assertDeepEqual,
+  assertEqual,
+  Scheduler,
+} from '@event-driven-io/emmett';
 import { describe, it } from 'vitest';
 import { collect } from '../collectors/collect';
 import { fromArray } from '../generators/fromArray';
-import { waitAtMost } from './waitAtMost'; // Adjust this import path accordingly
+import { waitAtMost } from './waitAtMost';
 
 void describe('waitAtMost transform', () => {
-  void it('stops transforming after the specified wait time', async () => {
-    const events = [1, 2, 3];
-    const waitTimeInMs = 10;
-
-    const sourceStream = fromArray(events);
-    const transformedStream = sourceStream.pipeThrough(
-      waitAtMost(waitTimeInMs),
+  void it('passes items until the wait time passed and ends the stream then', async () => {
+    const scheduler = Scheduler.fixed();
+    const transformedStream = fromArray([1, 2, 3]).pipeThrough(
+      waitAtMost(10, { scheduler }),
     );
-
     const reader = transformedStream.getReader();
-    const firstResult = await reader.read();
-    assertEqual(firstResult.value, 1);
 
-    await new Promise((resolve) => setTimeout(resolve, 15));
+    assertEqual(1, (await reader.read()).value);
+    await scheduler.advanceBy(9);
+    assertEqual(2, (await reader.read()).value);
 
-    const secondResult = await reader.read();
-    assertEqual(secondResult.done, true);
+    await scheduler.advanceBy(1);
+    assertEqual(true, (await reader.read()).done);
   });
 
   void it('transform all events within the wait time', async () => {
@@ -48,43 +48,5 @@ void describe('waitAtMost transform', () => {
 
     const result = await collect(transformedStream);
     assertDeepEqual(result, []);
-  });
-
-  void it('stops transforming exactly after the wait time', async () => {
-    const events = [1, 2, 3];
-    const waitTimeInMs = 10;
-
-    const sourceStream = fromArray(events);
-    const transformedStream = sourceStream.pipeThrough(
-      waitAtMost(waitTimeInMs),
-    );
-
-    const reader = transformedStream.getReader();
-    const firstResult = await reader.read();
-    assertEqual(firstResult.value, 1);
-
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    const secondResult = await reader.read();
-    assertEqual(secondResult.done, true);
-  });
-
-  void it('should not transform any events after the wait time', async () => {
-    const events = [1, 2, 3];
-    const waitTimeInMs = 5;
-
-    const sourceStream = fromArray(events);
-    const transformedStream = sourceStream.pipeThrough(
-      waitAtMost(waitTimeInMs),
-    );
-
-    const reader = transformedStream.getReader();
-    const firstResult = await reader.read();
-    assertEqual(firstResult.value, 1);
-
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    const secondResult = await reader.read();
-    assertEqual(secondResult.done, true);
   });
 });

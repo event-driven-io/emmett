@@ -10,6 +10,7 @@ import {
   type Message,
   type MessageSource,
   type ReadEventMetadataWithGlobalPosition,
+  type Scheduler,
 } from '@event-driven-io/emmett';
 import {
   countMessagesBetween,
@@ -29,6 +30,7 @@ export type SQLiteMessageSourceOptions = {
   batchSize?: number;
   pullingFrequencyInMs?: number;
   backoff?: PollingBackoffOptions;
+  scheduler?: Scheduler;
   databaseSchemaName?: string;
 } & JSONSerializationOptions;
 
@@ -37,6 +39,7 @@ export const sqliteMessageSource = <MessageType extends Message = AnyMessage>({
   batchSize,
   pullingFrequencyInMs,
   backoff,
+  scheduler,
   serialization,
   databaseSchemaName,
 }: SQLiteMessageSourceOptions): MessageSource<
@@ -81,6 +84,7 @@ export const sqliteMessageSource = <MessageType extends Message = AnyMessage>({
       pullingFrequencyInMs ??
       DefaultSQLiteEventStoreProcessorPullingFrequencyInMs,
     backoff,
+    scheduler,
   });
 
   return {

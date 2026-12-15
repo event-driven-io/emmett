@@ -17,6 +17,7 @@ import {
   WorkflowHandler,
   workflowStreamName,
   type WorkflowOptions,
+  asyncAwaiter,
 } from '@event-driven-io/emmett';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -473,6 +474,7 @@ void describe('SQLite processor transaction handling', () => {
       const sideEffectStream = `side-effect-${id}`;
       const concurrentStream = `concurrent-${id}`;
       let attempts = 0;
+      const firstAttemptStarted = asyncAwaiter();
       let attemptsWhenConcurrentAppendFinished: number | undefined;
 
       const consumer = sqliteEventStoreConsumer({
@@ -490,6 +492,7 @@ void describe('SQLite processor transaction handling', () => {
         eachMessage: async (message, context) => {
           if (message.data.id !== id) return;
           attempts++;
+          firstAttemptStarted.resolve();
 
           await context.session.messageStore.appendToStream(sideEffectStream, [
             { type: 'SideEffect', data: { attempt: attempts } },
@@ -507,7 +510,7 @@ void describe('SQLite processor transaction handling', () => {
           { type: 'Triggered', data: { id } },
         ]);
 
-        while (attempts < 1) await new Promise((r) => setTimeout(r, 10));
+        await firstAttemptStarted.wait;
 
         await eventStore.appendToStream(concurrentStream, [
           { type: 'Concurrent', data: {} },

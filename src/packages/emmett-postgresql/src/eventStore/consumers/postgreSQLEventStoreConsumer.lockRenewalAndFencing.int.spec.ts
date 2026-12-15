@@ -6,13 +6,14 @@ import {
   assertEqual,
   assertFalse,
   assertRejects,
-  asyncAwaiter,
   Clock,
   defaultTag,
   EmmettAttributes,
   EmmettSpans,
   EmmettTelemetryNaming,
+  EventStoreBehaviours,
   pollingMessageSource,
+  Scheduler,
   unknownTag,
   type EmmettError,
   type Event,
@@ -114,8 +115,10 @@ void describe.each(postgreSQLConnectionModes)(
     void it('stops the processor of Replica A when Replica B took over its expired lock, recording taken_over on the renew span without logs', async () => {
       // Given
       const processorId = `taken-over-${uuid()}`;
-      const lockTimeoutSeconds = 1;
-      const clock = Clock.fixed();
+      const lockTimeoutSeconds = 30;
+      const clockA = Clock.fixed('2026-12-14T10:00:00.000Z');
+      const clockB = Clock.fixed('2026-12-14T10:00:00.000Z');
+      const schedulerA = Scheduler.fixed(clockA);
 
       await givenObservability((observability) => {
         const replicaA = postgreSQLEventStoreConsumer<OrderPlaced>({
@@ -123,11 +126,12 @@ void describe.each(postgreSQLConnectionModes)(
           connectionString: database.connectionString,
           pool,
           source: sourceWithoutMessages(),
-          clock,
+          clock: clockA,
           observability,
         });
         const processor = replicaA.reactor({
           processorId,
+          scheduler: schedulerA,
           lock: { timeoutSeconds: lockTimeoutSeconds },
           eachMessage: () => {},
         });
@@ -138,13 +142,14 @@ void describe.each(postgreSQLConnectionModes)(
           const run = replicaA.start();
           await replicaA.whenStarted();
 
-          clock.advanceBy(lockTimeoutSeconds * 1000 + 1);
+          clockB.advanceBy(lockTimeoutSeconds * 1000 + 1);
           await startReplicaB({
             processorId,
             lockTimeoutSeconds,
-            clock,
+            clock: clockB,
             source: sourceWithoutMessages(),
           });
+          await schedulerA.advanceBy((lockTimeoutSeconds * 1000) / 3);
 
           await run;
           return processor.isActive;
@@ -163,14 +168,14 @@ void describe.each(postgreSQLConnectionModes)(
         });
     });
 
-    void it('rolls back the batch of Replica A when Replica B took over its lock while the batch was handled', async () => {
+    void it('rolls back the batch of Replica A when Replica B took over its lock before Replica A stored its checkpoint', async () => {
       // Given
       const processorId = `fencing-${uuid()}`;
       const orderId = uuid();
       const lockTimeoutSeconds = 30;
       const clock = Clock.fixed();
-      const handlerStarted = asyncAwaiter<void>();
-      const finishHandler = asyncAwaiter<void>();
+      const checkpointPaused =
+        EventStoreBehaviours.pausesBeforeTheNextCheckpoint();
 
       const { lastEventGlobalPosition } =
         await eventStore.appendToStream<OrderPlaced>(`order-${orderId}`, [
@@ -182,6 +187,7 @@ void describe.each(postgreSQLConnectionModes)(
         connectionString: database.connectionString,
         pool,
         clock,
+        behaviours: [checkpointPaused],
       });
       onTestFinished(() => replicaA.close());
       const processorA = replicaA.reactor({
@@ -192,13 +198,11 @@ void describe.each(postgreSQLConnectionModes)(
           await execute.command(
             SQL`INSERT INTO projected_orders (order_id) VALUES (${orderId})`,
           );
-          handlerStarted.resolve();
-          await finishHandler.wait;
         },
       });
 
       const runA = replicaA.start();
-      await handlerStarted.wait;
+      await checkpointPaused.reached;
 
       // When
       clock.advanceBy(lockTimeoutSeconds * 1000 + 1);
@@ -209,7 +213,7 @@ void describe.each(postgreSQLConnectionModes)(
       });
       await replicaB.whenProcessed(lastEventGlobalPosition);
 
-      finishHandler.resolve();
+      checkpointPaused.resume();
       await runA;
 
       // Then

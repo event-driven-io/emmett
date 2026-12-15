@@ -1,5 +1,6 @@
 import { EmmettError } from '../errors';
 import { Aborted, orAborted } from '../utils/promises';
+import { startTimer, type Scheduler } from '../utils/scheduler';
 
 export type FusionStreamOptions = {
   signal?: AbortSignal;
@@ -14,6 +15,7 @@ export type ChunkOptions = {
    * as long as it takes to gather `size` of them.
    */
   deadlineInMs?: number;
+  scheduler?: Scheduler;
 };
 
 /**
@@ -53,21 +55,27 @@ type Deadline = {
  * `delayOrAbort`: a chunk that fills up before its deadline has to drop the
  * timer, otherwise every full chunk would leave one behind.
  */
-const armDeadline = (ms: number, signal: AbortSignal | undefined): Deadline => {
+const armDeadline = (
+  ms: number,
+  signal: AbortSignal | undefined,
+  scheduler: Scheduler | undefined,
+): Deadline => {
   let cancel = () => {};
 
   const reached = new Promise<typeof DeadlineReached>((resolve) => {
     const done = () => {
-      clearTimeout(timeout);
+      timer.cancel();
       signal?.removeEventListener('abort', done);
       resolve(DeadlineReached);
     };
 
-    const timeout = setTimeout(done, ms);
+    const timer = scheduler
+      ? scheduler.schedule(done, ms)
+      : startTimer(done, ms);
     signal?.addEventListener('abort', done, { once: true });
 
     cancel = () => {
-      clearTimeout(timeout);
+      timer.cancel();
       signal?.removeEventListener('abort', done);
     };
   });
@@ -77,7 +85,7 @@ const armDeadline = (ms: number, signal: AbortSignal | undefined): Deadline => {
 
 const chunked = <T>(
   source: AsyncIterable<T>,
-  { size, deadlineInMs }: ChunkOptions,
+  { size, deadlineInMs, scheduler }: ChunkOptions,
   signal: AbortSignal | undefined,
 ): AsyncIterable<T[]> => ({
   [Symbol.asyncIterator]: async function* () {
@@ -130,7 +138,7 @@ const chunked = <T>(
 
         if (chunk.length >= size) yield flush();
         else if (deadlineInMs !== undefined)
-          deadline ??= armDeadline(deadlineInMs, signal);
+          deadline ??= armDeadline(deadlineInMs, signal, scheduler);
       }
 
       if (chunk.length > 0 && signal?.aborted !== true) yield flush();

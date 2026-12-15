@@ -1,10 +1,12 @@
-import { afterEach, beforeEach, describe, it, vi } from 'vitest';
+import { describe, it } from 'vitest';
 import { assertEqual, assertDeepEqual } from '../testing';
 import {
   collectGarbage,
   retainedIndexes,
 } from '../testing/garbageCollection.testHelpers';
 import { asyncAwaiter } from '../utils';
+import { Clock } from '../utils/clock';
+import { Scheduler } from '../utils/scheduler';
 import { FusionStreams } from './fusionStreams';
 
 // eslint-disable-next-line @typescript-eslint/require-await
@@ -167,12 +169,7 @@ void describe('FusionStreams', () => {
       await settle();
       controller.abort();
 
-      const outcome = await Promise.race([
-        collected.completed.then(() => 'stopped'),
-        new Promise((resolve) => setTimeout(() => resolve('hanging'), 100)),
-      ]);
-
-      assertEqual('stopped', outcome);
+      await collected.completed;
     });
 
     void it('releases delivered values while a stream with a signal is still open', async () => {
@@ -209,12 +206,12 @@ void describe('FusionStreams', () => {
 
     void it('releases delivered values while a stream with a deadline is still open', async () => {
       const controller = new AbortController();
+      const scheduler = Scheduler.fixed();
       const delivered: WeakRef<object>[] = [];
 
       const liveSource = async function* (): AsyncIterable<object> {
         for (let index = 0; index < 1_000; index++) {
-          if (index > 0 && index % 150 === 0)
-            await new Promise((resolve) => setTimeout(resolve, 20));
+          if (index > 0 && index % 150 === 0) await scheduler.advanceBy(5);
 
           const value = { index };
           delivered.push(new WeakRef(value));
@@ -226,7 +223,7 @@ void describe('FusionStreams', () => {
       const chunks = FusionStreams.from(liveSource(), {
         signal: controller.signal,
       })
-        .chunk({ size: 100, deadlineInMs: 5 })
+        .chunk({ size: 100, deadlineInMs: 5, scheduler })
         [Symbol.asyncIterator]();
 
       const chunkSizes: number[] = [];
@@ -253,29 +250,29 @@ void describe('FusionStreams', () => {
     });
 
     void describe('with a deadline', () => {
-      beforeEach(() => vi.useFakeTimers());
-      afterEach(() => vi.useRealTimers());
-
       void it('yields a partial chunk once the deadline elapses', async () => {
         const controller = new AbortController();
+        const clock = Clock.fixed(0);
+        const scheduler = Scheduler.fixed(clock);
         const source = channel<number>(controller.signal);
+        const yieldedAt: number[] = [];
 
         const collected = collect(
           FusionStreams.from(source.read(), {
             signal: controller.signal,
-          }).chunk({ size: 10, deadlineInMs: 50 }),
+          })
+            .chunk({ size: 10, deadlineInMs: 50, scheduler })
+            .map((chunk) => {
+              yieldedAt.push(clock.now());
+              return chunk;
+            }),
         );
 
         source.push(1);
-        await settle();
+        await scheduler.advanceBy(100);
 
-        assertDeepEqual(collected.values, []);
-
-        await vi.advanceTimersByTimeAsync(49);
-        assertDeepEqual(collected.values, []);
-
-        await vi.advanceTimersByTimeAsync(1);
         assertDeepEqual(collected.values, [[1]]);
+        assertDeepEqual(yieldedAt, [50]);
 
         controller.abort();
         await collected.completed;
@@ -283,20 +280,29 @@ void describe('FusionStreams', () => {
 
       void it('counts the deadline from the chunk first value, not its last', async () => {
         const controller = new AbortController();
+        const clock = Clock.fixed(0);
+        const scheduler = Scheduler.fixed(clock);
         const source = channel<number>(controller.signal);
+        const yieldedAt: number[] = [];
 
         const collected = collect(
           FusionStreams.from(source.read(), {
             signal: controller.signal,
-          }).chunk({ size: 10, deadlineInMs: 50 }),
+          })
+            .chunk({ size: 10, deadlineInMs: 50, scheduler })
+            .map((chunk) => {
+              yieldedAt.push(clock.now());
+              return chunk;
+            }),
         );
 
         source.push(1);
-        await vi.advanceTimersByTimeAsync(40);
+        await scheduler.advanceBy(40);
         source.push(2);
-        await vi.advanceTimersByTimeAsync(10);
+        await scheduler.advanceBy(60);
 
         assertDeepEqual(collected.values, [[1, 2]]);
+        assertDeepEqual(yieldedAt, [50]);
 
         controller.abort();
         await collected.completed;
@@ -304,18 +310,19 @@ void describe('FusionStreams', () => {
 
       void it('arms no deadline while the source stays idle', async () => {
         const controller = new AbortController();
+        const scheduler = Scheduler.fixed();
         const source = channel<number>(controller.signal);
 
         const collected = collect(
           FusionStreams.from(source.read(), {
             signal: controller.signal,
-          }).chunk({ size: 10, deadlineInMs: 50 }),
+          }).chunk({ size: 10, deadlineInMs: 50, scheduler }),
         );
 
-        await vi.advanceTimersByTimeAsync(500);
+        await scheduler.advanceBy(500);
 
         assertDeepEqual(collected.values, []);
-        assertEqual(vi.getTimerCount(), 0);
+        assertEqual(0, scheduler.countPending());
 
         controller.abort();
         await collected.completed;
@@ -323,12 +330,13 @@ void describe('FusionStreams', () => {
 
       void it('drops the deadline of a chunk that filled up', async () => {
         const controller = new AbortController();
+        const scheduler = Scheduler.fixed();
         const source = channel<number>(controller.signal);
 
         const collected = collect(
           FusionStreams.from(source.read(), {
             signal: controller.signal,
-          }).chunk({ size: 2, deadlineInMs: 50 }),
+          }).chunk({ size: 2, deadlineInMs: 50, scheduler }),
         );
 
         source.push(1);
@@ -336,7 +344,7 @@ void describe('FusionStreams', () => {
         await settle();
 
         assertDeepEqual(collected.values, [[1, 2]]);
-        assertEqual(vi.getTimerCount(), 0);
+        assertEqual(0, scheduler.countPending());
 
         controller.abort();
         await collected.completed;
@@ -344,23 +352,24 @@ void describe('FusionStreams', () => {
 
       void it('stops when aborted mid deadline and leaves no timer behind', async () => {
         const controller = new AbortController();
+        const scheduler = Scheduler.fixed();
         const source = channel<number>(controller.signal);
 
         const collected = collect(
           FusionStreams.from(source.read(), {
             signal: controller.signal,
-          }).chunk({ size: 10, deadlineInMs: 50 }),
+          }).chunk({ size: 10, deadlineInMs: 50, scheduler }),
         );
 
         source.push(1);
-        await vi.advanceTimersByTimeAsync(10);
+        await scheduler.advanceBy(10);
 
-        assertEqual(vi.getTimerCount(), 1);
+        assertEqual(1, scheduler.countPending());
 
         controller.abort();
         await collected.completed;
 
-        assertEqual(vi.getTimerCount(), 0);
+        assertEqual(0, scheduler.countPending());
       });
     });
   });

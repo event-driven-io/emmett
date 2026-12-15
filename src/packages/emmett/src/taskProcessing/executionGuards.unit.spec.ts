@@ -1,36 +1,40 @@
 import assert from 'node:assert';
 import { noopLogger } from '@event-driven-io/almanac';
 import { describe, it } from 'vitest';
+import { asyncAwaiter } from '../utils';
+import { Scheduler } from '../utils/scheduler';
 import {
   guardConcurrentAccess,
   guardBoundedAccess,
   guardExclusiveAccess,
   guardInitializedOnce,
 } from './executionGuards';
+import { flushPendingCallbacks, gatedWork } from './gatedWork.testHelpers';
 
 describe('Task Processing Guards', () => {
   describe('guardConcurrentAccess', () => {
-    it('does not serialize concurrent operations', async () => {
+    it('runs all operations at the same time', async () => {
       const guard = guardConcurrentAccess();
-      let activeOperations = 0;
-      let peakOperations = 0;
-
-      await Promise.all(
-        Array.from({ length: 5 }, async () =>
-          guard.execute(async () => {
-            activeOperations++;
-            peakOperations = Math.max(peakOperations, activeOperations);
-            await new Promise((resolve) => setTimeout(resolve, 10));
-            activeOperations--;
-          }),
-        ),
+      const log: string[] = [];
+      const operations = ['first', 'second', 'third'].map((name) =>
+        gatedWork(name, log),
       );
 
-      assert.strictEqual(peakOperations, 5);
+      const executions = operations.map(({ work }) => guard.execute(work));
+
+      assert.deepStrictEqual(log, [
+        'first started',
+        'second started',
+        'third started',
+      ]);
+
+      for (const { finish } of operations) finish();
+      await Promise.all(executions);
     });
 
-    it('aborts active operation context when closeDeadline elapses', async () => {
-      const guard = guardConcurrentAccess();
+    it('aborts the context of an operation still running once the close deadline passed', async () => {
+      const scheduler = Scheduler.fixed();
+      const guard = guardConcurrentAccess({ scheduler });
       const operationStarted = Promise.withResolvers<void>();
 
       const operationPromise = guard.execute(async ({ abort: { signal } }) => {
@@ -46,7 +50,9 @@ describe('Task Processing Guards', () => {
       });
 
       await operationStarted.promise;
-      await guard.stop({ closeDeadline: 10 });
+      const stopping = guard.stop({ closeDeadline: 10 });
+      await scheduler.advanceBy(10);
+      await stopping;
 
       assert.strictEqual(
         await operationPromise,
@@ -56,31 +62,32 @@ describe('Task Processing Guards', () => {
   });
 
   describe('guardExclusiveAccess', () => {
-    it('ensures operations run one at a time', async () => {
+    it('runs operations one at a time, in the order they were requested', async () => {
       const guard = guardExclusiveAccess();
-      const executionOrder: number[] = [];
-      let activeOperations = 0;
+      const log: string[] = [];
+      const [first, second] = [
+        gatedWork('first', log),
+        gatedWork('second', log),
+      ];
 
-      const operation = async (id: number) => {
-        activeOperations++;
-        assert.strictEqual(
-          activeOperations,
-          1,
-          'Only one operation should be active',
-        );
-        executionOrder.push(id);
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        activeOperations--;
-      };
+      const executions = [
+        guard.execute(first.work),
+        guard.execute(second.work),
+      ];
 
-      await Promise.all([
-        guard.execute(() => operation(1)),
-        guard.execute(() => operation(2)),
-        guard.execute(() => operation(3)),
+      assert.deepStrictEqual(log, ['first started']);
+
+      first.finish();
+      await second.started;
+      second.finish();
+      await Promise.all(executions);
+
+      assert.deepStrictEqual(log, [
+        'first started',
+        'first finished',
+        'second started',
+        'second finished',
       ]);
-
-      assert.strictEqual(executionOrder.length, 3);
-      assert.strictEqual(activeOperations, 0);
     });
 
     it('propagates errors correctly', async () => {
@@ -103,46 +110,46 @@ describe('Task Processing Guards', () => {
       );
     });
 
-    it('waits for active operations when stopping without force', async () => {
+    it('stops only after the running operation finished when stopping without force', async () => {
       const guard = guardExclusiveAccess();
-      let operationCompleted = false;
+      const log: string[] = [];
+      const operation = gatedWork('operation', log);
+      const execution = guard.execute(operation.work);
 
-      const operationPromise = guard.execute(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        operationCompleted = true;
-        return 42;
-      });
+      const stopping = guard.stop().then(() => log.push('stopped'));
+      await flushPendingCallbacks();
+      operation.finish();
+      await stopping;
+      await execution;
 
-      await new Promise((resolve) => setTimeout(resolve, 10));
-
-      await guard.stop();
-
-      assert.strictEqual(
-        operationCompleted,
-        true,
-        'Should wait for operation to complete',
-      );
-      const result = await operationPromise;
-      assert.strictEqual(result, 42);
+      assert.deepStrictEqual(log, [
+        'operation started',
+        'operation finished',
+        'stopped',
+      ]);
     });
 
-    it('lets callers wait until exclusive work is finished', async () => {
+    it('lets callers wait until every requested exclusive operation finished', async () => {
       const guard = guardExclusiveAccess();
-      const completedOperations: number[] = [];
+      const log: string[] = [];
+      const first = gatedWork('first', log);
+      const executions = [
+        guard.execute(first.work),
+        guard.execute(() => {
+          log.push('second ran');
+          return Promise.resolve();
+        }),
+      ];
 
-      const first = guard.execute(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        completedOperations.push(1);
-      });
-      const second = guard.execute(() => {
-        completedOperations.push(2);
-        return Promise.resolve();
-      });
+      const loggedAtEnd = guard.waitForEndOfProcessing().then(() => [...log]);
+      first.finish();
 
-      await guard.waitForEndOfProcessing();
-
-      await Promise.all([first, second]);
-      assert.deepStrictEqual(completedOperations, [1, 2]);
+      assert.deepStrictEqual(await loggedAtEnd, [
+        'first started',
+        'first finished',
+        'second ran',
+      ]);
+      await Promise.all(executions);
     });
 
     it('aborts active operation context on force stop', async () => {
@@ -187,32 +194,33 @@ describe('Task Processing Guards', () => {
   });
 
   describe('guardBoundedAccess', () => {
-    it('limits concurrent access to resources', async () => {
+    it('runs no more operations at the same time than there are resources', async () => {
       let resourceId = 0;
       const guard = guardBoundedAccess(() => ({ id: ++resourceId }), {
         maxResources: 2,
         reuseResources: true,
       });
+      const finish = asyncAwaiter();
+      let running = 0;
+      let mostRunning = 0;
 
-      let maxConcurrent = 0;
-      let currentConcurrent = 0;
+      const executions = Array.from({ length: 4 }, () =>
+        guard.execute(async (resource) => {
+          running++;
+          mostRunning = Math.max(mostRunning, running);
+          await finish.wait;
+          running--;
+          return resource.id;
+        }),
+      );
+      await flushPendingCallbacks();
 
-      const operation = async (resource: { id: number }) => {
-        currentConcurrent++;
-        maxConcurrent = Math.max(maxConcurrent, currentConcurrent);
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        currentConcurrent--;
-        return resource.id;
-      };
+      assert.strictEqual(running, 2);
 
-      const results = await Promise.all([
-        guard.execute(operation),
-        guard.execute(operation),
-        guard.execute(operation),
-        guard.execute(operation),
-      ]);
+      finish.resolve();
+      const results = await Promise.all(executions);
 
-      assert.strictEqual(maxConcurrent, 2, 'Should not exceed max resources');
+      assert.strictEqual(mostRunning, 2);
       assert.strictEqual(results.length, 4);
     });
 
@@ -263,26 +271,29 @@ describe('Task Processing Guards', () => {
       );
     });
 
-    it('closes resources after active operations complete on stop', async () => {
-      const closedResources: number[] = [];
+    it('closes resources only after the running operation finished on stop', async () => {
+      const log: string[] = [];
       const guard = guardBoundedAccess(() => ({ id: 1 }), {
         maxResources: 1,
         reuseResources: true,
         closeResource: (resource) => {
-          closedResources.push(resource.id);
+          log.push(`resource ${resource.id} closed`);
         },
       });
+      const operation = gatedWork('operation', log);
+      const execution = guard.execute(operation.work);
 
-      const operationPromise = guard.execute(async (resource) => {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        assert.deepStrictEqual(closedResources, []);
-        return resource.id;
-      });
+      const stopping = guard.stop();
+      await flushPendingCallbacks();
+      operation.finish();
+      await stopping;
+      await execution;
 
-      await guard.stop();
-
-      assert.strictEqual(await operationPromise, 1);
-      assert.deepStrictEqual(closedResources, [1]);
+      assert.deepStrictEqual(log, [
+        'operation started',
+        'operation finished',
+        'resource 1 closed',
+      ]);
     });
 
     it('stops and clears queue on stop with force', async () => {
@@ -299,52 +310,51 @@ describe('Task Processing Guards', () => {
       );
     });
 
-    it('waits for active operations when stopping without force', async () => {
+    it('stops only after the running operation finished when stopping without force', async () => {
       const guard = guardBoundedAccess(() => ({ id: 1 }), {
         maxResources: 1,
         reuseResources: true,
       });
+      const log: string[] = [];
+      const operation = gatedWork('operation', log);
+      const execution = guard.execute(operation.work);
 
-      let operationCompleted = false;
+      const stopping = guard.stop().then(() => log.push('stopped'));
+      await flushPendingCallbacks();
+      operation.finish();
+      await stopping;
+      await execution;
 
-      const operationPromise = guard.execute(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        operationCompleted = true;
-        return 1;
-      });
-
-      await new Promise((resolve) => setTimeout(resolve, 10));
-
-      await guard.stop();
-
-      assert.strictEqual(
-        operationCompleted,
-        true,
-        'Should wait for operation to complete',
-      );
-      const result = await operationPromise;
-      assert.strictEqual(result, 1);
+      assert.deepStrictEqual(log, [
+        'operation started',
+        'operation finished',
+        'stopped',
+      ]);
     });
 
-    it('lets callers wait until bounded work is finished', async () => {
+    it('lets callers wait until every requested bounded operation finished', async () => {
       const guard = guardBoundedAccess(() => ({ id: 1 }), {
         maxResources: 1,
       });
-      const completedOperations: number[] = [];
+      const log: string[] = [];
+      const first = gatedWork('first', log);
+      const executions = [
+        guard.execute(first.work),
+        guard.execute(() => {
+          log.push('second ran');
+          return Promise.resolve();
+        }),
+      ];
 
-      const first = guard.execute(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        completedOperations.push(1);
-      });
-      const second = guard.execute(() => {
-        completedOperations.push(2);
-        return Promise.resolve();
-      });
+      const loggedAtEnd = guard.waitForEndOfProcessing().then(() => [...log]);
+      first.finish();
 
-      await guard.waitForEndOfProcessing();
-
-      await Promise.all([first, second]);
-      assert.deepStrictEqual(completedOperations, [1, 2]);
+      assert.deepStrictEqual(await loggedAtEnd, [
+        'first started',
+        'first finished',
+        'second ran',
+      ]);
+      await Promise.all(executions);
     });
 
     it('aborts active operation context on force stop', async () => {
@@ -427,41 +437,33 @@ describe('Task Processing Guards', () => {
         await assert.rejects(acquisition, /caller gave up/);
 
         slowResources[index]!.resolve({ id: index + 1 });
-        await new Promise((resolve) => setTimeout(resolve, 0));
       }
 
-      const thirdAcquisition = guard.acquire();
-      thirdAcquisition.catch(() => {});
-
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const outcome = await Promise.race([
-        thirdAcquisition.then(() => 'acquired'),
-        new Promise<string>((resolve) => {
-          timer = setTimeout(() => resolve('still waiting'), 50);
-        }),
-      ]);
-      clearTimeout(timer);
-
+      const thirdResource = await guard.acquire();
       await guard.stop({ force: true });
 
-      assert.strictEqual(outcome, 'acquired');
+      assert.deepStrictEqual(thirdResource, { id: 3 });
     });
   });
 
   describe('guardInitializedOnce', () => {
-    it('ensures initialization happens only once', async () => {
+    it('initializes once for callers that ask while the initialization still runs', async () => {
       let initCount = 0;
+      const initialization = gatedWork('initialization', []);
       const guard = guardInitializedOnce(async () => {
         initCount++;
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        await initialization.work();
         return `init-${initCount}`;
       });
 
-      const results = await Promise.all([
+      const callers = [
         guard.ensureInitialized(),
         guard.ensureInitialized(),
         guard.ensureInitialized(),
-      ]);
+      ];
+      await initialization.started;
+      initialization.finish();
+      const results = await Promise.all(callers);
 
       assert.strictEqual(initCount, 1, 'Should initialize only once');
       assert.deepStrictEqual(
@@ -557,9 +559,11 @@ describe('Task Processing Guards', () => {
 
     it('lets one-time initialization observe caller abort while setup is running', async () => {
       const abortController = new AbortController();
+      const initializationStarted = asyncAwaiter();
       let observedSignal: AbortSignal | undefined;
       const guard = guardInitializedOnce(async ({ abort }) => {
         observedSignal = abort.signal;
+        initializationStarted.resolve();
         await new Promise<void>((resolve) => {
           abort.signal.addEventListener('abort', () => resolve(), {
             once: true,
@@ -572,7 +576,7 @@ describe('Task Processing Guards', () => {
         abort: { signal: abortController.signal },
       });
 
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await initializationStarted.wait;
       abortController.abort(new Error('stop initialization'));
 
       await assert.rejects(initialization, /stop initialization/);

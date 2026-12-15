@@ -8,12 +8,8 @@ import { EmmettError } from '../errors';
 import { EmmettAttributes } from '../observability/attributes';
 import { Abort } from './abort';
 import type { AbortOptions } from './abort';
-import {
-  systemClock,
-  unrefTimer,
-  type Clock,
-  type TimerHandle,
-} from '../utils/clock';
+import { systemClock, type Clock } from '../utils/clock';
+import { Scheduler, type ScheduledTask } from '../utils/scheduler';
 import { taskScheduler } from './taskScheduler';
 
 export type TaskQueueItem = {
@@ -31,6 +27,7 @@ export type TaskProcessorOptions = {
   maxTaskIdleTime?: number;
   observability?: Partial<Observability>;
   clock?: Clock;
+  scheduler?: Scheduler;
 };
 
 export type Task<T> = (context: TaskContext) => Promise<T>;
@@ -63,8 +60,9 @@ export const taskProcessor = (processorOptions: TaskProcessorOptions) => {
     mergeWithDefaultObservability(undefined, processorOptions.observability)
       ?.logger ?? noopLogger;
   const queuedTasks = taskScheduler();
-  let expirationTimer: TimerHandle | null = null;
+  let expirationTimer: ScheduledTask | null = null;
   const clock = processorOptions.clock ?? systemClock;
+  const scheduler = processorOptions.scheduler ?? Scheduler.system;
 
   const enqueue = <T>(
     task: Task<T>,
@@ -121,6 +119,7 @@ export const taskProcessor = (processorOptions: TaskProcessorOptions) => {
     const didDrain = await waitForProcessingOrDeadline(
       waitForEndOfProcessing(),
       options.closeDeadline,
+      scheduler,
     );
 
     if (!didDrain) {
@@ -307,7 +306,7 @@ export const taskProcessor = (processorOptions: TaskProcessorOptions) => {
     const nextExpirationMs = queuedTasks.nextExpirationMs();
     if (nextExpirationMs === null) return;
 
-    expirationTimer = setTimeout(
+    expirationTimer = scheduler.schedule(
       () => {
         expirationTimer = null;
         rejectExpiredQueuedTasks();
@@ -315,13 +314,12 @@ export const taskProcessor = (processorOptions: TaskProcessorOptions) => {
       },
       Math.max(0, nextExpirationMs - clock.now()),
     );
-    unrefTimer(expirationTimer);
   };
 
   const cancelExpirationTimer = (): void => {
     if (expirationTimer === null) return;
 
-    clearTimeout(expirationTimer);
+    expirationTimer.cancel();
     expirationTimer = null;
   };
 
@@ -363,20 +361,20 @@ const createDeferred = <T>(): PromiseWithResolvers<T> => {
 const waitForProcessingOrDeadline = async (
   processing: Promise<void>,
   closeDeadline: number,
+  scheduler: Scheduler,
 ): Promise<boolean> => {
-  let timeoutId: TimerHandle | null = null;
+  const deadlineReached = createDeferred<boolean>();
+  const deadline = scheduler.schedule(
+    () => deadlineReached.resolve(false),
+    closeDeadline,
+  );
   try {
     return await Promise.race([
       processing.then(() => true),
-      new Promise<boolean>((resolve) => {
-        timeoutId = setTimeout(() => resolve(false), closeDeadline);
-        unrefTimer(timeoutId);
-      }),
+      deadlineReached.promise,
     ]);
   } finally {
-    if (timeoutId) {
-      clearTimeout(timeoutId);
-    }
+    deadline.cancel();
   }
 };
 

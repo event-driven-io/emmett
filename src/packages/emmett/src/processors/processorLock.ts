@@ -20,6 +20,11 @@ export type ProcessorLock<
   renewIntervalInMs?: number;
 };
 
+export type ProcessorLockOwner = {
+  processorId: string;
+  processorInstanceId: string;
+};
+
 export const DefaultProcessorLockRenewIntervalInMs = 100_000;
 
 export const DefaultProcessorLockRenewRetryOptions: AsyncRetryOptions = {

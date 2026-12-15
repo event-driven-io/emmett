@@ -1,6 +1,10 @@
 import { noopLogger } from '@event-driven-io/almanac';
 import { beforeEach, describe, it } from 'vitest';
 import { InProcessLock, type Lock } from '.';
+import {
+  flushPendingCallbacks,
+  gatedWork,
+} from '../../taskProcessing/gatedWork.testHelpers';
 import { assertDeepEqual, assertEqual } from '../../testing';
 
 void describe('InProcessLock', () => {
@@ -23,28 +27,33 @@ void describe('InProcessLock', () => {
     assertEqual(locked, true, 'Lock was not acquired correctly');
   });
 
-  void it('should prevent concurrent access to the same lock', async () => {
-    let activeCount = 0;
-
-    const task1 = async () => {
+  void it('lets a second holder take the lock only after the first one released it', async () => {
+    const log: string[] = [];
+    const first = gatedWork('first', log);
+    const second = gatedWork('second', log);
+    const holdLock = async (holder: typeof first) => {
       await lock.acquire({ lockId: '1' });
       try {
-        activeCount++;
-        await new Promise((resolve) => setTimeout(resolve, 50)); // Simulate work
-        assertEqual(
-          activeCount,
-          1,
-          'Another task acquired the lock concurrently',
-        );
+        await holder.work();
       } finally {
-        activeCount--;
         await lock.release({ lockId: '1' });
       }
     };
 
-    const task2 = task1; // Both tasks try to acquire the same lock
+    const holders = [holdLock(first), holdLock(second)];
+    await first.started;
+    await flushPendingCallbacks();
+    first.finish();
+    await second.started;
+    second.finish();
+    await Promise.all(holders);
 
-    await Promise.all([task1(), task2()]);
+    assertDeepEqual(log, [
+      'first started',
+      'first finished',
+      'second started',
+      'second finished',
+    ]);
   });
 
   void it('should allow sequential access to the same lock', async () => {
@@ -125,26 +134,28 @@ void describe('InProcessLock', () => {
     assertEqual(value, 42, 'withAcquire did not execute the provided function');
   });
 
-  void it('should not allow concurrent access to withAcquire using the same lockId', async () => {
-    let activeCount = 0;
+  void it('runs a second withAcquire for the same lock only after the first one finished', async () => {
+    const log: string[] = [];
+    const first = gatedWork('first', log);
+    const second = gatedWork('second', log);
 
-    const task = async () => {
-      await lock.withAcquire(
-        async () => {
-          activeCount++;
-          await new Promise((resolve) => setTimeout(resolve, 50)); // Simulate work
-          assertEqual(
-            activeCount,
-            1,
-            'Another task accessed the lock concurrently',
-          );
-          activeCount--;
-        },
-        { lockId: '1' },
-      );
-    };
+    const holders = [
+      lock.withAcquire(first.work, { lockId: '1' }),
+      lock.withAcquire(second.work, { lockId: '1' }),
+    ];
+    await first.started;
+    await flushPendingCallbacks();
+    first.finish();
+    await second.started;
+    second.finish();
+    await Promise.all(holders);
 
-    await Promise.all([task(), task()]);
+    assertDeepEqual(log, [
+      'first started',
+      'first finished',
+      'second started',
+      'second finished',
+    ]);
   });
 
   void it('locks as usual when given an observability option', async () => {

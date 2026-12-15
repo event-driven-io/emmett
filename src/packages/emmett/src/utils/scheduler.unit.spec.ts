@@ -1,0 +1,172 @@
+import { describe, it } from 'vitest';
+import { assertDeepEqual, assertEqual, assertFalse } from '../testing';
+import { asyncAwaiter } from './promises';
+import { Clock } from './clock';
+import { Scheduler } from './scheduler';
+
+void describe('Scheduler', () => {
+  void describe('fixed', () => {
+    const startedAt = Date.parse('2026-12-14T10:00:00.000Z');
+
+    void it('runs a task only once the clock reaches its due time', async () => {
+      const clock = Clock.fixed(startedAt);
+      const scheduler = Scheduler.fixed(clock);
+      const ranAt: number[] = [];
+      scheduler.schedule(() => {
+        ranAt.push(clock.now());
+      }, 1_000);
+
+      await scheduler.advanceBy(999);
+      assertDeepEqual(ranAt, []);
+
+      await scheduler.advanceBy(1);
+      assertDeepEqual(ranAt, [startedAt + 1_000]);
+    });
+
+    void it('runs due tasks in due time order, each at its own due time, and ends at the advanced time', async () => {
+      const clock = Clock.fixed(startedAt);
+      const scheduler = Scheduler.fixed(clock);
+      const runs: string[] = [];
+      scheduler.schedule(() => {
+        runs.push(`later at ${clock.now() - startedAt}`);
+      }, 300);
+      scheduler.schedule(() => {
+        runs.push(`sooner at ${clock.now() - startedAt}`);
+      }, 100);
+
+      await scheduler.advanceBy(500);
+
+      assertDeepEqual(runs, ['sooner at 100', 'later at 300']);
+      assertEqual(startedAt + 500, clock.now());
+    });
+
+    void it('returns from advanceBy only after an async task finished', async () => {
+      const scheduler = Scheduler.fixed();
+      const work = asyncAwaiter<void>();
+      let finished = false;
+      scheduler.schedule(async () => {
+        setImmediate(() => work.resolve());
+        await work.wait;
+        finished = true;
+      }, 100);
+
+      await scheduler.advanceBy(100);
+
+      assertEqual(true, finished);
+    });
+
+    void it('runs a task scheduled by a due task when it falls within the advanced time', async () => {
+      const clock = Clock.fixed(startedAt);
+      const scheduler = Scheduler.fixed(clock);
+      const ranAt: number[] = [];
+      const renew = () => {
+        ranAt.push(clock.now() - startedAt);
+        scheduler.schedule(renew, 100);
+      };
+      scheduler.schedule(renew, 100);
+
+      await scheduler.advanceBy(250);
+
+      assertDeepEqual(ranAt, [100, 200]);
+    });
+
+    void it('lets the code a task woke up run at the due time of that task, before the clock moves on', async () => {
+      const clock = Clock.fixed(startedAt);
+      const scheduler = Scheduler.fixed(clock);
+      const woken = asyncAwaiter<void>();
+      let continuedAt: number | undefined;
+      scheduler.schedule(() => woken.resolve(), 100);
+      void (async () => {
+        await woken.wait;
+        await Promise.resolve();
+        continuedAt = clock.now() - startedAt;
+      })();
+
+      await scheduler.advanceBy(500);
+
+      assertEqual(100, continuedAt);
+    });
+
+    void it('runs a task that code already running schedules after the advance started', async () => {
+      const clock = Clock.fixed(startedAt);
+      const scheduler = Scheduler.fixed(clock);
+      const ranAt: number[] = [];
+      void (async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+        scheduler.schedule(() => {
+          ranAt.push(clock.now() - startedAt);
+        }, 100);
+      })();
+
+      await scheduler.advanceBy(100);
+
+      assertDeepEqual(ranAt, [100]);
+    });
+
+    void it('runs a task once it advanced by its delay when given no clock', async () => {
+      const scheduler = Scheduler.fixed();
+      let ran = false;
+      scheduler.schedule(() => {
+        ran = true;
+      }, 100);
+
+      await scheduler.advanceBy(99);
+      assertFalse(ran);
+
+      await scheduler.advanceBy(1);
+      assertEqual(true, ran);
+    });
+
+    void it('does not run a cancelled task', async () => {
+      const scheduler = Scheduler.fixed();
+      let ran = false;
+      const task = scheduler.schedule(() => {
+        ran = true;
+      }, 100);
+
+      task.cancel();
+      await scheduler.advanceBy(1_000);
+
+      assertFalse(ran);
+    });
+
+    void it('counts the tasks that are scheduled and neither ran nor were cancelled', async () => {
+      const scheduler = Scheduler.fixed();
+      scheduler.schedule(() => {}, 100);
+      scheduler.schedule(() => {}, 200).cancel();
+      scheduler.schedule(() => {}, 300);
+
+      await scheduler.advanceBy(100);
+
+      assertEqual(1, scheduler.countPending());
+    });
+  });
+
+  void describe('system', () => {
+    void it('runs a scheduled task after its delay', async () => {
+      const ran = asyncAwaiter<string>();
+
+      Scheduler.system.schedule(() => ran.resolve('ran'), 0);
+
+      assertEqual('ran', await ran.wait);
+    });
+
+    void it('does not run a task cancelled before its delay passed', async () => {
+      const runs: string[] = [];
+      const laterRan = asyncAwaiter<void>();
+
+      const cancelled = Scheduler.system.schedule(() => {
+        runs.push('cancelled');
+      }, 0);
+      Scheduler.system.schedule(() => {
+        runs.push('later');
+        laterRan.resolve();
+      }, 0);
+      cancelled.cancel();
+      await laterRan.wait;
+
+      assertDeepEqual(runs, ['later']);
+    });
+  });
+});

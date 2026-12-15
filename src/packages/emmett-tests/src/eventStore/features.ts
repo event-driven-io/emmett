@@ -14,6 +14,7 @@ import {
   NO_CONCURRENCY_CHECK,
   STREAM_DOES_NOT_EXIST,
   reactor,
+  Scheduler,
   STREAM_EXISTS,
   ValidationError,
   WrapEventStore,
@@ -1598,6 +1599,7 @@ export function testConsumerBehaviours(
       wrapped: EventStore,
       streamName: string,
       steps: () => Promise<void>,
+      whileCatchingUp?: () => Promise<void>,
     ): Promise<string[]> => {
       const consumer = wrapped.consumer<ProductItemAdded>();
       const handled: string[] = [];
@@ -1618,7 +1620,9 @@ export function testConsumerBehaviours(
       try {
         await consumer.whenStarted();
         await steps();
-        await consumer.whenCaughtUp();
+        const caughtUp = consumer.whenCaughtUp();
+        await whileCatchingUp?.();
+        await caughtUp;
       } finally {
         await consumer.close();
         await consumerPromise;
@@ -1661,8 +1665,10 @@ export function testConsumerBehaviours(
 
     it('Waits for a message delivered late before the consumer caught up', async () => {
       // Given
+      const scheduler = Scheduler.fixed();
       const lateDelivery = EventStoreBehaviours.deliversLate({
         delayInMs: 200,
+        scheduler,
       });
       const wrapped = WrapEventStore(eventStore, {
         behaviours: [lateDelivery],
@@ -1676,7 +1682,9 @@ export function testConsumerBehaviours(
         async () => {
           lateDelivery.times(1);
           await wrapped.appendToStream(streamName, [productAdded('first')]);
+          await lateDelivery.held;
         },
+        () => scheduler.advanceBy(200),
       );
 
       // Then
