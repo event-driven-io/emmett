@@ -105,15 +105,16 @@ void describe('Postgres event store built through the deprecated positional form
   });
 
   void it('takes a Dumbo instance through the deprecated connectionOptions', async () => {
+    const pool = dumbo({
+      driver: pgDumboDriver,
+      connectionString,
+      transactionOptions: { allowNestedTransactions: true },
+    });
+    onTestFinished(() => pool.close());
+
     const eventStore = getPostgreSQLEventStore(connectionString, {
       schema: { autoMigration: 'None' },
-      connectionOptions: {
-        dumbo: dumbo({
-          driver: pgDumboDriver,
-          connectionString,
-          transactionOptions: { allowNestedTransactions: true },
-        }),
-      },
+      connectionOptions: { dumbo: pool },
     });
 
     onTestFinished(() => eventStore.close());

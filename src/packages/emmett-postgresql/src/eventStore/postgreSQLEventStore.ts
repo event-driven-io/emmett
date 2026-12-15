@@ -391,6 +391,10 @@ export function getPostgreSQLEventStore(
   const eventStoreDriver = (optionsWithDriver?.driver ??
     pgEventStoreDriver) as PgEventStoreDriver;
 
+  const isOwnPool = optionsWithDriver
+    ? !optionsWithDriver.pool
+    : !('dumbo' in poolOptions);
+
   // TODO: Fix this cast when introducing more drivers
   const pool = (
     optionsWithDriver
@@ -835,7 +839,7 @@ export function getPostgreSQLEventStore(
       return consumer;
     },
 
-    close: () => (closing ??= pool.close()),
+    close: () => (closing ??= isOwnPool ? pool.close() : Promise.resolve()),
 
     async withSession<T = unknown>(
       callback: (session: EventStoreSession<PostgresEventStore>) => Promise<T>,
