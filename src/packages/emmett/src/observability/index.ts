@@ -47,7 +47,7 @@ export {
   telemetryNamespaceViolations,
   testObservabilityContextGenerator,
 } from '@event-driven-io/almanac';
-export { lifecycle, onShutdown } from '../utils/lifecycle';
+export { exitOnShutdown, lifecycle, onShutdown } from '../utils/lifecycle';
 export { Clock, systemClock, type FixedClock } from '../utils/clock';
 export * from './attributes';
 export {

@@ -241,6 +241,14 @@ So a request or a processor that still appends gets a working event store. Emmet
 
 <<< @./../packages/emmett-fastify/src/application.shutdown.int.spec.ts#fastify-graceful-shutdown
 
+After the three steps, Node.js ends the process only when nothing keeps it alive. A client or a timer that is not registered, or a close that never finishes, keeps it running until it is killed. To end the process in any case, call `exitOnShutdown` once at startup:
+
+```typescript
+exitOnShutdown({ timeoutInMs: 10_000 });
+```
+
+The process then exits with code 0 after every step has finished. It exits with code 1 when a handler failed, when the steps take longer than `timeoutInMs`, or on a second SIGTERM or SIGINT while the steps run. Do not call it in tests, as it would end the test runner.
+
 ## Testing
 
 ### Using Fastify Inject
