@@ -1010,6 +1010,52 @@ void describe('consumer', () => {
     assertEqual(1, closeHookCalls);
   });
 
+  void it('closes a started consumer when the process receives SIGTERM', async () => {
+    const { source, state: sourceState } = testSource([]);
+    const { processor } = testProcessor('a');
+    const closed = asyncAwaiter<void>();
+
+    const messageConsumer = testConsumer({
+      source,
+      processors: [processor],
+      hooks: {
+        onClose: () => {
+          closed.resolve();
+          return Promise.resolve();
+        },
+      },
+    });
+    onTestFinished(() => messageConsumer.close());
+
+    void messageConsumer.start();
+    await messageConsumer.whenStarted();
+
+    process.emit('SIGTERM');
+    await closed.wait;
+
+    assertEqual(1, sourceState.closed);
+    assertFalse(messageConsumer.isRunning);
+  });
+
+  void it('does not close the consumer again on SIGTERM after it was closed', async () => {
+    const { source, state: sourceState } = testSource([]);
+    const { processor } = testProcessor('a');
+
+    const messageConsumer = testConsumer({
+      source,
+      processors: [processor],
+    });
+
+    void messageConsumer.start();
+    await messageConsumer.whenStarted();
+    await messageConsumer.close();
+
+    process.emit('SIGTERM');
+    await Promise.resolve();
+
+    assertEqual(1, sourceState.closed);
+  });
+
   void it('runs the init hook once before the processors initialise', async () => {
     const { source } = testSource([caughtUpAt('0')]);
     const { processor } = testProcessor('a');

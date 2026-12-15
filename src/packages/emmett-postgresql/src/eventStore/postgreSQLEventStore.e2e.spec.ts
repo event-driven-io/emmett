@@ -187,6 +187,28 @@ void describe('PostgreSQLEventStore', () => {
     assertEqual(1n, result.nextExpectedStreamVersion);
   });
 
+  void it('leaves a pool it was given open when it is closed', async () => {
+    const ownConnectionString = `${connectionString}?application_name=${uuid()}`;
+    const pool = dumbo({
+      driver: pgDumboDriver,
+      connectionString: ownConnectionString,
+    });
+    onTestFinished(() => pool.close());
+
+    const store = getPostgreSQLEventStore({
+      driver: pgEventStoreDriver,
+      connectionString: ownConnectionString,
+      pool,
+    });
+
+    await store.close();
+
+    const { rows } = await pool.execute.query<{ one: number }>(
+      SQL`SELECT 1 AS one`,
+    );
+    assertDeepEqual([{ one: 1 }], rows);
+  });
+
   void it('should create schema only once with session', async () => {
     await eventStore.appendToStream<ShoppingCartEvent>(shoppingCartId, [
       {

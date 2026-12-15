@@ -78,15 +78,18 @@ void describe('Postgres event store without registered dumbo drivers', () => {
   });
 
   void it('opens no pool of its own when handed a Dumbo instance', async () => {
+    const pool = dumbo({
+      driver: pgDumboDriver,
+      connectionString,
+      transactionOptions: { allowNestedTransactions: true },
+    });
+    onTestFinished(() => pool.close());
+
     const eventStore = getPostgreSQLEventStore({
       driver: pgEventStoreDriver,
       connectionString,
       schema: { autoMigration: 'None' },
-      pool: dumbo({
-        driver: pgDumboDriver,
-        connectionString,
-        transactionOptions: { allowNestedTransactions: true },
-      }),
+      pool,
     });
 
     onTestFinished(() => eventStore.close());

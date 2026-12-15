@@ -42,6 +42,7 @@ import type {
   RecordedMessage,
 } from '../typing';
 import { asyncAwaiter, type AsyncAwaiter } from '../utils';
+import { onShutdown } from '../utils/lifecycle';
 import type {
   MessageSource,
   MessageSourceMessage,
@@ -276,6 +277,7 @@ export const consumer = <
   let abortController: AbortController | null = null;
   let start: Promise<void>;
   let closing: Promise<void> | undefined;
+  let stopListeningForShutdown = () => {};
 
   const startedAwaiter: AsyncAwaiter<void> = asyncAwaiter<void>();
 
@@ -437,6 +439,30 @@ export const consumer = <
     abortController = null;
   };
 
+  const close = (): Promise<void> => {
+    stopListeningForShutdown();
+    return (closing ??= collector.lifecycleScope(
+      EmmettSpans.consumer.close,
+      lifecycleContext(),
+      async (closeScope) => {
+        await stop();
+
+        if (source.close) {
+          await closeScope.scope(EmmettSpans.consumer.source.close, () =>
+            Promise.resolve(source.close?.()),
+          );
+        }
+
+        const onClose = hooks?.onClose;
+        if (onClose) {
+          await closeScope.scope(EmmettSpans.consumer.hooks.onClose, () =>
+            Promise.resolve(onClose()),
+          );
+        }
+      },
+    ));
+  };
+
   return {
     consumerId,
     get isRunning() {
@@ -501,6 +527,9 @@ export const consumer = <
         startedAwaiter.reject(error);
         return Promise.reject(error);
       }
+
+      stopListeningForShutdown();
+      stopListeningForShutdown = onShutdown(close);
 
       isRunning = true;
       const controller = new AbortController();
@@ -732,26 +761,6 @@ export const consumer = <
       return start;
     },
     stop,
-    close: () =>
-      (closing ??= collector.lifecycleScope(
-        EmmettSpans.consumer.close,
-        lifecycleContext(),
-        async (closeScope) => {
-          await stop();
-
-          if (source.close) {
-            await closeScope.scope(EmmettSpans.consumer.source.close, () =>
-              Promise.resolve(source.close?.()),
-            );
-          }
-
-          const onClose = hooks?.onClose;
-          if (onClose) {
-            await closeScope.scope(EmmettSpans.consumer.hooks.onClose, () =>
-              Promise.resolve(onClose()),
-            );
-          }
-        },
-      )),
+    close,
   };
 };
