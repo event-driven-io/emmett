@@ -77,9 +77,9 @@
     "uuid": "^14.0.3"
   },
   "peerDependencies": {
-    "@event-driven-io/dumbo": "1.0.0-rc.2",
+    "@event-driven-io/dumbo": "1.0.0-rc.3",
     "@event-driven-io/emmett": "1.0.0-rc.1",
-    "@event-driven-io/pongo": "1.0.0-rc.2",
+    "@event-driven-io/pongo": "1.0.0-rc.3",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1"
   },

@@ -464,6 +464,7 @@ $$ LANGUAGE plpgsql;
 ",
         ],
         "sqlTokens": [],
+        Symbol(@event-driven-io/typeId): "dumbo:TokenizedSQL",
       },
     ],
   },

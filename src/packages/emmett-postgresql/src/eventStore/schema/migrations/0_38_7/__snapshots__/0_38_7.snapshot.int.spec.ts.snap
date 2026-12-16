@@ -31,6 +31,7 @@ exports[`0.38.7 schema is unchanged 1`] = `
 ",
         ],
         "sqlTokens": [],
+        Symbol(@event-driven-io/typeId): "dumbo:TokenizedSQL",
       },
       {
         "__brand": "tokenized-sql",
@@ -151,6 +152,7 @@ exports[`0.38.7 schema is unchanged 1`] = `
 ",
         ],
         "sqlTokens": [],
+        Symbol(@event-driven-io/typeId): "dumbo:TokenizedSQL",
       },
       {
         "__brand": "tokenized-sql",
@@ -204,6 +206,7 @@ BEGIN
 END $$;",
         ],
         "sqlTokens": [],
+        Symbol(@event-driven-io/typeId): "dumbo:TokenizedSQL",
       },
     ],
   },
