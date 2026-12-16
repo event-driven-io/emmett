@@ -27,8 +27,10 @@ exports[`0.42.0 schema migration > 0.42.0 schema is unchanged 1`] = `
             "SQL_IDENTIFIER": true,
             "sqlTokenType": "SQL_IDENTIFIER",
             "value": "emt_processors",
+            Symbol(@event-driven-io/typeId): "dumbo:SQLToken",
           },
         ],
+        Symbol(@event-driven-io/typeId): "dumbo:TokenizedSQL",
       },
       {
         "__brand": "tokenized-sql",
@@ -53,8 +55,10 @@ exports[`0.42.0 schema migration > 0.42.0 schema is unchanged 1`] = `
             "SQL_IDENTIFIER": true,
             "sqlTokenType": "SQL_IDENTIFIER",
             "value": "emt_projections",
+            Symbol(@event-driven-io/typeId): "dumbo:SQLToken",
           },
         ],
+        Symbol(@event-driven-io/typeId): "dumbo:TokenizedSQL",
       },
       {
         "__brand": "tokenized-sql",
@@ -70,6 +74,7 @@ exports[`0.42.0 schema migration > 0.42.0 schema is unchanged 1`] = `
 )",
         ],
         "sqlTokens": [],
+        Symbol(@event-driven-io/typeId): "dumbo:TokenizedSQL",
       },
       {
         "__brand": "tokenized-sql",
@@ -92,8 +97,10 @@ exports[`0.42.0 schema migration > 0.42.0 schema is unchanged 1`] = `
             "SQL_IDENTIFIER": true,
             "sqlTokenType": "SQL_IDENTIFIER",
             "value": "emt_processors",
+            Symbol(@event-driven-io/typeId): "dumbo:SQLToken",
           },
         ],
+        Symbol(@event-driven-io/typeId): "dumbo:TokenizedSQL",
       },
       {
         "__brand": "tokenized-sql",
@@ -101,6 +108,7 @@ exports[`0.42.0 schema migration > 0.42.0 schema is unchanged 1`] = `
           "DROP TABLE emt_subscriptions",
         ],
         "sqlTokens": [],
+        Symbol(@event-driven-io/typeId): "dumbo:TokenizedSQL",
       },
     ],
   },
