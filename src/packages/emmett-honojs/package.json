@@ -1,6 +1,6 @@
 {
   "name": "@event-driven-io/emmett-honojs",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "type": "module",
   "description": "Emmett - Event Sourcing development made simple",
   "scripts": {
@@ -53,7 +53,7 @@
     "@hono/node-server": "^2.1.11"
   },
   "peerDependencies": {
-    "@event-driven-io/emmett": "1.0.0-rc.1",
+    "@event-driven-io/emmett": "1.0.0-rc.2",
     "@opentelemetry/api": ">=1.10.0 <1.11.0",
     "hono": "^5.0.2"
   }
