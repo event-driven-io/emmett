@@ -9,6 +9,13 @@ export type AsyncRetryOptions<T = unknown> = retry.Options & {
 
 export const NoRetries: AsyncRetryOptions = { retries: 0 };
 
+/**
+ * Runs an operation and retries it while it throws, or while `shouldRetryResult` returns true.
+ *
+ * @param fn Operation to run.
+ * @param opts Retry options. An option set to `undefined` uses its default value. Without options, or with `retries: 0`, the operation runs once.
+ * @returns Result of the first attempt that is not retried.
+ */
 export const asyncRetry = async <T>(
   fn: () => Promise<T>,
   opts?: AsyncRetryOptions<T>,
@@ -34,6 +41,8 @@ export const asyncRetry = async <T>(
         throw error;
       }
     },
-    opts ?? { retries: 0 },
+    Object.fromEntries(
+      Object.entries(opts).filter(([, value]) => value !== undefined),
+    ) as AsyncRetryOptions<T>,
   );
 };
