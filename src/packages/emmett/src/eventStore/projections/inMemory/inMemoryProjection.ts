@@ -136,17 +136,7 @@ export const inMemoryMultiStreamProjection = <
     truncate: async ({
       database,
     }: InMemoryProjectionHandlerContext & { database: InMemoryDatabase }) => {
-      // For InMemory database, we can't directly truncate a collection
-      // So we'll delete all documents from the collection
-      const collection = database.collection<DocumentType>(collectionName);
-      const documents = await collection.find();
-
-      for (const doc of documents) {
-        if (doc && '_id' in doc) {
-          const id = doc._id;
-          await collection.deleteOne((d) => d._id === id);
-        }
-      }
+      await database.collection<DocumentType>(collectionName).deleteMany();
     },
   });
 };
