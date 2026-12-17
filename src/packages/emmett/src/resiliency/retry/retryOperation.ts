@@ -47,7 +47,8 @@ export interface RetryOperation {
 
   /**
    * Resets the internal state of the operation object, so that you can call `attempt()` again as if
-   * this was a new operation object.
+   * this was a new operation object. It forgets the errors so far, and `maxRetryTime` counts again from
+   * the next failure, so it can also be called after an attempt succeeded to start counting failures again.
    */
   reset(): void;
 
@@ -142,6 +143,8 @@ export const retryOperation = (
     reset: () => {
       operation._attempts = 1;
       operation._timeouts = operation._originalTimeouts.slice(0);
+      operation._errors = [];
+      operation._operationStart = null;
     },
 
     stop: () => {
@@ -165,10 +168,10 @@ export const retryOperation = (
         return false;
       }
       const currentTime = clock.now();
+      operation._operationStart ??= currentTime;
       if (
         err &&
-        currentTime - (operation._operationStart ?? 0) >=
-          operation._maxRetryTime
+        currentTime - operation._operationStart >= operation._maxRetryTime
       ) {
         operation._errors.push(err);
         operation._errors.unshift(new Error('RetryOperation timeout occurred'));

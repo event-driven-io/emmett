@@ -31,6 +31,89 @@ export type RetryFunction<TRet, TErr = unknown> = (
 ) => TRet | Promise<TRet>;
 
 /**
+ * Decides after each failed attempt whether to retry, and waits before the next one.
+ */
+export type RetryPolicy = {
+  /**
+   * Starts counting retries and `maxRetryTime` again. Call it when an attempt succeeded.
+   */
+  succeeded: () => void;
+  /**
+   * Waits before the next attempt, or throws when it must not be retried.
+   *
+   * @param err Error of the failed attempt.
+   * @returns Promise that resolves when the next attempt can start. It rejects with the most frequent error when the retries ran out or `maxRetryTime` passed, and with `err` when the signal was aborted.
+   */
+  waitOrThrow: (err: unknown) => Promise<void>;
+};
+
+/**
+ * Creates a retry policy for loops that `asyncRetry` does not fit, for example one that keeps reading messages and starts counting failures again after each message.
+ *
+ * @param opts Retry options, read as `asyncRetry` reads them. An option set to `undefined` uses its default value.
+ * @param context Clock and scheduler for the waits, and a signal that ends a wait at once.
+ * @returns Policy to call after each failed attempt.
+ */
+export const retryPolicy = <TErr = unknown>(
+  opts?: AsyncRetryOptions<TErr> | number[],
+  context?: AsyncRetryContext,
+): RetryPolicy => {
+  const signal = context?.signal;
+  const options = (
+    Array.isArray(opts)
+      ? opts
+      : Object.fromEntries(
+          Object.entries(opts ?? {}).filter(([, value]) => value !== undefined),
+        )
+  ) as AsyncRetryOptions<TErr>;
+
+  // Default `randomize` to true
+  if (!('randomize' in options)) {
+    options.randomize = true;
+  }
+
+  const op = operation(options, context);
+  let failing = false;
+  let nextAttempt: (() => void) | undefined;
+
+  op.attempt(() => nextAttempt?.());
+
+  return {
+    succeeded: () => {
+      if (!failing) return;
+      failing = false;
+      op.reset();
+    },
+    waitOrThrow: async (err) => {
+      if (signal?.aborted) throw err;
+
+      if (!op.retry(err as Error)) throw op.mainError() ?? err;
+
+      failing = true;
+      if (options.onRetry) {
+        options.onRetry(err as TErr, op.attempts());
+      }
+
+      const aborted = await new Promise<boolean>((resolve) => {
+        const onAbort = () => {
+          op.stop();
+          resolve(true);
+        };
+        nextAttempt = () => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve(false);
+        };
+
+        if (signal?.aborted) onAbort();
+        else signal?.addEventListener('abort', onAbort, { once: true });
+      });
+
+      if (aborted) throw err;
+    },
+  };
+};
+
+/**
  * Retrying made simple, easy, and async.
  *
  * @example
@@ -59,37 +142,10 @@ export const asyncRetry = <TRet, TErr = unknown>(
   context?: AsyncRetryContext,
 ): Promise<TRet> => {
   const run = (
-    resolveRun: (value: TRet) => void,
-    rejectRun: (reason?: unknown) => void,
+    resolve: (value: TRet) => void,
+    reject: (reason?: unknown) => void,
   ) => {
-    const signal = context?.signal;
-    let waiting = false;
-    let lastError: unknown;
-
-    const onAbort = () => {
-      if (!waiting) return;
-      op.stop();
-      reject(lastError);
-    };
-    signal?.addEventListener('abort', onAbort);
-
-    const resolve = (value: TRet) => {
-      signal?.removeEventListener('abort', onAbort);
-      resolveRun(value);
-    };
-    const reject = (reason?: unknown) => {
-      signal?.removeEventListener('abort', onAbort);
-      rejectRun(reason);
-    };
-
-    const options = (opts || {}) as AsyncRetryOptions<TErr>;
-
-    // Default `randomize` to true
-    if (!('randomize' in options)) {
-      options.randomize = true;
-    }
-
-    const op = operation(options, context);
+    const retry = retryPolicy(opts, context);
 
     // We allow the user to abort retrying
     // this makes sense in the cases where
@@ -100,48 +156,23 @@ export const asyncRetry = <TRet, TErr = unknown>(
       reject(err || new Error('Aborted'));
     };
 
-    const onError = (err: unknown, num: number) => {
-      if ((err as { bail?: unknown }).bail) {
-        bail(err as TErr);
-        return;
-      }
+    const runAttempts = async () => {
+      for (let num = 1; ; num++) {
+        try {
+          resolve(await fn(bail, num));
+          return;
+        } catch (err) {
+          if ((err as { bail?: unknown }).bail) {
+            bail(err as TErr);
+            return;
+          }
 
-      if (signal?.aborted) {
-        reject(err);
-        return;
-      }
-
-      if (!op.retry(err as Error)) {
-        reject(op.mainError());
-        return;
-      }
-
-      waiting = true;
-      lastError = err;
-      if (options.onRetry) {
-        options.onRetry(err as TErr, num);
+          await retry.waitOrThrow(err);
+        }
       }
     };
 
-    const runAttempt = (num: number) => {
-      waiting = false;
-      let val: TRet | Promise<TRet>;
-
-      try {
-        val = fn(bail, num);
-      } catch (err) {
-        onError(err, num);
-        return;
-      }
-
-      Promise.resolve(val)
-        .then(resolve)
-        .catch((err: unknown) => {
-          onError(err, num);
-        });
-    };
-
-    op.attempt(runAttempt);
+    runAttempts().catch(reject);
   };
 
   return new Promise(run);

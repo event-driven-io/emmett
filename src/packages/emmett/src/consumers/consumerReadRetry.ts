@@ -4,10 +4,9 @@ import {
   getCheckpoint,
   type CurrentMessageProcessorPosition,
 } from '../processors';
-import { systemClock, type Clock } from '../utils/clock';
+import type { Clock } from '../utils/clock';
 import type { AnyReadEventMetadata, Message } from '../typing';
-import { delayOrAbort } from '../utils';
-import type { AsyncRetryOptions } from '../resiliency';
+import { retryPolicy, type AsyncRetryOptions } from '../resiliency';
 import type { Scheduler } from '../utils/scheduler';
 import type {
   MessageSource,
@@ -28,73 +27,12 @@ export const DefaultConsumerReadRetryOptions: AsyncRetryOptions = {
   shouldRetryError: isTransientError,
 };
 
-export const consumerReadRetryDelay = (
-  retryOptions: AsyncRetryOptions,
-  attempt: number,
-  random: () => number = Math.random,
-): number =>
-  Math.min(
-    Math.round(
-      ((retryOptions.randomize ?? true) ? 1 + random() : 1) *
-        Math.max(retryOptions.minTimeout ?? 1000, 1) *
-        Math.pow(retryOptions.factor ?? 2, attempt - 1),
-    ),
-    retryOptions.maxTimeout ?? Number.POSITIVE_INFINITY,
-  );
-
 type ConsumerRetryOptions = {
   signal: AbortSignal;
   retryOptions?: AsyncRetryOptions;
   onRetry?: (error: unknown, attempt: number) => void;
   clock?: Clock;
   scheduler?: Scheduler;
-};
-
-const consumerRetry = ({
-  signal,
-  retryOptions: options,
-  onRetry,
-  clock = systemClock,
-  scheduler,
-}: ConsumerRetryOptions) => {
-  const retryOptions = options ?? DefaultConsumerReadRetryOptions;
-  const shouldRetryError = retryOptions.shouldRetryError ?? (() => true);
-  const retries = retryOptions.forever
-    ? Number.POSITIVE_INFINITY
-    : (retryOptions.retries ?? 10);
-
-  let attempt = 0;
-  let failingSince: number | undefined;
-
-  return {
-    succeeded: () => {
-      attempt = 0;
-      failingSince = undefined;
-    },
-    waitOrThrow: async (error: unknown): Promise<void> => {
-      failingSince ??= clock.now();
-
-      if (
-        !shouldRetryError(error) ||
-        attempt >= retries ||
-        clock.now() - failingSince >= (retryOptions.maxRetryTime ?? Infinity)
-      )
-        throw error;
-
-      attempt++;
-      retryOptions.onRetry?.(error, attempt);
-      onRetry?.(error, attempt);
-
-      await delayOrAbort(
-        consumerReadRetryDelay(retryOptions, attempt),
-        signal,
-        {
-          unref: retryOptions.unref,
-          scheduler,
-        },
-      );
-    },
-  };
 };
 
 export type ConsumerReadEnd = 'completed' | 'failed' | 'stopped';
@@ -120,7 +58,18 @@ export async function* readWithRetry<
   },
 ): AsyncGenerator<MessageSourceMessage<MessageType, MessageMetadataType>> {
   const { batchSize, signal, tracePoll, onReadStarted, onReadEnded } = options;
-  const retry = consumerRetry(options);
+  const retryOptions = options.retryOptions ?? DefaultConsumerReadRetryOptions;
+  const shouldRetryError = retryOptions.shouldRetryError ?? (() => true);
+  const retry = retryPolicy(
+    {
+      ...retryOptions,
+      onRetry: (error, attempt) => {
+        retryOptions.onRetry?.(error, attempt);
+        options.onRetry?.(error, attempt);
+      },
+    },
+    { signal, clock: options.clock, scheduler: options.scheduler },
+  );
   let from = options.from;
 
   while (!signal.aborted) {
@@ -161,6 +110,13 @@ export async function* readWithRetry<
       });
     }
 
-    await retry.waitOrThrow(failure);
+    if (!shouldRetryError(failure)) throw failure;
+
+    try {
+      await retry.waitOrThrow(failure);
+    } catch (error) {
+      if (signal.aborted) return;
+      throw error;
+    }
   }
 }
