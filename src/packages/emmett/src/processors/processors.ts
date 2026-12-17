@@ -1022,6 +1022,7 @@ export const reactor = <
                   renewRetry.onRetry?.(error, attempt);
                 },
               },
+              { clock, scheduler },
             );
           } catch (err) {
             renewScope.log(
