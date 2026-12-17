@@ -1,5 +1,10 @@
 import { describe, it } from 'vitest';
-import { assertDeepEqual, assertEqual, assertFalse } from '../testing';
+import {
+  assertDeepEqual,
+  assertEqual,
+  assertFalse,
+  assertTrue,
+} from '../testing';
 import { asyncAwaiter } from './promises';
 import { Clock } from './clock';
 import { Scheduler } from './scheduler';
@@ -140,6 +145,46 @@ void describe('Scheduler', () => {
       await scheduler.advanceBy(100);
 
       assertEqual(1, scheduler.countPending());
+    });
+
+    void it('notifies a waiter once code schedules a task', async () => {
+      const scheduler = Scheduler.fixed();
+      const runs: string[] = [];
+      const waited = scheduler.whenPending().then(() => {
+        runs.push('pending');
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      runs.push('scheduled');
+
+      scheduler.schedule(() => {}, 100);
+      await waited;
+
+      assertDeepEqual(['scheduled', 'pending'], runs);
+    });
+
+    void it('notifies a waiter at once when a task is already pending', async () => {
+      const scheduler = Scheduler.fixed();
+      scheduler.schedule(() => {}, 100);
+
+      await scheduler.whenPending();
+
+      assertEqual(1, scheduler.countPending());
+    });
+
+    void it('keeps a waiter waiting while the only scheduled task was cancelled', async () => {
+      const scheduler = Scheduler.fixed();
+      scheduler.schedule(() => {}, 100).cancel();
+      let notified = false;
+      const waited = scheduler.whenPending().then(() => {
+        notified = true;
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assertFalse(notified);
+
+      scheduler.schedule(() => {}, 100);
+      await waited;
+
+      assertTrue(notified);
     });
   });
 

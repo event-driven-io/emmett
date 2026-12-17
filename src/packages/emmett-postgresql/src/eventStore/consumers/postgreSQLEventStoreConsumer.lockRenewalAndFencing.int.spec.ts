@@ -112,6 +112,31 @@ void describe.each(postgreSQLConnectionModes)(
       return replicaB;
     };
 
+    const startReplicaBWaitingForTheLock = async (processorId: string) => {
+      const scheduler = Scheduler.fixed();
+      const replicaB = postgreSQLEventStoreConsumer<OrderPlaced>({
+        connectionString: database.connectionString,
+        source: sourceWithoutMessages(),
+      });
+      replicaB.reactor({
+        processorId,
+        scheduler,
+        lock: {
+          acquisitionPolicy: { type: 'retry', retries: 2, minTimeout: 1000 },
+        },
+        eachMessage: () => {},
+      });
+      const started = replicaB.start();
+      onTestFinished(async () => {
+        const settled = started.catch(() => {});
+        await scheduler.advanceBy(2000);
+        await replicaB.close();
+        await settled;
+      });
+      await scheduler.whenPending();
+      return { replicaB, scheduler, started };
+    };
+
     void it('stops the processor of Replica A when Replica B took over its expired lock, recording taken_over on the renew span without logs', async () => {
       // Given
       const processorId = `taken-over-${uuid()}`;
@@ -291,6 +316,116 @@ void describe.each(postgreSQLConnectionModes)(
 
       // Then
       assertEqual(0, await countAdvisoryLocks(database.directConnectionString));
+    });
+
+    void it('holds no advisory locks while Replica B waits to retry the processor lock Replica A holds', async () => {
+      // Given
+      const processorId = `waiting-${uuid()}`;
+      const replicaA = postgreSQLEventStoreConsumer<OrderPlaced>({
+        connectionString: database.connectionString,
+        source: sourceWithoutMessages(),
+      });
+      onTestFinished(() => replicaA.close());
+      replicaA.reactor({ processorId, eachMessage: () => {} });
+      void replicaA.start();
+      await replicaA.whenStarted();
+
+      // When
+      const waiting = await startReplicaBWaitingForTheLock(processorId);
+
+      // Then
+      assertEqual(0, await countAdvisoryLocks(database.directConnectionString));
+
+      const failed = assertRejects(waiting.started, (error: EmmettError) =>
+        error.message.includes(processorId),
+      );
+      await waiting.scheduler.advanceBy(2000);
+      await failed;
+    });
+
+    void it('lets Replica A process a message appended while Replica B waits to retry the processor lock', async () => {
+      // Given
+      const processorId = `waiting-${uuid()}`;
+      const orderId = uuid();
+      const replicaA = postgreSQLEventStoreConsumer<OrderPlaced>({
+        driver: pgEventStoreDriver,
+        connectionString: database.connectionString,
+        pool,
+      });
+      onTestFinished(() => replicaA.close());
+      replicaA.reactor({ processorId, eachMessage: () => {} });
+      void replicaA.start();
+      await replicaA.whenStarted();
+      await startReplicaBWaitingForTheLock(processorId);
+
+      // When
+      const { lastEventGlobalPosition } =
+        await eventStore.appendToStream<OrderPlaced>(`order-${orderId}`, [
+          { type: 'OrderPlaced', data: { orderId } },
+        ]);
+      await replicaA.whenProcessed(lastEventGlobalPosition);
+
+      // Then
+      assertDeepEqual(
+        { lastProcessedCheckpoint: lastEventGlobalPosition },
+        await readProcessorCheckpoint(pool.execute, { processorId }),
+      );
+    });
+
+    void it('lets Replica A renew the processor lock while Replica B waits to retry it', async () => {
+      // Given
+      const processorId = `waiting-${uuid()}`;
+      const lockTimeoutSeconds = 30;
+      const schedulerA = Scheduler.fixed();
+      const renewals: string[] = [];
+      const replicaA = postgreSQLEventStoreConsumer<OrderPlaced>({
+        connectionString: database.connectionString,
+        source: sourceWithoutMessages(),
+      });
+      onTestFinished(() => replicaA.close());
+      const processorA = replicaA.reactor({
+        processorId,
+        scheduler: schedulerA,
+        lock: { timeoutSeconds: lockTimeoutSeconds },
+        hooks: {
+          onLockRenewed: (owner) => {
+            renewals.push(owner.processorId);
+            return Promise.resolve();
+          },
+        },
+        eachMessage: () => {},
+      });
+      void replicaA.start();
+      await replicaA.whenStarted();
+      await startReplicaBWaitingForTheLock(processorId);
+
+      // When
+      await schedulerA.advanceBy((lockTimeoutSeconds * 1000) / 3);
+
+      // Then
+      assertDeepEqual([processorId], renewals);
+      assertEqual(true, processorA.isActive);
+    });
+
+    void it('lets Replica B acquire the processor lock on its next attempt after Replica A released it while Replica B waited', async () => {
+      // Given
+      const processorId = `waiting-${uuid()}`;
+      const replicaA = postgreSQLEventStoreConsumer<OrderPlaced>({
+        connectionString: database.connectionString,
+        source: sourceWithoutMessages(),
+      });
+      replicaA.reactor({ processorId, eachMessage: () => {} });
+      void replicaA.start();
+      await replicaA.whenStarted();
+      const waiting = await startReplicaBWaitingForTheLock(processorId);
+
+      // When
+      await replicaA.close();
+      await waiting.scheduler.advanceBy(2000);
+
+      // Then
+      await waiting.replicaB.whenStarted();
+      assertEqual(true, waiting.replicaB.isRunning);
     });
   },
 );

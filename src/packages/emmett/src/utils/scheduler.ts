@@ -9,9 +9,27 @@ export type Scheduler = {
   ) => ScheduledTask;
 };
 
+/**
+ * Scheduler for tests that runs tasks only when the test moves its clock.
+ */
 export type FixedScheduler = Scheduler & {
+  /**
+   * Moves the clock forward and runs every task that falls due on the way, in due time order.
+   *
+   * @param ms Time to move the clock forward by, in milliseconds.
+   * @returns Promise that resolves once the due tasks finished and the clock reached the target time.
+   */
   advanceBy: (ms: number) => Promise<void>;
+  /**
+   * @returns Number of tasks that are scheduled and neither ran nor were cancelled.
+   */
   countPending: () => number;
+  /**
+   * Waits until a task is pending, so a test knows the code under test started to wait.
+   *
+   * @returns Promise that resolves once a task is scheduled, or at once when a task is already pending.
+   */
+  whenPending: () => Promise<void>;
 };
 
 export const startTimer = (
@@ -37,6 +55,7 @@ type PendingTask = {
 
 const fixedScheduler = (clock: FixedClock): FixedScheduler => {
   const pending = new Set<PendingTask>();
+  const waiters = new Set<() => void>();
   let scheduled = 0;
 
   const nextDueBy = (time: number): PendingTask | undefined => {
@@ -68,6 +87,8 @@ const fixedScheduler = (clock: FixedClock): FixedScheduler => {
         task,
       };
       pending.add(pendingTask);
+      for (const notify of waiters) notify();
+      waiters.clear();
       return { cancel: () => pending.delete(pendingTask) };
     },
     advanceBy: async (ms) => {
@@ -86,6 +107,10 @@ const fixedScheduler = (clock: FixedClock): FixedScheduler => {
       clock.set(target);
     },
     countPending: () => pending.size,
+    whenPending: () =>
+      pending.size > 0
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => waiters.add(resolve)),
   };
 };
 
