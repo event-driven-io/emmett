@@ -4,6 +4,7 @@ import { bigIntProcessorCheckpoint } from '../../processors';
 import { assertDeepEqual, assertRejects } from '../../testing';
 import type { Event } from '../../typing';
 import { getInMemoryEventStore } from '../inMemoryEventStore';
+import { Scheduler } from '../../utils';
 
 type GuestStayEvent = Event<
   'GuestCheckedIn' | 'GuestCheckedOut',
@@ -17,11 +18,12 @@ void describe('waiting for an in-memory consumer to catch up in a test', () => {
     'lets a test append after start and assert once the consumer has caught up',
     withDeadline,
     async () => {
+      const scheduler = Scheduler.fixed();
       await using eventStore = getInMemoryEventStore();
 
       // Given
       const processed: GuestStayEvent[] = [];
-      await using consumer = eventStore.consumer();
+      await using consumer = eventStore.consumer({ scheduler });
       consumer.reactor<GuestStayEvent>({
         processorId: uuid(),
         eachMessage: (event) => {
@@ -41,7 +43,7 @@ void describe('waiting for an in-memory consumer to catch up in a test', () => {
 
       await eventStore.appendToStream(`guestStay-${guestId}`, events);
 
-      await consumer.whenCaughtUp();
+      await scheduler.advanceUntil(consumer.whenCaughtUp());
 
       // Then
       const { events: stored } = await eventStore.readStream<GuestStayEvent>(
@@ -55,11 +57,12 @@ void describe('waiting for an in-memory consumer to catch up in a test', () => {
     'lets a test wait for a specific appended position',
     withDeadline,
     async () => {
+      const scheduler = Scheduler.fixed();
       await using eventStore = getInMemoryEventStore();
 
       // Given
       const processed: GuestStayEvent[] = [];
-      await using consumer = eventStore.consumer();
+      await using consumer = eventStore.consumer({ scheduler });
       consumer.reactor<GuestStayEvent>({
         processorId: uuid(),
         eachMessage: (event) => {
@@ -82,7 +85,9 @@ void describe('waiting for an in-memory consumer to catch up in a test', () => {
         events,
       );
 
-      await consumer.whenProcessed(appendResult.lastEventGlobalPosition);
+      await scheduler.advanceUntil(
+        consumer.whenProcessed(appendResult.lastEventGlobalPosition),
+      );
 
       // Then
       const { events: stored } = await eventStore.readStream<GuestStayEvent>(
@@ -99,7 +104,8 @@ void describe('waiting for an in-memory consumer to catch up in a test', () => {
       await using eventStore = getInMemoryEventStore();
 
       // Given
-      await using consumer = eventStore.consumer();
+      const scheduler = Scheduler.fixed();
+      await using consumer = eventStore.consumer({ scheduler });
       consumer.reactor<GuestStayEvent>({
         processorId: uuid(),
         eachMessage: () => {},
@@ -116,9 +122,11 @@ void describe('waiting for an in-memory consumer to catch up in a test', () => {
       // When
       await assertRejects(
         // When
-        consumer.whenProcessed(bigIntProcessorCheckpoint(9_999_999_999n), {
-          timeout: 200,
-        }),
+        scheduler.advanceUntil(
+          consumer.whenProcessed(bigIntProcessorCheckpoint(9_999_999_999n), {
+            timeout: 200,
+          }),
+        ),
       );
     },
   );

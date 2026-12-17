@@ -160,11 +160,9 @@ const sourceFailingReads = (
   };
 };
 
-const fastRetries = { ...DefaultConsumerReadRetryOptions, minTimeout: 0 };
-
 const pollingSource = (
   fetches: (() => RecordedMessage[])[],
-  options?: { pullingFrequencyInMs?: number },
+  options?: { pullingFrequencyInMs?: number; scheduler?: Scheduler },
 ) => {
   let fetch = 0;
   return pollingMessageSource({
@@ -179,6 +177,7 @@ const pollingSource = (
     },
     readLastMessageCheckpoint: () => null,
     pullingFrequencyInMs: options?.pullingFrequencyInMs ?? 1,
+    scheduler: options?.scheduler,
   });
 };
 
@@ -508,14 +507,15 @@ void describe('consumer', () => {
       close: () => Promise.resolve(),
     };
 
+    const scheduler = Scheduler.fixed();
     const messageConsumer = testConsumer({
       source,
       processors: [testProcessor('a').processor],
       clock: { now: () => now },
+      scheduler,
       resilience: {
         retryOptions: {
           forever: true,
-          minTimeout: 0,
           maxRetryTime: 500,
           shouldRetryError: () => true,
           onRetry: () => {
@@ -525,7 +525,10 @@ void describe('consumer', () => {
       },
     });
 
-    await assertRejects(messageConsumer.start(), failure);
+    await assertRejects(
+      scheduler.advanceUntil(messageConsumer.start()),
+      failure,
+    );
     assertEqual(3, reads);
   });
 
@@ -595,11 +598,16 @@ void describe('consumer', () => {
         return Promise.reject(new TransientError('The audit log is down'));
       };
 
+      const scheduler = Scheduler.fixed();
+
       // #region processor-defaults-retry
       const consumer = eventStore.consumer<PaymentConfirmed>({
         processorDefaults: {
           retry: { ...DefaultMessageHandlerRetryOptions, retries: 10 },
         },
+        // #endregion processor-defaults-retry
+        scheduler,
+        // #region processor-defaults-retry
       });
 
       consumer.reactor({
@@ -621,7 +629,7 @@ void describe('consumer', () => {
       await eventStore.appendToStream<PaymentConfirmed>('payment-1', [
         { type: 'PaymentConfirmed', data: { paymentId: 'payment-1' } },
       ]);
-      await paymentForwarded.wait;
+      await scheduler.advanceUntil(paymentForwarded.wait);
 
       // Then
       assertEqual(5, brokerCalls);
@@ -642,6 +650,7 @@ void describe('consumer', () => {
   });
 
   void it('strips caught up control messages before processor fan out', async () => {
+    const scheduler = Scheduler.fixed();
     const { source } = testSource([
       messageAt('1'),
       caughtUpAt('1'),
@@ -651,12 +660,13 @@ void describe('consumer', () => {
     const { processor, state } = testProcessor('a');
 
     const messageConsumer = testConsumer({
+      scheduler,
       source,
       processors: [processor],
       until: { noMessagesLeft: true },
     });
 
-    await messageConsumer.start();
+    await scheduler.advanceUntil(messageConsumer.start());
     await messageConsumer.stop();
 
     const handled = state.handled.flat();
@@ -668,6 +678,7 @@ void describe('consumer', () => {
   });
 
   void it('stops on the first caught up signal when until.noMessagesLeft is set', async () => {
+    const scheduler = Scheduler.fixed();
     const { source, state: sourceState } = testSource([
       messageAt('1'),
       caughtUpAt('1'),
@@ -676,12 +687,13 @@ void describe('consumer', () => {
     const { processor, state } = testProcessor('a');
 
     const messageConsumer = testConsumer({
+      scheduler,
       source,
       processors: [processor],
       until: { noMessagesLeft: true },
     });
 
-    await messageConsumer.start();
+    await scheduler.advanceUntil(messageConsumer.start());
 
     assertDeepEqual(
       [ProcessorCheckpoint('1'), ProcessorCheckpoint('2')],
@@ -692,6 +704,7 @@ void describe('consumer', () => {
   });
 
   void it('stops once the source has nothing left when until.caughtUp is set', async () => {
+    const scheduler = Scheduler.fixed();
     const { source, state: sourceState } = testSource([
       messageAt('1'),
       messageAt('2'),
@@ -701,12 +714,13 @@ void describe('consumer', () => {
     const { processor, state } = testProcessor('a');
 
     const messageConsumer = testConsumer({
+      scheduler,
       source,
       processors: [processor],
       until: { caughtUp: true },
     });
 
-    await messageConsumer.start();
+    await scheduler.advanceUntil(messageConsumer.start());
 
     assertDeepEqual(
       [
@@ -800,6 +814,7 @@ void describe('consumer', () => {
   });
 
   void it('stops reading once every processor went inactive', async () => {
+    const scheduler = Scheduler.fixed();
     const { source, state: sourceState } = testSource([
       messageAt('1'),
       messageAt('2'),
@@ -809,9 +824,13 @@ void describe('consumer', () => {
       onHandle: () => ({ type: 'STOP', reason: 'done' }),
     });
 
-    const messageConsumer = testConsumer({ source, processors: [processor] });
+    const messageConsumer = testConsumer({
+      scheduler,
+      source,
+      processors: [processor],
+    });
 
-    await messageConsumer.start();
+    await scheduler.advanceUntil(messageConsumer.start());
 
     assertEqual(1, state.handled.length);
     assertEqual(1, sourceState.teardowns);
@@ -826,6 +845,7 @@ void describe('consumer', () => {
   });
 
   void it('resolves start positions again on restart', async () => {
+    const scheduler = Scheduler.fixed();
     const { source, state: sourceState } = testSource([
       messageAt('1'),
       caughtUpAt('1'),
@@ -833,20 +853,22 @@ void describe('consumer', () => {
     const { processor, state } = testProcessor('a');
 
     const messageConsumer = testConsumer({
+      scheduler,
       source,
       processors: [processor],
       until: { noMessagesLeft: true },
     });
 
-    await messageConsumer.start();
+    await scheduler.advanceUntil(messageConsumer.start());
     await messageConsumer.stop();
-    await messageConsumer.start();
+    await scheduler.advanceUntil(messageConsumer.start());
 
     assertEqual(2, state.starts);
     assertEqual(2, sourceState.teardowns);
   });
 
   void it('wraps init, start position resolution, fan out and close in the scope', async () => {
+    const scheduler = Scheduler.fixed();
     const { source } = testSource([messageAt('1'), caughtUpAt('1')]);
     const { processor, state } = testProcessor('a');
 
@@ -860,6 +882,7 @@ void describe('consumer', () => {
       AnyReadEventMetadata,
       typeof scopeContext
     >({
+      scheduler,
       source,
       processors: [processor],
       until: { noMessagesLeft: true },
@@ -869,7 +892,7 @@ void describe('consumer', () => {
       },
     });
 
-    await messageConsumer.start();
+    await scheduler.advanceUntil(messageConsumer.start());
 
     assertTrue(scopeCalls >= 4);
     assertTrue(
@@ -880,6 +903,7 @@ void describe('consumer', () => {
   });
 
   void it('never reads the last checkpoint from inside the scope', async () => {
+    const scheduler = Scheduler.fixed();
     const { source } = testSource([caughtUpAt('1')], {
       lastCheckpoint: '1',
     });
@@ -900,6 +924,7 @@ void describe('consumer', () => {
       AnyReadEventMetadata,
       MessageHandlerContext
     >({
+      scheduler,
       source,
       processors: [processor],
       until: { noMessagesLeft: true },
@@ -913,12 +938,13 @@ void describe('consumer', () => {
       },
     });
 
-    await messageConsumer.start();
+    await scheduler.advanceUntil(messageConsumer.start());
 
     assertFalse(readFromInsideScope);
   });
 
   void it('does not read the last checkpoint when no processor starts from END', async () => {
+    const scheduler = Scheduler.fixed();
     const { source } = testSource([caughtUpAt('1')], {
       lastCheckpoint: '1',
     });
@@ -934,12 +960,13 @@ void describe('consumer', () => {
     };
 
     const messageConsumer = testConsumer({
+      scheduler,
       source,
       processors: [processor],
       until: { noMessagesLeft: true },
     });
 
-    await messageConsumer.start();
+    await scheduler.advanceUntil(messageConsumer.start());
 
     assertEqual(0, lastCheckpointReads);
   });
@@ -1079,6 +1106,7 @@ void describe('consumer', () => {
   });
 
   void it('runs the init hook once before the processors initialise', async () => {
+    const scheduler = Scheduler.fixed();
     const { source } = testSource([caughtUpAt('0')]);
     const { processor } = testProcessor('a');
 
@@ -1089,6 +1117,7 @@ void describe('consumer', () => {
     };
 
     const messageConsumer = testConsumer({
+      scheduler,
       source,
       processors: [processor],
       until: { noMessagesLeft: true },
@@ -1101,12 +1130,13 @@ void describe('consumer', () => {
     });
 
     await messageConsumer.init();
-    await messageConsumer.start();
+    await scheduler.advanceUntil(messageConsumer.start());
 
     assertDeepEqual(['init hook', 'processor init'], calls);
   });
 
   void it('lets the consumer start again after the init hook failed', async () => {
+    const scheduler = Scheduler.fixed();
     const { source } = testSource([caughtUpAt('0')]);
     const { processor, state } = testProcessor('a');
 
@@ -1114,6 +1144,7 @@ void describe('consumer', () => {
     let initHookCalls = 0;
 
     const messageConsumer = testConsumer({
+      scheduler,
       source,
       processors: [processor],
       until: { noMessagesLeft: true },
@@ -1131,7 +1162,7 @@ void describe('consumer', () => {
 
     await assertRejects(messageConsumer.start(), failure);
 
-    await messageConsumer.start();
+    await scheduler.advanceUntil(messageConsumer.start());
 
     assertEqual(2, initHookCalls);
     assertEqual(1, state.inits);
@@ -1140,18 +1171,21 @@ void describe('consumer', () => {
 
 void describe('consumer reading the source again', () => {
   void it('reads again from the last message it got after a read failed with a transient error', async () => {
+    const scheduler = Scheduler.fixed();
     const { source, reads } = sourceFailingReads([
       { messages: [messageAt('1')], error: new TransientError('Lost') },
       { messages: [messageAt('2'), caughtUpAt('2')] },
     ]);
     const { processor, state } = testProcessor('a');
 
-    await testConsumer({
-      source,
-      processors: [processor],
-      until: { noMessagesLeft: true },
-      resilience: { retryOptions: fastRetries },
-    }).start();
+    await scheduler.advanceUntil(
+      testConsumer({
+        scheduler,
+        source,
+        processors: [processor],
+        until: { noMessagesLeft: true },
+      }).start(),
+    );
 
     assertDeepEqual(
       ['BEGINNING', { lastCheckpoint: ProcessorCheckpoint('1') }],
@@ -1164,17 +1198,21 @@ void describe('consumer reading the source again', () => {
   });
 
   void it('reads again after a read failed with a transient error without any configuration', async () => {
+    const scheduler = Scheduler.fixed();
     const { source, reads } = sourceFailingReads([
       { messages: [], error: new TransientError('Lost') },
       { messages: [messageAt('1'), caughtUpAt('1')] },
     ]);
     const { processor } = testProcessor('a');
 
-    await testConsumer({
-      source,
-      processors: [processor],
-      until: { noMessagesLeft: true },
-    }).start();
+    await scheduler.advanceUntil(
+      testConsumer({
+        scheduler,
+        source,
+        processors: [processor],
+        until: { noMessagesLeft: true },
+      }).start(),
+    );
 
     assertEqual(2, reads.length);
   });
@@ -1190,7 +1228,6 @@ void describe('consumer reading the source again', () => {
       testConsumer({
         source,
         processors: [processor],
-        resilience: { retryOptions: fastRetries },
       }).start(),
       failure,
     );
@@ -1199,6 +1236,7 @@ void describe('consumer reading the source again', () => {
   });
 
   void it('starts again after the start failed with a transient error', async () => {
+    const scheduler = Scheduler.fixed();
     const { processor, state } = testProcessor('a');
     const start = processor.start;
     let starts = 0;
@@ -1207,12 +1245,14 @@ void describe('consumer reading the source again', () => {
         ? Promise.reject(new TransientError('Lost'))
         : start(context);
 
-    await testConsumer({
-      source: testSource([messageAt('1'), caughtUpAt('1')]).source,
-      processors: [processor],
-      until: { noMessagesLeft: true },
-      resilience: { retryOptions: fastRetries },
-    }).start();
+    await scheduler.advanceUntil(
+      testConsumer({
+        scheduler,
+        source: testSource([messageAt('1'), caughtUpAt('1')]).source,
+        processors: [processor],
+        until: { noMessagesLeft: true },
+      }).start(),
+    );
 
     assertEqual(2, starts);
     assertEqual(1, state.handled.flat().length);
@@ -1227,13 +1267,13 @@ void describe('consumer reading the source again', () => {
       testConsumer({
         source: testSource([]).source,
         processors: [processor],
-        resilience: { retryOptions: fastRetries },
       }).start(),
       failure,
     );
   });
 
   void it('closes a processor whose init succeeded on a retry when stopped', async () => {
+    const scheduler = Scheduler.fixed();
     const { processor, state } = testProcessor('a');
     const init = processor.init;
     let inits = 0;
@@ -1242,12 +1282,14 @@ void describe('consumer reading the source again', () => {
         ? Promise.reject(new TransientError('Lost'))
         : init(context);
 
-    await testConsumer({
-      source: testSource([messageAt('1'), caughtUpAt('1')]).source,
-      processors: [processor],
-      until: { noMessagesLeft: true },
-      resilience: { retryOptions: fastRetries },
-    }).start();
+    await scheduler.advanceUntil(
+      testConsumer({
+        scheduler,
+        source: testSource([messageAt('1'), caughtUpAt('1')]).source,
+        processors: [processor],
+        until: { noMessagesLeft: true },
+      }).start(),
+    );
 
     assertEqual(2, state.closes);
   });
@@ -1286,8 +1328,10 @@ void describe('consumer observability', () => {
   const S = EmmettSpans;
 
   void it('starting a consumer opens an emmett.consumer.start span with the consumer id and logs that it started', async () => {
+    const scheduler = Scheduler.fixed();
     await given((config) =>
       testConsumer({
+        scheduler,
         consumerId: 'orders-consumer',
         source: testSource([messageAt('1'), caughtUpAt('1')]).source,
         processors: [testProcessor('a').processor],
@@ -1295,7 +1339,7 @@ void describe('consumer observability', () => {
         observability: config,
       }),
     )
-      .when((consumer) => consumer.start())
+      .when((consumer) => scheduler.advanceUntil(consumer.start()))
       .then(({ spans }) =>
         spans
           .hasSingleSpanNamed(S.consumer.start.operation)
@@ -1315,10 +1359,12 @@ void describe('consumer observability', () => {
   });
 
   void it('records how long each fetch took as the poll duration, and a delivery duration for each processor', async () => {
+    const scheduler = Scheduler.fixed();
     let now = 0;
     await given(
       (config) =>
         testConsumer({
+          scheduler,
           consumerId: 'orders-consumer',
           source: pollingSource([
             () => {
@@ -1346,7 +1392,7 @@ void describe('consumer observability', () => {
       { clock: { now: () => now } },
     )
       .when(async (consumer, config) => {
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
         return config.meter.histograms
           .filter(
             ({ name }) => name === EmmettMetrics.consumer.poll.duration.name,
@@ -1366,10 +1412,12 @@ void describe('consumer observability', () => {
   });
 
   void it('records a root deliver span per processor, with the processor id on the span and the duration, when poll tracing is active', async () => {
+    const scheduler = Scheduler.fixed();
     await given((config) =>
       testConsumer({
+        scheduler,
         consumerId: 'orders-consumer',
-        source: pollingSource([() => [messageAt('1')]]),
+        source: pollingSource([() => [messageAt('1')]], { scheduler }),
         processors: [
           testProcessor('cart-summary').processor,
           testProcessor('b').processor,
@@ -1378,7 +1426,7 @@ void describe('consumer observability', () => {
         observability: { ...config, pollTracing: 'active' },
       }),
     )
-      .when((consumer) => consumer.start())
+      .when((consumer) => scheduler.advanceUntil(consumer.start()))
       .then(({ spans, metrics }) => {
         spans
           .hasSingleSpanNamed(`${S.consumer.deliver.operation} cart-summary`)
@@ -1396,15 +1444,17 @@ void describe('consumer observability', () => {
   });
 
   void it('records no deliver span when poll tracing is off, and still records the delivery duration', async () => {
+    const scheduler = Scheduler.fixed();
     await given((config) =>
       testConsumer({
-        source: pollingSource([() => [messageAt('1')]]),
+        scheduler,
+        source: pollingSource([() => [messageAt('1')]], { scheduler }),
         processors: [testProcessor('a').processor],
         until: { noMessagesLeft: true },
         observability: { ...config, pollTracing: 'off' },
       }),
     )
-      .when((consumer) => consumer.start())
+      .when((consumer) => scheduler.advanceUntil(consumer.start()))
       .then(({ spans, metrics }) => {
         spans.haveSpansNamed(`${S.consumer.deliver.operation} a`).hasCount(0);
         metrics
@@ -1414,16 +1464,18 @@ void describe('consumer observability', () => {
   });
 
   void it('records the poll as a CLIENT span with its messaging attributes and no destination', async () => {
+    const scheduler = Scheduler.fixed();
     await given((config) =>
       testConsumer({
+        scheduler,
         consumerId: 'c-1',
-        source: pollingSource([() => [messageAt('1')]]),
+        source: pollingSource([() => [messageAt('1')]], { scheduler }),
         processors: [testProcessor('a').processor],
         until: { noMessagesLeft: true },
         observability: { ...config, pollTracing: 'verbose' },
       }),
     )
-      .when((consumer) => consumer.start())
+      .when((consumer) => scheduler.advanceUntil(consumer.start()))
       .then(({ spans }) =>
         spans
           .hasSingleSpanNamed(S.consumer.poll.operation, {
@@ -1443,12 +1495,14 @@ void describe('consumer observability', () => {
   });
 
   void it("records the source's name and partition on the poll, batch and message spans, and hands them to the handler", async () => {
+    const scheduler = Scheduler.fixed();
     const handlerContexts: unknown[] = [];
 
     await given((config) =>
       testConsumer({
+        scheduler,
         source: {
-          ...pollingSource([() => [messageAt('1')]]),
+          ...pollingSource([() => [messageAt('1')]], { scheduler }),
           name: 'orders.emt_messages',
           partition: 'tenant-a',
         },
@@ -1465,7 +1519,7 @@ void describe('consumer observability', () => {
         observability: { ...config, pollTracing: 'verbose' },
       }),
     )
-      .when((consumer) => consumer.start())
+      .when((consumer) => scheduler.advanceUntil(consumer.start()))
       .then(({ spans }) => {
         const tableAndPartition = {
           [MessagingAttributes.destination.name]: 'orders.emt_messages',
@@ -1490,8 +1544,10 @@ void describe('consumer observability', () => {
   });
 
   void it('records processor spans with neither table nor partition for a source without them', async () => {
+    const scheduler = Scheduler.fixed();
     await given((config) =>
       testConsumer({
+        scheduler,
         source: testSource([messageAt('1'), caughtUpAt('1')]).source,
         processors: [
           reactor({
@@ -1504,7 +1560,7 @@ void describe('consumer observability', () => {
         observability: config,
       }),
     )
-      .when((consumer) => consumer.start())
+      .when((consumer) => scheduler.advanceUntil(consumer.start()))
       .then(({ spans }) => {
         spans
           .hasSingleSpanNamed(`${S.processor.handle.operation} cart-summary`)
@@ -1536,8 +1592,10 @@ void describe('consumer observability', () => {
   });
 
   void it('records no lag duration when the last handled message has no timestamp', async () => {
+    const scheduler = Scheduler.fixed();
     await given((config) =>
       testConsumer({
+        scheduler,
         source: {
           ...testSource([messageAt('1')], { lastCheckpoint: '2' }).source,
           countMessagesBetween: () => 1,
@@ -1556,7 +1614,9 @@ void describe('consumer observability', () => {
     )
       .when(async (consumer, { meter }) => {
         void consumer.start();
-        await consumer.whenProcessed(ProcessorCheckpoint('1'));
+        await scheduler.advanceUntil(
+          consumer.whenProcessed(ProcessorCheckpoint('1')),
+        );
         await meter.collect();
         await consumer.stop();
         return meter.gauges.map(({ name, value }) => ({ name, value }));
@@ -1570,11 +1630,13 @@ void describe('consumer observability', () => {
   });
 
   void it('skips countMessagesBetween for caught-up processors and deduplicates shared checkpoints in one scrape', async () => {
+    const scheduler = Scheduler.fixed();
     const countCalls: [ProcessorCheckpoint | null, ProcessorCheckpoint][] = [];
     const lastCheckpoint = ProcessorCheckpoint('2');
 
     await given((config) =>
       testConsumer({
+        scheduler,
         source: {
           ...testSource([messageAt('1')], { lastCheckpoint: '2' }).source,
           countMessagesBetween: (after, upTo) => {
@@ -1601,7 +1663,9 @@ void describe('consumer observability', () => {
     )
       .when(async (consumer, { meter }) => {
         void consumer.start();
-        await consumer.whenProcessed(ProcessorCheckpoint('1'));
+        await scheduler.advanceUntil(
+          consumer.whenProcessed(ProcessorCheckpoint('1')),
+        );
         await meter.collect();
         await consumer.stop();
         return meter.gauges
@@ -1630,6 +1694,7 @@ void describe('consumer observability', () => {
 
     await given((config) =>
       testConsumer({
+        scheduler,
         source: {
           ...testSource([messageAt('1')], { lastCheckpoint: '1' }).source,
           countMessagesBetween: (after, upTo) => {
@@ -1650,7 +1715,9 @@ void describe('consumer observability', () => {
     )
       .when(async (consumer, { meter }) => {
         void consumer.start();
-        await consumer.whenProcessed(ProcessorCheckpoint('1'));
+        await scheduler.advanceUntil(
+          consumer.whenProcessed(ProcessorCheckpoint('1')),
+        );
         await meter.collect();
         await consumer.stop();
         return meter.gauges
@@ -1664,9 +1731,14 @@ void describe('consumer observability', () => {
   });
 
   void it('records the poll message and processor counts on the poll span', async () => {
+    const scheduler = Scheduler.fixed();
     await given((config) =>
       testConsumer({
-        source: pollingSource([() => ['1', '2', '3', '4', '5'].map(messageAt)]),
+        scheduler,
+        source: pollingSource(
+          [() => ['1', '2', '3', '4', '5'].map(messageAt)],
+          { scheduler },
+        ),
         processors: [
           testProcessor('a').processor,
           testProcessor('b').processor,
@@ -1675,7 +1747,7 @@ void describe('consumer observability', () => {
         observability: { ...config, pollTracing: 'verbose' },
       }),
     )
-      .when((consumer) => consumer.start())
+      .when((consumer) => scheduler.advanceUntil(consumer.start()))
       .then(({ spans }) =>
         spans
           .hasSingleSpanNamed(S.consumer.poll.operation, {
@@ -1686,9 +1758,11 @@ void describe('consumer observability', () => {
   });
 
   void it('reads the processor count of the next poll after one of two processors stopped', async () => {
+    const scheduler = Scheduler.fixed();
     const stopping = testProcessor('a', { onHandle: () => ({ type: 'STOP' }) });
     const unread = ['1', '2'];
     const source = pollingMessageSource({
+      scheduler,
       readBatch: () => {
         const canRead =
           unread.length === 2 || stopping.state.handled.length > 0;
@@ -1705,13 +1779,14 @@ void describe('consumer observability', () => {
 
     await given((config) =>
       testConsumer({
+        scheduler,
         source,
         processors: [stopping.processor, testProcessor('b').processor],
         until: { noMessagesLeft: true },
         observability: { ...config, pollTracing: 'verbose' },
       }),
     )
-      .when((consumer) => consumer.start())
+      .when((consumer) => scheduler.advanceUntil(consumer.start()))
       .then(({ spans }) => {
         spans.hasSingleSpanNamed(S.consumer.poll.operation, {
           attributes: {
@@ -1729,8 +1804,10 @@ void describe('consumer observability', () => {
   });
 
   void it('records the time the consumer waited for a batch on the deliver span, not on the poll span', async () => {
+    const scheduler = Scheduler.fixed();
     await given((config) =>
       testConsumer({
+        scheduler,
         source: pollingSource([() => [messageAt('1')]]),
         processors: [testProcessor('a').processor],
         until: { noMessagesLeft: true },
@@ -1738,7 +1815,7 @@ void describe('consumer observability', () => {
       }),
     )
       .when(async (consumer, config) => {
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
         return config.tracer.spans
           .filter((span) => span.name === `${S.consumer.deliver.operation} a`)
           .map((span) => typeof span.attributes[A.consumer.poll.wait.duration]);
@@ -1781,9 +1858,11 @@ void describe('consumer observability', () => {
   });
 
   void it('records error.type on the durations of a failed fetch and of a delivery whose processor stopped with an error, and not on successful ones', async () => {
+    const scheduler = Scheduler.fixed();
     let failFetch = true;
     await given((config) =>
       testConsumer({
+        scheduler,
         source: pollingMessageSource({
           readBatch: () => {
             if (failFetch) {
@@ -1806,11 +1885,10 @@ void describe('consumer observability', () => {
           testProcessor('b').processor,
         ],
         until: { noMessagesLeft: true },
-        resilience: { retryOptions: fastRetries },
         observability: config,
       }),
     )
-      .when((consumer) => consumer.start())
+      .when((consumer) => scheduler.advanceUntil(consumer.start()))
       .then(({ metrics }) => {
         metrics
           .haveHistogramNamed(EmmettMetrics.consumer.poll.duration.name, {
@@ -1839,9 +1917,11 @@ void describe('consumer observability', () => {
   });
 
   void it('marks the deliver span failed when a reactor handler throws', async () => {
+    const scheduler = Scheduler.fixed();
     await given((config) =>
       testConsumer({
-        source: pollingSource([() => [messageAt('1')]]),
+        scheduler,
+        source: pollingSource([() => [messageAt('1')]], { scheduler }),
         processors: [
           reactor({
             processorId: 'cart-summary',
@@ -1853,7 +1933,9 @@ void describe('consumer observability', () => {
         observability: { ...config, pollTracing: 'active' },
       }),
     )
-      .when((consumer) => consumer.start().catch(() => undefined))
+      .when((consumer) =>
+        scheduler.advanceUntil(consumer.start()).catch(() => undefined),
+      )
       .then(({ spans }) =>
         spans
           .hasSingleSpanNamed(`${S.consumer.deliver.operation} cart-summary`)
@@ -1863,8 +1945,10 @@ void describe('consumer observability', () => {
   });
 
   void it('records no poll span and no poll duration for a source that is not polled', async () => {
+    const scheduler = Scheduler.fixed();
     await given((config) =>
       testConsumer({
+        scheduler,
         source: testSource([messageAt('1'), caughtUpAt('1')]).source,
         processors: [testProcessor('a').processor],
         until: { noMessagesLeft: true },
@@ -1872,7 +1956,7 @@ void describe('consumer observability', () => {
       }),
     )
       .when(async (consumer, config) => {
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
         return config.meter.histograms.map(({ name }) => name);
       })
       .then(({ result: histograms, spans }) => {
@@ -1887,8 +1971,10 @@ void describe('consumer observability', () => {
   });
 
   void it('processor start spans are children of the consumer start span', async () => {
+    const scheduler = Scheduler.fixed();
     await given((config) =>
       testConsumer({
+        scheduler,
         source: testSource([messageAt('1'), caughtUpAt('1')]).source,
         processors: [
           reactor({
@@ -1901,7 +1987,7 @@ void describe('consumer observability', () => {
         observability: config,
       }),
     )
-      .when((consumer) => consumer.start())
+      .when((consumer) => scheduler.advanceUntil(consumer.start()))
       .then(({ spans }) =>
         spans
           .hasSingleSpanNamed(S.processor.start.operation)
@@ -1910,8 +1996,10 @@ void describe('consumer observability', () => {
   });
 
   void it('stopping a consumer opens an emmett.consumer.stop span in its own trace, linked to the start span, and logs that it stopped', async () => {
+    const scheduler = Scheduler.fixed();
     await given((config) =>
       testConsumer({
+        scheduler,
         consumerId: 'orders-consumer',
         source: testSource([messageAt('1'), caughtUpAt('1')]).source,
         processors: [
@@ -1926,7 +2014,7 @@ void describe('consumer observability', () => {
       }),
     )
       .when(async (consumer, config) => {
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
         return config.tracer.spans.find(
           (s) => s.name === S.consumer.start.operation,
         )!.ownContext;
@@ -1953,12 +2041,14 @@ void describe('consumer observability', () => {
   });
 
   void it('a consumer that fails logs that it stopped as one error, with the consumer and processor ids', async () => {
+    const scheduler = Scheduler.fixed();
     const failure = new EmmettError('handling failed');
     const { processor } = testProcessor('a');
     processor.handle = () => Promise.reject(failure);
 
     await given((config) =>
       testConsumer({
+        scheduler,
         consumerId: 'orders-consumer',
         source: testSource([messageAt('1'), caughtUpAt('1')]).source,
         processors: [processor],
@@ -1966,7 +2056,11 @@ void describe('consumer observability', () => {
         observability: config,
       }),
     )
-      .when((consumer) => consumer.start().catch((error: unknown) => error))
+      .when((consumer) =>
+        scheduler
+          .advanceUntil(consumer.start())
+          .catch((error: unknown) => error),
+      )
       .then(({ result: error, spans }) => {
         assertDeepEqual(failure, error);
         spans.loggedCount(1, 'error');
@@ -2049,6 +2143,7 @@ void describe('consumer observability', () => {
   });
 
   void it('a read that will be retried logs a warning with the attempt in its own span', async () => {
+    const scheduler = Scheduler.fixed();
     const failure = new TransientError('Lost');
     const { source } = sourceFailingReads([
       { messages: [], error: failure },
@@ -2057,15 +2152,15 @@ void describe('consumer observability', () => {
 
     await given((config) =>
       testConsumer({
+        scheduler,
         consumerId: 'orders-consumer',
         source,
         processors: [testProcessor('a').processor],
         until: { noMessagesLeft: true },
-        resilience: { retryOptions: fastRetries },
         observability: config,
       }),
     )
-      .when((consumer) => consumer.start())
+      .when((consumer) => scheduler.advanceUntil(consumer.start()))
       .then(({ spans }) => {
         spans
           .hasSingleSpanNamed(S.consumer.readRetry.operation)
@@ -2085,6 +2180,7 @@ void describe('consumer observability', () => {
   });
 
   void it('a start that will be retried logs a warning with the attempt in the start span', async () => {
+    const scheduler = Scheduler.fixed();
     const { processor } = testProcessor('a');
     const start = processor.start;
     let starts = 0;
@@ -2095,15 +2191,15 @@ void describe('consumer observability', () => {
 
     await given((config) =>
       testConsumer({
+        scheduler,
         consumerId: 'orders-consumer',
         source: testSource([caughtUpAt('0')]).source,
         processors: [processor],
         until: { noMessagesLeft: true },
-        resilience: { retryOptions: fastRetries },
         observability: config,
       }),
     )
-      .when((consumer) => consumer.start())
+      .when((consumer) => scheduler.advanceUntil(consumer.start()))
       .then(({ spans }) => {
         spans
           .hasSingleSpanNamed(S.consumer.start.operation)
@@ -2146,6 +2242,7 @@ void describe('consumer observability', () => {
   });
 
   void it('each read of the source records where it started, how it ended and what it delivered on its span', async () => {
+    const scheduler = Scheduler.fixed();
     const failure = new TransientError('Lost');
     const { source } = sourceFailingReads([
       { messages: [messageAt('1')], error: failure },
@@ -2154,15 +2251,15 @@ void describe('consumer observability', () => {
 
     await given((config) =>
       testConsumer({
+        scheduler,
         consumerId: 'orders-consumer',
         source,
         processors: [testProcessor('a').processor],
         until: { noMessagesLeft: true },
-        resilience: { retryOptions: fastRetries },
         observability: config,
       }),
     )
-      .when((consumer) => consumer.start())
+      .when((consumer) => scheduler.advanceUntil(consumer.start()))
       .then(({ spans }) => {
         spans
           .haveSpansNamed(S.consumer.read.operation)
@@ -2242,11 +2339,13 @@ void describe('consumer observability', () => {
   });
 
   void it('records no metric named after messaging, with a stream or destination label, or with a status label', async () => {
+    const scheduler = Scheduler.fixed();
     await given((config) => {
       const eventStore = getInMemoryEventStore({ observability: config });
       return {
         eventStore,
         consumer: testConsumer({
+          scheduler,
           source: pollingSource([() => [messageAt('1')]]),
           processors: [
             reactor({
@@ -2266,7 +2365,7 @@ void describe('consumer observability', () => {
       };
     })
       .when(async ({ consumer }, config) => {
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
         return [
           ...config.meter.counters,
           ...config.meter.histograms,

@@ -30,7 +30,7 @@ import {
   assertThatArray,
 } from '../../testing';
 import type { Event, RecordedMessage } from '../../typing';
-import { asyncAwaiter } from '../../utils';
+import { asyncAwaiter, Scheduler } from '../../utils';
 import { NoRetries } from '../../resiliency';
 import {
   getInMemoryEventStore,
@@ -91,6 +91,7 @@ void describe('In-memory event store started consumer', () => {
       'catches up with events appended before it was created',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const streamName = `guestStay-${guestId}`;
@@ -103,14 +104,14 @@ void describe('In-memory event store started consumer', () => {
         const projected: GuestStayEvent[] = [];
 
         // When
-        await using consumer = eventStore.consumer();
+        await using consumer = eventStore.consumer({ scheduler });
         consumer.projector<GuestStayEvent>({
           processorId: uuid(),
           projection: collectingProjection(projected, `guestStays-${uuid()}`),
         });
 
         void consumer.start();
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
 
         // Then
         const { events: stored } =
@@ -154,9 +155,10 @@ void describe('In-memory event store started consumer', () => {
       'returns distinct consumers with separate checkpoints',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
-        const first = eventStore.consumer();
-        const second = eventStore.consumer();
+        const first = eventStore.consumer({ scheduler });
+        const second = eventStore.consumer({ scheduler });
 
         assertNotEqual(first.consumerId, second.consumerId);
 
@@ -197,7 +199,9 @@ void describe('In-memory event store started consumer', () => {
 
         await eventStore.appendToStream(streamName, events);
 
-        await Promise.all([first.whenCaughtUp(), second.whenCaughtUp()]);
+        await scheduler.advanceUntil(
+          Promise.all([first.whenCaughtUp(), second.whenCaughtUp()]),
+        );
 
         // Then
         const { events: stored } =
@@ -216,7 +220,7 @@ void describe('In-memory event store started consumer', () => {
         ];
         await eventStore.appendToStream(`guestStay-${otherGuestId}`, newEvents);
 
-        await second.whenCaughtUp();
+        await scheduler.advanceUntil(second.whenCaughtUp());
 
         const { events: newStored } =
           await eventStore.readStream<GuestStayEvent>(
@@ -241,11 +245,12 @@ void describe('In-memory event store started consumer', () => {
       'processor lifecycle logs and spans reach the configured observability',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const processorId = uuid();
         const { lastEventGlobalPosition } = await appendGuestCheckedIn();
 
         await given((observability) => {
-          const consumer = eventStore.consumer({ observability });
+          const consumer = eventStore.consumer({ scheduler, observability });
           consumer.reactor<GuestStayEvent>({
             processorId,
             stopAfter: (event) =>
@@ -254,7 +259,7 @@ void describe('In-memory event store started consumer', () => {
           });
           return consumer;
         })
-          .when((consumer) => consumer.start())
+          .when((consumer) => scheduler.advanceUntil(consumer.start()))
           .then(({ spans }) => {
             spans
               .hasSingleSpanNamed(EmmettSpans.processor.start.operation)
@@ -280,6 +285,7 @@ void describe('In-memory event store started consumer', () => {
       "a consumer created from an event store logs through the store's observability",
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const processorId = uuid();
 
         await given(async (observability) => {
@@ -289,7 +295,7 @@ void describe('In-memory event store started consumer', () => {
             await storeWithOwnLogger.appendToStream(`guestStay-${guestId}`, [
               { type: 'GuestCheckedIn', data: { guestId } },
             ]);
-          const consumer = storeWithOwnLogger.consumer();
+          const consumer = storeWithOwnLogger.consumer({ scheduler });
           consumer.reactor<GuestStayEvent>({
             processorId,
             stopAfter: (event) =>
@@ -298,7 +304,7 @@ void describe('In-memory event store started consumer', () => {
           });
           return consumer;
         })
-          .when((consumer) => consumer.start())
+          .when((consumer) => scheduler.advanceUntil(consumer.start()))
           .then(({ spans }) => {
             spans
               .hasSingleSpanNamed(EmmettSpans.processor.start.operation)
@@ -322,6 +328,7 @@ void describe('In-memory event store started consumer', () => {
       "a consumer's own observability wins over the store's",
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const processorId = uuid();
         const storeLogs: LogEvent[] = [];
         const storeTracer = collectingTracer();
@@ -340,7 +347,10 @@ void describe('In-memory event store started consumer', () => {
               { type: 'GuestCheckedIn', data: { guestId } },
             ]);
           storeSpanNamesBeforeStart = storeTracer.spans.map((s) => s.name);
-          const consumer = storeWithOwnLogger.consumer({ observability });
+          const consumer = storeWithOwnLogger.consumer({
+            scheduler,
+            observability,
+          });
           consumer.reactor<GuestStayEvent>({
             processorId,
             stopAfter: (event) =>
@@ -349,7 +359,7 @@ void describe('In-memory event store started consumer', () => {
           });
           return consumer;
         })
-          .when((consumer) => consumer.start())
+          .when((consumer) => scheduler.advanceUntil(consumer.start()))
           .then(({ spans }) => {
             spans
               .hasSingleSpanNamed(EmmettSpans.processor.start.operation)
@@ -379,6 +389,7 @@ void describe('In-memory event store started consumer', () => {
       'never puts the in-memory table or partition into a span name or a metric attribute',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         await given((observability) => getInMemoryEventStore({ observability }))
           .when(async (store, { tracer, meter }) => {
             const { lastEventGlobalPosition } =
@@ -390,6 +401,7 @@ void describe('In-memory event store started consumer', () => {
                 ],
               );
             const consumer = store.consumer({
+              scheduler,
               observability: { pollTracing: 'verbose' },
             });
             consumer.reactor<GuestStayEvent>({
@@ -398,7 +410,7 @@ void describe('In-memory event store started consumer', () => {
                 event.metadata.globalPosition === lastEventGlobalPosition,
               eachMessage: () => {},
             });
-            await consumer.start();
+            await scheduler.advanceUntil(consumer.start());
             await meter.collect();
             await consumer.close();
             return {
@@ -448,11 +460,12 @@ void describe('In-memory event store started consumer', () => {
       'records processor spans with the in-memory table and partition',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const processorId = uuid();
         const { lastEventGlobalPosition } = await appendGuestCheckedIn();
 
         await given((observability) => {
-          const consumer = eventStore.consumer({ observability });
+          const consumer = eventStore.consumer({ scheduler, observability });
           consumer.reactor<GuestStayEvent>({
             processorId,
             stopAfter: (event) =>
@@ -461,7 +474,7 @@ void describe('In-memory event store started consumer', () => {
           });
           return consumer;
         })
-          .when((consumer) => consumer.start())
+          .when((consumer) => scheduler.advanceUntil(consumer.start()))
           .then(({ spans }) => {
             spans
               .hasSingleSpanNamed(
@@ -525,11 +538,12 @@ void describe('In-memory event store started consumer', () => {
         'counts the messages a processor still has to handle when metrics are collected',
         withDeadline,
         async () => {
+          const scheduler = Scheduler.fixed();
           const handling = pausedAt(3n);
           const handledUpTo = await appendGuests(2);
 
           await given((observability) => {
-            const consumer = eventStore.consumer({ observability });
+            const consumer = eventStore.consumer({ scheduler, observability });
             consumer.reactor<GuestStayEvent>({
               processorId: 'guests',
               eachMessage: handling.eachMessage,
@@ -538,9 +552,9 @@ void describe('In-memory event store started consumer', () => {
           })
             .when(async (consumer, { meter }) => {
               void consumer.start();
-              await consumer.whenProcessed(handledUpTo);
+              await scheduler.advanceUntil(consumer.whenProcessed(handledUpTo));
               await appendGuests(4);
-              await handling.reached;
+              await scheduler.advanceUntil(handling.reached);
               await meter.collect();
               handling.release();
               await consumer.close();
@@ -559,6 +573,7 @@ void describe('In-memory event store started consumer', () => {
         'reads the append time from the store clock and records how long ago the last handled message was appended',
         withDeadline,
         async () => {
+          const scheduler = Scheduler.fixed();
           const appendedAt = new Date('2026-12-09T10:00:00Z');
           await using store = getInMemoryEventStore({
             clock: { now: () => appendedAt.getTime() },
@@ -572,7 +587,7 @@ void describe('In-memory event store started consumer', () => {
           const { lastEventGlobalPosition: handledUpTo } = await appendGuest();
 
           await given((observability) => {
-            const consumer = store.consumer({ observability });
+            const consumer = store.consumer({ scheduler, observability });
             consumer.reactor<GuestStayEvent>({
               processorId: 'guests',
               clock: { now: () => appendedAt.getTime() + 30_000 },
@@ -582,9 +597,9 @@ void describe('In-memory event store started consumer', () => {
           })
             .when(async (consumer, { meter }) => {
               void consumer.start();
-              await consumer.whenProcessed(handledUpTo);
+              await scheduler.advanceUntil(consumer.whenProcessed(handledUpTo));
               await appendGuest();
-              await handling.reached;
+              await scheduler.advanceUntil(handling.reached);
               await meter.collect();
               handling.release();
               await consumer.close();
@@ -606,6 +621,7 @@ void describe('In-memory event store started consumer', () => {
         'forwards the store clock to consumers and lets consumer options override it',
         withDeadline,
         async () => {
+          const scheduler = Scheduler.fixed();
           const appendedAt = new Date('2026-12-09T10:00:00Z');
           const runWith = async (
             processorId: string,
@@ -628,6 +644,7 @@ void describe('In-memory event store started consumer', () => {
 
             await given((observability) => {
               const consumer = store.consumer({
+                scheduler,
                 observability,
                 clock: consumerClock,
               });
@@ -639,9 +656,11 @@ void describe('In-memory event store started consumer', () => {
             })
               .when(async (consumer, { meter }) => {
                 void consumer.start();
-                await consumer.whenProcessed(handledUpTo);
+                await scheduler.advanceUntil(
+                  consumer.whenProcessed(handledUpTo),
+                );
                 await appendGuest();
-                await handling.reached;
+                await scheduler.advanceUntil(handling.reached);
                 await meter.collect();
                 handling.release();
                 await consumer.close();
@@ -670,6 +689,7 @@ void describe('In-memory event store started consumer', () => {
         'uses the store clock when the timestamp passed in the message metadata is not a date',
         withDeadline,
         async () => {
+          const scheduler = Scheduler.fixed();
           const appendedAt = new Date('2026-12-09T10:00:00Z');
           await using store = getInMemoryEventStore({
             clock: { now: () => appendedAt.getTime() },
@@ -687,7 +707,7 @@ void describe('In-memory event store started consumer', () => {
           const { lastEventGlobalPosition: handledUpTo } = await appendGuest();
 
           await given((observability) => {
-            const consumer = store.consumer({ observability });
+            const consumer = store.consumer({ scheduler, observability });
             consumer.reactor<GuestStayEvent>({
               processorId: 'guests',
               clock: { now: () => appendedAt.getTime() + 30_000 },
@@ -697,9 +717,9 @@ void describe('In-memory event store started consumer', () => {
           })
             .when(async (consumer, { meter }) => {
               void consumer.start();
-              await consumer.whenProcessed(handledUpTo);
+              await scheduler.advanceUntil(consumer.whenProcessed(handledUpTo));
               await appendGuest();
-              await handling.reached;
+              await scheduler.advanceUntil(handling.reached);
               await meter.collect();
               handling.release();
               await consumer.close();
@@ -782,6 +802,7 @@ void describe('In-memory event store started consumer', () => {
         'records one value per processor, reading the last checkpoint of the store once per collection',
         withDeadline,
         async () => {
+          const scheduler = Scheduler.fixed();
           let lastCheckpointReads = 0;
           const countsLastCheckpointReads = {
             decorateSource: <S extends MessageSource>(source: S): S => ({
@@ -796,6 +817,7 @@ void describe('In-memory event store started consumer', () => {
 
           await given((observability) => {
             const consumer = eventStore.consumer({
+              scheduler,
               observability,
               behaviours: [countsLastCheckpointReads],
             });
@@ -811,7 +833,7 @@ void describe('In-memory event store started consumer', () => {
           })
             .when(async (consumer, { meter }) => {
               void consumer.start();
-              await consumer.whenProcessed(handledUpTo);
+              await scheduler.advanceUntil(consumer.whenProcessed(handledUpTo));
               const readsBefore = lastCheckpointReads;
               await meter.collect();
               const reads = lastCheckpointReads - readsBefore;
@@ -832,10 +854,11 @@ void describe('In-memory event store started consumer', () => {
         'records no lag once the consumer stopped',
         withDeadline,
         async () => {
+          const scheduler = Scheduler.fixed();
           const handledUpTo = await appendGuests(2);
 
           await given((observability) => {
-            const consumer = eventStore.consumer({ observability });
+            const consumer = eventStore.consumer({ scheduler, observability });
             consumer.reactor<GuestStayEvent>({
               processorId: 'guests',
               eachMessage: () => {},
@@ -844,7 +867,7 @@ void describe('In-memory event store started consumer', () => {
           })
             .when(async (consumer, { meter }) => {
               void consumer.start();
-              await consumer.whenProcessed(handledUpTo);
+              await scheduler.advanceUntil(consumer.whenProcessed(handledUpTo));
               await consumer.stop();
               await meter.collect();
               return lagValues(meter, 'guests');
@@ -857,11 +880,12 @@ void describe('In-memory event store started consumer', () => {
         'keeps counting from the last handled message after a batch failed',
         withDeadline,
         async () => {
+          const scheduler = Scheduler.fixed();
           const handling = pausedAt(4n);
           const handledUpTo = await appendGuests(2);
 
           await given((observability) => {
-            const consumer = eventStore.consumer({ observability });
+            const consumer = eventStore.consumer({ scheduler, observability });
             consumer.reactor<GuestStayEvent>({
               processorId: 'failing',
               retry: NoRetries,
@@ -877,9 +901,9 @@ void describe('In-memory event store started consumer', () => {
           })
             .when(async (consumer, { meter }) => {
               void consumer.start();
-              await consumer.whenProcessed(handledUpTo);
+              await scheduler.advanceUntil(consumer.whenProcessed(handledUpTo));
               await appendGuests(4);
-              await handling.reached;
+              await scheduler.advanceUntil(handling.reached);
               await meter.collect();
               handling.release();
               await consumer.close();
@@ -987,6 +1011,7 @@ void describe('In-memory event store started consumer', () => {
         'never counts below zero when the processor handles a message while the last checkpoint is read',
         withDeadline,
         async () => {
+          const scheduler = Scheduler.fixed();
           const handledUpTo = await appendGuests(2);
           let handleWhileReading: (() => Promise<void>) | undefined;
           const handlesWhileReadingLastCheckpoint = {
@@ -1002,6 +1027,7 @@ void describe('In-memory event store started consumer', () => {
 
           await given((observability) => {
             const consumer = eventStore.consumer({
+              scheduler,
               observability,
               behaviours: [handlesWhileReadingLastCheckpoint],
             });
@@ -1013,10 +1039,12 @@ void describe('In-memory event store started consumer', () => {
           })
             .when(async (consumer, { meter }) => {
               void consumer.start();
-              await consumer.whenProcessed(handledUpTo);
+              await scheduler.advanceUntil(consumer.whenProcessed(handledUpTo));
               handleWhileReading = async () => {
                 handleWhileReading = undefined;
-                await consumer.whenProcessed(await appendGuests(1));
+                await scheduler.advanceUntil(
+                  consumer.whenProcessed(await appendGuests(1)),
+                );
               };
               await meter.collect();
               await consumer.close();
@@ -1030,6 +1058,7 @@ void describe('In-memory event store started consumer', () => {
         'follows the handled messages of a reactor without a checkpoint store, and of one whose checkpoint store does not store',
         withDeadline,
         async () => {
+          const scheduler = Scheduler.fixed();
           const withoutStore = pausedAt(3n);
           const notStoring = pausedAt(3n);
           const handled = {
@@ -1041,6 +1070,7 @@ void describe('In-memory event store started consumer', () => {
           await given((observability) =>
             eventStore.consumer({
               observability,
+              scheduler,
               processors: [
                 reactor<GuestStayEvent>({
                   processorId: 'without-store',
@@ -1068,11 +1098,11 @@ void describe('In-memory event store started consumer', () => {
           )
             .when(async (consumer, { meter }) => {
               void consumer.start();
-              await handled.withoutStore.wait;
-              await handled.notStoring.wait;
+              await scheduler.advanceUntil(handled.withoutStore.wait);
+              await scheduler.advanceUntil(handled.notStoring.wait);
               await appendGuests(4);
-              await withoutStore.reached;
-              await notStoring.reached;
+              await scheduler.advanceUntil(withoutStore.reached);
+              await scheduler.advanceUntil(notStoring.reached);
               await meter.collect();
               withoutStore.release();
               notStoring.release();
@@ -1093,6 +1123,7 @@ void describe('In-memory event store started consumer', () => {
       'a consumer with no observability configured logs nothing',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const { lastEventGlobalPosition } = await appendGuestCheckedIn();
         const outputs = [
           vi.spyOn(console, 'log').mockImplementation(() => {}),
@@ -1106,7 +1137,7 @@ void describe('In-memory event store started consumer', () => {
 
         onTestFinished(() => outputs.forEach((o) => o.mockRestore()));
 
-        await using consumer = eventStore.consumer();
+        await using consumer = eventStore.consumer({ scheduler });
         consumer.reactor<GuestStayEvent>({
           processorId: uuid(),
           stopAfter: (event) =>
@@ -1114,7 +1145,7 @@ void describe('In-memory event store started consumer', () => {
           eachMessage: () => {},
         });
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         const calls = outputs.reduce((sum, o) => sum + o.mock.calls.length, 0);
 
@@ -1128,6 +1159,7 @@ void describe('In-memory event store started consumer', () => {
       'handles all events appended to event store BEFORE processor was started',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const streamName = `guestStay-${guestId}`;
@@ -1142,7 +1174,7 @@ void describe('In-memory event store started consumer', () => {
         const result: GuestStayEvent[] = [];
 
         // When
-        await using consumer = eventStore.consumer();
+        await using consumer = eventStore.consumer({ scheduler });
         consumer.reactor<GuestStayEvent>({
           processorId: uuid(),
           stopAfter: (event) =>
@@ -1153,7 +1185,7 @@ void describe('In-memory event store started consumer', () => {
           },
         });
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1165,12 +1197,13 @@ void describe('In-memory event store started consumer', () => {
       'handles all events appended to event store AFTER processor was started',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
 
         const result: GuestStayEvent[] = [];
 
         // When
-        await using consumer = eventStore.consumer();
+        await using consumer = eventStore.consumer({ scheduler });
         consumer.reactor<GuestStayEvent>({
           processorId: uuid(),
           eachMessage: (event) => {
@@ -1190,7 +1223,7 @@ void describe('In-memory event store started consumer', () => {
 
         await eventStore.appendToStream(streamName, events);
 
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1202,6 +1235,7 @@ void describe('In-memory event store started consumer', () => {
       'handles ONLY events AFTER provided global position',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const otherGuestId = uuid();
@@ -1222,7 +1256,7 @@ void describe('In-memory event store started consumer', () => {
         const result: GuestStayEvent[] = [];
 
         // When
-        await using consumer = eventStore.consumer();
+        await using consumer = eventStore.consumer({ scheduler });
         consumer.reactor<GuestStayEvent>({
           processorId: uuid(),
           startFrom: {
@@ -1238,7 +1272,7 @@ void describe('In-memory event store started consumer', () => {
 
         await eventStore.appendToStream(streamName, events);
 
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1250,6 +1284,7 @@ void describe('In-memory event store started consumer', () => {
       'handles all events when CURRENT position is NOT stored',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const otherGuestId = uuid();
@@ -1270,7 +1305,7 @@ void describe('In-memory event store started consumer', () => {
         const result: GuestStayEvent[] = [];
 
         // When
-        await using consumer = eventStore.consumer();
+        await using consumer = eventStore.consumer({ scheduler });
         consumer.reactor<GuestStayEvent>({
           processorId: uuid(),
           startFrom: 'CURRENT',
@@ -1284,7 +1319,7 @@ void describe('In-memory event store started consumer', () => {
 
         await eventStore.appendToStream(streamName, events);
 
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1297,6 +1332,7 @@ void describe('In-memory event store started consumer', () => {
         'does not flood END processor when mixed with BEGINNING processor in one consumer',
         withDeadline,
         async () => {
+          const scheduler = Scheduler.fixed();
           // Given
           const guestId = uuid();
           const otherGuestId = uuid();
@@ -1317,7 +1353,7 @@ void describe('In-memory event store started consumer', () => {
           const fromEnd: GuestStayEvent[] = [];
 
           // When
-          await using consumer = eventStore.consumer();
+          await using consumer = eventStore.consumer({ scheduler });
           consumer.reactor<GuestStayEvent>({
             processorId: uuid(),
             startFrom: 'BEGINNING',
@@ -1338,7 +1374,7 @@ void describe('In-memory event store started consumer', () => {
 
           await eventStore.appendToStream(streamName, newEvents);
 
-          await consumer.whenCaughtUp();
+          await scheduler.advanceUntil(consumer.whenCaughtUp());
 
           // Then the BEGINNING processor sees the whole history,
           // while the END processor sees only messages appended after start
@@ -1353,6 +1389,7 @@ void describe('In-memory event store started consumer', () => {
         'resumes a checkpointed projection from its checkpoint while an END reactor sees only new events',
         withDeadline,
         async () => {
+          const scheduler = Scheduler.fixed();
           const guestId = uuid();
           const otherGuestId = uuid();
           const streamName = `guestStay-${guestId}`;
@@ -1378,7 +1415,7 @@ void describe('In-memory event store started consumer', () => {
           const fromResuming: GuestStayEvent[] = [];
           const fromEnd: GuestStayEvent[] = [];
 
-          await using consumer = eventStore.consumer();
+          await using consumer = eventStore.consumer({ scheduler });
           consumer.reactor<GuestStayEvent>({
             processorId: uuid(),
             startFrom: { lastCheckpoint: resumeCheckpoint },
@@ -1399,7 +1436,7 @@ void describe('In-memory event store started consumer', () => {
 
           await eventStore.appendToStream(streamName, newEvents);
 
-          await consumer.whenCaughtUp();
+          await scheduler.advanceUntil(consumer.whenCaughtUp());
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1415,6 +1452,7 @@ void describe('In-memory event store started consumer', () => {
         'multiple END reactors in one consumer each handle only new events',
         withDeadline,
         async () => {
+          const scheduler = Scheduler.fixed();
           const guestId = uuid();
           const otherGuestId = uuid();
           const streamName = `guestStay-${guestId}`;
@@ -1433,7 +1471,7 @@ void describe('In-memory event store started consumer', () => {
           const firstEnd: GuestStayEvent[] = [];
           const secondEnd: GuestStayEvent[] = [];
 
-          await using consumer = eventStore.consumer();
+          await using consumer = eventStore.consumer({ scheduler });
           consumer.reactor<GuestStayEvent>({
             processorId: uuid(),
             startFrom: 'END',
@@ -1454,7 +1492,7 @@ void describe('In-memory event store started consumer', () => {
 
           await eventStore.appendToStream(streamName, newEvents);
 
-          await consumer.whenCaughtUp();
+          await scheduler.advanceUntil(consumer.whenCaughtUp());
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1468,6 +1506,7 @@ void describe('In-memory event store started consumer', () => {
       'delivers all events appended after starting from END as the stream grows',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const guestId = uuid();
         const otherGuestId = uuid();
         const streamName = `guestStay-${guestId}`;
@@ -1487,7 +1526,7 @@ void describe('In-memory event store started consumer', () => {
 
         const fromEnd: GuestStayEvent[] = [];
 
-        await using consumer = eventStore.consumer();
+        await using consumer = eventStore.consumer({ scheduler });
         consumer.reactor<GuestStayEvent>({
           processorId: uuid(),
           startFrom: 'END',
@@ -1502,7 +1541,7 @@ void describe('In-memory event store started consumer', () => {
         await eventStore.appendToStream(streamName, firstAppend);
         await eventStore.appendToStream(streamName, secondAppend);
 
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1515,6 +1554,7 @@ void describe('In-memory event store started consumer', () => {
         `does not persist a reactor checkpoint across a restart when checkpoints are DISABLED (startFrom ${startFrom})`,
         withDeadline,
         async () => {
+          const scheduler = Scheduler.fixed();
           const guestId = uuid();
           const otherGuestId = uuid();
           const thirdGuestId = uuid();
@@ -1539,7 +1579,7 @@ void describe('In-memory event store started consumer', () => {
           const firstRun: GuestStayEvent[] = [];
           const secondRun: GuestStayEvent[] = [];
 
-          await using firstConsumer = eventStore.consumer();
+          await using firstConsumer = eventStore.consumer({ scheduler });
           firstConsumer.reactor<GuestStayEvent>({
             processorId,
             startFrom,
@@ -1552,11 +1592,11 @@ void describe('In-memory event store started consumer', () => {
           void firstConsumer.start();
           await firstConsumer.whenStarted();
           await eventStore.appendToStream(streamName, firstNewEvents);
-          await firstConsumer.whenCaughtUp();
+          await scheduler.advanceUntil(firstConsumer.whenCaughtUp());
 
           await firstConsumer.close();
 
-          await using secondConsumer = eventStore.consumer();
+          await using secondConsumer = eventStore.consumer({ scheduler });
           secondConsumer.reactor<GuestStayEvent>({
             processorId,
             startFrom,
@@ -1569,7 +1609,7 @@ void describe('In-memory event store started consumer', () => {
           void secondConsumer.start();
           await secondConsumer.whenStarted();
           await eventStore.appendToStream(streamName, secondNewEvents);
-          await secondConsumer.whenCaughtUp();
+          await scheduler.advanceUntil(secondConsumer.whenCaughtUp());
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1590,6 +1630,7 @@ void describe('In-memory event store started consumer', () => {
         `does not persist a projector checkpoint across a restart when checkpoints are DISABLED (startFrom ${startFrom})`,
         withDeadline,
         async () => {
+          const scheduler = Scheduler.fixed();
           const guestId = uuid();
           const otherGuestId = uuid();
           const thirdGuestId = uuid();
@@ -1615,7 +1656,7 @@ void describe('In-memory event store started consumer', () => {
           const firstRun: GuestStayEvent[] = [];
           const secondRun: GuestStayEvent[] = [];
 
-          await using firstConsumer = eventStore.consumer();
+          await using firstConsumer = eventStore.consumer({ scheduler });
           firstConsumer.projector<GuestStayEvent>({
             processorId,
             startFrom,
@@ -1626,11 +1667,11 @@ void describe('In-memory event store started consumer', () => {
           void firstConsumer.start();
           await firstConsumer.whenStarted();
           await eventStore.appendToStream(streamName, firstNewEvents);
-          await firstConsumer.whenCaughtUp();
+          await scheduler.advanceUntil(firstConsumer.whenCaughtUp());
 
           await firstConsumer.close();
 
-          await using secondConsumer = eventStore.consumer();
+          await using secondConsumer = eventStore.consumer({ scheduler });
           secondConsumer.projector<GuestStayEvent>({
             processorId,
             startFrom,
@@ -1641,7 +1682,7 @@ void describe('In-memory event store started consumer', () => {
           void secondConsumer.start();
           await secondConsumer.whenStarted();
           await eventStore.appendToStream(streamName, secondNewEvents);
-          await secondConsumer.whenCaughtUp();
+          await scheduler.advanceUntil(secondConsumer.whenCaughtUp());
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1663,6 +1704,7 @@ void describe('In-memory event store started consumer', () => {
       'handles only new events when CURRENT position is stored for restarted consumer',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const otherGuestId = uuid();
@@ -1683,7 +1725,7 @@ void describe('In-memory event store started consumer', () => {
         let result: GuestStayEvent[] = [];
 
         // When
-        await using consumer = eventStore.consumer();
+        await using consumer = eventStore.consumer({ scheduler });
         consumer.reactor<GuestStayEvent>({
           processorId: uuid(),
           startFrom: 'CURRENT',
@@ -1693,7 +1735,7 @@ void describe('In-memory event store started consumer', () => {
           },
         });
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
         await consumer.stop();
 
         result = [];
@@ -1703,7 +1745,7 @@ void describe('In-memory event store started consumer', () => {
 
         await eventStore.appendToStream(streamName, events);
 
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1715,6 +1757,7 @@ void describe('In-memory event store started consumer', () => {
       'handles only new events when CURRENT position is stored for a new consumer',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const otherGuestId = uuid();
@@ -1744,17 +1787,17 @@ void describe('In-memory event store started consumer', () => {
         };
 
         // When
-        await using consumer = eventStore.consumer();
+        await using consumer = eventStore.consumer({ scheduler });
 
         consumer.reactor<GuestStayEvent>(processorOptions);
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         await consumer.close();
 
         result = [];
 
-        await using newConsumer = eventStore.consumer();
+        await using newConsumer = eventStore.consumer({ scheduler });
         newConsumer.reactor<GuestStayEvent>(processorOptions);
 
         void newConsumer.start();
@@ -1762,7 +1805,7 @@ void describe('In-memory event store started consumer', () => {
 
         await eventStore.appendToStream(streamName, events);
 
-        await newConsumer.whenCaughtUp();
+        await scheduler.advanceUntil(newConsumer.whenCaughtUp());
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1774,6 +1817,7 @@ void describe('In-memory event store started consumer', () => {
       'handles only new events when startFrom END is specified',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const otherGuestId = uuid();
@@ -1793,7 +1837,7 @@ void describe('In-memory event store started consumer', () => {
         const result: GuestStayEvent[] = [];
 
         // When
-        await using consumer = eventStore.consumer();
+        await using consumer = eventStore.consumer({ scheduler });
         consumer.reactor<GuestStayEvent>({
           processorId: uuid(),
           startFrom: 'END',
@@ -1807,7 +1851,7 @@ void describe('In-memory event store started consumer', () => {
 
         await eventStore.appendToStream(streamName, events);
 
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1819,6 +1863,7 @@ void describe('In-memory event store started consumer', () => {
       'handles events on empty store when startFrom END is specified',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const streamName = `guestStay-${guestId}`;
@@ -1831,7 +1876,7 @@ void describe('In-memory event store started consumer', () => {
         const result: GuestStayEvent[] = [];
 
         // When
-        await using consumer = eventStore.consumer();
+        await using consumer = eventStore.consumer({ scheduler });
         consumer.reactor<GuestStayEvent>({
           processorId: uuid(),
           startFrom: 'END',
@@ -1845,7 +1890,7 @@ void describe('In-memory event store started consumer', () => {
 
         await eventStore.appendToStream(streamName, events);
 
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1857,6 +1902,7 @@ void describe('In-memory event store started consumer', () => {
       'restarted END consumer resumes from last checkpoint',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const otherGuestId = uuid();
@@ -1876,7 +1922,7 @@ void describe('In-memory event store started consumer', () => {
 
         let result: GuestStayEvent[] = [];
 
-        await using consumer = eventStore.consumer();
+        await using consumer = eventStore.consumer({ scheduler });
         consumer.reactor<GuestStayEvent>({
           processorId: uuid(),
           startFrom: 'END',
@@ -1890,7 +1936,7 @@ void describe('In-memory event store started consumer', () => {
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, firstBatch);
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
         await consumer.stop();
 
         // Run 2: restart and process second batch only
@@ -1906,7 +1952,7 @@ void describe('In-memory event store started consumer', () => {
 
         await eventStore.appendToStream(streamName, secondBatch);
 
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1921,6 +1967,7 @@ void describe('In-memory event store started consumer', () => {
       'restarted END consumer handles events appended while stopped',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const otherGuestId = uuid();
@@ -1940,7 +1987,7 @@ void describe('In-memory event store started consumer', () => {
 
         let result: GuestStayEvent[] = [];
 
-        await using consumer = eventStore.consumer();
+        await using consumer = eventStore.consumer({ scheduler });
         consumer.reactor<GuestStayEvent>({
           processorId: uuid(),
           startFrom: 'END',
@@ -1954,7 +2001,7 @@ void describe('In-memory event store started consumer', () => {
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, firstBatch);
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
         const { events: storedAfterFirstRun } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
@@ -1976,7 +2023,7 @@ void describe('In-memory event store started consumer', () => {
         void consumer.start();
         await consumer.whenStarted();
 
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1991,6 +2038,7 @@ void describe('In-memory event store started consumer', () => {
       'recreated END consumer handles events appended while stopped and after restart (version $version)',
       withDeadline,
       async ({ version }) => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const otherGuestId = uuid();
@@ -2019,7 +2067,7 @@ void describe('In-memory event store started consumer', () => {
           },
         };
 
-        await using firstConsumer = eventStore.consumer();
+        await using firstConsumer = eventStore.consumer({ scheduler });
         firstConsumer.reactor<GuestStayEvent>(reactorDefinition);
 
         // Run 1: process first batch appended after END start
@@ -2028,7 +2076,7 @@ void describe('In-memory event store started consumer', () => {
         await firstConsumer.whenStarted();
 
         await eventStore.appendToStream(streamName, firstBatch);
-        await firstConsumer.whenCaughtUp();
+        await scheduler.advanceUntil(firstConsumer.whenCaughtUp());
         const { events: storedAfterFirstRun } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
@@ -2039,7 +2087,7 @@ void describe('In-memory event store started consumer', () => {
         await firstConsumer.close();
 
         // Run 2: process events appended while stopped
-        await using secondConsumer = eventStore.consumer();
+        await using secondConsumer = eventStore.consumer({ scheduler });
         secondConsumer.reactor<GuestStayEvent>(reactorDefinition);
         result = [];
 
@@ -2060,7 +2108,7 @@ void describe('In-memory event store started consumer', () => {
         await secondConsumer.whenStarted();
 
         await eventStore.appendToStream(streamName, liveBatch);
-        await secondConsumer.whenCaughtUp();
+        await scheduler.advanceUntil(secondConsumer.whenCaughtUp());
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -2075,6 +2123,7 @@ void describe('In-memory event store started consumer', () => {
       'new consumer with same processorId resumes despite startFrom BEGINNING after graceful stop',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const processorId = uuid();
         const guestId = uuid();
         const streamName = `guestStay-${guestId}`;
@@ -2084,7 +2133,7 @@ void describe('In-memory event store started consumer', () => {
           [{ type: 'GuestCheckedIn', data: { guestId } }],
         );
 
-        await using consumer1 = eventStore.consumer();
+        await using consumer1 = eventStore.consumer({ scheduler });
         consumer1.reactor<GuestStayEvent>({
           processorId,
           startFrom: 'BEGINNING',
@@ -2093,7 +2142,7 @@ void describe('In-memory event store started consumer', () => {
           eachMessage: () => {},
         });
 
-        await consumer1.start();
+        await scheduler.advanceUntil(consumer1.start());
 
         await consumer1.close();
 
@@ -2105,7 +2154,7 @@ void describe('In-memory event store started consumer', () => {
           await eventStore.appendToStream(streamName, [nextEvent]);
         const result: GuestStayEvent[] = [];
 
-        await using consumer2 = eventStore.consumer();
+        await using consumer2 = eventStore.consumer({ scheduler });
         consumer2.reactor<GuestStayEvent>({
           processorId,
           startFrom: 'BEGINNING',
@@ -2115,7 +2164,7 @@ void describe('In-memory event store started consumer', () => {
           },
         });
 
-        await consumer2.start();
+        await scheduler.advanceUntil(consumer2.start());
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(stored.slice(1), result);

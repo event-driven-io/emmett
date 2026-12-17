@@ -15,6 +15,7 @@ import {
   type InMemoryReadEventMetadata,
 } from '../inMemoryEventStore';
 import { inMemorySingleStreamProjection } from '../projections';
+import { Scheduler } from '../../utils';
 
 type GuestCheckedIn = Event<'GuestCheckedIn', { guestId: string }>;
 type GuestCheckedOut = Event<'GuestCheckedOut', { guestId: string }>;
@@ -82,18 +83,22 @@ void describe('In-memory event store async projections', () => {
     'consumer with includeAsyncProjections runs them',
     withDeadline,
     async () => {
+      const scheduler = Scheduler.fixed();
       await using eventStore = getInMemoryEventStore({
         projections: projections.async([
           guestSummaryProjection('asyncSummaries'),
         ]),
       });
-      const consumer = eventStore.consumer({ includeAsyncProjections: true });
+      const consumer = eventStore.consumer({
+        scheduler,
+        includeAsyncProjections: true,
+      });
       const { streamName, events } = guestStay();
 
       void consumer.start();
 
       await eventStore.appendToStream(streamName, events);
-      await consumer.whenCaughtUp();
+      await scheduler.advanceUntil(consumer.whenCaughtUp());
 
       const summary = await eventStore.database
         .collection<GuestSummary>('asyncSummaries')
@@ -201,13 +206,15 @@ void describe('In-memory event store async projections', () => {
         return eventStore;
       }
 
+      const scheduler = Scheduler.fixed();
       await using consumer = eventStore.consumer({
         includeAsyncProjections: true,
+        scheduler,
       });
       void consumer.start();
 
       await eventStore.appendToStream(streamName, events);
-      await consumer.whenCaughtUp();
+      await scheduler.advanceUntil(consumer.whenCaughtUp());
 
       return eventStore;
     };
@@ -252,12 +259,16 @@ void describe('In-memory event store async projections', () => {
     `an async projection's checkpoint is in the store's database`,
     withDeadline,
     async () => {
+      const scheduler = Scheduler.fixed();
       await using eventStore = getInMemoryEventStore({
         projections: projections.async([
           guestSummaryProjection('asyncSummaries'),
         ]),
       });
-      const consumer = eventStore.consumer({ includeAsyncProjections: true });
+      const consumer = eventStore.consumer({
+        scheduler,
+        includeAsyncProjections: true,
+      });
       const { streamName, events } = guestStay();
 
       void consumer.start();
@@ -266,7 +277,7 @@ void describe('In-memory event store async projections', () => {
         streamName,
         events,
       );
-      await consumer.whenCaughtUp();
+      await scheduler.advanceUntil(consumer.whenCaughtUp());
 
       const processorId = getProjectorId({
         projectionName: 'asyncSummaries',
