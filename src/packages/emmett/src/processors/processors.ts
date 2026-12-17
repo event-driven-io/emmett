@@ -1465,6 +1465,7 @@ export const reactor = <
         retries,
         shouldRetryError: (error) => currentAttempt?.willRetry(error) ?? false,
       },
+      { clock, scheduler },
     )
       .catch(() => undefined)
       .finally(() => {

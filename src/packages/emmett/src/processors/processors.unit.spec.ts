@@ -24,7 +24,7 @@ import {
   type ReadEventMetadata,
   type RecordedMessage,
 } from '../typing';
-import { asyncAwaiter, Scheduler } from '../utils';
+import { asyncAwaiter, Clock, Scheduler } from '../utils';
 import { NoRetries, type AsyncRetryOptions } from '../resiliency';
 import { isString } from '../validation';
 import {
@@ -918,6 +918,37 @@ void describe('Processors', () => {
       assertEqual(undefined, result);
       assertEqual(2, attempts);
       assertTrue(processor.isActive);
+    });
+
+    void it('waits between batch retries on the processor scheduler', async () => {
+      // Given
+      const clock = Clock.fixed(0);
+      const scheduler = Scheduler.fixed(clock);
+      const handledAt: number[] = [];
+      await using processor = reactor<TestEvent>({
+        processorId: uuid(),
+        checkpoints: 'DISABLED',
+        clock,
+        scheduler,
+        retry: { retries: 2, minTimeout: 100, randomize: false },
+        eachMessage: () => {
+          handledAt.push(clock.now());
+          return handledAt.length < 3
+            ? Promise.reject(new TransientError('Lost'))
+            : Promise.resolve();
+        },
+      });
+
+      await processor.start({});
+
+      // When
+      const handling = processor.handle([recordedAt(1n)], {});
+      await scheduler.advanceBy(1_000);
+      const result = await handling;
+
+      // Then
+      assertEqual(undefined, result);
+      assertDeepEqual([0, 100, 300], handledAt);
     });
 
     void it('retries a third-party error added to the default shouldRetryError', async () => {
