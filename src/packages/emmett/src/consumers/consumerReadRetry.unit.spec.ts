@@ -72,7 +72,7 @@ const readAll = async (
   return received;
 };
 
-const fastRetries = { ...DefaultConsumerReadRetryOptions, minTimeout: 0 };
+const scheduler = Scheduler.fixed();
 
 void describe('readWithRetry', () => {
   void it('reads again from the last message it got after a read failed with a transient error', async () => {
@@ -81,12 +81,14 @@ void describe('readWithRetry', () => {
       { messages: [messageAt('2')] },
     ]);
 
-    const received = await readAll(
-      readWithRetry(source, {
-        from: 'BEGINNING',
-        signal: new AbortController().signal,
-        retryOptions: fastRetries,
-      }),
+    const received = await scheduler.advanceUntil(
+      readAll(
+        readWithRetry(source, {
+          from: 'BEGINNING',
+          signal: new AbortController().signal,
+          scheduler,
+        }),
+      ),
     );
 
     assertDeepEqual(
@@ -108,12 +110,14 @@ void describe('readWithRetry', () => {
       { messages: [] },
     ]);
 
-    await readAll(
-      readWithRetry(source, {
-        from: 'BEGINNING',
-        signal: new AbortController().signal,
-        retryOptions: fastRetries,
-      }),
+    await scheduler.advanceUntil(
+      readAll(
+        readWithRetry(source, {
+          from: 'BEGINNING',
+          signal: new AbortController().signal,
+          scheduler,
+        }),
+      ),
     );
 
     assertDeepEqual({ lastCheckpoint: ProcessorCheckpoint('1') }, froms[1]);
@@ -124,12 +128,14 @@ void describe('readWithRetry', () => {
     const { source, froms } = sourceReading([{ messages: [], error: failure }]);
 
     await assertRejects(
-      readAll(
-        readWithRetry(source, {
-          from: 'BEGINNING',
-          signal: new AbortController().signal,
-          retryOptions: fastRetries,
-        }),
+      scheduler.advanceUntil(
+        readAll(
+          readWithRetry(source, {
+            from: 'BEGINNING',
+            signal: new AbortController().signal,
+            scheduler,
+          }),
+        ),
       ),
       failure,
     );
@@ -142,12 +148,19 @@ void describe('readWithRetry', () => {
     const { source, froms } = sourceReading([{ messages: [], error: failure }]);
 
     await assertRejects(
-      readAll(
-        readWithRetry(source, {
-          from: 'BEGINNING',
-          signal: new AbortController().signal,
-          retryOptions: { ...fastRetries, forever: false, retries: 2 },
-        }),
+      scheduler.advanceUntil(
+        readAll(
+          readWithRetry(source, {
+            from: 'BEGINNING',
+            signal: new AbortController().signal,
+            scheduler,
+            retryOptions: {
+              ...DefaultConsumerReadRetryOptions,
+              forever: false,
+              retries: 2,
+            },
+          }),
+        ),
       ),
       failure,
     );
@@ -165,12 +178,19 @@ void describe('readWithRetry', () => {
     ]);
 
     await assertRejects(
-      readAll(
-        readWithRetry(source, {
-          from: 'BEGINNING',
-          signal: new AbortController().signal,
-          retryOptions: { ...fastRetries, forever: false, retries: 1 },
-        }),
+      scheduler.advanceUntil(
+        readAll(
+          readWithRetry(source, {
+            from: 'BEGINNING',
+            signal: new AbortController().signal,
+            scheduler,
+            retryOptions: {
+              ...DefaultConsumerReadRetryOptions,
+              forever: false,
+              retries: 1,
+            },
+          }),
+        ),
       ),
       failure,
     );
@@ -187,13 +207,15 @@ void describe('readWithRetry', () => {
       { messages: [] },
     ]);
 
-    await readAll(
-      readWithRetry(source, {
-        from: 'BEGINNING',
-        signal: new AbortController().signal,
-        retryOptions: fastRetries,
-        onRetry: (error, attempt) => retries.push([error, attempt]),
-      }),
+    await scheduler.advanceUntil(
+      readAll(
+        readWithRetry(source, {
+          from: 'BEGINNING',
+          signal: new AbortController().signal,
+          scheduler,
+          onRetry: (error, attempt) => retries.push([error, attempt]),
+        }),
+      ),
     );
 
     assertDeepEqual(
@@ -218,13 +240,15 @@ void describe('readWithRetry', () => {
       },
     ]);
 
-    await readAll(
-      readWithRetry(source, {
-        from: 'BEGINNING',
-        signal: new AbortController().signal,
-        retryOptions: fastRetries,
-        onReadEnded: (read) => ended.push(read),
-      }),
+    await scheduler.advanceUntil(
+      readAll(
+        readWithRetry(source, {
+          from: 'BEGINNING',
+          signal: new AbortController().signal,
+          scheduler,
+          onReadEnded: (read) => ended.push(read),
+        }),
+      ),
     );
 
     assertDeepEqual(
@@ -249,14 +273,17 @@ void describe('readWithRetry', () => {
       { messages: [MessageSourceCaughtUp(ProcessorCheckpoint('1'))] },
     ]);
 
-    for await (const message of readWithRetry(source, {
-      from: 'BEGINNING',
-      signal: new AbortController().signal,
-      retryOptions: fastRetries,
-      onReadStarted: ({ from }) => events.push({ started: from }),
-      onReadEnded: ({ end }) => events.push({ ended: end }),
-    }))
-      events.push({ delivered: (message as { type: string }).type });
+    const reading = async () => {
+      for await (const message of readWithRetry(source, {
+        from: 'BEGINNING',
+        signal: new AbortController().signal,
+        scheduler,
+        onReadStarted: ({ from }) => events.push({ started: from }),
+        onReadEnded: ({ end }) => events.push({ ended: end }),
+      }))
+        events.push({ delivered: (message as { type: string }).type });
+    };
+    await scheduler.advanceUntil(reading());
 
     assertDeepEqual(
       [
@@ -281,7 +308,7 @@ void describe('readWithRetry', () => {
     for await (const _ of readWithRetry(source, {
       from: 'BEGINNING',
       signal: controller.signal,
-      retryOptions: fastRetries,
+      scheduler,
       onReadEnded: ({ end }) => ended.push(end),
     }))
       controller.abort();
@@ -298,24 +325,24 @@ void describe('readWithRetry', () => {
       clock,
     );
 
-    const reading = assertRejects(
-      readAll(
-        readWithRetry(source, {
-          from: 'BEGINNING',
-          signal: new AbortController().signal,
-          scheduler,
-          retryOptions: {
-            retries: 2,
-            minTimeout: 10,
-            factor: 2,
-            randomize: false,
-          },
-        }),
+    await assertRejects(
+      scheduler.advanceUntil(
+        readAll(
+          readWithRetry(source, {
+            from: 'BEGINNING',
+            signal: new AbortController().signal,
+            scheduler,
+            retryOptions: {
+              retries: 2,
+              minTimeout: 10,
+              factor: 2,
+              randomize: false,
+            },
+          }),
+        ),
       ),
       failure,
     );
-    await scheduler.advanceBy(1_000);
-    await reading;
 
     assertDeepEqual([0, 10, 30], readAt);
   });
@@ -349,19 +376,22 @@ void describe('readWithRetry', () => {
     const { source, froms } = sourceReading([{ messages: [], error: failure }]);
 
     await assertRejects(
-      readAll(
-        readWithRetry(source, {
-          from: 'BEGINNING',
-          signal: new AbortController().signal,
-          clock: { now: () => now },
-          retryOptions: {
-            ...fastRetries,
-            maxRetryTime: 500,
-          },
-          onRetry: () => {
-            now += 300;
-          },
-        }),
+      scheduler.advanceUntil(
+        readAll(
+          readWithRetry(source, {
+            from: 'BEGINNING',
+            signal: new AbortController().signal,
+            clock: { now: () => now },
+            scheduler,
+            retryOptions: {
+              ...DefaultConsumerReadRetryOptions,
+              maxRetryTime: 500,
+            },
+            onRetry: () => {
+              now += 300;
+            },
+          }),
+        ),
       ),
       failure,
     );
