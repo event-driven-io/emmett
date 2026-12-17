@@ -154,6 +154,38 @@ void describe('Processor lock', () => {
       assertTrue(lock.isHeld);
     });
 
+    void it('retries when trying to acquire the lock throws', async () => {
+      const scheduler = Scheduler.fixed();
+      const lock = inMemoryProcessorLock();
+      const acquire = lock.tryAcquire;
+      let failures = 1;
+      lock.tryAcquire = (context) =>
+        failures-- > 0
+          ? Promise.reject(new TransientError('Connection lost'))
+          : acquire(context);
+
+      const processor = reactor<TestEvent>({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        scheduler,
+        lock: {
+          lock,
+          acquisitionPolicy: {
+            type: 'retry',
+            retries: 3,
+            minTimeout: 0,
+          },
+        },
+      });
+
+      const started = processor.start();
+      await scheduler.advanceBy(10);
+      await started;
+
+      assertEqual(1, lock.attempts);
+      assertTrue(lock.isHeld);
+    });
+
     void it('waits on the processor scheduler between attempts', async () => {
       const scheduler = Scheduler.fixed();
       const lock = inMemoryProcessorLock({ acquiresAfterAttempts: 1 });

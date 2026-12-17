@@ -7,7 +7,6 @@ import {
 import { v7 as uuid } from 'uuid';
 import type { ProcessorObservabilityConfig } from '.';
 import { EmmettError, isTransientError } from '../errors';
-import { consumerReadRetryDelay } from '../consumers/consumerReadRetry';
 import { upcastRecordedMessage } from '../eventStore';
 import type {
   EmmettObservabilityConfig,
@@ -613,24 +612,29 @@ const acquireProcessorLock = async <
       partialContext,
     );
 
-  let acquired = await tryAcquire();
-
-  if (policy.type === 'retry')
-    for (let attempt = 1; !acquired && attempt < policy.retries; attempt++) {
-      const delayInMs = consumerReadRetryDelay(
-        { minTimeout: policy.minTimeout, maxTimeout: policy.maxTimeout },
-        attempt,
-      );
-      await new Promise<void>((resolve) =>
-        options.scheduler.schedule(resolve, delayInMs),
-      );
-      acquired = await tryAcquire();
-    }
-
-  if (!acquired && policy.type !== 'skip')
-    throw new EmmettError(
+  const failedToAcquire = () =>
+    new EmmettError(
       `Failed to acquire lock for processor '${options.processorId}'`,
     );
+
+  if (policy.type === 'retry') {
+    await asyncRetry(
+      async () => {
+        if (!(await tryAcquire())) throw failedToAcquire();
+      },
+      {
+        retries: policy.retries - 1,
+        minTimeout: policy.minTimeout,
+        maxTimeout: policy.maxTimeout,
+      },
+      { scheduler: options.scheduler },
+    );
+    return true;
+  }
+
+  const acquired = await tryAcquire();
+
+  if (!acquired && policy.type !== 'skip') throw failedToAcquire();
 
   return acquired;
 };

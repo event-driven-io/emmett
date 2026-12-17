@@ -8,7 +8,7 @@ import {
 } from '@event-driven-io/almanac';
 import { v7 as uuid } from 'uuid';
 import { EmmettError } from '../errors';
-import type { AsyncRetryOptions } from '../resiliency';
+import { asyncRetry, type AsyncRetryOptions } from '../resiliency';
 import { MessageSourceControlMessage } from '../eventStore/events';
 import {
   type AnyMessageProcessorFactory,
@@ -48,8 +48,8 @@ import type {
   MessageSourceMessage,
 } from './messageSources/messageSource';
 import {
+  DefaultConsumerReadRetryOptions,
   readWithRetry,
-  withRetry,
   type MessageConsumerResilienceOptions,
 } from './consumerReadRetry';
 import {
@@ -573,7 +573,11 @@ export const consumer = <
                 spanId: startScope.context.spanId,
               };
 
-              const positions = await withRetry(
+              const retryOptions =
+                options.resilience?.retryOptions ??
+                DefaultConsumerReadRetryOptions;
+
+              const positions = await asyncRetry(
                 async () => {
                   if (!isInitialized) await init(startScope);
 
@@ -586,11 +590,9 @@ export const consumer = <
                   });
                 },
                 {
-                  signal: controller.signal,
-                  retryOptions: options.resilience?.retryOptions,
-                  clock: options.clock,
-                  scheduler: options.scheduler,
-                  onRetry: (error, attempt) =>
+                  ...retryOptions,
+                  onRetry: (error, attempt) => {
+                    retryOptions.onRetry?.(error, attempt);
                     startScope.log(
                       retryLog(
                         `${EmmettSpans.consumer.start.operation}.retry`,
@@ -598,7 +600,13 @@ export const consumer = <
                         error,
                         attempt,
                       ),
-                    ),
+                    );
+                  },
+                },
+                {
+                  signal: controller.signal,
+                  clock: options.clock,
+                  scheduler: options.scheduler,
                 },
               );
 

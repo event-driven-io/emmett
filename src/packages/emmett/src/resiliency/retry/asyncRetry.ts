@@ -17,6 +17,10 @@ export interface AsyncRetryOptions<TErr = unknown> extends Omit<
   randomize?: boolean | undefined;
 }
 
+export type AsyncRetryContext = RetryOperationContext & {
+  signal?: AbortSignal | undefined;
+};
+
 /**
  * @param bail A function you can invoke to abort the retrying (bail).
  * @param attempt The attempt number. The absolute first attempt (before any retries) is `1`.
@@ -52,12 +56,32 @@ export type RetryFunction<TRet, TErr = unknown> = (
 export const asyncRetry = <TRet, TErr = unknown>(
   fn: RetryFunction<TRet, TErr>,
   opts?: AsyncRetryOptions<TErr> | number[],
-  context?: RetryOperationContext,
+  context?: AsyncRetryContext,
 ): Promise<TRet> => {
   const run = (
-    resolve: (value: TRet) => void,
-    reject: (reason?: unknown) => void,
+    resolveRun: (value: TRet) => void,
+    rejectRun: (reason?: unknown) => void,
   ) => {
+    const signal = context?.signal;
+    let waiting = false;
+    let lastError: unknown;
+
+    const onAbort = () => {
+      if (!waiting) return;
+      op.stop();
+      reject(lastError);
+    };
+    signal?.addEventListener('abort', onAbort);
+
+    const resolve = (value: TRet) => {
+      signal?.removeEventListener('abort', onAbort);
+      resolveRun(value);
+    };
+    const reject = (reason?: unknown) => {
+      signal?.removeEventListener('abort', onAbort);
+      rejectRun(reason);
+    };
+
     const options = (opts || {}) as AsyncRetryOptions<TErr>;
 
     // Default `randomize` to true
@@ -82,14 +106,25 @@ export const asyncRetry = <TRet, TErr = unknown>(
         return;
       }
 
+      if (signal?.aborted) {
+        reject(err);
+        return;
+      }
+
       if (!op.retry(err as Error)) {
         reject(op.mainError());
-      } else if (options.onRetry) {
+        return;
+      }
+
+      waiting = true;
+      lastError = err;
+      if (options.onRetry) {
         options.onRetry(err as TErr, num);
       }
     };
 
     const runAttempt = (num: number) => {
+      waiting = false;
       let val: TRet | Promise<TRet>;
 
       try {

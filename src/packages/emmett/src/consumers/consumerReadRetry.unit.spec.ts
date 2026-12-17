@@ -13,7 +13,6 @@ import {
   consumerReadRetryDelay,
   DefaultConsumerReadRetryOptions,
   readWithRetry,
-  withRetry,
 } from './consumerReadRetry';
 import type {
   MessageSource,
@@ -362,97 +361,6 @@ void describe('readWithRetry', () => {
     );
 
     assertEqual(3, froms.length);
-  });
-});
-
-void describe('withRetry', () => {
-  const failingFirst = (failures: Error[]) => {
-    let calls = 0;
-    return {
-      calls: () => calls,
-      operation: () => {
-        const failure = failures[calls++];
-        return failure ? Promise.reject(failure) : Promise.resolve('done');
-      },
-    };
-  };
-
-  void it('runs the operation again after it failed with a transient error', async () => {
-    const { operation, calls } = failingFirst([
-      new TransientError('Lost'),
-      new TransientError('Lost'),
-    ]);
-
-    const result = await withRetry(operation, {
-      signal: new AbortController().signal,
-      retryOptions: fastRetries,
-    });
-
-    assertEqual('done', result);
-    assertEqual(3, calls());
-  });
-
-  void it('fails at once with an error that cannot clear', async () => {
-    const failure = new ValidationError('Invalid');
-    const { operation, calls } = failingFirst([failure]);
-
-    await assertRejects(
-      withRetry(operation, {
-        signal: new AbortController().signal,
-        retryOptions: fastRetries,
-      }),
-      failure,
-    );
-
-    assertEqual(1, calls());
-  });
-
-  void it('fails with the error of the last attempt when aborted', async () => {
-    const controller = new AbortController();
-    const failure = new TransientError('Lost');
-    const { operation, calls } = failingFirst([failure, failure, failure]);
-
-    await assertRejects(
-      withRetry(operation, {
-        signal: controller.signal,
-        retryOptions: {
-          ...DefaultConsumerReadRetryOptions,
-          minTimeout: 60_000,
-        },
-        onRetry: () => controller.abort(),
-      }),
-      failure,
-    );
-
-    assertEqual(2, calls());
-  });
-
-  void it('stops retrying once maxRetryTime has passed on the injected clock', async () => {
-    const failure = new TransientError('Lost');
-    let now = 1_000;
-    const { operation, calls } = failingFirst([
-      failure,
-      failure,
-      failure,
-      failure,
-    ]);
-
-    await assertRejects(
-      withRetry(operation, {
-        signal: new AbortController().signal,
-        clock: { now: () => now },
-        retryOptions: {
-          ...fastRetries,
-          maxRetryTime: 500,
-        },
-        onRetry: () => {
-          now += 300;
-        },
-      }),
-      failure,
-    );
-
-    assertEqual(3, calls());
   });
 });
 

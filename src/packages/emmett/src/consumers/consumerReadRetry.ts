@@ -97,22 +97,6 @@ const consumerRetry = ({
   };
 };
 
-export const withRetry = async <Result>(
-  operation: () => Promise<Result>,
-  options: ConsumerRetryOptions,
-): Promise<Result> => {
-  const retry = consumerRetry(options);
-
-  for (;;) {
-    try {
-      return await operation();
-    } catch (error) {
-      if (options.signal.aborted) throw error;
-      await retry.waitOrThrow(error);
-    }
-  }
-};
-
 export type ConsumerReadEnd = 'completed' | 'failed' | 'stopped';
 
 export type ConsumerReadEnded = {

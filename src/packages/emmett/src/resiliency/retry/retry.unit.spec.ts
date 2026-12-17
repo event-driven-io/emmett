@@ -1,7 +1,9 @@
 import { describe, expectTypeOf, it, onTestFinished } from 'vitest';
-import { assertDeepEqual, assertEqual } from '../../testing';
+import { isTransientError, TransientError } from '../../errors';
+import { assertDeepEqual, assertEqual, assertRejects } from '../../testing';
 import * as retry from './retry';
 import { asyncRetry } from './retry';
+import { retryTimeline } from './retry.testHelpers';
 
 // Option values
 const att = 4;
@@ -110,5 +112,69 @@ void describe('asyncRetry', () => {
 
     assertEqual(2, result);
     assertDeepEqual([], warnings);
+  });
+
+  void it('retries a result that shouldRetryResult rejects even when shouldRetryError would not retry an error', async () => {
+    const { context, settle } = retryTimeline();
+    let attempts = 0;
+
+    const result = await settle(
+      asyncRetry(
+        () => Promise.resolve(++attempts),
+        {
+          retries: 5,
+          shouldRetryResult: (attempt) => attempt < 3,
+          shouldRetryError: isTransientError,
+        },
+        context,
+      ),
+    );
+
+    assertEqual(3, result);
+  });
+
+  void it('stops waiting at once when aborted, and fails with the error of the last attempt', async () => {
+    const { scheduler, context } = retryTimeline();
+    const controller = new AbortController();
+    const failure = new TransientError('Lost');
+    let attempts = 0;
+
+    await assertRejects(
+      asyncRetry(
+        () => {
+          attempts++;
+          return Promise.reject(failure);
+        },
+        { forever: true, onRetry: () => controller.abort() },
+        { ...context, signal: controller.signal },
+      ),
+      failure,
+    );
+
+    assertEqual(1, attempts);
+    assertEqual(0, scheduler.countPending());
+  });
+
+  void it('does not retry an attempt that fails after the abort', async () => {
+    const { scheduler, context } = retryTimeline();
+    const controller = new AbortController();
+    const failure = new TransientError('Lost');
+    let attempts = 0;
+
+    await assertRejects(
+      asyncRetry(
+        () => {
+          attempts++;
+          controller.abort();
+          return Promise.reject(failure);
+        },
+        { forever: true },
+        { ...context, signal: controller.signal },
+      ),
+      failure,
+    );
+
+    assertEqual(1, attempts);
+    assertEqual(0, scheduler.countPending());
   });
 });
