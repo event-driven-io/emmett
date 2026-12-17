@@ -9,6 +9,7 @@ import { getInMemoryEventStore } from '../eventStore';
 import type { Event } from '../typing';
 import { EmmettTelemetryNaming } from './attributes';
 import type { EmmettObservabilityConfig } from './options';
+import { Scheduler } from '../utils';
 
 type AddProductItem = {
   type: 'AddProductItem';
@@ -52,14 +53,15 @@ const appendAndReact = async (
     },
   ]);
 
-  const consumer = eventStore.consumer({ observability });
+  const scheduler = Scheduler.fixed();
+  const consumer = eventStore.consumer({ observability, scheduler });
   consumer.reactor<ProductItemAdded>({
     processorId: 'cart-summary',
     canHandle: ['ProductItemAdded'],
     stopAfter: () => true,
     eachMessage: () => Promise.resolve(),
   });
-  await consumer.start();
+  await scheduler.advanceUntil(consumer.start());
 };
 
 describe('message payloads across append and processing', () => {

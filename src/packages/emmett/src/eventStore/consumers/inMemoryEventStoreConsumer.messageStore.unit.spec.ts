@@ -7,6 +7,7 @@ import {
   getInMemoryEventStore,
   type InMemoryEventStore,
 } from '../inMemoryEventStore';
+import { Scheduler } from '../../utils';
 
 type GuestCheckedIn = Event<'GuestCheckedIn', { guestId: string }>;
 type GuestWelcomed = Event<'GuestWelcomed', { guestId: string }>;
@@ -72,7 +73,8 @@ void describe('In-memory event store consumer message store', () => {
     `reactor appends through the session's message store`,
     withDeadline,
     async () => {
-      await using consumer = eventStore.consumer();
+      const scheduler = Scheduler.fixed();
+      await using consumer = eventStore.consumer({ scheduler });
       const { guestId, streamName, event } = guestCheckedIn();
       const welcomeStreamName = `welcome-${guestId}`;
       consumer.reactor<GuestCheckedIn>({
@@ -94,7 +96,9 @@ void describe('In-memory event store consumer message store', () => {
         streamName,
         [event],
       );
-      await consumer.whenProcessed(lastEventGlobalPosition);
+      await scheduler.advanceUntil(
+        consumer.whenProcessed(lastEventGlobalPosition),
+      );
 
       await assertWelcomed(streamName, welcomeStreamName, guestId);
     },
@@ -104,7 +108,8 @@ void describe('In-memory event store consumer message store', () => {
     'reactor appends continue the handled message flow',
     withDeadline,
     async () => {
-      await using consumer = eventStore.consumer();
+      const scheduler = Scheduler.fixed();
+      await using consumer = eventStore.consumer({ scheduler });
       const { guestId, streamName, event } = guestCheckedIn();
       const welcomeStreamName = `welcome-${guestId}`;
       consumer.reactor<GuestCheckedIn>({
@@ -126,7 +131,9 @@ void describe('In-memory event store consumer message store', () => {
         streamName,
         [event],
       );
-      await consumer.whenProcessed(lastEventGlobalPosition);
+      await scheduler.advanceUntil(
+        consumer.whenProcessed(lastEventGlobalPosition),
+      );
 
       const {
         events: [handled],
@@ -155,7 +162,8 @@ void describe('In-memory event store consumer message store', () => {
     `built inMemoryReactor passed to consumer.reactor appends through the session's message store`,
     withDeadline,
     async () => {
-      await using consumer = eventStore.consumer();
+      const scheduler = Scheduler.fixed();
+      await using consumer = eventStore.consumer({ scheduler });
       const { guestId, streamName, event } = guestCheckedIn();
       const welcomeStreamName = `welcome-${guestId}`;
       const reactor = inMemoryReactor<GuestCheckedIn>({
@@ -178,7 +186,9 @@ void describe('In-memory event store consumer message store', () => {
         streamName,
         [event],
       );
-      await consumer.whenProcessed(lastEventGlobalPosition);
+      await scheduler.advanceUntil(
+        consumer.whenProcessed(lastEventGlobalPosition),
+      );
 
       await assertWelcomed(streamName, welcomeStreamName, guestId);
     },

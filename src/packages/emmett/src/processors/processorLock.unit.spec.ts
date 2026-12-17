@@ -584,8 +584,9 @@ void describe('Processor lock', () => {
       return lock;
     };
 
-    const emptySource = (readBatch?: () => void) =>
+    const emptySource = (readBatch?: () => void, scheduler?: Scheduler) =>
       pollingMessageSource<TestEvent, TestMetadata>({
+        scheduler,
         pullingFrequencyInMs: 1,
         backoff: { initialInMs: 1, maxInMs: 1 },
         readBatch: () => {
@@ -603,6 +604,7 @@ void describe('Processor lock', () => {
       source: ReturnType<typeof emptySource>,
       processors: MessageProcessor<TestEvent, TestMetadata>[],
       observability?: ObservabilityTestConfig,
+      scheduler?: Scheduler,
     ) =>
       consumer({
         source,
@@ -611,6 +613,7 @@ void describe('Processor lock', () => {
         projectorFactory: reactor,
         workflowProcessorFactory: reactor,
         observability,
+        scheduler,
       });
 
     void it('renews an idle lock once per renewal interval, not on every poll', async () => {
@@ -626,7 +629,7 @@ void describe('Processor lock', () => {
             pollCount++;
             if (lock.renewCalls === 2 && pollCount > 2)
               polledAfterRenewals.resolve();
-          }),
+          }, scheduler),
           [
             reactor<TestEvent, TestMetadata>({
               processorId,
@@ -637,13 +640,14 @@ void describe('Processor lock', () => {
             }),
           ],
           config,
+          scheduler,
         ),
       )
         .when(async (idleConsumer) => {
           void idleConsumer.start();
           await idleConsumer.whenStarted();
           await scheduler.advanceBy(2_000);
-          await polledAfterRenewals.wait;
+          await scheduler.advanceUntil(polledAfterRenewals.wait);
           await idleConsumer.stop();
         })
         .then(({ spans }) => {
@@ -710,6 +714,7 @@ void describe('Processor lock', () => {
           observability: config,
         });
         const source = pollingMessageSource<TestEvent, TestMetadata>({
+          scheduler,
           pullingFrequencyInMs: 1,
           backoff: { initialInMs: 1, maxInMs: 1 },
           readBatch: () => {
@@ -731,7 +736,12 @@ void describe('Processor lock', () => {
         });
 
         return {
-          runningConsumer: consumerOf(source, [takenOver, sibling], config),
+          runningConsumer: consumerOf(
+            source,
+            [takenOver, sibling],
+            config,
+            scheduler,
+          ),
           takenOver,
           sibling,
         };
@@ -740,7 +750,7 @@ void describe('Processor lock', () => {
           void runningConsumer.start();
           await runningConsumer.whenStarted();
           await scheduler.advanceBy(1_000);
-          await siblingHandled.wait;
+          await scheduler.advanceUntil(siblingHandled.wait);
 
           const states = {
             takenOverActive: takenOver.isActive,
@@ -781,14 +791,19 @@ void describe('Processor lock', () => {
         eachMessage: () => {},
         lock: { lock: renewingLock(() => Promise.resolve(false)) },
       });
-      const runningConsumer = consumerOf(emptySource(), [processor]);
+      const runningConsumer = consumerOf(
+        emptySource(undefined, scheduler),
+        [processor],
+        undefined,
+        scheduler,
+      );
 
       const run = runningConsumer.start();
       await runningConsumer.whenStarted();
       await scheduler.advanceBy(1_000);
       assertFalse(processor.isActive);
 
-      await run;
+      await scheduler.advanceUntil(run);
 
       assertFalse(runningConsumer.isRunning);
     });

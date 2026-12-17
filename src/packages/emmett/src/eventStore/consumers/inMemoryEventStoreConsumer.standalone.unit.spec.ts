@@ -37,7 +37,7 @@ import type { EventStore } from '../eventStore';
 import { getInMemoryEventStore } from '../inMemoryEventStore';
 import { inMemorySingleStreamProjection } from '../projections';
 import { inMemoryEventStoreConsumer } from './inMemoryEventStoreConsumer';
-import { Clock } from '../../utils';
+import { Clock, Scheduler } from '../../utils';
 
 type GuestCheckedIn = Event<'GuestCheckedIn', { guestId: string }>;
 type GuestCheckedOut = Event<'GuestCheckedOut', { guestId: string }>;
@@ -132,10 +132,12 @@ void describe('In-memory event store consumer with injected message source', () 
   });
 
   void it('handles messages read from the injected source', async () => {
+    const scheduler = Scheduler.fixed();
     const { source, messages } = injectedSource();
     const result: GuestStayEvent[] = [];
 
     await using consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
+      scheduler,
       source,
       messageStore: getInMemoryEventStore(),
     });
@@ -148,15 +150,17 @@ void describe('In-memory event store consumer with injected message source', () 
 
     void consumer.start();
 
-    await consumer.whenCaughtUp();
+    await scheduler.advanceUntil(consumer.whenCaughtUp());
 
     assertDeepEqual(messages, result);
   });
 
   void it('does NOT close the injected source when consumer is closed', async () => {
+    const scheduler = Scheduler.fixed();
     const { source, closes } = injectedSource();
 
     await using consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
+      scheduler,
       source,
       messageStore: getInMemoryEventStore(),
     });
@@ -166,17 +170,19 @@ void describe('In-memory event store consumer with injected message source', () 
     });
 
     void consumer.start();
-    await consumer.whenCaughtUp();
+    await scheduler.advanceUntil(consumer.whenCaughtUp());
     await consumer.close();
 
     assertEqual(0, closes());
   });
 
   void it('calls the onClose hook when the consumer is closed', async () => {
+    const scheduler = Scheduler.fixed();
     const { source } = injectedSource();
     let hookCalls = 0;
 
     await using consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
+      scheduler,
       source,
       messageStore: getInMemoryEventStore(),
       hooks: {
@@ -192,7 +198,7 @@ void describe('In-memory event store consumer with injected message source', () 
     });
 
     void consumer.start();
-    await consumer.whenCaughtUp();
+    await scheduler.advanceUntil(consumer.whenCaughtUp());
     await consumer.close();
 
     assertEqual(1, hookCalls);
@@ -229,11 +235,13 @@ void describe('In-memory event store consumer with injected message source', () 
   });
 
   void it('projector uses the message store database for read model and checkpoint', async () => {
+    const scheduler = Scheduler.fixed();
     const { source } = injectedSource();
     await using messageStore = getInMemoryEventStore();
     const processorId = uuid();
 
     await using consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
+      scheduler,
       source,
       messageStore,
     });
@@ -251,7 +259,7 @@ void describe('In-memory event store consumer with injected message source', () 
 
     void consumer.start();
 
-    await consumer.whenCaughtUp();
+    await scheduler.advanceUntil(consumer.whenCaughtUp());
 
     const summary = await messageStore.database
       .collection('guestSummaries')
@@ -270,12 +278,14 @@ void describe('In-memory event store consumer with injected message source', () 
   });
 
   void it('reactor with its own database keeps it', async () => {
+    const scheduler = Scheduler.fixed();
     const { source } = injectedSource();
     await using messageStore = getInMemoryEventStore();
     const ownDatabase = getInMemoryDatabase();
     const processorId = uuid();
 
     await using consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
+      scheduler,
       source,
       messageStore,
     });
@@ -287,7 +297,7 @@ void describe('In-memory event store consumer with injected message source', () 
 
     void consumer.start();
 
-    await consumer.whenCaughtUp();
+    await scheduler.advanceUntil(consumer.whenCaughtUp());
 
     assertDeepEqual(
       {
@@ -301,10 +311,12 @@ void describe('In-memory event store consumer with injected message source', () 
   });
 
   void it('non in-memory messageStore leaves reactors on their own fresh database', async () => {
+    const scheduler = Scheduler.fixed();
     const { source } = injectedSource();
     const processorId = uuid();
 
     await using consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
+      scheduler,
       source,
       messageStore: storeWithoutDatabase(),
     });
@@ -315,7 +327,7 @@ void describe('In-memory event store consumer with injected message source', () 
 
     void consumer.start();
 
-    await consumer.whenCaughtUp();
+    await scheduler.advanceUntil(consumer.whenCaughtUp());
 
     assertDeepEqual(
       {
@@ -328,6 +340,7 @@ void describe('In-memory event store consumer with injected message source', () 
   });
 
   void it('built processor keeps its own storage and sees the session message store', async () => {
+    const scheduler = Scheduler.fixed();
     const { source, messages } = injectedSource();
     const forwardedMessageIds = [uuid(), uuid()];
     const correlationId = uuid();
@@ -365,6 +378,7 @@ void describe('In-memory event store consumer with injected message source', () 
       },
     });
     await using consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
+      scheduler,
       source,
       messageStore,
     });
@@ -372,7 +386,7 @@ void describe('In-memory event store consumer with injected message source', () 
 
     void consumer.start();
 
-    await consumer.whenCaughtUp();
+    await scheduler.advanceUntil(consumer.whenCaughtUp());
 
     assertDeepEqual(
       {
@@ -412,11 +426,13 @@ void describe('In-memory event store consumer with injected message source', () 
   });
 
   void it('treats a message store with a database member as an in-memory store', async () => {
+    const scheduler = Scheduler.fixed();
     const { source } = injectedSource();
     const database = getInMemoryDatabase();
     const processorId = uuid();
 
     await using consumer = inMemoryEventStoreConsumer<GuestStayEvent>({
+      scheduler,
       source,
       messageStore: { ...storeWithoutDatabase(), database } as EventStore,
     });
@@ -427,7 +443,7 @@ void describe('In-memory event store consumer with injected message source', () 
 
     void consumer.start();
 
-    await consumer.whenCaughtUp();
+    await scheduler.advanceUntil(consumer.whenCaughtUp());
 
     assertDeepEqual(
       {
@@ -469,6 +485,7 @@ void describe('In-memory event store consumer with injected message source', () 
       >({ messages: [input] });
 
     void it('workflow output goes to the given message store', async () => {
+      const scheduler = Scheduler.fixed();
       const outputMessageIds = [uuid(), uuid(), uuid()];
       const correlationId = uuid();
       const traceId = uuid();
@@ -487,6 +504,7 @@ void describe('In-memory event store consumer with injected message source', () 
       });
       const input = workflowInput();
       await using consumer = inMemoryEventStoreConsumer({
+        scheduler,
         source: workflowSource(input),
         messageStore,
       });
@@ -509,7 +527,7 @@ void describe('In-memory event store consumer with injected message source', () 
 
       void consumer.start();
 
-      await consumer.whenCaughtUp();
+      await scheduler.advanceUntil(consumer.whenCaughtUp());
 
       const workflowStream = workflowStreamName({
         workflowName: GroupCheckoutWorkflow.name,
@@ -584,9 +602,11 @@ void describe('In-memory event store consumer with injected message source', () 
     });
 
     void it('workflow checkpoint is in messageStore.database', async () => {
+      const scheduler = Scheduler.fixed();
       await using messageStore = getInMemoryEventStore();
       const processorId = uuid();
       await using consumer = inMemoryEventStoreConsumer({
+        scheduler,
         source: workflowSource(),
         messageStore,
       });
@@ -598,7 +618,7 @@ void describe('In-memory event store consumer with injected message source', () 
 
       void consumer.start();
 
-      await consumer.whenCaughtUp();
+      await scheduler.advanceUntil(consumer.whenCaughtUp());
 
       const checkpoint = await checkpointIn(messageStore.database, processorId);
       assertOk(checkpoint);

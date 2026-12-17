@@ -14,7 +14,7 @@ import {
   type EventStoreSession,
   type EventStoreSessionFactory,
 } from '../eventStore';
-import type { Event } from '../typing';
+import { DefaultMessageHandlerRetryOptions, type Event } from '../typing';
 import { Scheduler } from '../utils';
 import { NoRetries } from '../resiliency';
 import { Clock } from '../utils/clock';
@@ -46,6 +46,7 @@ const evolve = (_entity: Entity, _event: SomethingHappened): Entity => ({
 const handle = CommandHandler<Entity, SomethingHappened>({
   evolve,
   initialState,
+  retry: { ...DefaultMessageHandlerRetryOptions, minTimeout: 1 },
 });
 
 const event: SomethingHappened = {
@@ -385,12 +386,13 @@ void describe('WrapEventStore', () => {
     };
 
     void it('records the messages the source delivers', async () => {
+      const scheduler = Scheduler.fixed();
       // Given
       const deliveries = EventStoreBehaviours.recordsDeliveries();
       await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [deliveries],
       });
-      const consumer = eventStore.consumer<SomethingHappened>();
+      const consumer = eventStore.consumer<SomethingHappened>({ scheduler });
       consumer.reactor({ processorId: uuid(), eachMessage: () => {} });
 
       // When
@@ -399,7 +401,7 @@ void describe('WrapEventStore', () => {
           happened('first'),
           happened('second'),
         ]);
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
       });
 
       // Then
@@ -418,7 +420,8 @@ void describe('WrapEventStore', () => {
       await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [behaviour, deliveries],
       });
-      const consumer = eventStore.consumer<SomethingHappened>();
+      const scheduler = Scheduler.fixed();
+      const consumer = eventStore.consumer<SomethingHappened>({ scheduler });
       consumer.reactor({ processorId: uuid(), eachMessage: () => {} });
 
       await consuming(consumer, async () => {
@@ -426,7 +429,7 @@ void describe('WrapEventStore', () => {
           streamName,
           Array.from({ length: count }, (_, index) => happened(`${index + 1}`)),
         );
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
       });
 
       return deliveries.messages.map(
@@ -505,6 +508,7 @@ void describe('WrapEventStore', () => {
     });
 
     void it('skips a message delivered twice in a processor with checkpoints', async () => {
+      const scheduler = Scheduler.fixed();
       // #region delivers-twice
       const redelivery = EventStoreBehaviours.deliversTwice();
       const deliveries = EventStoreBehaviours.recordsDeliveries();
@@ -512,7 +516,7 @@ void describe('WrapEventStore', () => {
         behaviours: [redelivery, deliveries],
       });
       const handled: string[] = [];
-      const consumer = eventStore.consumer<SomethingHappened>();
+      const consumer = eventStore.consumer<SomethingHappened>({ scheduler });
       consumer.reactor({
         processorId: uuid(),
         eachMessage: (message) => {
@@ -528,7 +532,7 @@ void describe('WrapEventStore', () => {
         happened('first'),
         happened('second'),
       ]);
-      await consumer.whenCaughtUp();
+      await scheduler.advanceUntil(consumer.whenCaughtUp());
 
       assertEqual(3, deliveries.messages.length);
       assertDeepEqual(['first', 'second'], handled);
@@ -536,12 +540,14 @@ void describe('WrapEventStore', () => {
     });
 
     void it('skips a message delivered twice also with the behaviours given to the consumer', async () => {
+      const scheduler = Scheduler.fixed();
       // Given
       const redelivery = EventStoreBehaviours.deliversTwice();
       const deliveries = EventStoreBehaviours.recordsDeliveries();
       await using eventStore = getInMemoryEventStore();
       const handled: string[] = [];
       const consumer = eventStore.consumer<SomethingHappened>({
+        scheduler,
         behaviours: [redelivery, deliveries],
       });
       consumer.reactor({
@@ -556,7 +562,7 @@ void describe('WrapEventStore', () => {
       // When
       await consuming(consumer, async () => {
         await eventStore.appendToStream('stream-21', [happened('first')]);
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
       });
 
       // Then
@@ -584,6 +590,7 @@ void describe('WrapEventStore', () => {
     });
 
     void it('handles the message again when storing its checkpoint failed', async () => {
+      const scheduler = Scheduler.fixed();
       // Given
       const checkpointFailures =
         EventStoreBehaviours.failsOnTheNextCheckpoints();
@@ -591,7 +598,7 @@ void describe('WrapEventStore', () => {
         behaviours: [checkpointFailures],
       });
       const handled: string[] = [];
-      const consumer = eventStore.consumer<SomethingHappened>();
+      const consumer = eventStore.consumer<SomethingHappened>({ scheduler });
       consumer.reactor({
         processorId: uuid(),
         retry: { retries: 1, minTimeout: 1, factor: 1 },
@@ -605,7 +612,7 @@ void describe('WrapEventStore', () => {
       // When
       await consuming(consumer, async () => {
         await eventStore.appendToStream('stream-22', [happened('first')]);
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
       });
 
       // Then
@@ -613,13 +620,14 @@ void describe('WrapEventStore', () => {
     });
 
     void it('makes the appends of a reactor conflict until it retries enough', async () => {
+      const scheduler = Scheduler.fixed();
       // Given
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
       await using eventStore = WrapEventStore(getInMemoryEventStore(), {
         behaviours: [conflicts],
       });
       let attempts = 0;
-      const consumer = eventStore.consumer<SomethingHappened>();
+      const consumer = eventStore.consumer<SomethingHappened>({ scheduler });
       consumer.reactor({
         processorId: uuid(),
         canHandle: ['Did'],
@@ -640,7 +648,7 @@ void describe('WrapEventStore', () => {
       // When
       await consuming(consumer, async () => {
         await eventStore.setup('stream-23', [happened('first')]);
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
       });
 
       // Then
@@ -656,7 +664,8 @@ void describe('WrapEventStore', () => {
         behaviours: [paused],
       });
       const handled: string[] = [];
-      const consumer = eventStore.consumer<SomethingHappened>();
+      const scheduler = Scheduler.fixed();
+      const consumer = eventStore.consumer<SomethingHappened>({ scheduler });
       const processor = consumer.reactor({
         processorId: uuid(),
         eachMessage: (message) => {
@@ -677,12 +686,12 @@ void describe('WrapEventStore', () => {
             processed = true;
           });
 
-        await paused.reached;
+        await scheduler.advanceUntil(paused.reached);
         assertDeepEqual(['first'], handled);
         assertFalse(processed);
 
         paused.resume();
-        await processing;
+        await scheduler.advanceUntil(processing);
         assertTrue(processed);
       });
     });

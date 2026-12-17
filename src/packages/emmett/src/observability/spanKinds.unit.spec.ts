@@ -11,6 +11,7 @@ import {
   type InitiateGroupCheckout,
 } from '../workflows/workflow.testHelpers';
 import { EmmettAttributes, EmmettTelemetryNaming } from './attributes';
+import { Scheduler } from '../utils';
 
 type ItemAdded = Event<'ItemAdded', { productId: string }>;
 
@@ -63,8 +64,10 @@ describe('Emmett span kinds', () => {
           }));
           await handleWorkflow(eventStore, initiateGroupCheckout);
 
+          const scheduler = Scheduler.fixed();
           const consumer = eventStore.consumer({
             observability: { ...observability, pollTracing: 'verbose' },
+            scheduler,
           });
           consumer.reactor<ItemAdded>({
             processorId: 'cart-reactor',
@@ -79,7 +82,7 @@ describe('Emmett span kinds', () => {
               },
             },
           });
-          await consumer.start();
+          await scheduler.advanceUntil(consumer.start());
         },
       )
       .then(({ spans }) => {
