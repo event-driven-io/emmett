@@ -1,5 +1,10 @@
 import { describe, it } from 'vitest';
-import { assertDeepEqual, assertEqual, assertOk } from '../testing';
+import {
+  assertDeepEqual,
+  assertEqual,
+  assertMatches,
+  assertOk,
+} from '../testing';
 import { getInMemoryDatabase } from './inMemoryDatabase';
 
 type TestUser = {
@@ -134,5 +139,53 @@ void describe('inMemoryDatabase', () => {
 
     assertEqual(1, deleteResult.deletedCount);
     assertEqual(null, found);
+  });
+
+  void it('deletes all documents matching the predicate with deleteMany', async () => {
+    const db = getInMemoryDatabase();
+
+    const collection = db.collection<TestUser>('test');
+
+    await collection.insertOne({ _id: 'test', age: 10, name: 'test' });
+    await collection.insertOne({ _id: 'test2', age: 15, name: 'test2' });
+    await collection.insertOne({ _id: 'test3', age: 20, name: 'test3' });
+
+    const deleteResult = await collection.deleteMany((c) => c.age > 10);
+
+    assertMatches({ successful: true, deletedCount: 2 }, deleteResult);
+    assertDeepEqual(
+      [{ _id: 'test', _version: 1n, age: 10, name: 'test' } as TestUser],
+      await collection.find(),
+    );
+  });
+
+  void it('deletes all documents when no predicate passed to deleteMany', async () => {
+    const db = getInMemoryDatabase();
+
+    const collection = db.collection<TestUser>('test');
+
+    await collection.insertOne({ age: 10, name: 'test' });
+    await collection.insertOne({ age: 15, name: 'test2' });
+
+    const deleteResult = await collection.deleteMany();
+
+    assertMatches({ successful: true, deletedCount: 2 }, deleteResult);
+    assertDeepEqual([], await collection.find());
+  });
+
+  void it('reports no deletion when deleteMany matches no documents', async () => {
+    const db = getInMemoryDatabase();
+
+    const collection = db.collection<TestUser>('test');
+
+    await collection.insertOne({ _id: 'test', age: 10, name: 'test' });
+
+    const deleteResult = await collection.deleteMany((c) => c.age > 10);
+
+    assertMatches({ successful: false, deletedCount: 0 }, deleteResult);
+    assertDeepEqual(
+      [{ _id: 'test', _version: 1n, age: 10, name: 'test' } as TestUser],
+      await collection.find(),
+    );
   });
 });

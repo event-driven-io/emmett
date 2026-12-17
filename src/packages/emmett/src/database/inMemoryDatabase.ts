@@ -4,6 +4,7 @@ import type {
   DatabaseHandleOptionErrors,
   DatabaseHandleOptions,
   DatabaseHandleResult,
+  DeleteManyResult,
   DeleteResult,
   Document,
   DocumentHandler,
@@ -16,6 +17,9 @@ import type {
 } from './types';
 import { expectedVersionValue, operationResult } from './utils';
 
+/**
+ * Collection of documents kept in memory by `InMemoryDatabase`.
+ */
 export interface InMemoryDocumentsCollection<T extends Document> {
   handle: (
     id: string,
@@ -28,6 +32,13 @@ export interface InMemoryDocumentsCollection<T extends Document> {
     document: OptionalUnlessRequiredIdAndVersion<T>,
   ) => Promise<InsertOneResult>;
   deleteOne: (predicate?: Predicate<T>) => Promise<DeleteResult>;
+  /**
+   * Deletes every document that matches the predicate.
+   *
+   * @param predicate Selects the documents to delete. Without it, deletes all documents in the collection.
+   * @returns Number of deleted documents. The result is successful only when at least one document was deleted.
+   */
+  deleteMany: (predicate?: Predicate<T>) => Promise<DeleteManyResult>;
   replaceOne: (
     predicate: Predicate<T>,
     document: WithoutId<T>,
@@ -173,6 +184,30 @@ export const getInMemoryDatabase = (): InMemoryDatabase => {
                 deletedCount: 1,
               },
               { operationName: 'deleteOne', collectionName, errors },
+            ),
+          );
+        },
+        deleteMany: (predicate?: Predicate<T>): Promise<DeleteManyResult> => {
+          ensureCollectionCreated();
+
+          const documentsInCollection = storage.get(collectionName)!;
+
+          const remainingDocuments = predicate
+            ? documentsInCollection.filter((doc) => !predicate(doc as T))
+            : [];
+
+          storage.set(collectionName, remainingDocuments);
+
+          const deletedCount =
+            documentsInCollection.length - remainingDocuments.length;
+
+          return Promise.resolve(
+            operationResult<DeleteManyResult>(
+              {
+                successful: deletedCount > 0,
+                deletedCount,
+              },
+              { operationName: 'deleteMany', collectionName, errors },
             ),
           );
         },

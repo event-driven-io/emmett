@@ -5,7 +5,7 @@ import {
   type InMemoryDocumentsCollection,
 } from '../../database';
 import { inMemoryProjector } from '../../processors';
-import { assertMatches } from '../../testing';
+import { assertDeepEqual, assertMatches } from '../../testing';
 import type { Event, ReadEvent } from '../../typing';
 import {
   getInMemoryEventStore,
@@ -286,6 +286,56 @@ void describe('In-memory event store started consumer', () => {
       },
     );
   });
+
+  void it(
+    'removes documents left from a previous run when projection is rebuilt with truncateOnStart',
+    withDeadline,
+    async () => {
+      const rebuiltDatabase = getInMemoryDatabase();
+      const rebuiltSummaries = rebuiltDatabase.collection<ShoppingCartSummary>(
+        shoppingCartsSummaryCollectionName,
+      );
+      const staleStreamName = `shopping_cart-shoppingCart:${uuid()}`;
+      await rebuiltSummaries.insertOne({
+        _id: staleStreamName,
+        status: 'pending',
+        productItemsCount: 1,
+      });
+
+      const streamName = `shopping_cart-shoppingCart:${uuid()}`;
+      const appendResult = await eventStore.appendToStream(streamName, [
+        { type: 'ProductItemAdded', data: { productItem } },
+      ] as ShoppingCartSummaryEvent[]);
+
+      const inMemoryProcessor = inMemoryProjector<ShoppingCartSummaryEvent>({
+        processorId: uuid(),
+        projection: shoppingCartsSummaryProjection,
+        connectionOptions: { database: rebuiltDatabase },
+        truncateOnStart: true,
+        stopAfter: (event) =>
+          event.metadata.globalPosition ===
+          appendResult.lastEventGlobalPosition,
+      });
+
+      await using consumer = eventStore.consumer({
+        processors: [inMemoryProcessor],
+      });
+
+      await consumer.start();
+
+      assertDeepEqual(
+        [
+          {
+            _id: streamName,
+            _version: 1n,
+            status: 'pending',
+            productItemsCount: productItem.quantity,
+          } as ShoppingCartSummary,
+        ],
+        await rebuiltSummaries.find(),
+      );
+    },
+  );
 });
 
 type ProductItemAdded = Event<
