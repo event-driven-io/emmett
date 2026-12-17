@@ -39,4 +39,21 @@ void describe('PostgreSQL container', () => {
 
     assertEqual(true, await isReady(container));
   });
+
+  void it('runs PostgreSQL with fsync off, as tests do not need writes to survive a crash', async () => {
+    const container = await getSharedPostgreSQLTestContainer();
+    onTestFinished(() => releaseSharedPostgreSQLTestContainer());
+
+    const { output } = await container.exec([
+      'psql',
+      '-U',
+      container.getUsername(),
+      '-d',
+      container.getDatabase(),
+      '-tAc',
+      'SHOW fsync',
+    ]);
+
+    assertEqual('off', output.trim());
+  });
 });
