@@ -5,6 +5,7 @@ import {
   assertDeepEqual,
   assertEqual,
   assertFalse,
+  asyncAwaiter,
   assertRejects,
   Clock,
   defaultTag,
@@ -378,6 +379,7 @@ void describe.each(postgreSQLConnectionModes)(
       const lockTimeoutSeconds = 30;
       const schedulerA = Scheduler.fixed();
       const renewals: string[] = [];
+      const renewed = asyncAwaiter();
       const replicaA = postgreSQLEventStoreConsumer<OrderPlaced>({
         connectionString: database.connectionString,
         source: sourceWithoutMessages(),
@@ -390,6 +392,7 @@ void describe.each(postgreSQLConnectionModes)(
         hooks: {
           onLockRenewed: (owner) => {
             renewals.push(owner.processorId);
+            renewed.resolve();
             return Promise.resolve();
           },
         },
@@ -401,6 +404,7 @@ void describe.each(postgreSQLConnectionModes)(
 
       // When
       await schedulerA.advanceBy((lockTimeoutSeconds * 1000) / 3);
+      await renewed.wait;
 
       // Then
       assertDeepEqual([processorId], renewals);

@@ -8,6 +8,7 @@ import {
   assertDeepEqual,
   assertEqual,
   assertFalse,
+  asyncAwaiter,
   assertTrue,
   bigIntProcessorCheckpoint,
   Clock,
@@ -1029,12 +1030,14 @@ export const registerSQLiteProcessorLockTests = <
     const processorId = 'sqlite-waiting-renew';
     const schedulerA = Scheduler.fixed();
     let renewals = 0;
+    const renewed = asyncAwaiter();
     const { replicaA, processorA } = await startReplicaA({
       processorId,
       source: sourceWithoutMessages(),
       scheduler: schedulerA,
       onLockRenewed: () => {
         renewals++;
+        renewed.resolve();
         return Promise.resolve();
       },
     });
@@ -1042,6 +1045,7 @@ export const registerSQLiteProcessorLockTests = <
     await startReplicaBWaitingForTheLock(processorId);
 
     await schedulerA.advanceBy(10_000);
+    await renewed.wait;
 
     assertEqual(1, renewals);
     assertTrue(processorA.isActive);

@@ -982,14 +982,14 @@ void describe('Processor lock', () => {
           eachMessage: () => {},
           lock: {
             lock,
-            renewRetry: { retries: 3, minTimeout: 0 },
+            renewRetry: { retries: 3, minTimeout: 100, randomize: false },
           },
           observability: config,
         }),
       )
         .when(async (processor) => {
           await processor.start();
-          await scheduler.advanceBy(1_000);
+          await scheduler.advanceBy(1_300);
           const isActive = processor.isActive;
           await processor.close();
           return isActive;
@@ -1002,6 +1002,35 @@ void describe('Processor lock', () => {
             .hasKind('internal')
             .logged('warn', 'emmett.processor.lock.renew.retry');
         });
+    });
+
+    void it('waits between renewal retries on the processor scheduler', async () => {
+      const clock = Clock.fixed(0);
+      const scheduler = Scheduler.fixed(clock);
+      const renewedAt: number[] = [];
+      const lock = renewingLock(() => {
+        renewedAt.push(clock.now());
+        return renewedAt.length < 3
+          ? Promise.reject(new TransientError('db blip'))
+          : Promise.resolve(true);
+      });
+
+      const processor = reactor<TestEvent>({
+        processorId: uuid(),
+        clock,
+        scheduler,
+        eachMessage: () => {},
+        lock: {
+          lock,
+          renewRetry: { retries: 3, minTimeout: 100, randomize: false },
+        },
+      });
+
+      await processor.start();
+      await scheduler.advanceBy(1_300);
+      await processor.close();
+
+      assertDeepEqual([1_000, 1_100, 1_300], renewedAt);
     });
 
     void it('stays active and renews again after one interval when transient renewal retries are exhausted', async () => {
@@ -1020,14 +1049,14 @@ void describe('Processor lock', () => {
           eachMessage: () => {},
           lock: {
             lock,
-            renewRetry: { retries: 1, minTimeout: 0 },
+            renewRetry: { retries: 1, minTimeout: 100, randomize: false },
           },
           observability: config,
         }),
       )
         .when(async (processor) => {
           await processor.start();
-          await scheduler.advanceBy(2_000);
+          await scheduler.advanceBy(2_100);
           const isActive = processor.isActive;
           await processor.close();
           return isActive;

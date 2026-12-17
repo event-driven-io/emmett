@@ -25,10 +25,10 @@ export type Scheduler = {
  */
 export type FixedScheduler = Scheduler & {
   /**
-   * Moves the clock forward and runs every task that falls due on the way, in due time order.
+   * Moves the clock forward and runs every task that falls due on the way, in due time order. Like real timers, it does not wait for a task to finish; it lets pending promise callbacks run before the next task, so a task scheduled on the way runs too when it falls due.
    *
    * @param ms Time to move the clock forward by, in milliseconds.
-   * @returns Promise that resolves once the due tasks finished and the clock reached the target time.
+   * @returns Promise that resolves once the due tasks ran and the clock reached the target time.
    */
   advanceBy: (ms: number) => Promise<void>;
   /**
@@ -112,7 +112,7 @@ const fixedScheduler = (clock: FixedClock): FixedScheduler => {
       ) {
         pending.delete(next);
         clock.set(Math.max(clock.now(), next.dueAt));
-        await next.task();
+        void next.task();
       }
 
       clock.set(target);
