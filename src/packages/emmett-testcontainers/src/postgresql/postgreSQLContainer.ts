@@ -10,7 +10,7 @@ declare global {
 }
 
 /**
- * Creates a PostgreSQL test container that is not started yet. PostgreSQL runs with `fsync=off`, as Testcontainers for Java does: tests do not need writes to survive a crash, and commits and checkpoints do not wait for the disk.
+ * Creates a PostgreSQL test container that is not started yet. PostgreSQL runs with `fsync=off`, `synchronous_commit=off` and `full_page_writes=off`, the settings PostgreSQL documents as non-durable: tests do not need writes to survive a crash, so commits and checkpoints do not wait for the disk. Committed data is still visible to other connections at once.
  *
  * @param options PostgreSQL image version. Defaults to `18.1`.
  * @returns Container to configure further and start.
@@ -22,6 +22,10 @@ export const getPostgreSQLContainer = (
     'postgres',
     '-c',
     'fsync=off',
+    '-c',
+    'synchronous_commit=off',
+    '-c',
+    'full_page_writes=off',
   ]);
 };
 
