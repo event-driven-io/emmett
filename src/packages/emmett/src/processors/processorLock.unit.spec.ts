@@ -20,7 +20,7 @@ import {
   assertTrue,
 } from '../testing';
 import type { Event, RecordedMessage } from '../typing';
-import { asyncAwaiter, Scheduler } from '../utils';
+import { asyncAwaiter, Clock, Scheduler } from '../utils';
 import { NoRetries } from '../resiliency';
 import {
   bigIntProcessorCheckpoint,
@@ -184,6 +184,83 @@ void describe('Processor lock', () => {
 
       assertEqual(1, lock.attempts);
       assertTrue(lock.isHeld);
+    });
+
+    void it('tries the lock each time in its own processing scope', async () => {
+      const scheduler = Scheduler.fixed();
+      const scopesOfTries: (number | undefined)[] = [];
+      let scopes = 0;
+      const lock: ProcessorLock = {
+        tryAcquire: (context) => {
+          scopesOfTries.push((context as { scope?: number }).scope);
+          return Promise.resolve(scopesOfTries.length === 3);
+        },
+        release: () => Promise.resolve(),
+      };
+
+      const processor = reactor<TestEvent>({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        scheduler,
+        processingScope: (handler, partialContext) => {
+          const scope = ++scopes;
+          return defaultProcessingMessageProcessingScope(
+            (context) => handler(Object.assign(context, { scope })),
+            partialContext,
+          );
+        },
+        lock: {
+          lock,
+          acquisitionPolicy: { type: 'retry', retries: 5, minTimeout: 0 },
+        },
+      });
+
+      const started = processor.start();
+      await scheduler.advanceBy(10);
+      await started;
+
+      assertEqual(3, scopesOfTries.length);
+      assertEqual(
+        3,
+        new Set(scopesOfTries.filter((scope) => scope !== undefined)).size,
+      );
+    });
+
+    void it('waits a random time between minTimeout and twice minTimeout before the next attempt', async () => {
+      const waits: number[] = [];
+
+      for (let i = 0; i < 10; i++) {
+        const clock = Clock.fixed(0);
+        const scheduler = Scheduler.fixed(clock);
+        const attemptedAt: number[] = [];
+        const lock: ProcessorLock = {
+          tryAcquire: () => {
+            attemptedAt.push(clock.now());
+            return Promise.resolve(attemptedAt.length === 2);
+          },
+          release: () => Promise.resolve(),
+        };
+
+        const processor = reactor<TestEvent>({
+          processorId: uuid(),
+          eachMessage: () => Promise.resolve(),
+          clock,
+          scheduler,
+          lock: {
+            lock,
+            acquisitionPolicy: { type: 'retry', retries: 2, minTimeout: 1_000 },
+          },
+        });
+
+        const started = processor.start();
+        await scheduler.advanceBy(2_000);
+        await started;
+
+        waits.push(attemptedAt[1]! - attemptedAt[0]!);
+      }
+
+      assertTrue(waits.every((wait) => wait >= 1_000 && wait <= 2_000));
+      assertTrue(new Set(waits).size > 1);
     });
 
     void it('waits on the processor scheduler between attempts', async () => {
