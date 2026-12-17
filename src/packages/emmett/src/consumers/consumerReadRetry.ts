@@ -6,7 +6,8 @@ import {
 } from '../processors';
 import { systemClock, type Clock } from '../utils/clock';
 import type { AnyReadEventMetadata, Message } from '../typing';
-import { delayOrAbort, type AsyncRetryOptions } from '../utils';
+import { delayOrAbort } from '../utils';
+import type { AsyncRetryOptions } from '../resiliency';
 import type { Scheduler } from '../utils/scheduler';
 import type {
   MessageSource,

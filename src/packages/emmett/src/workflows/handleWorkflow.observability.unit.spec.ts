@@ -10,7 +10,7 @@ import {
 } from '../eventStore';
 import { EmmettAttributes } from '../observability';
 import { EventStoreBehaviours, WrapEventStore } from '../testing';
-import { NoRetries } from '../utils';
+import { NoRetries } from '../resiliency';
 import { WorkflowHandler, workflowStreamName } from './handleWorkflow';
 import {
   workflowOptions,

@@ -50,7 +50,7 @@ import { Scheduler, type ScheduledTask } from '../utils/scheduler';
 import { asyncDisposable } from '../utils/closeable';
 import { onShutdown } from '../utils/lifecycle';
 import { asyncAwaiter } from '../utils/promises';
-import { asyncRetry, type AsyncRetryOptions } from '../utils/retry';
+import { asyncRetry, type AsyncRetryOptions } from '../resiliency';
 import { DefaultMessageHandlerRetryOptions } from '../typing';
 import {
   getCheckpoint,

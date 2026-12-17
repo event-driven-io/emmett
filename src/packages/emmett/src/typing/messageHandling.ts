@@ -3,7 +3,7 @@ import type { DefaultRecord } from '.';
 import type { MessageSource } from '../consumers/messageSources/messageSource';
 import { isTransientError, type EmmettError } from '../errors';
 import type { WithObservabilityScope } from '../observability';
-import type { AsyncRetryOptions } from '../utils/retry';
+import type { AsyncRetryOptions } from '../resiliency';
 import type {
   AnyMessage,
   AnyRecordedMessage,

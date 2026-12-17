@@ -1,6 +1,6 @@
 import { isTransientError } from '../errors';
 import type { DefaultRecord } from '../typing';
-import type { AsyncRetryOptions } from '../utils/retry';
+import type { AsyncRetryOptions } from '../resiliency';
 
 /**
  * Exclusive lock guarding a single processor instance.

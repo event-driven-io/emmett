@@ -30,7 +30,8 @@ import {
   assertThatArray,
 } from '../../testing';
 import type { Event, RecordedMessage } from '../../typing';
-import { asyncAwaiter, NoRetries } from '../../utils';
+import { asyncAwaiter } from '../../utils';
+import { NoRetries } from '../../resiliency';
 import {
   getInMemoryEventStore,
   type InMemoryEventStore,

@@ -29,7 +29,8 @@ import {
   type Command,
   type Event,
 } from '../typing';
-import { Clock, NoRetries } from '../utils';
+import { Clock } from '../utils';
+import { NoRetries } from '../resiliency';
 import { CommandHandler } from './handleCommand';
 
 // Events & Entity

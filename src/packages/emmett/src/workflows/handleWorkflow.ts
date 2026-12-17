@@ -28,7 +28,7 @@ import type {
   Event,
   RecordedMessage,
 } from '../typing';
-import { asyncRetry, type AsyncRetryOptions } from '../utils';
+import { asyncRetry, type AsyncRetryOptions } from '../resiliency';
 import { DefaultMessageHandlerRetryOptions } from '../typing';
 import {
   workflowCollector,

@@ -24,12 +24,8 @@ import {
   type ReadEventMetadata,
   type RecordedMessage,
 } from '../typing';
-import {
-  asyncAwaiter,
-  NoRetries,
-  Scheduler,
-  type AsyncRetryOptions,
-} from '../utils';
+import { asyncAwaiter, Scheduler } from '../utils';
+import { NoRetries, type AsyncRetryOptions } from '../resiliency';
 import { isString } from '../validation';
 import {
   bigIntProcessorCheckpoint,
