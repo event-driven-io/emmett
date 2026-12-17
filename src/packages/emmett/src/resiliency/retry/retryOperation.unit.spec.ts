@@ -6,44 +6,48 @@ import {
   assertTrue,
 } from '../../testing';
 import * as retry from './retry';
+import { retryTimeline } from './retry.testHelpers';
 
 describe('retry.operation', () => {
   it('testReset', async () => {
+    const { context, settle } = retryTimeline();
     const error = new Error('some error');
-    const operation = retry.operation([1, 2, 3]);
+    const operation = retry.operation([1, 2, 3], context);
     let attempts = 0;
 
-    await new Promise<void>((finalCallback) => {
-      let expectedFinishes = 1;
-      let finishes = 0;
+    await settle(
+      new Promise<void>((finalCallback) => {
+        let expectedFinishes = 1;
+        let finishes = 0;
 
-      const fn = function () {
-        operation.attempt(function (currentAttempt) {
-          attempts++;
-          assertEqual(currentAttempt, attempts);
-          if (operation.retry(error)) {
-            return;
-          }
+        const fn = function () {
+          operation.attempt(function (currentAttempt) {
+            attempts++;
+            assertEqual(currentAttempt, attempts);
+            if (operation.retry(error)) {
+              return;
+            }
 
-          finishes++;
-          assertEqual(expectedFinishes, finishes);
-          assertEqual(attempts, 4);
-          assertEqual(operation.attempts(), attempts);
-          assertEqual(operation.mainError(), error);
+            finishes++;
+            assertEqual(expectedFinishes, finishes);
+            assertEqual(attempts, 4);
+            assertEqual(operation.attempts(), attempts);
+            assertEqual(operation.mainError(), error);
 
-          if (finishes < 2) {
-            attempts = 0;
-            expectedFinishes++;
-            operation.reset();
-            fn();
-          } else {
-            finalCallback();
-          }
-        });
-      };
+            if (finishes < 2) {
+              attempts = 0;
+              expectedFinishes++;
+              operation.reset();
+              fn();
+            } else {
+              finalCallback();
+            }
+          });
+        };
 
-      fn();
-    });
+        fn();
+      }),
+    );
   });
 
   it('testErrors', () => {
@@ -81,7 +85,8 @@ describe('retry.operation', () => {
   });
 
   it('testAttempt', () => {
-    const operation = retry.operation();
+    const { context } = retryTimeline();
+    const operation = retry.operation(undefined, context);
     const fn = () => {};
 
     const timeoutOpts = {
@@ -96,149 +101,212 @@ describe('retry.operation', () => {
   });
 
   it('testRetry', async () => {
+    const { context, settle } = retryTimeline();
     const error = new Error('some error');
-    const operation = retry.operation([1, 2, 3]);
+    const operation = retry.operation([1, 2, 3], context);
     let attempts = 0;
 
-    await new Promise<void>((finalCallback) => {
-      const fn = function () {
-        operation.attempt(function (currentAttempt) {
-          attempts++;
-          assertEqual(currentAttempt, attempts);
-          if (operation.retry(error)) {
-            return;
-          }
-
-          assertEqual(attempts, 4);
-          assertEqual(operation.attempts(), attempts);
-          assertEqual(operation.mainError(), error);
-          finalCallback();
-        });
-      };
-
-      fn();
-    });
-  });
-
-  it('testRetryForever', async () => {
-    const error = new Error('some error');
-    const operation = retry.operation({ retries: 3, forever: true });
-    let attempts = 0;
-
-    await new Promise<void>((finalCallback) => {
-      const fn = function () {
-        operation.attempt(function (currentAttempt) {
-          attempts++;
-          assertEqual(currentAttempt, attempts);
-          if (attempts !== 6 && operation.retry(error)) {
-            return;
-          }
-
-          assertEqual(attempts, 6);
-          assertEqual(operation.attempts(), attempts);
-          assertEqual(operation.mainError(), error);
-          finalCallback();
-        });
-      };
-
-      fn();
-    });
-  });
-
-  it('testRetryForeverNoRetries', async () => {
-    const error = new Error('some error');
-    const delay = 50;
-    const operation = retry.operation({
-      retries: null as unknown as number,
-      forever: true,
-      minTimeout: delay,
-      maxTimeout: delay,
-    });
-
-    let attempts = 0;
-    const startTime = new Date().getTime();
-
-    await new Promise<void>((finalCallback) => {
-      const fn = function () {
-        operation.attempt(function (currentAttempt) {
-          attempts++;
-          assertEqual(currentAttempt, attempts);
-          if (attempts !== 4 && operation.retry(error)) {
-            return;
-          }
-
-          const endTime = new Date().getTime();
-          const minTime = startTime + delay * 3;
-          const maxTime = minTime + 20; // add a little headroom for code execution time
-          assertTrue(endTime >= minTime);
-          assertTrue(endTime < maxTime);
-          assertEqual(attempts, 4);
-          assertEqual(operation.attempts(), attempts);
-          assertEqual(operation.mainError(), error);
-          finalCallback();
-        });
-      };
-
-      fn();
-    });
-  });
-
-  it('testStop', async () => {
-    const error = new Error('some error');
-    const operation = retry.operation([1, 2, 3]);
-    let attempts = 0;
-
-    await new Promise<void>((finalCallback) => {
-      const fn = function () {
-        operation.attempt(function (currentAttempt) {
-          attempts++;
-          assertEqual(currentAttempt, attempts);
-
-          if (attempts === 2) {
-            operation.stop();
-
-            assertEqual(attempts, 2);
-            assertEqual(operation.attempts(), attempts);
-            assertEqual(operation.mainError(), error);
-            finalCallback();
-          }
-
-          if (operation.retry(error)) {
-            return;
-          }
-        });
-      };
-
-      fn();
-    });
-  });
-
-  it('testMaxRetryTime', async () => {
-    const error = new Error('some error');
-    const maxRetryTime = 30;
-    const operation = retry.operation({
-      minTimeout: 1,
-      maxRetryTime: maxRetryTime,
-    });
-    let attempts = 0;
-
-    const longAsyncFunction = function (wait: number, callback: () => void) {
-      setTimeout(callback, wait);
-    };
-
-    await new Promise<void>((finalCallback) => {
-      const fn = function () {
-        const startTime = new Date().getTime();
-        operation.attempt(function (currentAttempt) {
-          attempts++;
-          assertEqual(currentAttempt, attempts);
-
-          if (attempts !== 2) {
+    await settle(
+      new Promise<void>((finalCallback) => {
+        const fn = function () {
+          operation.attempt(function (currentAttempt) {
+            attempts++;
+            assertEqual(currentAttempt, attempts);
             if (operation.retry(error)) {
               return;
             }
-          } else {
-            const curTime = new Date().getTime();
+
+            assertEqual(attempts, 4);
+            assertEqual(operation.attempts(), attempts);
+            assertEqual(operation.mainError(), error);
+            finalCallback();
+          });
+        };
+
+        fn();
+      }),
+    );
+  });
+
+  it('testRetryForever', async () => {
+    const { context, settle } = retryTimeline();
+    const error = new Error('some error');
+    const operation = retry.operation({ retries: 3, forever: true }, context);
+    let attempts = 0;
+
+    await settle(
+      new Promise<void>((finalCallback) => {
+        const fn = function () {
+          operation.attempt(function (currentAttempt) {
+            attempts++;
+            assertEqual(currentAttempt, attempts);
+            if (attempts !== 6 && operation.retry(error)) {
+              return;
+            }
+
+            assertEqual(attempts, 6);
+            assertEqual(operation.attempts(), attempts);
+            assertEqual(operation.mainError(), error);
+            finalCallback();
+          });
+        };
+
+        fn();
+      }),
+    );
+  });
+
+  it('testRetryForeverNoRetries', async () => {
+    const { clock, context, settle } = retryTimeline();
+    const error = new Error('some error');
+    const delay = 50;
+    const operation = retry.operation(
+      {
+        retries: null as unknown as number,
+        forever: true,
+        minTimeout: delay,
+        maxTimeout: delay,
+      },
+      context,
+    );
+
+    let attempts = 0;
+    const startTime = clock.now();
+
+    await settle(
+      new Promise<void>((finalCallback) => {
+        const fn = function () {
+          operation.attempt(function (currentAttempt) {
+            attempts++;
+            assertEqual(currentAttempt, attempts);
+            if (attempts !== 4 && operation.retry(error)) {
+              return;
+            }
+
+            const endTime = clock.now();
+            const minTime = startTime + delay * 3;
+            const maxTime = minTime + 20; // add a little headroom for code execution time
+            assertTrue(endTime >= minTime);
+            assertTrue(endTime < maxTime);
+            assertEqual(attempts, 4);
+            assertEqual(operation.attempts(), attempts);
+            assertEqual(operation.mainError(), error);
+            finalCallback();
+          });
+        };
+
+        fn();
+      }),
+    );
+  });
+
+  it('testStop', async () => {
+    const { context, settle } = retryTimeline();
+    const error = new Error('some error');
+    const operation = retry.operation([1, 2, 3], context);
+    let attempts = 0;
+
+    await settle(
+      new Promise<void>((finalCallback) => {
+        const fn = function () {
+          operation.attempt(function (currentAttempt) {
+            attempts++;
+            assertEqual(currentAttempt, attempts);
+
+            if (attempts === 2) {
+              operation.stop();
+
+              assertEqual(attempts, 2);
+              assertEqual(operation.attempts(), attempts);
+              assertEqual(operation.mainError(), error);
+              finalCallback();
+            }
+
+            if (operation.retry(error)) {
+              return;
+            }
+          });
+        };
+
+        fn();
+      }),
+    );
+  });
+
+  it('testMaxRetryTime', async () => {
+    const { clock, scheduler, context, settle } = retryTimeline();
+    const error = new Error('some error');
+    const maxRetryTime = 30;
+    const operation = retry.operation(
+      {
+        minTimeout: 1,
+        maxRetryTime: maxRetryTime,
+      },
+      context,
+    );
+    let attempts = 0;
+
+    const longAsyncFunction = function (wait: number, callback: () => void) {
+      scheduler.schedule(callback, wait);
+    };
+
+    await settle(
+      new Promise<void>((finalCallback) => {
+        const fn = function () {
+          const startTime = clock.now();
+          operation.attempt(function (currentAttempt) {
+            attempts++;
+            assertEqual(currentAttempt, attempts);
+
+            if (attempts !== 2) {
+              if (operation.retry(error)) {
+                return;
+              }
+            } else {
+              const curTime = clock.now();
+              longAsyncFunction(
+                maxRetryTime - (curTime - startTime - 1),
+                function () {
+                  if (operation.retry(error)) {
+                    assertFails('timeout should be occurred');
+                    return;
+                  }
+
+                  assertEqual(operation.mainError(), error);
+                  finalCallback();
+                },
+              );
+            }
+          });
+        };
+
+        fn();
+      }),
+    );
+  });
+
+  it('testErrorsPreservedWhenMaxRetryTimeExceeded', async () => {
+    const { clock, scheduler, context, settle } = retryTimeline();
+    const error = new Error('some error');
+    const maxRetryTime = 30;
+    const operation = retry.operation(
+      {
+        minTimeout: 1,
+        maxRetryTime: maxRetryTime,
+      },
+      context,
+    );
+
+    const longAsyncFunction = function (wait: number, callback: () => void) {
+      scheduler.schedule(callback, wait);
+    };
+
+    await settle(
+      new Promise<void>((finalCallback) => {
+        const fn = function () {
+          const startTime = clock.now();
+          operation.attempt(function () {
+            const curTime = clock.now();
             longAsyncFunction(
               maxRetryTime - (curTime - startTime - 1),
               function () {
@@ -251,47 +319,11 @@ describe('retry.operation', () => {
                 finalCallback();
               },
             );
-          }
-        });
-      };
+          });
+        };
 
-      fn();
-    });
-  });
-
-  it('testErrorsPreservedWhenMaxRetryTimeExceeded', async () => {
-    const error = new Error('some error');
-    const maxRetryTime = 30;
-    const operation = retry.operation({
-      minTimeout: 1,
-      maxRetryTime: maxRetryTime,
-    });
-
-    const longAsyncFunction = function (wait: number, callback: () => void) {
-      setTimeout(callback, wait);
-    };
-
-    await new Promise<void>((finalCallback) => {
-      const fn = function () {
-        const startTime = new Date().getTime();
-        operation.attempt(function () {
-          const curTime = new Date().getTime();
-          longAsyncFunction(
-            maxRetryTime - (curTime - startTime - 1),
-            function () {
-              if (operation.retry(error)) {
-                assertFails('timeout should be occurred');
-                return;
-              }
-
-              assertEqual(operation.mainError(), error);
-              finalCallback();
-            },
-          );
-        });
-      };
-
-      fn();
-    });
+        fn();
+      }),
+    );
   });
 });

@@ -1,7 +1,21 @@
+import { systemClock, type Clock } from '../../utils/clock';
+import { Scheduler, type ScheduledTask } from '../../utils/scheduler';
+
 export type RetryOperationOptions = {
   forever?: boolean | undefined;
   unref?: boolean | undefined;
   maxRetryTime?: number | undefined;
+};
+
+/**
+ * Where a retry operation reads the time and schedules its waits.
+ *
+ * @property clock Clock for the start time and `maxRetryTime`. Defaults to the system clock.
+ * @property scheduler Scheduler for the waits between attempts and the attempt timeout. Defaults to `Scheduler.system`.
+ */
+export type RetryOperationContext = {
+  clock?: Clock | undefined;
+  scheduler?: Scheduler | undefined;
 };
 
 export interface AttemptTimeoutOptions {
@@ -16,8 +30,6 @@ export interface AttemptTimeoutOptions {
   cb?: ((currentAttempt?: number) => void) | undefined;
 }
 
-type TimerHandle = ReturnType<typeof setTimeout>;
-
 export interface RetryOperation {
   _originalTimeouts: number[];
   _timeouts: number[];
@@ -28,9 +40,9 @@ export interface RetryOperation {
   _attempts: number;
   _operationTimeout: number | null;
   _operationTimeoutCb: ((currentAttempt?: number) => void) | null;
-  _timeout: TimerHandle | null;
+  _timeout: ScheduledTask | null;
   _operationStart: number | null;
-  _timer: TimerHandle | null;
+  _timer: ScheduledTask | null;
   _cachedTimeouts?: number[] | null;
 
   /**
@@ -98,11 +110,20 @@ export interface RetryOperation {
 export const retryOperation = (
   timeouts: number[],
   options?: RetryOperationOptions | boolean,
+  context?: RetryOperationContext,
 ): RetryOperation => {
   // Compatibility for the old (timeouts, retryForever) signature
   if (typeof options === 'boolean') {
     options = { forever: options };
   }
+
+  const clock = context?.clock ?? systemClock;
+  const scheduler = context?.scheduler ?? Scheduler.system;
+  const schedule = (
+    task: () => void,
+    delayInMs: number,
+    unref: boolean | undefined,
+  ): ScheduledTask => scheduler.schedule(task, delayInMs, { unref });
 
   const operation: RetryOperation = {
     _originalTimeouts: JSON.parse(JSON.stringify(timeouts)) as number[],
@@ -125,10 +146,10 @@ export const retryOperation = (
 
     stop: () => {
       if (operation._timeout) {
-        clearTimeout(operation._timeout);
+        operation._timeout.cancel();
       }
       if (operation._timer) {
-        clearTimeout(operation._timer);
+        operation._timer.cancel();
       }
 
       operation._timeouts = [];
@@ -137,13 +158,13 @@ export const retryOperation = (
 
     retry: (err) => {
       if (operation._timeout) {
-        clearTimeout(operation._timeout);
+        operation._timeout.cancel();
       }
 
       if (!err) {
         return false;
       }
-      const currentTime = new Date().getTime();
+      const currentTime = clock.now();
       if (
         err &&
         currentTime - (operation._operationStart ?? 0) >=
@@ -167,25 +188,25 @@ export const retryOperation = (
         }
       }
 
-      operation._timer = setTimeout(() => {
-        operation._attempts++;
+      operation._timer = schedule(
+        () => {
+          operation._attempts++;
 
-        if (operation._operationTimeoutCb) {
-          operation._timeout = setTimeout(() => {
-            operation._operationTimeoutCb!(operation._attempts);
-          }, operation._operationTimeout!);
-
-          if (operation._options.unref) {
-            operation._timeout.unref();
+          if (operation._operationTimeoutCb) {
+            operation._timeout = schedule(
+              () => {
+                operation._operationTimeoutCb!(operation._attempts);
+              },
+              operation._operationTimeout!,
+              operation._options.unref,
+            );
           }
-        }
 
-        operation._fn!(operation._attempts);
-      }, timeout);
-
-      if (operation._options.unref) {
-        operation._timer.unref();
-      }
+          operation._fn!(operation._attempts);
+        },
+        timeout!,
+        operation._options.unref,
+      );
 
       return true;
     },
@@ -203,12 +224,16 @@ export const retryOperation = (
       }
 
       if (operation._operationTimeoutCb) {
-        operation._timeout = setTimeout(() => {
-          operation._operationTimeoutCb!();
-        }, operation._operationTimeout!);
+        operation._timeout = schedule(
+          () => {
+            operation._operationTimeoutCb!();
+          },
+          operation._operationTimeout!,
+          false,
+        );
       }
 
-      operation._operationStart = new Date().getTime();
+      operation._operationStart = clock.now();
 
       operation._fn(operation._attempts);
     },

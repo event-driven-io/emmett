@@ -1,6 +1,6 @@
 import { EmmettError } from '../errors';
 import { Aborted, orAborted } from '../utils/promises';
-import { startTimer, type Scheduler } from '../utils/scheduler';
+import { Scheduler } from '../utils/scheduler';
 
 export type FusionStreamOptions = {
   signal?: AbortSignal;
@@ -69,9 +69,7 @@ const armDeadline = (
       resolve(DeadlineReached);
     };
 
-    const timer = scheduler
-      ? scheduler.schedule(done, ms)
-      : startTimer(done, ms);
+    const timer = (scheduler ?? Scheduler.system).schedule(done, ms);
     signal?.addEventListener('abort', done, { once: true });
 
     cancel = () => {

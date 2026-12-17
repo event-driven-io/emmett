@@ -1,4 +1,5 @@
 import { operation, type WrapOptions } from './retry';
+import type { RetryOperationContext } from './retryOperation';
 
 export interface AsyncRetryOptions<TErr = unknown> extends Omit<
   WrapOptions,
@@ -51,6 +52,7 @@ export type RetryFunction<TRet, TErr = unknown> = (
 export const asyncRetry = <TRet, TErr = unknown>(
   fn: RetryFunction<TRet, TErr>,
   opts?: AsyncRetryOptions<TErr> | number[],
+  context?: RetryOperationContext,
 ): Promise<TRet> => {
   const run = (
     resolve: (value: TRet) => void,
@@ -63,7 +65,7 @@ export const asyncRetry = <TRet, TErr = unknown>(
       options.randomize = true;
     }
 
-    const op = operation(options);
+    const op = operation(options, context);
 
     // We allow the user to abort retrying
     // this makes sense in the cases where

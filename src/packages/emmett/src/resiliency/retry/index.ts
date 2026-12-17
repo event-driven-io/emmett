@@ -1,1 +1,6 @@
-export { asyncRetry, NoRetries, type AsyncRetryOptions } from './retry';
+export {
+  asyncRetry,
+  NoRetries,
+  type AsyncRetryContext,
+  type AsyncRetryOptions,
+} from './retry';

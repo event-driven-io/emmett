@@ -58,6 +58,7 @@ export class NotifyAboutNoActiveReadersStream<Item> extends TransformStream<
     this.nextCheck = (this.scheduler ?? Scheduler.system).schedule(
       check,
       interval,
+      { unref: true },
     );
   }
 

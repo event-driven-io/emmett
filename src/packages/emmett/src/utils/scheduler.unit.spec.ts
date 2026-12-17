@@ -213,5 +213,32 @@ void describe('Scheduler', () => {
 
       assertDeepEqual(['later'], runs);
     });
+
+    const timersKeepingProcessAlive = () =>
+      process.getActiveResourcesInfo().filter((type) => type === 'Timeout')
+        .length;
+
+    void it('keeps the process alive while a task is pending', () => {
+      const before = timersKeepingProcessAlive();
+
+      const pending = Scheduler.system.schedule(() => {}, 60_000);
+      const whilePending = timersKeepingProcessAlive();
+      pending.cancel();
+
+      assertEqual(before + 1, whilePending);
+      assertEqual(before, timersKeepingProcessAlive());
+    });
+
+    void it('does not keep the process alive for a pending task scheduled with unref', () => {
+      const before = timersKeepingProcessAlive();
+
+      const pending = Scheduler.system.schedule(() => {}, 60_000, {
+        unref: true,
+      });
+      const whilePending = timersKeepingProcessAlive();
+      pending.cancel();
+
+      assertEqual(before, whilePending);
+    });
   });
 });

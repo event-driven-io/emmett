@@ -937,10 +937,14 @@ export const reactor = <
     const intervalMs = lockRenewIntervalMs();
     if (intervalMs <= 0) return;
 
-    lockRenewTimer = scheduler.schedule(() => {
-      lockRenewTimer = null;
-      return runLockRenew();
-    }, intervalMs);
+    lockRenewTimer = scheduler.schedule(
+      () => {
+        lockRenewTimer = null;
+        return runLockRenew();
+      },
+      intervalMs,
+      { unref: true },
+    );
   };
 
   const lockOwner: ProcessorLockOwner = {

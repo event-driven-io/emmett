@@ -4,7 +4,11 @@ import {
   asyncRetry as retry,
   type AsyncRetryOptions as RetryOptions,
 } from './asyncRetry';
-import { retryOperation, type RetryOperation } from './retryOperation';
+import {
+  retryOperation,
+  type RetryOperation,
+  type RetryOperationContext,
+} from './retryOperation';
 
 export interface CreateTimeoutOptions {
   /**
@@ -67,16 +71,25 @@ export type OperationOptions = WrapOptions | number[];
  * @param [options.randomize=false] Randomizes the timeouts by multiplying a factor between 1-2.
  * @param [options.forever=false] Wether to retry forever.
  * @param [options.unref=false] Wether to unref the setTimeout's.
+ * @param context Clock and scheduler the operation uses for its waits.
  */
-export const operation = (options?: OperationOptions): RetryOperation => {
+export const operation = (
+  options?: OperationOptions,
+  context?: RetryOperationContext,
+): RetryOperation => {
   const timeoutValues = timeouts(options);
   const wrapOptions = options as WrapOptions | undefined;
-  return retryOperation(timeoutValues, {
-    forever:
-      wrapOptions && (wrapOptions.forever || wrapOptions.retries === Infinity),
-    unref: wrapOptions && wrapOptions.unref,
-    maxRetryTime: wrapOptions && wrapOptions.maxRetryTime,
-  });
+  return retryOperation(
+    timeoutValues,
+    {
+      forever:
+        wrapOptions &&
+        (wrapOptions.forever || wrapOptions.retries === Infinity),
+      unref: wrapOptions && wrapOptions.unref,
+      maxRetryTime: wrapOptions && wrapOptions.maxRetryTime,
+    },
+    context,
+  );
 };
 
 /** Get an array with timeouts and their return values in milliseconds. */
@@ -212,15 +225,25 @@ export type AsyncRetryOptions<T = unknown> = RetryOptions & {
 export const NoRetries: AsyncRetryOptions = { retries: 0 };
 
 /**
+ * Where `asyncRetry` reads the time and waits between attempts.
+ *
+ * @property clock Clock for `maxRetryTime`. Defaults to the system clock.
+ * @property scheduler Scheduler for the waits between attempts. Defaults to `Scheduler.system`. Pass `Scheduler.fixed` in tests to move time explicitly.
+ */
+export type AsyncRetryContext = RetryOperationContext;
+
+/**
  * Runs an operation and retries it while it throws, or while `shouldRetryResult` returns true.
  *
  * @param fn Operation to run.
  * @param opts Retry options. An option set to `undefined` uses its default value. Without options, or with `retries: 0`, the operation runs once.
+ * @param context Clock and scheduler for the waits between attempts.
  * @returns Result of the first attempt that is not retried.
  */
 export const asyncRetry = async <T>(
   fn: () => Promise<T>,
   opts?: AsyncRetryOptions<T>,
+  context?: AsyncRetryContext,
 ): Promise<T> => {
   if (opts === undefined || opts.retries === 0) return fn();
 
@@ -246,5 +269,6 @@ export const asyncRetry = async <T>(
     Object.fromEntries(
       Object.entries(opts).filter(([, value]) => value !== undefined),
     ) as AsyncRetryOptions<T>,
+    context,
   );
 };

@@ -2,10 +2,21 @@ import { Clock, unrefTimer, type FixedClock } from './clock';
 
 export type ScheduledTask = { cancel: () => void };
 
+/**
+ * Options for a scheduled task.
+ *
+ * @property unref When `true`, the pending task does not keep the process alive. Use it for background timers, such as lock renewal, that should not stop the process from exiting. By default a pending task keeps the process alive until it runs or is cancelled.
+ */
+export type ScheduleOptions = { unref?: boolean | undefined };
+
+/**
+ * Runs tasks after a delay. Pass `Scheduler.system` to use real timers, or `Scheduler.fixed` in tests to move time explicitly.
+ */
 export type Scheduler = {
   schedule: (
     task: () => void | Promise<void>,
     delayInMs: number,
+    options?: ScheduleOptions,
   ) => ScheduledTask;
 };
 
@@ -35,7 +46,7 @@ export type FixedScheduler = Scheduler & {
 export const startTimer = (
   task: () => void,
   delayInMs: number,
-  options?: { unref?: boolean },
+  options?: ScheduleOptions,
 ): ScheduledTask => {
   const timer = setTimeout(task, delayInMs);
   if (options?.unref) unrefTimer(timer);
@@ -43,8 +54,8 @@ export const startTimer = (
 };
 
 const systemScheduler: Scheduler = {
-  schedule: (task, delayInMs) =>
-    startTimer(() => void task(), delayInMs, { unref: true }),
+  schedule: (task, delayInMs, options) =>
+    startTimer(() => void task(), delayInMs, options),
 };
 
 type PendingTask = {

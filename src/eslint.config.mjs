@@ -245,6 +245,7 @@ export default [
     files: [
       'packages/emmett/src/consumers/**',
       'packages/emmett/src/processors/**',
+      'packages/emmett/src/resiliency/**',
       'packages/emmett/src/taskProcessing/**',
       'packages/emmett/src/workflows/**',
       'packages/emmett-postgresql/src/eventStore/consumers/**',
@@ -269,7 +270,6 @@ export default [
     ignores: [
       'packages/emmett/src/utils/clock.unit.spec.ts',
       'packages/almanac/src/meters/clock.unit.spec.ts',
-      'packages/emmett/src/resiliency/retry/*.spec.ts',
     ],
     rules: {
       'no-restricted-globals': ['error', ...noTimers],
