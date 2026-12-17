@@ -18,6 +18,7 @@ import {
   assertRejects,
   assertTrue,
   type Event,
+  Scheduler,
 } from '@event-driven-io/emmett';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -110,12 +111,16 @@ void describe('SQLite event store schema changes after the user migrated the sch
         ],
       });
 
+      const scheduler = Scheduler.fixed();
       await using consumer = eventStore.consumer<GuestCheckedIn>({
+        scheduler,
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
       });
 
-      const schemaChanges = await schemaChangesDuring(() => consumer.start());
+      const schemaChanges = await schemaChangesDuring(() =>
+        scheduler.advanceUntil(consumer.start()),
+      );
 
       assertDeepEqual([], schemaChanges);
       assertFalse(await collectionExists(collectionName));
@@ -230,19 +235,21 @@ void describe('SQLite event store schema changes after the user migrated the sch
   const projectEvent = async (
     eventStore: ReturnType<typeof getSQLiteEventStore>,
   ) => {
+    const scheduler = Scheduler.fixed();
     await using consumer = eventStore.consumer<GuestCheckedIn>({
+      scheduler,
       includeAsyncProjections: true,
     });
 
     void consumer.start();
 
-    await consumer.whenStarted();
+    await scheduler.advanceUntil(consumer.whenStarted());
 
     await eventStore.appendToStream(`guestStay-${uuid()}`, [
       { type: 'GuestCheckedIn', data: { guestId: uuid() } },
     ]);
 
-    await consumer.whenCaughtUp();
+    await scheduler.advanceUntil(consumer.whenCaughtUp());
   };
 
   const collectionExists = (collectionName: string): Promise<boolean> =>

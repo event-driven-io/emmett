@@ -9,6 +9,7 @@ import {
   type MessageSource,
   type ReadEventMetadataWithGlobalPosition,
   type RecordedMessage,
+  Scheduler,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
 import { describe, it } from 'vitest';
@@ -81,6 +82,7 @@ void describe('SQLite event store consumer with injected message source', () => 
   };
 
   void it('handles messages read from the injected source', async () => {
+    const scheduler = Scheduler.fixed();
     const { source, messages } = injectedSource();
     const result: GuestStayEvent[] = [];
 
@@ -88,6 +90,7 @@ void describe('SQLite event store consumer with injected message source', () => 
       GuestStayEvent,
       typeof sqlite3EventStoreDriver
     >({
+      scheduler,
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       source,
@@ -101,18 +104,20 @@ void describe('SQLite event store consumer with injected message source', () => 
     });
 
     void consumer.start();
-    await consumer.whenCaughtUp();
+    await scheduler.advanceUntil(consumer.whenCaughtUp());
 
     assertDeepEqual(messages, result);
   });
 
   void it('does NOT close the injected source when consumer is closed', async () => {
+    const scheduler = Scheduler.fixed();
     const { source, closes } = injectedSource();
 
     await using consumer = sqliteEventStoreConsumer<
       GuestStayEvent,
       typeof sqlite3EventStoreDriver
     >({
+      scheduler,
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       source,
@@ -124,7 +129,7 @@ void describe('SQLite event store consumer with injected message source', () => 
     });
 
     void consumer.start();
-    await consumer.whenCaughtUp();
+    await scheduler.advanceUntil(consumer.whenCaughtUp());
     await consumer.close();
 
     assertEqual(0, closes());

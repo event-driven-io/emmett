@@ -1,4 +1,4 @@
-import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
+import { EmmettTelemetryNaming, Scheduler } from '@event-driven-io/emmett';
 import { EmmettAttributes, MessagingAttributes } from '@event-driven-io/emmett';
 import { ObservabilitySpec, spanDefinition } from '@event-driven-io/almanac';
 import type { D1Database } from '@cloudflare/workers-types';
@@ -514,6 +514,7 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
   });
 
   void it('should keep processor checkpoints in the configured schema', async () => {
+    const scheduler = Scheduler.fixed();
     await using eventStore = getSQLiteEventStore({
       driver: d1EventStoreDriver,
       schema: {
@@ -536,6 +537,7 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
     ]);
 
     await using consumer = eventStore.consumer<ShoppingCartEvent>({
+      scheduler,
       stopWhen: { noMessagesLeft: true },
     });
     consumer.reactor({
@@ -544,7 +546,7 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
       eachMessage: () => {},
     });
 
-    await consumer.start();
+    await scheduler.advanceUntil(consumer.start());
 
     const pool = d1Pool({ database });
 

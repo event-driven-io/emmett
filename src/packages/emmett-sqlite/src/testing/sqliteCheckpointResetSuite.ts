@@ -10,6 +10,7 @@ import {
   type ProcessorCheckpoint,
   type ReadEventMetadataWithGlobalPosition,
   type RecordedMessage,
+  Scheduler,
 } from '@event-driven-io/emmett';
 import { it } from 'vitest';
 import type {
@@ -287,6 +288,7 @@ export const registerSQLiteCheckpointResetTests = <
   });
 
   void it('rolls back the next batch and stops the consumer without retrying when its checkpoint was reset while it ran', async () => {
+    const scheduler = Scheduler.fixed();
     const pool = fixture.getPool();
     const driver = fixture.getDriver();
     const eventStore = fixture.getEventStore();
@@ -309,6 +311,7 @@ export const registerSQLiteCheckpointResetTests = <
     const checkpoint3 = firstEvents[2]!.metadata.checkpoint!;
 
     const consumer = sqliteEventStoreConsumer<OrderPlaced, Driver>({
+      scheduler,
       driver,
       pool,
       ...fixture.getConsumerConnectionOptions(),
@@ -327,7 +330,7 @@ export const registerSQLiteCheckpointResetTests = <
       },
     });
     const run = consumer.start();
-    await consumer.whenProcessed(checkpoint3);
+    await scheduler.advanceUntil(consumer.whenProcessed(checkpoint3));
 
     await checkpointer.reset(
       { processorId, toPosition: checkpoint1 },
@@ -337,7 +340,7 @@ export const registerSQLiteCheckpointResetTests = <
       { type: 'OrderPlaced', data: { seq: 4 } },
       { type: 'OrderPlaced', data: { seq: 5 } },
     ]);
-    await run;
+    await scheduler.advanceUntil(run);
 
     assertEqual(1, m4Attempts);
     assertFalse(processor.isActive);
@@ -357,6 +360,7 @@ export const registerSQLiteCheckpointResetTests = <
   });
 
   void it('replays the events after the reset position when the consumer restarts', async () => {
+    const scheduler = Scheduler.fixed();
     const pool = fixture.getPool();
     const driver = fixture.getDriver();
     const eventStore = fixture.getEventStore();
@@ -376,6 +380,7 @@ export const registerSQLiteCheckpointResetTests = <
     const checkpoint4 = events[3]!.metadata.checkpoint!;
 
     const firstConsumer = sqliteEventStoreConsumer<OrderPlaced, Driver>({
+      scheduler,
       driver,
       pool,
       ...fixture.getConsumerConnectionOptions(),
@@ -388,7 +393,7 @@ export const registerSQLiteCheckpointResetTests = <
       lock: { timeoutSeconds: 30 },
       eachMessage: () => Promise.resolve(),
     });
-    await firstConsumer.start();
+    await scheduler.advanceUntil(firstConsumer.start());
     await firstConsumer.close();
 
     await checkpointer.reset(
@@ -398,6 +403,7 @@ export const registerSQLiteCheckpointResetTests = <
 
     const replayed: number[] = [];
     const secondConsumer = sqliteEventStoreConsumer<OrderPlaced, Driver>({
+      scheduler,
       driver,
       pool,
       ...fixture.getConsumerConnectionOptions(),
@@ -415,7 +421,7 @@ export const registerSQLiteCheckpointResetTests = <
         return Promise.resolve();
       },
     });
-    await secondConsumer.start();
+    await scheduler.advanceUntil(secondConsumer.start());
     await secondConsumer.close();
 
     const storedAfter = await checkpointer.read(
