@@ -16,6 +16,7 @@ import {
   inMemorySingleStreamProjection,
   projections,
   type ReadEvent,
+  Scheduler,
 } from '@event-driven-io/emmett';
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -80,6 +81,7 @@ void describe('SQLite event store started consumer', () => {
       'handles all events appended to event store BEFORE projector was started',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const streamName = `shopping_cart-shoppingCart:${uuid()}`;
         const appendResult = await eventStore.appendToStream(streamName, [
           { type: 'ProductItemAdded', data: { productItem } },
@@ -96,12 +98,13 @@ void describe('SQLite event store started consumer', () => {
         });
 
         await using consumer = sqliteEventStoreConsumer({
+          scheduler,
           driver: durableObjectEventStoreDriver,
           storage,
           processors: [inMemoryProcessor],
         });
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         assertMatches(
           {
@@ -118,6 +121,7 @@ void describe('SQLite event store started consumer', () => {
       'handles all events appended to event store AFTER projector was started',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const streamName = `shopping_cart-shoppingCart:${uuid()}`;
         const inMemoryProcessor = inMemoryProjector<ShoppingCartSummaryEvent>({
           processorId: uuid(),
@@ -125,6 +129,7 @@ void describe('SQLite event store started consumer', () => {
           connectionOptions: { database },
         });
         await using consumer = sqliteEventStoreConsumer({
+          scheduler,
           driver: durableObjectEventStoreDriver,
           storage,
           processors: [inMemoryProcessor],
@@ -138,7 +143,7 @@ void describe('SQLite event store started consumer', () => {
           { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
         ] as ShoppingCartSummaryEvent[]);
 
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
 
         assertMatches(
           {
@@ -155,6 +160,7 @@ void describe('SQLite event store started consumer', () => {
       'handles ONLY events AFTER provided global position',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const streamName = `shopping_cart-shoppingCart:${uuid()}`;
         const { lastEventGlobalPosition: startPosition } =
           await eventStore.appendToStream(streamName, [
@@ -169,6 +175,7 @@ void describe('SQLite event store started consumer', () => {
           startFrom: { lastCheckpoint: startPosition },
         });
         await using consumer = sqliteEventStoreConsumer({
+          scheduler,
           driver: durableObjectEventStoreDriver,
           storage,
           processors: [inMemoryProcessor],
@@ -182,7 +189,7 @@ void describe('SQLite event store started consumer', () => {
           { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
         ] as ShoppingCartSummaryEvent[]);
 
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
 
         assertMatches(
           {
@@ -199,6 +206,7 @@ void describe('SQLite event store started consumer', () => {
       'handles all events when CURRENT position is NOT stored',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const streamName = `shopping_cart-shoppingCart:${uuid()}`;
         await eventStore.appendToStream(streamName, [
           { type: 'ProductItemAdded', data: { productItem } },
@@ -212,6 +220,7 @@ void describe('SQLite event store started consumer', () => {
           startFrom: 'CURRENT',
         });
         await using consumer = sqliteEventStoreConsumer({
+          scheduler,
           driver: durableObjectEventStoreDriver,
           storage,
           processors: [inMemoryProcessor],
@@ -225,7 +234,7 @@ void describe('SQLite event store started consumer', () => {
           { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
         ] as ShoppingCartSummaryEvent[]);
 
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
 
         assertMatches(
           {
@@ -242,6 +251,7 @@ void describe('SQLite event store started consumer', () => {
       'handles only new events when CURRENT position is stored for restarted consumer',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const streamName = `shopping_cart-shoppingCart:${uuid()}`;
         const { lastEventGlobalPosition: startPosition } =
           await eventStore.appendToStream(streamName, [
@@ -257,12 +267,13 @@ void describe('SQLite event store started consumer', () => {
           stopAfter: (event) => event.metadata.globalPosition === startPosition,
         });
         await using consumer = sqliteEventStoreConsumer({
+          scheduler,
           driver: durableObjectEventStoreDriver,
           storage,
           processors: [inMemoryProcessor],
         });
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
         await consumer.stop();
 
         void consumer.start();
@@ -273,7 +284,7 @@ void describe('SQLite event store started consumer', () => {
           { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
         ] as ShoppingCartSummaryEvent[]);
 
-        await consumer.whenCaughtUp();
+        await scheduler.advanceUntil(consumer.whenCaughtUp());
 
         assertMatches(
           {
@@ -290,6 +301,7 @@ void describe('SQLite event store started consumer', () => {
       'handles only new events when CURRENT position is stored for a new consumer',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const streamName = `shopping_cart-shoppingCart:${uuid()}`;
         const { lastEventGlobalPosition: startPosition } =
           await eventStore.appendToStream(streamName, [
@@ -309,16 +321,18 @@ void describe('SQLite event store started consumer', () => {
           });
 
         await using consumer = sqliteEventStoreConsumer({
+          scheduler,
           driver: durableObjectEventStoreDriver,
           storage,
           processors: [inMemoryProcessor()],
         });
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         await consumer.close();
 
         await using newConsumer = sqliteEventStoreConsumer({
+          scheduler,
           driver: durableObjectEventStoreDriver,
           storage,
           processors: [inMemoryProcessor()],
@@ -332,7 +346,7 @@ void describe('SQLite event store started consumer', () => {
           { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
         ] as ShoppingCartSummaryEvent[]);
 
-        await newConsumer.whenCaughtUp();
+        await scheduler.advanceUntil(newConsumer.whenCaughtUp());
 
         assertMatches(
           {
@@ -350,6 +364,7 @@ void describe('SQLite event store started consumer', () => {
     `in-memory reactor appends through the session's message store`,
     withDeadline,
     async () => {
+      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-shoppingCart:${uuid()}`;
       const orderStreamName = `order-${uuid()}`;
       const { lastEventGlobalPosition } = await eventStore.appendToStream(
@@ -375,12 +390,13 @@ void describe('SQLite event store started consumer', () => {
       });
 
       await using consumer = sqliteEventStoreConsumer({
+        scheduler,
         driver: durableObjectEventStoreDriver,
         storage,
         processors: [inMemoryProcessor],
       });
 
-      await consumer.start();
+      await scheduler.advanceUntil(consumer.start());
 
       const {
         events: [handled],
@@ -423,6 +439,7 @@ void describe('SQLite event store started consumer', () => {
     `in-memory reactor on the event store's consumer appends through that event store`,
     withDeadline,
     async () => {
+      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-shoppingCart:${uuid()}`;
       const orderStreamName = `order-${uuid()}`;
       const { lastEventGlobalPosition } = await eventStore.appendToStream(
@@ -463,10 +480,11 @@ void describe('SQLite event store started consumer', () => {
       });
 
       await using consumer = storeWithInlineProjection.consumer({
+        scheduler,
         processors: [inMemoryProcessor],
       });
 
-      await consumer.start();
+      await scheduler.advanceUntil(consumer.start());
 
       const {
         events: [stored],

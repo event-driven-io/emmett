@@ -77,7 +77,9 @@ export const registerSQLiteProcessorLockTests = <
     scheduler?: Scheduler;
     onLockRenewed?: () => Promise<void>;
   }) => {
+    const consumerScheduler = Scheduler.fixed();
     const replicaA = sqliteEventStoreConsumer<OrderPlaced, Driver>({
+      scheduler: consumerScheduler,
       driver: fixture.getDriver(),
       pool: fixture.getPool(),
       ...fixture.getConsumerConnectionOptions(),
@@ -94,7 +96,7 @@ export const registerSQLiteProcessorLockTests = <
     });
     void replicaA.start();
     await replicaA.whenStarted();
-    return { replicaA, processorA };
+    return { replicaA, processorA, consumerScheduler };
   };
 
   const startReplicaBWaitingForTheLock = async (processorId: string) => {
@@ -147,8 +149,11 @@ export const registerSQLiteProcessorLockTests = <
       clock: clockB,
     });
 
+    const consumerScheduler = Scheduler.fixed();
+
     await givenObservability((config) => {
       const source = pollingMessageSource<OrderPlaced>({
+        scheduler: consumerScheduler,
         pullingFrequencyInMs: 50,
         backoff: { initialInMs: 50, maxInMs: 50 },
         readBatch: () => ({
@@ -165,6 +170,7 @@ export const registerSQLiteProcessorLockTests = <
         ...fixture.getConsumerConnectionOptions(),
         source,
         clock: clockA,
+        scheduler: consumerScheduler,
         pulling: { batchSize: 1, batchDeadlineInMs: 0 },
         schema: { autoMigration: 'None' },
         observability: config,
@@ -189,7 +195,7 @@ export const registerSQLiteProcessorLockTests = <
         assertTrue(lockBAcquired);
         await schedulerA.advanceBy((lockTimeoutSeconds * 1000) / 3);
 
-        await runPromise;
+        await consumerScheduler.advanceUntil(runPromise);
         await lockB.release({ execute: pool.execute });
         return { isActive: processorA.isActive };
       })
@@ -462,11 +468,13 @@ export const registerSQLiteProcessorLockTests = <
       SQL`CREATE TABLE IF NOT EXISTS test_fencing_projections (id TEXT PRIMARY KEY)`,
     );
 
+    const scheduler = Scheduler.fixed();
     const replicaA = sqliteEventStoreConsumer<OrderPlaced, Driver>({
       driver,
       pool,
       ...fixture.getConsumerConnectionOptions(),
       clock,
+      scheduler,
       pulling: { batchSize: 10, batchDeadlineInMs: 0 },
       schema: { autoMigration: 'None' },
     } as never);
@@ -507,7 +515,7 @@ export const registerSQLiteProcessorLockTests = <
     await eventStore.appendToStream<OrderPlaced>(`order-${processorId}`, [
       { type: 'OrderPlaced', data: { orderId: 'order-1' } },
     ]);
-    await runA;
+    await scheduler.advanceUntil(runA);
 
     assertEqual(1, handlerCalls);
     assertFalse(processorA.isActive);
@@ -581,6 +589,7 @@ export const registerSQLiteProcessorLockTests = <
   });
 
   void it('leaves unlocked processors without lock ownership and restarts cleanly', async () => {
+    const scheduler = Scheduler.fixed();
     const pool = fixture.getPool();
     const driver = fixture.getDriver();
     const eventStore = fixture.getEventStore();
@@ -593,6 +602,7 @@ export const registerSQLiteProcessorLockTests = <
 
     const observedDuringRun1: Array<string | null> = [];
     const consumer1 = sqliteEventStoreConsumer<OrderPlaced, Driver>({
+      scheduler,
       driver,
       pool,
       ...fixture.getConsumerConnectionOptions(),
@@ -612,7 +622,7 @@ export const registerSQLiteProcessorLockTests = <
         observedDuringRun1.push(current.rows[0]?.processor_instance_id ?? null);
       },
     });
-    await consumer1.start();
+    await scheduler.advanceUntil(consumer1.start());
 
     assertDeepEqual([null], observedDuringRun1);
     const row = await pool.execute.query<{ processor_instance_id: string }>(
@@ -627,6 +637,7 @@ export const registerSQLiteProcessorLockTests = <
     const handled: string[] = [];
     const observedDuringRun2: Array<string | null> = [];
     const consumer2 = sqliteEventStoreConsumer<OrderPlaced, Driver>({
+      scheduler,
       driver,
       pool,
       ...fixture.getConsumerConnectionOptions(),
@@ -651,7 +662,7 @@ export const registerSQLiteProcessorLockTests = <
         }
       },
     });
-    await consumer2.start();
+    await scheduler.advanceUntil(consumer2.start());
 
     assertDeepEqual(['o2'], handled);
     assertDeepEqual([unknownTag], observedDuringRun2);
@@ -781,6 +792,7 @@ export const registerSQLiteProcessorLockTests = <
   });
 
   void it('stores unknownTag as the processor instance when the processor uses a custom lock', async () => {
+    const scheduler = Scheduler.fixed();
     const pool = fixture.getPool();
     const driver = fixture.getDriver();
     const eventStore = fixture.getEventStore();
@@ -796,6 +808,7 @@ export const registerSQLiteProcessorLockTests = <
     ]);
 
     const consumer1 = sqliteEventStoreConsumer<OrderPlaced, Driver>({
+      scheduler,
       driver,
       pool,
       ...fixture.getConsumerConnectionOptions(),
@@ -808,7 +821,7 @@ export const registerSQLiteProcessorLockTests = <
       lock: { lock: customLock },
       eachMessage: () => Promise.resolve(),
     });
-    await consumer1.start();
+    await scheduler.advanceUntil(consumer1.start());
 
     const row = await pool.execute.query<{ processor_instance_id: string }>(
       SQL`SELECT processor_instance_id FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
@@ -1006,7 +1019,9 @@ export const registerSQLiteProcessorLockTests = <
   });
   void it('lets Replica A process a message appended while Replica B waits to retry the processor lock', async () => {
     const processorId = 'sqlite-waiting-process';
-    const { replicaA } = await startReplicaA({ processorId });
+    const { replicaA, consumerScheduler } = await startReplicaA({
+      processorId,
+    });
     onTestFinished(() => replicaA.close());
     await startReplicaBWaitingForTheLock(processorId);
 
@@ -1015,7 +1030,9 @@ export const registerSQLiteProcessorLockTests = <
       .appendToStream<OrderPlaced>(`order-${processorId}`, [
         { type: 'OrderPlaced', data: { orderId: 'o1' } },
       ]);
-    await replicaA.whenProcessed(lastEventGlobalPosition);
+    await consumerScheduler.advanceUntil(
+      replicaA.whenProcessed(lastEventGlobalPosition),
+    );
 
     assertDeepEqual(
       { lastProcessedCheckpoint: lastEventGlobalPosition },

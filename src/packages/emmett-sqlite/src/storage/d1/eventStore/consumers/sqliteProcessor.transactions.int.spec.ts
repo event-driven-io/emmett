@@ -6,6 +6,7 @@ import {
   WorkflowHandler,
   type WorkflowOptions,
   workflowStreamName,
+  Scheduler,
 } from '@event-driven-io/emmett';
 import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
@@ -91,12 +92,14 @@ void describe('SQLite processor transaction handling', () => {
     'gives every processor a message store bound to its own transaction',
     withDeadline,
     async () => {
+      const scheduler = Scheduler.fixed();
       // Given
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid()];
       const now = Clock.nowDate();
 
       await using consumer = sqliteEventStoreConsumer({
+        scheduler,
         driver: d1EventStoreDriver,
         database,
       });
@@ -142,7 +145,7 @@ void describe('SQLite processor transaction handling', () => {
         },
       });
 
-      await consumer.start();
+      await scheduler.advanceUntil(consumer.start());
 
       // Then
       assertEqual(1, reactorMessageStores.length);

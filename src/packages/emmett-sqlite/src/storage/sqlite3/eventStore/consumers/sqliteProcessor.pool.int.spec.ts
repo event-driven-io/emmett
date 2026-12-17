@@ -6,6 +6,7 @@ import {
   assertFalse,
   assertTrue,
   type Event,
+  Scheduler,
 } from '@event-driven-io/emmett';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -80,10 +81,12 @@ void describe('SQLite processor pool', () => {
     let seenPool: Dumbo | undefined;
     let handled = 0;
 
+    const scheduler = Scheduler.fixed();
     await using consumer = sqliteEventStoreConsumer<
       GuestCheckedIn,
       SQLite3EventStoreDriver
     >({
+      scheduler,
       driver: sqlite3EventStoreDriver,
       pool: consumerPool,
       stopWhen: { noMessagesLeft: true },
@@ -106,7 +109,7 @@ void describe('SQLite processor pool', () => {
       { type: 'GuestCheckedIn', data: { guestId: uuid() } },
     ]);
 
-    await consumer.start();
+    await scheduler.advanceUntil(consumer.start());
 
     return { consumerPool, seenPool, handled };
   };
@@ -138,6 +141,7 @@ void describe('SQLite processor pool', () => {
   const appendedThroughMessageStore = async (options: {
     consumer: (
       messageStore: SQLiteEventStore,
+      scheduler: Scheduler,
     ) => SQLiteEventStoreConsumer<GuestCheckedIn, SQLite3EventStoreDriver>;
     processorConnection: SQLiteProcessorConnectionOptions<SQLite3EventStoreDriver>;
   }) => {
@@ -162,7 +166,8 @@ void describe('SQLite processor pool', () => {
       { type: 'GuestCheckedIn', data: { guestId } },
     ]);
 
-    await using consumer = options.consumer(store);
+    const scheduler = Scheduler.fixed();
+    await using consumer = options.consumer(store, scheduler);
     consumer.reactor<GuestCheckedIn>({
       processorId: uuid(),
       startFrom: 'BEGINNING',
@@ -179,7 +184,7 @@ void describe('SQLite processor pool', () => {
       },
     });
 
-    await consumer.start();
+    await scheduler.advanceUntil(consumer.start());
 
     return { guestId, orderStreamName, committedInConsumerStore, seenPool };
   };
@@ -190,8 +195,9 @@ void describe('SQLite processor pool', () => {
     async () => {
       const { guestId, orderStreamName, committedInConsumerStore } =
         await appendedThroughMessageStore({
-          consumer: (store) =>
+          consumer: (store, scheduler) =>
             store.consumer<GuestCheckedIn>({
+              scheduler,
               stopWhen: { noMessagesLeft: true },
             }),
           processorConnection: { fileName: otherFileName },
@@ -221,8 +227,9 @@ void describe('SQLite processor pool', () => {
 
       const { orderStreamName, committedInConsumerStore, seenPool } =
         await appendedThroughMessageStore({
-          consumer: (messageStore) =>
+          consumer: (messageStore, scheduler) =>
             sqliteEventStoreConsumer<GuestCheckedIn, SQLite3EventStoreDriver>({
+              scheduler,
               driver: sqlite3EventStoreDriver,
               pool: consumerPool,
               messageStore,
@@ -242,8 +249,9 @@ void describe('SQLite processor pool', () => {
     async () => {
       const { orderStreamName, committedInConsumerStore } =
         await appendedThroughMessageStore({
-          consumer: (messageStore) =>
+          consumer: (messageStore, scheduler) =>
             sqliteEventStoreConsumer<GuestCheckedIn, SQLite3EventStoreDriver>({
+              scheduler,
               driver: sqlite3EventStoreDriver,
               fileName,
               messageStore,
@@ -260,6 +268,7 @@ void describe('SQLite processor pool', () => {
     'handles messages on a file based database without pinning a connection',
     withDeadline,
     async () => {
+      const scheduler = Scheduler.fixed();
       const guestIds = [uuid(), uuid(), uuid()];
       const handled: string[] = [];
 
@@ -267,6 +276,7 @@ void describe('SQLite processor pool', () => {
         GuestCheckedIn,
         SQLite3EventStoreDriver
       >({
+        scheduler,
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -286,7 +296,7 @@ void describe('SQLite processor pool', () => {
           { type: 'GuestCheckedIn', data: { guestId } },
         ]);
 
-      await consumer.start();
+      await scheduler.advanceUntil(consumer.start());
 
       assertEqual(guestIds.length, handled.length);
     },
