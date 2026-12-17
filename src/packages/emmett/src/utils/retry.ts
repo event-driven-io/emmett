@@ -1,8 +1,11 @@
-import retry from 'async-retry';
 import { EmmettError } from '../errors';
+import {
+  asyncRetry as retry,
+  type AsyncRetryOptions as RetryOptions,
+} from '../resiliency/retry';
 import { JSONSerializer } from '../serialization';
 
-export type AsyncRetryOptions<T = unknown> = retry.Options & {
+export type AsyncRetryOptions<T = unknown> = RetryOptions & {
   shouldRetryResult?: (result: T) => boolean;
   shouldRetryError?: (error?: unknown) => boolean;
 };
