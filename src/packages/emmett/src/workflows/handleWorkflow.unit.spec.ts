@@ -15,6 +15,7 @@ import {
 } from '../testing';
 import type { Command, Event } from '../typing';
 import { NoRetries } from '../resiliency';
+import { Clock, Scheduler } from '../utils';
 import { WorkflowHandler, workflowStreamName } from './handleWorkflow';
 import {
   workflowOptions,
@@ -90,10 +91,13 @@ describe('WorkflowHandler', () => {
   });
 
   describe('retries', () => {
+    const scheduler = Scheduler.fixed();
+
     const countingDecisions = () => {
       const decisions = { count: 0 };
       const handle = WorkflowHandler({
         ...workflowOptions,
+        scheduler,
         workflow: {
           ...workflowOptions.workflow,
           decide: (message, state) => {
@@ -115,7 +119,7 @@ describe('WorkflowHandler', () => {
       const { handle, decisions } = countingDecisions();
 
       // When
-      const result = await handle(store, input);
+      const result = await scheduler.advanceUntil(handle(store, input));
 
       // Then
       expect(decisions.count).toBe(2);
@@ -132,16 +136,47 @@ describe('WorkflowHandler', () => {
         behaviours: [failures],
       });
       failures.times(1);
-      const handle = WorkflowHandler(workflowOptions);
+      const handle = WorkflowHandler({ ...workflowOptions, scheduler });
 
       // When
-      const result = await handle(store, input);
+      const result = await scheduler.advanceUntil(handle(store, input));
 
       // Then
       expect(result.newMessages.map(({ type }) => type)).toEqual([
         'GroupCheckoutInitiated',
         'CheckOut',
       ]);
+    });
+
+    it('waits between conflict retries on the handler scheduler', async () => {
+      // Given
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+      await using store = WrapEventStore(getInMemoryEventStore(), {
+        behaviours: [conflicts],
+      });
+      conflicts.times(2);
+      const clock = Clock.fixed(0);
+      const scheduler = Scheduler.fixed(clock);
+      const decidedAt: number[] = [];
+      const handle = WorkflowHandler({
+        ...workflowOptions,
+        workflow: {
+          ...workflowOptions.workflow,
+          decide: (message, state) => {
+            decidedAt.push(clock.now());
+            return workflowOptions.workflow.decide(message, state);
+          },
+        },
+        retry: { retries: 2, minTimeout: 100, factor: 2, randomize: false },
+        clock,
+        scheduler,
+      });
+
+      // When
+      await scheduler.advanceUntil(handle(store, input));
+
+      // Then
+      expect(decidedAt).toEqual([0, 100, 300]);
     });
 
     it('does not retry a conflict on an explicit expectedStreamVersion by default', async () => {

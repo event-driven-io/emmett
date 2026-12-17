@@ -13,6 +13,7 @@ import type { JSONSerializationOptions } from '../serialization';
 import type { Command, Event } from '../typing';
 import { asyncRetry, type AsyncRetryOptions } from '../resiliency';
 import { DefaultMessageHandlerRetryOptions } from '../typing';
+import type { Clock, Scheduler } from '../utils';
 import {
   withOperationScope,
   type OperationObservabilityOptions,
@@ -88,6 +89,14 @@ export type CommandHandlerOptions<
   name?: string;
   commandType?: CommandType['type'] | CommandType['type'][];
   middleware?: CommandHandlerMiddlewareOptions<State, StreamEvent>;
+  /**
+   * Clock for the `maxRetryTime` of the retries. Defaults to the system clock.
+   */
+  clock?: Clock;
+  /**
+   * Scheduler for the waits between retries. Defaults to `Scheduler.system`. Pass `Scheduler.fixed` in tests to move time explicitly.
+   */
+  scheduler?: Scheduler;
 } & JSONSerializationOptions & {
     observability?: CommandObservabilityConfig;
   };
@@ -382,6 +391,7 @@ export const CommandHandler =
           (handleOptions && 'retry' in handleOptions
             ? handleOptions.retry
             : options.retry) ?? DefaultMessageHandlerRetryOptions,
+          { clock: options.clock, scheduler: options.scheduler },
         ),
       commandScopeOptions,
     );

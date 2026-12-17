@@ -41,6 +41,13 @@ export type FixedScheduler = Scheduler & {
    * @returns Promise that resolves once a task is scheduled, or at once when a task is already pending.
    */
   whenPending: () => Promise<void>;
+  /**
+   * Moves the clock while the given promise is pending, the way time-skipping test environments do. Each step moves the clock to the next due task and runs it, as `advanceBy` does. When no task is pending, it waits for the code under test to schedule one or for the promise to settle, so it works with code that waits on real I/O between its scheduled waits.
+   *
+   * @param work Promise of the work the test waits for, or its result when the work finished without waiting.
+   * @returns Promise that settles like the given work. Tasks due after it settled stay pending.
+   */
+  advanceUntil: <T>(work: PromiseLike<T> | T) => Promise<T>;
 };
 
 export const startTimer = (
@@ -90,6 +97,51 @@ const fixedScheduler = (clock: FixedClock): FixedScheduler => {
     return nextDueBy(time);
   };
 
+  const run = (task: PendingTask) => {
+    pending.delete(task);
+    clock.set(Math.max(clock.now(), task.dueAt));
+    void task.task();
+  };
+
+  const advanceBy = async (ms: number) => {
+    const target = clock.now() + ms;
+
+    for (
+      let next = await settledNextDueBy(target);
+      next !== undefined;
+      next = await settledNextDueBy(target)
+    )
+      run(next);
+
+    clock.set(target);
+  };
+
+  const whenPending = () =>
+    pending.size > 0
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => waiters.add(resolve));
+
+  const advanceUntil = async <T>(work: PromiseLike<T> | T): Promise<T> => {
+    const promise = Promise.resolve(work);
+    let settled = false;
+    const done = promise.then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
+
+    while (!settled) {
+      await Promise.race([done, whenPending()]);
+      const next = await settledNextDueBy(Infinity);
+      if (!settled && next !== undefined) run(next);
+    }
+
+    return promise;
+  };
+
   return {
     schedule: (task, delayInMs) => {
       const pendingTask: PendingTask = {
@@ -102,26 +154,10 @@ const fixedScheduler = (clock: FixedClock): FixedScheduler => {
       waiters.clear();
       return { cancel: () => pending.delete(pendingTask) };
     },
-    advanceBy: async (ms) => {
-      const target = clock.now() + ms;
-
-      for (
-        let next = await settledNextDueBy(target);
-        next !== undefined;
-        next = await settledNextDueBy(target)
-      ) {
-        pending.delete(next);
-        clock.set(Math.max(clock.now(), next.dueAt));
-        void next.task();
-      }
-
-      clock.set(target);
-    },
+    advanceBy,
     countPending: () => pending.size,
-    whenPending: () =>
-      pending.size > 0
-        ? Promise.resolve()
-        : new Promise<void>((resolve) => waiters.add(resolve)),
+    whenPending,
+    advanceUntil,
   };
 };
 

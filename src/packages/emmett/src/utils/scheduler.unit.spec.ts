@@ -147,6 +147,72 @@ void describe('Scheduler', () => {
       assertEqual(1, scheduler.countPending());
     });
 
+    void it('moves time to each due task until the awaited promise settles, and returns its result', async () => {
+      const clock = Clock.fixed(startedAt);
+      const scheduler = Scheduler.fixed(clock);
+      const sleep = (ms: number) =>
+        new Promise<void>((resolve) => scheduler.schedule(resolve, ms));
+      const ranAt: number[] = [];
+      const work = async () => {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        await sleep(100);
+        ranAt.push(clock.now() - startedAt);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        await sleep(200);
+        ranAt.push(clock.now() - startedAt);
+        return 'done';
+      };
+
+      const result = await scheduler.advanceUntil(work());
+
+      assertEqual('done', result);
+      assertDeepEqual([100, 300], ranAt);
+      assertEqual(startedAt + 300, clock.now());
+    });
+
+    void it('stops moving time once the awaited promise settled, and leaves later tasks pending', async () => {
+      const clock = Clock.fixed(startedAt);
+      const scheduler = Scheduler.fixed(clock);
+      let laterRan = false;
+      scheduler.schedule(() => {
+        laterRan = true;
+      }, 1_000);
+      const done = new Promise<void>((resolve) =>
+        scheduler.schedule(resolve, 100),
+      );
+
+      await scheduler.advanceUntil(done);
+
+      assertFalse(laterRan);
+      assertEqual(startedAt + 100, clock.now());
+      assertEqual(1, scheduler.countPending());
+    });
+
+    void it('returns a value that is not a promise without moving time', async () => {
+      const clock = Clock.fixed(startedAt);
+      const scheduler = Scheduler.fixed(clock);
+      scheduler.schedule(() => {}, 100);
+
+      const result = await scheduler.advanceUntil('done');
+
+      assertEqual('done', result);
+      assertEqual(startedAt, clock.now());
+    });
+
+    void it('rejects with the error of the awaited promise', async () => {
+      const scheduler = Scheduler.fixed();
+      const failed = new Promise<void>((_, reject) =>
+        scheduler.schedule(() => reject(new Error('Failed')), 100),
+      );
+
+      const error = await scheduler.advanceUntil(failed).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+      assertEqual('Failed', (error as Error).message);
+    });
+
     void it('notifies a waiter once code schedules a task', async () => {
       const scheduler = Scheduler.fixed();
       const runs: string[] = [];

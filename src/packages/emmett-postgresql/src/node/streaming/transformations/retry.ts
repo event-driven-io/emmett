@@ -1,4 +1,9 @@
-import { type AsyncRetryOptions, asyncRetry } from '@event-driven-io/emmett';
+import {
+  type AsyncRetryOptions,
+  asyncRetry,
+  type Clock,
+  type Scheduler,
+} from '@event-driven-io/emmett';
 import {
   type ReadableStream,
   type ReadableStreamReadResult,
@@ -17,12 +22,14 @@ export const retryStream = <
     controller: TransformStreamDefaultController<Transformed>,
   ) => Promise<void> | void,
   retryOptions: AsyncRetryOptions = { forever: true, minTimeout: 25 },
+  options?: { clock?: Clock; scheduler?: Scheduler },
 ): TransformStream<Source, Transformed> =>
   new TransformStream<Source, Transformed>({
     start(controller) {
       asyncRetry(
         () => onRestream(createSourceStream, handleChunk, controller),
         retryOptions,
+        { clock: options?.clock, scheduler: options?.scheduler },
       ).catch((error) => {
         controller.error(error);
       });

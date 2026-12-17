@@ -11,6 +11,7 @@ import {
 import { EmmettAttributes } from '../observability';
 import { EventStoreBehaviours, WrapEventStore } from '../testing';
 import { NoRetries } from '../resiliency';
+import { Scheduler } from '../utils';
 import { WorkflowHandler, workflowStreamName } from './handleWorkflow';
 import {
   workflowOptions,
@@ -365,18 +366,21 @@ describe('WorkflowHandler observability', () => {
       },
     };
     const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+    const scheduler = Scheduler.fixed();
 
     await ObservabilitySpec.for({ naming })((observability) => ({
       store: WrapEventStore(getInMemoryEventStore({ observability }), {
         behaviours: [conflicts],
       }),
-      handle: WorkflowHandler({ ...workflowOptions, observability }),
+      handle: WorkflowHandler({ ...workflowOptions, observability, scheduler }),
     }))
       .when(({ handle, store }) => {
         conflicts.times(1);
-        return handle(store, command, {
-          retry: { retries: 1, minTimeout: 0, factor: 1 },
-        });
+        return scheduler.advanceUntil(
+          handle(store, command, {
+            retry: { retries: 1, minTimeout: 0, factor: 1 },
+          }),
+        );
       })
       .then(({ spans }) => {
         const workflowSpan = spans

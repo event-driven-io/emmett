@@ -1,5 +1,6 @@
 import {
   type DefaultRecord,
+  Scheduler,
   asyncAwaiter,
   assertEqual,
   assertFails,
@@ -14,6 +15,8 @@ import { restream } from './restream';
 
 // Helper function to create a mock source stream for JSON data with chunk splitting
 const MAX_CHUNK_SIZE = 1024; // Define a maximum chunk size for splitting
+
+const scheduler = Scheduler.fixed();
 
 function createChunkedJsonSourceStream(
   objects: DefaultRecord[],
@@ -176,10 +179,12 @@ void describe('restreamer', () => {
       sourceStreamFactory, // Factory function to create a new stream for each attempt
       (input: DefaultRecord) => ({ ...input, transformed: true }),
       { retries: 1, minTimeout: 25 }, // Retry options: minimal minTimeout for testing
+      new DefaultDecoder<DefaultRecord>(),
+      { scheduler },
     );
 
     try {
-      await collect(restreamer);
+      await scheduler.advanceUntil(collect(restreamer));
       assertFails('Expected an error during stream processing');
     } catch (error) {
       assertEqual('Source stream error', (error as Error).message);
@@ -255,8 +260,10 @@ void describe('restreamer', () => {
       sourceStreamFactory,
       (input: DefaultRecord) => ({ ...input, transformed: true }),
       { retries: 5, minTimeout: 25 }, // Retry options to handle transient errors
+      new DefaultDecoder<DefaultRecord>(),
+      { scheduler },
     );
-    const results = await collect(restreamer);
+    const results = await scheduler.advanceUntil(collect(restreamer));
 
     // Should successfully recover and process all objects after retries
     assertEqual(2, results.length);
@@ -464,8 +471,10 @@ void describe('restreamer', () => {
         sourceStreamFactory,
         (input: DefaultRecord) => ({ ...input, transformed: true }),
         { retries: 5, minTimeout: 25 }, // More retries to handle frequent errors
+        new DefaultDecoder<DefaultRecord>(),
+        { scheduler },
       );
-      const results = await collect(restreamer);
+      const results = await scheduler.advanceUntil(collect(restreamer));
 
       assertEqual(2, results.length);
       assertEqual(true, results[0]!.transformed);
@@ -490,10 +499,12 @@ void describe('restreamer', () => {
           retries: 1,
           minTimeout: 25,
         },
+        new DefaultDecoder<DefaultRecord>(),
+        { scheduler },
       );
 
       try {
-        await collect(restreamer);
+        await scheduler.advanceUntil(collect(restreamer));
         assertFails('Expected an unrecoverable error');
       } catch (error) {
         assertEqual('Unrecoverable stream error', (error as Error).message);

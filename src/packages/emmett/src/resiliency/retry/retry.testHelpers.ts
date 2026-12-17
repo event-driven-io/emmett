@@ -13,22 +13,8 @@ export const retryTimeline = () => {
       scheduler.schedule(() => resolve(), ms);
     });
 
-  const settle = async <T>(promise: Promise<T>): Promise<T> => {
-    const settled = promise.then(
-      () => true,
-      () => true,
-    );
-
-    while (
-      !(await Promise.race([
-        settled,
-        scheduler.whenPending().then(() => false),
-      ]))
-    )
-      await scheduler.advanceBy(10_000);
-
-    return promise;
-  };
+  const settle = <T>(promise: Promise<T>): Promise<T> =>
+    scheduler.advanceUntil(promise);
 
   return { clock, scheduler, context: { clock, scheduler }, sleep, settle };
 };
