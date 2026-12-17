@@ -128,11 +128,13 @@ void describe('Processor lock', () => {
 
   void describe('retry policy', () => {
     void it('retries until acquired', async () => {
+      const scheduler = Scheduler.fixed();
       const lock = inMemoryProcessorLock({ acquiresAfterAttempts: 2 });
 
       const processor = reactor<TestEvent>({
         processorId: uuid(),
         eachMessage: () => Promise.resolve(),
+        scheduler,
         lock: {
           lock,
           acquisitionPolicy: {
@@ -143,18 +145,117 @@ void describe('Processor lock', () => {
         },
       });
 
-      await processor.start();
+      const started = processor.start();
+      await scheduler.advanceBy(10);
+      await started;
 
       assertEqual(3, lock.attempts);
       assertTrue(lock.isHeld);
     });
 
-    void it('throws once the retries are exhausted', async () => {
-      const lock = inMemoryProcessorLock({ acquires: false });
+    void it('waits on the processor scheduler between attempts', async () => {
+      const scheduler = Scheduler.fixed();
+      const lock = inMemoryProcessorLock({ acquiresAfterAttempts: 1 });
 
       const processor = reactor<TestEvent>({
         processorId: uuid(),
         eachMessage: () => Promise.resolve(),
+        scheduler,
+        lock: {
+          lock,
+          acquisitionPolicy: {
+            type: 'retry',
+            retries: 3,
+            minTimeout: 60_000,
+          },
+        },
+      });
+
+      const started = processor.start();
+      await scheduler.advanceBy(59_999);
+
+      assertEqual(1, lock.attempts);
+      assertEqual(1, scheduler.countPending());
+
+      await scheduler.advanceBy(60_001);
+      await started;
+
+      assertEqual(2, lock.attempts);
+      assertTrue(lock.isHeld);
+    });
+
+    void it('waits at least twice as long before each next attempt', async () => {
+      const scheduler = Scheduler.fixed();
+      const lock = inMemoryProcessorLock({ acquiresAfterAttempts: 2 });
+
+      const processor = reactor<TestEvent>({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        scheduler,
+        lock: {
+          lock,
+          acquisitionPolicy: {
+            type: 'retry',
+            retries: 3,
+            minTimeout: 1_000,
+          },
+        },
+      });
+
+      const started = processor.start();
+      await scheduler.advanceBy(2_999);
+
+      assertEqual(2, lock.attempts);
+
+      await scheduler.advanceBy(3_001);
+      await started;
+
+      assertEqual(3, lock.attempts);
+      assertTrue(lock.isHeld);
+    });
+
+    void it('waits no longer than maxTimeout between attempts', async () => {
+      const scheduler = Scheduler.fixed();
+      const lock = inMemoryProcessorLock({ acquiresAfterAttempts: 3 });
+
+      const processor = reactor<TestEvent>({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        scheduler,
+        lock: {
+          lock,
+          acquisitionPolicy: {
+            type: 'retry',
+            retries: 4,
+            minTimeout: 1_000,
+            maxTimeout: 1_000,
+          },
+        },
+      });
+
+      const started = processor.start();
+      await scheduler.advanceBy(1_000);
+      assertEqual(2, lock.attempts);
+
+      await scheduler.advanceBy(1_000);
+      assertEqual(3, lock.attempts);
+
+      await scheduler.advanceBy(1_000);
+      await started;
+
+      assertEqual(4, lock.attempts);
+      assertTrue(lock.isHeld);
+    });
+
+    void it('throws once the retries are exhausted', async () => {
+      const processorId = uuid();
+      const scheduler = Scheduler.fixed();
+      const lock = inMemoryProcessorLock({ acquires: false });
+
+      const processor = reactor<TestEvent>({
+        processorId,
+        eachMessage: () => Promise.resolve(),
+        scheduler,
         lock: {
           lock,
           acquisitionPolicy: {
@@ -165,11 +266,15 @@ void describe('Processor lock', () => {
         },
       });
 
-      // asyncRetry rejects from within the retry loop, so exhaustion surfaces
-      // its own error rather than the tailored 'Failed to acquire lock' one
-      await assertRejects(processor.start(), (error: EmmettError) =>
-        error.message.includes('Retrying because of'),
+      const failed = assertRejects(
+        processor.start(),
+        (error: EmmettError) =>
+          error instanceof EmmettError &&
+          error.message ===
+            `Failed to acquire lock for processor '${processorId}'`,
       );
+      await scheduler.advanceBy(10);
+      await failed;
 
       assertEqual(3, lock.attempts);
     });

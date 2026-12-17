@@ -7,6 +7,7 @@ import {
 import { v7 as uuid } from 'uuid';
 import type { ProcessorObservabilityConfig } from '.';
 import { EmmettError, isTransientError } from '../errors';
+import { consumerReadRetryDelay } from '../consumers/consumerReadRetry';
 import { upcastRecordedMessage } from '../eventStore';
 import type {
   EmmettObservabilityConfig,
@@ -36,7 +37,6 @@ import {
   type BatchMessageHandlerResult,
   type BatchRecordedMessageHandlerWithContext,
   type CanHandle,
-  type DefaultRecord,
   type Event,
   type Message,
   type MessageHandlerContext,
@@ -594,27 +594,38 @@ export const getProcessorInstanceId = (processorId: string): string =>
 export const getProjectorId = (options: { projectionName: string }): string =>
   `emt:processor:projector:${options.projectionName}`;
 
-const acquireProcessorLock = async <HandlerContext extends DefaultRecord>(
+const acquireProcessorLock = async <
+  HandlerContext extends AnyMessageHandlerContext,
+>(
   options: {
     processorId: string;
     lock: ProcessorLock<HandlerContext>;
     acquisitionPolicy?: LockAcquisitionPolicy;
+    scheduler: Scheduler;
+    processingScope: MessageProcessingScope<HandlerContext>;
   },
-  context: HandlerContext,
+  partialContext: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
 ): Promise<boolean> => {
   const policy = options.acquisitionPolicy ?? DefaultProcessorLockPolicy;
+  const tryAcquire = () =>
+    options.processingScope<Promise<boolean>>(
+      (context) => options.lock.tryAcquire(context),
+      partialContext,
+    );
 
-  // exhausting the retries rejects from within asyncRetry, so the throw below
-  // is only reached by the single-attempt policies
-  const acquired =
-    policy.type === 'retry'
-      ? await asyncRetry(() => options.lock.tryAcquire(context), {
-          retries: policy.retries - 1,
-          minTimeout: policy.minTimeout,
-          maxTimeout: policy.maxTimeout,
-          shouldRetryResult: (acquired) => !acquired,
-        })
-      : await options.lock.tryAcquire(context);
+  let acquired = await tryAcquire();
+
+  if (policy.type === 'retry')
+    for (let attempt = 1; !acquired && attempt < policy.retries; attempt++) {
+      const delayInMs = consumerReadRetryDelay(
+        { minTimeout: policy.minTimeout, maxTimeout: policy.maxTimeout },
+        attempt,
+      );
+      await new Promise<void>((resolve) =>
+        options.scheduler.schedule(resolve, delayInMs),
+      );
+      acquired = await tryAcquire();
+    }
 
   if (!acquired && policy.type !== 'skip')
     throw new EmmettError(
@@ -1580,23 +1591,25 @@ export const reactor = <
             };
           }
 
-          const startPosition = await processingScope(async (context) => {
-            const { lock } = lockOptions;
-            if (lock) {
-              isLockAcquired = await context.observabilityScope.scope(
-                EmmettSpans.processor.lock.acquire,
-                (lockScope) =>
-                  acquireProcessorLock(
-                    {
-                      processorId,
-                      lock,
-                      acquisitionPolicy: lockOptions.acquisitionPolicy,
-                    },
-                    { ...context, observabilityScope: lockScope },
-                  ),
-              );
-            }
+          const { lock } = lockOptions;
+          if (lock) {
+            isLockAcquired = await startScope.scope(
+              EmmettSpans.processor.lock.acquire,
+              (lockScope) =>
+                acquireProcessorLock(
+                  {
+                    processorId,
+                    lock,
+                    acquisitionPolicy: lockOptions.acquisitionPolicy,
+                    scheduler,
+                    processingScope,
+                  },
+                  { ...startOptions, observabilityScope: lockScope },
+                ),
+            );
+          }
 
+          const startPosition = await processingScope(async (context) => {
             const { onStart } = hooks;
             if (onStart) {
               await context.observabilityScope.scope(

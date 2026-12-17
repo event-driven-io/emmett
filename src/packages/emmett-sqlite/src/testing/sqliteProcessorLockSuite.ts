@@ -21,7 +21,7 @@ import {
   type Event,
   type ProcessorLock,
 } from '@event-driven-io/emmett';
-import { it } from 'vitest';
+import { it, onTestFinished } from 'vitest';
 import type {
   AnySQLiteEventStoreDriver,
   InferPoolFromEventStoreDriver,
@@ -60,6 +60,72 @@ export const registerSQLiteProcessorLockTests = <
 >(
   fixture: SQLiteProcessorLockFixture<Driver>,
 ) => {
+  const sourceWithoutMessages = () =>
+    pollingMessageSource<OrderPlaced>({
+      readBatch: () => ({
+        messages: [],
+        currentCheckpoint: null,
+        areMessagesLeft: false,
+      }),
+      readLastMessageCheckpoint: () => null,
+    });
+
+  const startReplicaA = async (options: {
+    processorId: string;
+    source?: ReturnType<typeof sourceWithoutMessages>;
+    scheduler?: Scheduler;
+    onLockRenewed?: () => Promise<void>;
+  }) => {
+    const replicaA = sqliteEventStoreConsumer<OrderPlaced, Driver>({
+      driver: fixture.getDriver(),
+      pool: fixture.getPool(),
+      ...fixture.getConsumerConnectionOptions(),
+      source: options.source,
+      schema: { autoMigration: 'None' },
+    } as never);
+    const processorA = replicaA.reactor({
+      processorId: options.processorId,
+      processorInstanceId: `${options.processorId}:a`,
+      scheduler: options.scheduler,
+      lock: { timeoutSeconds: 30 },
+      hooks: { onLockRenewed: options.onLockRenewed },
+      eachMessage: () => {},
+    });
+    void replicaA.start();
+    await replicaA.whenStarted();
+    return { replicaA, processorA };
+  };
+
+  const startReplicaBWaitingForTheLock = async (processorId: string) => {
+    const scheduler = Scheduler.fixed();
+    const replicaB = sqliteEventStoreConsumer<OrderPlaced, Driver>({
+      driver: fixture.getDriver(),
+      pool: fixture.getPool(),
+      ...fixture.getConsumerConnectionOptions(),
+      source: sourceWithoutMessages(),
+      schema: { autoMigration: 'None' },
+    } as never);
+    replicaB.reactor({
+      processorId,
+      processorInstanceId: `${processorId}:b`,
+      scheduler,
+      lock: {
+        timeoutSeconds: 30,
+        acquisitionPolicy: { type: 'retry', retries: 2, minTimeout: 1000 },
+      },
+      eachMessage: () => {},
+    });
+    const started = replicaB.start();
+    onTestFinished(async () => {
+      const settled = started.catch(() => {});
+      await scheduler.advanceBy(2000);
+      await replicaB.close();
+      await settled;
+    });
+    await scheduler.whenPending();
+    return { replicaB, scheduler };
+  };
+
   void it('stops the processor of Replica A when Replica B took over its expired lock, recording taken_over on the renew span without logs', async () => {
     const pool = fixture.getPool();
     const driver = fixture.getDriver();
@@ -936,5 +1002,63 @@ export const registerSQLiteProcessorLockTests = <
           })
           .noLogs();
       });
+  });
+  void it('lets Replica A process a message appended while Replica B waits to retry the processor lock', async () => {
+    const processorId = 'sqlite-waiting-process';
+    const { replicaA } = await startReplicaA({ processorId });
+    onTestFinished(() => replicaA.close());
+    await startReplicaBWaitingForTheLock(processorId);
+
+    const { lastEventGlobalPosition } = await fixture
+      .getEventStore()
+      .appendToStream<OrderPlaced>(`order-${processorId}`, [
+        { type: 'OrderPlaced', data: { orderId: 'o1' } },
+      ]);
+    await replicaA.whenProcessed(lastEventGlobalPosition);
+
+    assertDeepEqual(
+      { lastProcessedCheckpoint: lastEventGlobalPosition },
+      await readProcessorCheckpoint(fixture.getPool().execute, {
+        processorId,
+        version: 1,
+      }),
+    );
+  });
+
+  void it('lets Replica A renew the processor lock while Replica B waits to retry it', async () => {
+    const processorId = 'sqlite-waiting-renew';
+    const schedulerA = Scheduler.fixed();
+    let renewals = 0;
+    const { replicaA, processorA } = await startReplicaA({
+      processorId,
+      source: sourceWithoutMessages(),
+      scheduler: schedulerA,
+      onLockRenewed: () => {
+        renewals++;
+        return Promise.resolve();
+      },
+    });
+    onTestFinished(() => replicaA.close());
+    await startReplicaBWaitingForTheLock(processorId);
+
+    await schedulerA.advanceBy(10_000);
+
+    assertEqual(1, renewals);
+    assertTrue(processorA.isActive);
+  });
+
+  void it('lets Replica B acquire the processor lock on its next attempt after Replica A released it while Replica B waited', async () => {
+    const processorId = 'sqlite-waiting-takeover';
+    const { replicaA } = await startReplicaA({
+      processorId,
+      source: sourceWithoutMessages(),
+    });
+    const waiting = await startReplicaBWaitingForTheLock(processorId);
+
+    await replicaA.close();
+    await waiting.scheduler.advanceBy(2000);
+
+    await waiting.replicaB.whenStarted();
+    assertTrue(waiting.replicaB.isRunning);
   });
 };
