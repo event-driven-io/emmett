@@ -29,7 +29,7 @@ import {
   type Command,
   type Event,
 } from '../typing';
-import { Clock } from '../utils';
+import { Clock, Scheduler } from '../utils';
 import { NoRetries } from '../resiliency';
 import { CommandHandler } from './handleCommand';
 
@@ -211,9 +211,12 @@ const cancel = (
 };
 // #endregion empty-array-no-op
 
+const scheduler = Scheduler.fixed();
+
 const handleCommand = CommandHandler<ShoppingCart, ShoppingCartEvent>({
   evolve,
   initialState,
+  scheduler,
 });
 
 void describe('Command Handler', () => {
@@ -658,12 +661,15 @@ void describe('Command Handler', () => {
       evolve,
       initialState,
       retry: { ...DefaultMessageHandlerRetryOptions, retries: 5 },
+      // #endregion retry-on-conflict
+      scheduler,
+      // #region retry-on-conflict
     });
     // #endregion retry-on-conflict
 
     // When
-    const { newEvents } = await handle(store, randomUUID(), (state) =>
-      addProductItem(command, state),
+    const { newEvents } = await scheduler.advanceUntil(
+      handle(store, randomUUID(), (state) => addProductItem(command, state)),
     );
 
     // Then
@@ -875,10 +881,12 @@ void describe('Command Handler', () => {
         newState,
         newEvents,
         createdNewStream,
-      } = await handleCommand(store, shoppingCartId, (state) => {
-        tried++;
-        return addProductItem(command, state);
-      });
+      } = await scheduler.advanceUntil(
+        handleCommand(store, shoppingCartId, (state) => {
+          tried++;
+          return addProductItem(command, state);
+        }),
+      );
 
       // Then
       assertEqual(2, tried);
@@ -893,6 +901,39 @@ void describe('Command Handler', () => {
         newState,
       );
       assertEqual(2n, nextExpectedStreamVersion);
+    });
+
+    void it('waits between conflict retries on the handler scheduler', async () => {
+      // Given
+      const clock = Clock.fixed(0);
+      const scheduler = Scheduler.fixed(clock);
+      const handle = CommandHandler<ShoppingCart, ShoppingCartEvent>({
+        evolve,
+        initialState,
+        retry: { retries: 2, minTimeout: 100, factor: 2, randomize: false },
+        clock,
+        scheduler,
+      });
+      const command: AddProductItem = {
+        type: 'AddProductItem',
+        data: { productItem: { productId: '123', quantity: 10, price: 3 } },
+      };
+      const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
+      const store = WrapEventStore(eventStore, { behaviours: [conflicts] });
+      conflicts.times(2);
+      const triedAt: number[] = [];
+
+      // When
+      const { newEvents } = await scheduler.advanceUntil(
+        handle(store, randomUUID(), (state) => {
+          triedAt.push(clock.now());
+          return addProductItem(command, state);
+        }),
+      );
+
+      // Then
+      assertDeepEqual([0, 100, 300], triedAt);
+      assertThatArray(newEvents).hasSize(1);
     });
 
     void it('does NOT retry handling for wrong explicit version', async () => {
@@ -956,10 +997,10 @@ void describe('Command Handler', () => {
         failures.times(1);
 
         // When
-        const { newEvents } = await handleCommand(
-          store,
-          randomUUID(),
-          (state) => addProductItem(command, state),
+        const { newEvents } = await scheduler.advanceUntil(
+          handleCommand(store, randomUUID(), (state) =>
+            addProductItem(command, state),
+          ),
         );
 
         // Then
@@ -971,14 +1012,12 @@ void describe('Command Handler', () => {
         let tried = 0;
 
         // When
-        const { newEvents } = await handleCommand(
-          eventStore,
-          randomUUID(),
-          (state) => {
+        const { newEvents } = await scheduler.advanceUntil(
+          handleCommand(eventStore, randomUUID(), (state) => {
             tried++;
             if (tried === 1) throw new TransientError('Pricing is unavailable');
             return addProductItem(command, state);
-          },
+          }),
         );
 
         // Then
@@ -1116,17 +1155,18 @@ void describe('Command Handler', () => {
 
       // When / Then
       await assertThrowsAsync(
-        async () => {
-          await handleCommand(
-            store,
-            shoppingCartId,
-            (state) => {
-              tried++;
-              return addProductItem(command, state);
-            },
-            { retry: { ...DefaultMessageHandlerRetryOptions, retries: 2 } },
-          );
-        },
+        () =>
+          scheduler.advanceUntil(
+            handleCommand(
+              store,
+              shoppingCartId,
+              (state) => {
+                tried++;
+                return addProductItem(command, state);
+              },
+              { retry: { ...DefaultMessageHandlerRetryOptions, retries: 2 } },
+            ),
+          ),
         (error) => error instanceof ExpectedVersionConflictError,
       );
 
@@ -1161,16 +1201,18 @@ void describe('Command Handler', () => {
       conflicts.times(3);
 
       // When
-      const { newState, newEvents } = await handleCommand(
-        store,
-        shoppingCartId,
-        (state) => {
-          tried++;
-          return addProductItem(command, state);
-        },
-        {
-          retry: { retries: 3, factor: 1, minTimeout: 10 },
-        },
+      const { newState, newEvents } = await scheduler.advanceUntil(
+        handleCommand(
+          store,
+          shoppingCartId,
+          (state) => {
+            tried++;
+            return addProductItem(command, state);
+          },
+          {
+            retry: { retries: 3, factor: 1, minTimeout: 10 },
+          },
+        ),
       );
 
       // Then

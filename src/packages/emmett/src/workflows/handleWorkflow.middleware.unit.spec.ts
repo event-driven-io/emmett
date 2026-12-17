@@ -5,6 +5,7 @@ import {
   getInMemoryEventStore,
 } from '../eventStore';
 import { EventStoreBehaviours, WrapEventStore } from '../testing';
+import { Scheduler } from '../utils';
 import { WorkflowHandler, workflowStreamName } from './handleWorkflow';
 import {
   workflowOptions,
@@ -69,8 +70,10 @@ describe('WorkflowHandler middleware', () => {
     let authorizationChecks = 0;
     let measuredDecisions = 0;
     let measuredInvocations = 0;
+    const scheduler = Scheduler.fixed();
     const handle = WorkflowHandler({
       ...workflowOptions,
+      scheduler,
       middleware: {
         beforeAll: () => {
           authorizationChecks++;
@@ -94,7 +97,7 @@ describe('WorkflowHandler middleware', () => {
     });
 
     conflicts.times(1);
-    const result = await handle(eventStore, input);
+    const result = await scheduler.advanceUntil(handle(eventStore, input));
 
     expect(authorizationChecks).toBe(1);
     expect(measuredDecisions).toBe(2);

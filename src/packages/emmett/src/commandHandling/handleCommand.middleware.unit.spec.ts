@@ -19,7 +19,7 @@ import {
   stopOn,
   throwOn,
 } from './middleware';
-import { Clock } from '../utils';
+import { Clock, Scheduler } from '../utils';
 // Events & Entity
 
 type PricedProductItem = { productId: string; quantity: number; price: number };
@@ -478,6 +478,7 @@ void describe('CommandHandler middleware', () => {
         productItem: { productId: 'product-1', quantity: 1, price: 10 },
       },
     };
+    const scheduler = Scheduler.fixed();
     let authorizationChecks = 0;
     let measuredDecisions = 0;
     let measuredInvocations = 0;
@@ -500,6 +501,9 @@ void describe('CommandHandler middleware', () => {
         },
         decision: [before(recordDecisionMetric)],
       },
+      // #endregion command-middleware-retry
+      scheduler,
+      // #region command-middleware-retry
     });
     // #endregion command-middleware-retry
 
@@ -508,8 +512,8 @@ void describe('CommandHandler middleware', () => {
     conflicts.times(1);
 
     // When
-    await handle(store, randomUUID(), (state) =>
-      addProductItem(product, state),
+    await scheduler.advanceUntil(
+      handle(store, randomUUID(), (state) => addProductItem(product, state)),
     );
 
     // Then

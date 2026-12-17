@@ -20,6 +20,7 @@ import {
 } from '../testing';
 import type { Command, Event } from '../typing';
 import { NoRetries } from '../resiliency';
+import { Scheduler } from '../utils';
 import { CommandHandler, type CommandHandlerFunction } from './handleCommand';
 import { rejectOn, skipOn, stopAfter } from './middleware';
 
@@ -609,19 +610,22 @@ describe('handler observability', () => {
         data: { productId: 'p1' },
       };
       conflicts.times(1);
+      const scheduler = Scheduler.fixed();
 
       await given((observability) =>
         CommandHandler<Cart, ItemAdded>({
           evolve: (state, _event) => ({ count: state.count + 1 }),
           initialState: () => ({ count: 0 }),
           observability,
+          scheduler,
         }),
       )
-        .when((handler) =>
-          handler(eventStore, streamId, () => [event], {
+        .when(async (handler) => {
+          const handled = handler(eventStore, streamId, () => [event], {
             retry: { retries: 1, minTimeout: 0, factor: 1 },
-          }),
-        )
+          });
+          return scheduler.advanceUntil(handled);
+        })
         .then(({ spans }) => {
           const commandSpan = spans
             .hasSingleSpanNamed('emmett.command.handle')
@@ -884,6 +888,7 @@ describe('handler observability', () => {
         behaviours: [conflicts],
       });
       conflicts.times(1);
+      const scheduler = Scheduler.fixed();
 
       await given((observability) =>
         CommandHandler<Cart, ItemAdded>({
@@ -891,18 +896,20 @@ describe('handler observability', () => {
           initialState: () => ({ count: 0 }),
           commandType: 'AddItem',
           observability,
+          scheduler,
         }),
       )
-        .when((handler) =>
-          handler(
+        .when(async (handler) => {
+          const handled = handler(
             eventStore,
             uuid(),
             () => ({ type: 'ItemAdded', data: { productId: 'p1' } }),
             {
               retry: { retries: 1, minTimeout: 0, factor: 1 },
             },
-          ),
-        )
+          );
+          return scheduler.advanceUntil(handled);
+        })
         .then(({ spans }) => {
           spans
             .haveSpansNamed('emmett.command.decide AddItem')

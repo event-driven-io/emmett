@@ -29,6 +29,7 @@ import type {
   RecordedMessage,
 } from '../typing';
 import { asyncRetry, type AsyncRetryOptions } from '../resiliency';
+import type { Clock, Scheduler } from '../utils';
 import { DefaultMessageHandlerRetryOptions } from '../typing';
 import {
   workflowCollector,
@@ -237,6 +238,14 @@ export type WorkflowHandlerOptions<
   StoredMessage
 > & {
   retry?: AsyncRetryOptions;
+  /**
+   * Clock for the `maxRetryTime` of the retries. Defaults to the system clock.
+   */
+  clock?: Clock;
+  /**
+   * Scheduler for the waits between retries. Defaults to `Scheduler.system`. Pass `Scheduler.fixed` in tests to move time explicitly.
+   */
+  scheduler?: Scheduler;
   observability?: WorkflowObservabilityConfig;
   middleware?: MiddlewareOptions<
     Input,
@@ -617,6 +626,7 @@ export const WorkflowHandler =
           (handleOptions && 'retry' in handleOptions
             ? handleOptions.retry
             : options.retry) ?? DefaultMessageHandlerRetryOptions,
+          { clock: options.clock, scheduler: options.scheduler },
         ),
       scopeOptions,
     );

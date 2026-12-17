@@ -1,4 +1,8 @@
-import type { AsyncRetryOptions } from '@event-driven-io/emmett';
+import type {
+  AsyncRetryOptions,
+  Clock,
+  Scheduler,
+} from '@event-driven-io/emmett';
 import type {
   ReadableStream,
   ReadableStreamReadResult,
@@ -20,9 +24,14 @@ export const restream = <
     source as unknown as Transformed,
   retryOptions: AsyncRetryOptions = { forever: true, minTimeout: 25 },
   decoder: Decoder<StreamType, Source> = new DefaultDecoder<Source>(),
+  options?: { clock?: Clock; scheduler?: Scheduler },
 ): ReadableStream<Transformed> =>
-  retry(createSourceStream, handleChunk(transform, decoder), retryOptions)
-    .readable;
+  retry(
+    createSourceStream,
+    handleChunk(transform, decoder),
+    retryOptions,
+    options,
+  ).readable;
 
 const handleChunk =
   <Source = unknown, Transformed = Source, StreamType = Source>(

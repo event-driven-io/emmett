@@ -20,6 +20,7 @@ import {
 import { setupEmmettObservability } from '../observability/defaultObservability';
 import { withOperationScope } from '../observability/options';
 import { assertDeepEqual, assertThatArray } from '../testing';
+import { Scheduler } from '../utils';
 import type {
   AnyMessage,
   AnyMessageHandlerContext,
@@ -1320,6 +1321,7 @@ describe('processor failure observability', () => {
   });
 
   it('a retried batch links the message spans of its attempts to one processor.handle span', async () => {
+    const scheduler = Scheduler.fixed();
     const failure = new EmmettError('boom');
     let attempts = 0;
 
@@ -1331,11 +1333,14 @@ describe('processor failure observability', () => {
         eachMessage: () =>
           ++attempts === 1 ? Promise.reject(failure) : Promise.resolve(),
         observability: config,
+        scheduler,
       }),
     )
       .when(async (reactor, config) => {
         await reactor.start({});
-        const result = await reactor.handle([failingMessage], {});
+        const result = await scheduler.advanceUntil(
+          reactor.handle([failingMessage], {}),
+        );
         return {
           result,
           isActive: reactor.isActive,
@@ -1401,6 +1406,7 @@ describe('processor failure observability', () => {
   });
 
   it('a message that failed with a transient error is retried by default, with the retry logged in its message span', async () => {
+    const scheduler = Scheduler.fixed();
     const failure = new TransientError('Lost');
     let attempts = 0;
 
@@ -1411,11 +1417,14 @@ describe('processor failure observability', () => {
         eachMessage: () =>
           ++attempts === 1 ? Promise.reject(failure) : Promise.resolve(),
         observability: config,
+        scheduler,
       }),
     )
       .when(async (reactor) => {
         await reactor.start({});
-        const result = await reactor.handle([failingMessage], {});
+        const result = await scheduler.advanceUntil(
+          reactor.handle([failingMessage], {}),
+        );
         return { result, isActive: reactor.isActive };
       })
       .then(({ result: attempt, spans }) => {
@@ -1443,6 +1452,7 @@ describe('processor failure observability', () => {
   });
 
   it('a retried batch reads its checkpoint again in an emmett.processor.read_checkpoint span inside processor.handle', async () => {
+    const scheduler = Scheduler.fixed();
     let attempts = 0;
 
     await given((config) =>
@@ -1455,11 +1465,12 @@ describe('processor failure observability', () => {
             ? Promise.reject(new TransientError('Lost'))
             : Promise.resolve(),
         observability: config,
+        scheduler,
       }),
     )
       .when(async (reactor) => {
         await reactor.start({});
-        await reactor.handle([failingMessage], {});
+        await scheduler.advanceUntil(reactor.handle([failingMessage], {}));
       })
       .then(({ spans }) => {
         spans
@@ -1497,6 +1508,7 @@ describe('processor failure observability', () => {
   });
 
   it('a failed batch with no attempts left records that on its processor.handle span', async () => {
+    const scheduler = Scheduler.fixed();
     await given((config) =>
       reactor({
         processorId: 'orders',
@@ -1504,11 +1516,12 @@ describe('processor failure observability', () => {
         retry: { retries: 1, minTimeout: 1, factor: 1 },
         eachBatch: () => Promise.reject(new EmmettError('boom')),
         observability: config,
+        scheduler,
       }),
     )
       .when(async (reactor) => {
         await reactor.start({});
-        await reactor.handle([failingMessage], {});
+        await scheduler.advanceUntil(reactor.handle([failingMessage], {}));
       })
       .then(({ spans }) => {
         spans
@@ -1521,6 +1534,7 @@ describe('processor failure observability', () => {
   });
 
   it('a batch that fails every attempt has one processor.handle span with the error and stops the processor', async () => {
+    const scheduler = Scheduler.fixed();
     const failure = new EmmettError('batch failed');
 
     await given((config) =>
@@ -1530,11 +1544,14 @@ describe('processor failure observability', () => {
         retry: { retries: 1, minTimeout: 1, factor: 1 },
         eachBatch: () => Promise.reject(failure),
         observability: config,
+        scheduler,
       }),
     )
       .when(async (reactor) => {
         await reactor.start({});
-        const result = await reactor.handle([failingMessage], {});
+        const result = await scheduler.advanceUntil(
+          reactor.handle([failingMessage], {}),
+        );
         return { result, isActive: reactor.isActive };
       })
       .then(({ result: { result, isActive }, spans, metrics }) => {
@@ -1847,17 +1864,19 @@ describe('processor result and failure status', () => {
   });
 
   it('marks the batch span failed when the retries run out', async () => {
+    const scheduler = Scheduler.fixed();
     await given((config) =>
       reactor({
         processorId: 'cart-summary',
         retry: { retries: 2, minTimeout: 1, factor: 1 },
         eachMessage: () => Promise.reject(new EmmettError('boom')),
         observability: config,
+        scheduler,
       }),
     )
       .when(async (reactor) => {
         await reactor.start({});
-        await reactor.handle([productItemAdded], {});
+        await scheduler.advanceUntil(reactor.handle([productItemAdded], {}));
       })
       .then(({ spans }) =>
         spans

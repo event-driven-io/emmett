@@ -44,7 +44,7 @@ import {
   workflowProcessor,
   type WorkflowProcessorContext,
 } from './workflowProcessor';
-import { Clock } from '../utils';
+import { Clock, Scheduler } from '../utils';
 
 const handleWorkflow = WorkflowHandler(workflowOptions);
 
@@ -299,6 +299,7 @@ void describe('Workflow Processor', () => {
       await using eventStore = getInMemoryEventStore();
       let scopes = 0;
       const scopesOfAttempts: number[] = [];
+      const scheduler = Scheduler.fixed();
       const countingScope: MessageProcessingScope<WorkflowProcessorContext> = (
         handler,
         partialContext,
@@ -320,24 +321,27 @@ void describe('Workflow Processor', () => {
         },
         processingScope: countingScope,
         retry: { retries: 2, minTimeout: 1 },
+        scheduler,
       });
 
       await processor.start({ session: { messageStore: eventStore } });
 
       // When
-      const result = await processor.handle(
-        [
-          recorded<InitiateGroupCheckout>({
-            type: 'InitiateGroupCheckout',
-            data: {
-              groupCheckoutId: randomUUID(),
-              clerkId: 'clerk-1',
-              guestStayAccountIds: [randomUUID()],
-              now: Clock.nowDate(),
-            },
-          }),
-        ],
-        { session: { messageStore: eventStore } },
+      const result = await scheduler.advanceUntil(
+        processor.handle(
+          [
+            recorded<InitiateGroupCheckout>({
+              type: 'InitiateGroupCheckout',
+              data: {
+                groupCheckoutId: randomUUID(),
+                clerkId: 'clerk-1',
+                guestStayAccountIds: [randomUUID()],
+                now: Clock.nowDate(),
+              },
+            }),
+          ],
+          { session: { messageStore: eventStore } },
+        ),
       );
 
       // Then

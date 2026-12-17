@@ -848,9 +848,11 @@ void describe('Processors', () => {
     void it('handles a message again after it failed with a transient error by default', async () => {
       // Given
       let attempts = 0;
+      const scheduler = Scheduler.fixed();
       await using processor = reactor<TestEvent>({
         processorId: uuid(),
         checkpoints: 'DISABLED',
+        scheduler,
         eachMessage: () =>
           ++attempts === 1
             ? Promise.reject(new TransientError('Lost'))
@@ -860,7 +862,9 @@ void describe('Processors', () => {
       await processor.start({});
 
       // When
-      const result = await processor.handle([recordedAt(1n)], {});
+      const result = await scheduler.advanceUntil(
+        processor.handle([recordedAt(1n)], {}),
+      );
 
       // Then
       assertEqual(2, attempts);
@@ -872,9 +876,11 @@ void describe('Processors', () => {
       // Given
       let attempts = 0;
       const failure = new TransientError('Lost');
+      const scheduler = Scheduler.fixed();
       await using processor = reactor<TestEvent>({
         processorId: uuid(),
         checkpoints: 'DISABLED',
+        scheduler,
         eachMessage: () => {
           attempts++;
           return Promise.reject(failure);
@@ -884,7 +890,7 @@ void describe('Processors', () => {
       await processor.start({});
 
       // When
-      await processor.handle([recordedAt(1n)], {});
+      await scheduler.advanceUntil(processor.handle([recordedAt(1n)], {}));
 
       // Then
       assertEqual(4, attempts);
@@ -896,6 +902,7 @@ void describe('Processors', () => {
       let attempts = 0;
       const sendToGateway = (_message: TestEvent) =>
         Promise.resolve({ status: ++attempts === 1 ? 503 : 200 });
+      const scheduler = Scheduler.fixed();
 
       // #region reactor-transient-error
       await using processor = reactor<TestEvent>({
@@ -906,13 +913,18 @@ void describe('Processors', () => {
           if (response.status === 503)
             throw new TransientError('The payment gateway is unavailable');
         },
+        // #endregion reactor-transient-error
+        scheduler,
+        // #region reactor-transient-error
       });
       // #endregion reactor-transient-error
 
       await processor.start({});
 
       // When
-      const result = await processor.handle([recordedAt(1n)], {});
+      const result = await scheduler.advanceUntil(
+        processor.handle([recordedAt(1n)], {}),
+      );
 
       // Then
       assertEqual(undefined, result);
@@ -942,9 +954,9 @@ void describe('Processors', () => {
       await processor.start({});
 
       // When
-      const handling = processor.handle([recordedAt(1n)], {});
-      await scheduler.advanceBy(1_000);
-      const result = await handling;
+      const result = await scheduler.advanceUntil(
+        processor.handle([recordedAt(1n)], {}),
+      );
 
       // Then
       assertEqual(undefined, result);
@@ -960,6 +972,7 @@ void describe('Processors', () => {
               new DOMException('The operation timed out.', 'TimeoutError'),
             )
           : Promise.resolve();
+      const scheduler = Scheduler.fixed();
 
       // #region reactor-third-party-error
       await using processor = reactor<TestEvent>({
@@ -972,13 +985,18 @@ void describe('Processors', () => {
             (error instanceof DOMException && error.name === 'TimeoutError'),
         },
         eachMessage: (message) => sendToGateway(message),
+        // #endregion reactor-third-party-error
+        scheduler,
+        // #region reactor-third-party-error
       });
       // #endregion reactor-third-party-error
 
       await processor.start({});
 
       // When
-      const result = await processor.handle([recordedAt(1n)], {});
+      const result = await scheduler.advanceUntil(
+        processor.handle([recordedAt(1n)], {}),
+      );
 
       // Then
       assertEqual(undefined, result);
@@ -995,6 +1013,7 @@ void describe('Processors', () => {
       conflicts.times(1);
       const streamName = `counter-${uuid()}`;
       let attempts = 0;
+      const scheduler = Scheduler.fixed();
 
       // #region reactor-command-handler
       const handleCommand = CommandHandler<number, TestEvent>({
@@ -1013,13 +1032,18 @@ void describe('Processors', () => {
             data: received.data,
           }));
         },
+        // #endregion reactor-command-handler
+        scheduler,
+        // #region reactor-command-handler
       });
       // #endregion reactor-command-handler
 
       await processor.start({});
 
       // When
-      const result = await processor.handle([recordedAt(1n)], {});
+      const result = await scheduler.advanceUntil(
+        processor.handle([recordedAt(1n)], {}),
+      );
 
       // Then
       const { state } = await eventStore.aggregateStream(streamName, {
@@ -1041,10 +1065,12 @@ void describe('Processors', () => {
       const streamName = `counter-${uuid()}`;
       let attempts = 0;
       let decisions = 0;
+      const scheduler = Scheduler.fixed();
 
       const handleCommand = CommandHandler<number, TestEvent>({
         evolve: (state, event) => state + event.data.counter,
         initialState: () => 0,
+        scheduler,
       });
 
       await using processor = reactor<TestEvent>({
@@ -1062,7 +1088,9 @@ void describe('Processors', () => {
       await processor.start({});
 
       // When
-      const result = await processor.handle([recordedAt(1n)], {});
+      const result = await scheduler.advanceUntil(
+        processor.handle([recordedAt(1n)], {}),
+      );
 
       // Then
       const { state } = await eventStore.aggregateStream(streamName, {
@@ -2148,6 +2176,7 @@ void describe('Processors', () => {
   });
   void describe('a processor with a retry policy', () => {
     const retry = { retries: 2, minTimeout: 1, factor: 1 };
+    const scheduler = Scheduler.fixed();
 
     const retrying = (
       rollsBackErrors: boolean,
@@ -2161,6 +2190,7 @@ void describe('Processors', () => {
         processorId: uuid(),
         processingScope,
         checkpoints: checkpointer,
+        scheduler,
         ...options,
         eachMessage: failingOnTheSecondMessage(handled, failures),
       });
@@ -2173,7 +2203,9 @@ void describe('Processors', () => {
       await processor.start({});
 
       // When
-      const result = await processor.handle([message(1), message(2)], {});
+      const result = await scheduler.advanceUntil(
+        processor.handle([message(1), message(2)], {}),
+      );
 
       // Then
       assertEqual(undefined, result);
@@ -2188,7 +2220,9 @@ void describe('Processors', () => {
       await processor.start({});
 
       // When
-      const result = await processor.handle([message(1), message(2)], {});
+      const result = await scheduler.advanceUntil(
+        processor.handle([message(1), message(2)], {}),
+      );
 
       // Then
       assertEqual(undefined, result);
@@ -2202,7 +2236,9 @@ void describe('Processors', () => {
       await processor.start({});
 
       // When
-      const result = await processor.handle([message(1), message(2)], {});
+      const result = await scheduler.advanceUntil(
+        processor.handle([message(1), message(2)], {}),
+      );
 
       // Then
       assertMatches(
@@ -2224,7 +2260,9 @@ void describe('Processors', () => {
       await processor.start({});
 
       // When
-      const result = await processor.handle([message(1), message(2)], {});
+      const result = await scheduler.advanceUntil(
+        processor.handle([message(1), message(2)], {}),
+      );
 
       // Then
       assertEqual(true, MessageProcessor.result.isError(result));
@@ -2247,7 +2285,9 @@ void describe('Processors', () => {
       await processor.start({});
 
       // When
-      const result = await processor.handle([message(1), message(2)], {});
+      const result = await scheduler.advanceUntil(
+        processor.handle([message(1), message(2)], {}),
+      );
 
       // Then
       assertEqual(true, MessageProcessor.result.isError(result));
@@ -2267,6 +2307,7 @@ void describe('Processors', () => {
         processorId: uuid(),
         processingScope,
         checkpoints: checkpointer,
+        scheduler,
         eachMessage: (received) => {
           handled.push(received.data.counter);
           if (received.data.counter !== 2 || conflicted)
@@ -2281,7 +2322,9 @@ void describe('Processors', () => {
       await processor.start({});
 
       // When
-      const result = await processor.handle([message(1), message(2)], {});
+      const result = await scheduler.advanceUntil(
+        processor.handle([message(1), message(2)], {}),
+      );
 
       // Then
       assertEqual(undefined, result);
@@ -2329,6 +2372,7 @@ void describe('Processors', () => {
       await using processor = projector<TestEvent, Metadata>({
         processingScope,
         checkpoints: checkpointer,
+        scheduler,
         retry,
         projection: {
           name: uuid(),
@@ -2341,7 +2385,9 @@ void describe('Processors', () => {
       await processor.start({});
 
       // When
-      const result = await processor.handle([message(1), message(2)], {});
+      const result = await scheduler.advanceUntil(
+        processor.handle([message(1), message(2)], {}),
+      );
 
       // Then
       assertEqual(undefined, result);
