@@ -5,12 +5,17 @@ import {
   ProcessorCheckpoint,
   type CurrentMessageProcessorPosition,
 } from '../processors';
-import { assertDeepEqual, assertEqual, assertRejects } from '../testing';
+import {
+  assertDeepEqual,
+  assertEqual,
+  assertRejects,
+  assertTrue,
+} from '../testing';
 import type { RecordedMessage } from '../typing';
 import { Clock, systemClock } from '../utils/clock';
 import { Scheduler } from '../utils/scheduler';
+import { retryWaits } from '../resiliency/retry/retry.testHelpers';
 import {
-  consumerReadRetryDelay,
   DefaultConsumerReadRetryOptions,
   readWithRetry,
 } from './consumerReadRetry';
@@ -328,6 +333,7 @@ void describe('readWithRetry', () => {
         retryOptions: {
           ...DefaultConsumerReadRetryOptions,
           minTimeout: 60_000,
+          maxTimeout: 60_000,
         },
         onRetry: () => controller.abort(),
       }),
@@ -376,39 +382,24 @@ void describe('consumer read retry defaults', () => {
     );
   });
 
-  void it('waits 100 ms to 200 ms before the first retry', () => {
-    assertEqual(
-      100,
-      consumerReadRetryDelay(DefaultConsumerReadRetryOptions, 1, () => 0),
-    );
-    assertEqual(
-      200,
-      consumerReadRetryDelay(DefaultConsumerReadRetryOptions, 1, () => 1),
-    );
+  void it('waits 100 ms to 200 ms before the first retry', async () => {
+    const [wait] = await retryWaits(DefaultConsumerReadRetryOptions, 1);
+
+    assertTrue(wait! >= 100 && wait! <= 200);
   });
 
-  void it('waits half as long again after each further retry', () => {
-    assertEqual(
-      225,
-      consumerReadRetryDelay(DefaultConsumerReadRetryOptions, 3, () => 0),
+  void it('waits half as long again after each further retry', async () => {
+    const waits = await retryWaits(
+      { ...DefaultConsumerReadRetryOptions, randomize: false },
+      3,
     );
+
+    assertDeepEqual([100, 150, 225], waits);
   });
 
-  void it('never waits longer than 10 s', () => {
-    assertEqual(
-      10_000,
-      consumerReadRetryDelay(DefaultConsumerReadRetryOptions, 50, () => 1),
-    );
-  });
+  void it('never waits longer than 10 s', async () => {
+    const waits = await retryWaits(DefaultConsumerReadRetryOptions, 15);
 
-  void it('reads the options as async-retry does', () => {
-    assertEqual(
-      40,
-      consumerReadRetryDelay(
-        { minTimeout: 10, factor: 2, maxTimeout: 50, randomize: false },
-        3,
-      ),
-    );
-    assertEqual(1_000, consumerReadRetryDelay({ randomize: false }, 1));
+    assertTrue(waits.every((wait) => wait <= 10_000));
   });
 });

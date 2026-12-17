@@ -269,9 +269,7 @@ export const asyncRetry = async <T>(
       }
       return result;
     },
-    Object.fromEntries(
-      Object.entries(opts).filter(([, value]) => value !== undefined),
-    ) as AsyncRetryOptions<T>,
+    opts,
     context,
   );
 };

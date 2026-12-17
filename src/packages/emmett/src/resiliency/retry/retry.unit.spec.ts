@@ -1,9 +1,15 @@
 import { describe, expectTypeOf, it, onTestFinished } from 'vitest';
 import { isTransientError, TransientError } from '../../errors';
-import { assertDeepEqual, assertEqual, assertRejects } from '../../testing';
+import {
+  assertDeepEqual,
+  assertEqual,
+  assertRejects,
+  assertTrue,
+} from '../../testing';
 import * as retry from './retry';
+import { retryPolicy } from './asyncRetry';
 import { asyncRetry } from './retry';
-import { retryTimeline } from './retry.testHelpers';
+import { retryTimeline, retryWaits } from './retry.testHelpers';
 
 // Option values
 const att = 4;
@@ -175,6 +181,88 @@ void describe('asyncRetry', () => {
     );
 
     assertEqual(1, attempts);
+    assertEqual(0, scheduler.countPending());
+  });
+});
+
+void describe('retryPolicy', () => {
+  void it('waits a random time between minTimeout and twice minTimeout unless randomize is false', async () => {
+    const randomWaits = await retryWaits(
+      { retries: 20, minTimeout: 1_000, factor: 1 },
+      20,
+    );
+    const fixedWaits = await retryWaits(
+      { minTimeout: 1_000, factor: 1, randomize: false },
+      3,
+    );
+
+    assertTrue(randomWaits.every((wait) => wait >= 1_000 && wait <= 2_000));
+    assertTrue(new Set(randomWaits).size > 1);
+    assertDeepEqual([1_000, 1_000, 1_000], fixedWaits);
+  });
+
+  void it('waits factor times longer after each retry, up to maxTimeout', async () => {
+    const waits = await retryWaits(
+      { minTimeout: 10, factor: 2, maxTimeout: 50, randomize: false },
+      4,
+    );
+
+    assertDeepEqual([10, 20, 40, 50], waits);
+  });
+
+  void it('waits 1 s, then twice as long after each retry, when no timeouts are set', async () => {
+    const waits = await retryWaits({ randomize: false }, 3);
+
+    assertDeepEqual([1_000, 2_000, 4_000], waits);
+  });
+
+  void it('fails with the error once the retries run out', async () => {
+    const { context, settle } = retryTimeline();
+    const failure = new TransientError('Lost');
+    const retry = retryPolicy({ retries: 1 }, context);
+
+    await settle(retry.waitOrThrow(failure));
+
+    await assertRejects(retry.waitOrThrow(failure), failure);
+  });
+
+  void it('counts the retries again from zero after an attempt succeeded', async () => {
+    const { context, settle } = retryTimeline();
+    const failure = new TransientError('Lost');
+    const retry = retryPolicy({ retries: 1 }, context);
+
+    await settle(retry.waitOrThrow(failure));
+    retry.succeeded();
+
+    await settle(retry.waitOrThrow(failure));
+  });
+
+  void it('measures maxRetryTime from the first failure after the last success', async () => {
+    const { scheduler, context, settle } = retryTimeline();
+    const failure = new TransientError('Lost');
+    const retry = retryPolicy(
+      { forever: true, minTimeout: 100, randomize: false, maxRetryTime: 500 },
+      context,
+    );
+
+    await settle(retry.waitOrThrow(failure));
+    retry.succeeded();
+    await scheduler.advanceBy(1_000);
+
+    await settle(retry.waitOrThrow(failure));
+  });
+
+  void it('stops waiting at once when aborted, and fails with the error', async () => {
+    const { scheduler, context } = retryTimeline();
+    const controller = new AbortController();
+    const failure = new TransientError('Lost');
+    const retry = retryPolicy(
+      { forever: true, onRetry: () => controller.abort() },
+      { ...context, signal: controller.signal },
+    );
+
+    await assertRejects(retry.waitOrThrow(failure), failure);
+
     assertEqual(0, scheduler.countPending());
   });
 });

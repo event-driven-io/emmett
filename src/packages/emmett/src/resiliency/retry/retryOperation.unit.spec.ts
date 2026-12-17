@@ -327,3 +327,30 @@ describe('retry.operation', () => {
     );
   });
 });
+
+void describe('retry operation reset', () => {
+  void it('counts maxRetryTime again from the first failure after reset', async () => {
+    const { scheduler, context } = retryTimeline();
+    const operation = retry.operation({ maxRetryTime: 100 }, context);
+    operation.attempt(() => {});
+
+    operation.reset();
+    await scheduler.advanceBy(1_000);
+
+    assertTrue(operation.retry(new Error('Failed')));
+    operation.stop();
+  });
+
+  void it('forgets the errors of the attempts before reset', () => {
+    const { context } = retryTimeline();
+    const operation = retry.operation({}, context);
+    operation.attempt(() => {});
+    operation.retry(new Error('Failed'));
+    operation.stop();
+
+    operation.reset();
+
+    assertDeepEqual([], operation.errors());
+    assertEqual(null, operation.mainError());
+  });
+});
