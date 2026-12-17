@@ -15,7 +15,8 @@ import {
   type EventStoreSessionFactory,
 } from '../eventStore';
 import type { Event } from '../typing';
-import { NoRetries, Scheduler } from '../utils';
+import { Scheduler } from '../utils';
+import { NoRetries } from '../resiliency';
 import { Clock } from '../utils/clock';
 import {
   assertDeepEqual,

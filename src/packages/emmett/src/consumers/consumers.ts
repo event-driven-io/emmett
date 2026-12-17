@@ -8,7 +8,7 @@ import {
 } from '@event-driven-io/almanac';
 import { v7 as uuid } from 'uuid';
 import { EmmettError } from '../errors';
-import type { AsyncRetryOptions } from '../utils/retry';
+import type { AsyncRetryOptions } from '../resiliency';
 import { MessageSourceControlMessage } from '../eventStore/events';
 import {
   type AnyMessageProcessorFactory,

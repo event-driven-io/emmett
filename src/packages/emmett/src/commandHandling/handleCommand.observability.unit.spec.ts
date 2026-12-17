@@ -19,7 +19,7 @@ import {
   WrapEventStore,
 } from '../testing';
 import type { Command, Event } from '../typing';
-import { NoRetries } from '../utils';
+import { NoRetries } from '../resiliency';
 import { CommandHandler, type CommandHandlerFunction } from './handleCommand';
 import { rejectOn, skipOn, stopAfter } from './middleware';
 

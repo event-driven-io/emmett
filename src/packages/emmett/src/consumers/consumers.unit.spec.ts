@@ -32,7 +32,8 @@ import {
 } from '../observability';
 import { reactor } from '../processors';
 import { DefaultMessageHandlerRetryOptions } from '../typing';
-import { asyncAwaiter, NoRetries } from '../utils';
+import { asyncAwaiter } from '../utils';
+import { NoRetries } from '../resiliency';
 import { Scheduler } from '../utils/scheduler';
 import type {
   AnyEvent,

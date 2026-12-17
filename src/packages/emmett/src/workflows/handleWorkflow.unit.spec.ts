@@ -14,7 +14,7 @@ import {
   WrapEventStore,
 } from '../testing';
 import type { Command, Event } from '../typing';
-import { NoRetries } from '../utils';
+import { NoRetries } from '../resiliency';
 import { WorkflowHandler, workflowStreamName } from './handleWorkflow';
 import {
   workflowOptions,

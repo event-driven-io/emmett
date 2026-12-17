@@ -19,7 +19,7 @@ import type {
   RecordedMessage,
 } from '../typing';
 import { withOperationScope } from '../observability';
-import { NoRetries } from '../utils';
+import { NoRetries } from '../resiliency';
 import { WorkflowHandler, workflowStreamName } from './handleWorkflow';
 import type { Workflow, WorkflowCommand, WorkflowEvent } from './workflow';
 

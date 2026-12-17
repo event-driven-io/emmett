@@ -1,5 +1,7 @@
-import { describe, expectTypeOf, it } from 'vitest';
+import { describe, expectTypeOf, it, onTestFinished } from 'vitest';
+import { assertDeepEqual, assertEqual } from '../../testing';
 import * as retry from './retry';
+import { asyncRetry } from './retry';
 
 // Option values
 const att = 4;
@@ -86,5 +88,27 @@ describe('retry types', () => {
     retry.wrap(new Foo(), ['bar']);
     retry.wrap(new Foo(), operationOptions, ['bar']);
     retry.wrap(new Foo(), operationOptions);
+  });
+});
+
+void describe('asyncRetry', () => {
+  void it('waits between attempts with a valid delay when a timeout option is undefined', async () => {
+    const warnings: string[] = [];
+    const collectWarning = (warning: Error) => warnings.push(warning.name);
+    process.on('warning', collectWarning);
+    onTestFinished(() => {
+      process.off('warning', collectWarning);
+    });
+
+    let attempts = 0;
+    const result = await asyncRetry(() => Promise.resolve(++attempts), {
+      retries: 1,
+      minTimeout: 0,
+      maxTimeout: undefined,
+      shouldRetryResult: (attempt) => attempt < 2,
+    });
+
+    assertEqual(2, result);
+    assertDeepEqual([], warnings);
   });
 });

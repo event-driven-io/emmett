@@ -20,7 +20,8 @@ import {
   assertTrue,
 } from '../testing';
 import type { Event, RecordedMessage } from '../typing';
-import { asyncAwaiter, NoRetries, Scheduler } from '../utils';
+import { asyncAwaiter, Scheduler } from '../utils';
+import { NoRetries } from '../resiliency';
 import {
   bigIntProcessorCheckpoint,
   type Checkpointer,

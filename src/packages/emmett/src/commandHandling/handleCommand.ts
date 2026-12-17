@@ -11,7 +11,7 @@ import {
 } from '../eventStore';
 import type { JSONSerializationOptions } from '../serialization';
 import type { Command, Event } from '../typing';
-import { asyncRetry, type AsyncRetryOptions } from '../utils';
+import { asyncRetry, type AsyncRetryOptions } from '../resiliency';
 import { DefaultMessageHandlerRetryOptions } from '../typing';
 import {
   withOperationScope,
