@@ -2,6 +2,7 @@ import { EmmettError } from '../../errors';
 import { JSONSerializer } from '../../serialization';
 import {
   asyncRetry as retry,
+  type AsyncRetryContext as RetryContext,
   type AsyncRetryOptions as RetryOptions,
 } from './asyncRetry';
 import {
@@ -225,19 +226,20 @@ export type AsyncRetryOptions<T = unknown> = RetryOptions & {
 export const NoRetries: AsyncRetryOptions = { retries: 0 };
 
 /**
- * Where `asyncRetry` reads the time and waits between attempts.
+ * Where `asyncRetry` reads the time and waits between attempts, and what stops it.
  *
  * @property clock Clock for `maxRetryTime`. Defaults to the system clock.
  * @property scheduler Scheduler for the waits between attempts. Defaults to `Scheduler.system`. Pass `Scheduler.fixed` in tests to move time explicitly.
+ * @property signal Ends the wait between attempts at once when aborted, and stops retrying. `asyncRetry` then rejects with the error of the last attempt.
  */
-export type AsyncRetryContext = RetryOperationContext;
+export type AsyncRetryContext = RetryContext;
 
 /**
  * Runs an operation and retries it while it throws, or while `shouldRetryResult` returns true.
  *
  * @param fn Operation to run.
  * @param opts Retry options. An option set to `undefined` uses its default value. Without options, or with `retries: 0`, the operation runs once.
- * @param context Clock and scheduler for the waits between attempts.
+ * @param context Clock and scheduler for the waits between attempts, and a signal that stops retrying.
  * @returns Result of the first attempt that is not retried.
  */
 export const asyncRetry = async <T>(
@@ -249,15 +251,9 @@ export const asyncRetry = async <T>(
 
   return retry(
     async (bail) => {
+      let result: T;
       try {
-        const result = await fn();
-
-        if (opts?.shouldRetryResult && opts.shouldRetryResult(result)) {
-          throw new EmmettError(
-            `Retrying because of result: ${JSONSerializer.serialize(result)}`,
-          );
-        }
-        return result;
+        result = await fn();
       } catch (error) {
         if (opts?.shouldRetryError && !opts.shouldRetryError(error)) {
           bail(error);
@@ -265,6 +261,13 @@ export const asyncRetry = async <T>(
         }
         throw error;
       }
+
+      if (opts?.shouldRetryResult && opts.shouldRetryResult(result)) {
+        throw new EmmettError(
+          `Retrying because of result: ${JSONSerializer.serialize(result)}`,
+        );
+      }
+      return result;
     },
     Object.fromEntries(
       Object.entries(opts).filter(([, value]) => value !== undefined),

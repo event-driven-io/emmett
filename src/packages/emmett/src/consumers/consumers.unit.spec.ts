@@ -1265,6 +1265,7 @@ void describe('consumer reading the source again', () => {
         retryOptions: {
           ...DefaultConsumerReadRetryOptions,
           minTimeout: 60_000,
+          maxTimeout: 60_000,
           onRetry: () => firstReadFailed.resolve(),
         },
       },
