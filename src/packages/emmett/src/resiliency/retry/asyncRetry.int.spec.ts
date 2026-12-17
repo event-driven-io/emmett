@@ -1,22 +1,25 @@
 import { describe, it } from 'vitest';
 import { assertDeepEqual } from '../../testing';
 import { asyncRetry as retry } from './asyncRetry';
-
-const sleep = (ms: number) =>
-  new Promise<void>((resolve) => {
-    setTimeout(resolve, ms);
-  });
+import { retryTimeline } from './retry.testHelpers';
 
 describe('asyncRetry', () => {
   it('return value', async () => {
-    const val = await retry(async (_bail, num) => {
-      if (num < 2) {
-        throw new Error('woot');
-      }
+    const { context, settle, sleep } = retryTimeline();
+    const val = await settle(
+      retry(
+        async (_bail, num) => {
+          if (num < 2) {
+            throw new Error('woot');
+          }
 
-      await sleep(50);
-      return `woot ${num}`;
-    });
+          await sleep(50);
+          return `woot ${num}`;
+        },
+        undefined,
+        context,
+      ),
+    );
 
     assertDeepEqual('woot 2', val);
   });
@@ -27,28 +30,39 @@ describe('asyncRetry', () => {
   });
 
   it('chained promise', async () => {
-    const res = await retry((_bail, num) => {
-      if (num < 2) {
-        return Promise.reject(new Error('retry'));
-      }
+    const { context, settle } = retryTimeline();
+    const res = await settle(
+      retry(
+        (_bail, num) => {
+          if (num < 2) {
+            return Promise.reject(new Error('retry'));
+          }
 
-      return fetch('https://www.wikipedia.org');
-    });
+          return fetch('https://www.wikipedia.org');
+        },
+        undefined,
+        context,
+      ),
+    );
 
     assertDeepEqual(200, res.status);
   });
 
   it('bail', async () => {
+    const { context, settle } = retryTimeline();
     try {
-      await retry(
-        (bail, num) => {
-          if (num === 2) {
-            bail(new Error('Wont retry'));
-          }
+      await settle(
+        retry(
+          (bail, num) => {
+            if (num === 2) {
+              bail(new Error('Wont retry'));
+            }
 
-          return Promise.reject(new Error(`Test ${num}`));
-        },
-        { retries: 3 },
+            return Promise.reject(new Error(`Test ${num}`));
+          },
+          { retries: 3 },
+          context,
+        ),
       );
     } catch (err) {
       assertDeepEqual('Wont retry', (err as Error).message);
@@ -56,15 +70,22 @@ describe('asyncRetry', () => {
   });
 
   it('bail + return', async () => {
+    const { context, settle, sleep } = retryTimeline();
     let error: Error | undefined;
 
     try {
-      await Promise.resolve(
-        retry(async (bail) => {
-          await sleep(200);
-          await sleep(200);
-          bail(new Error('woot'));
-        }),
+      await settle(
+        Promise.resolve(
+          retry(
+            async (bail) => {
+              await sleep(200);
+              await sleep(200);
+              bail(new Error('woot'));
+            },
+            undefined,
+            context,
+          ),
+        ),
       );
     } catch (err) {
       error = err as Error;
@@ -74,17 +95,21 @@ describe('asyncRetry', () => {
   });
 
   it('bail error', async () => {
+    const { context, settle, sleep } = retryTimeline();
     let retries = 0;
 
     try {
-      await retry(
-        async () => {
-          retries += 1;
-          await sleep(100);
-          const err = Object.assign(new Error('Wont retry'), { bail: true });
-          throw err;
-        },
-        { retries: 3 },
+      await settle(
+        retry(
+          async () => {
+            retries += 1;
+            await sleep(100);
+            const err = Object.assign(new Error('Wont retry'), { bail: true });
+            throw err;
+          },
+          { retries: 3 },
+          context,
+        ),
       );
     } catch (err) {
       assertDeepEqual('Wont retry', (err as Error).message);
@@ -94,12 +119,16 @@ describe('asyncRetry', () => {
   });
 
   it('with non-async functions', async () => {
+    const { context, settle } = retryTimeline();
     try {
-      await retry(
-        (_bail, num) => {
-          throw new Error(`Test ${num}`);
-        },
-        { retries: 2 },
+      await settle(
+        retry(
+          (_bail, num) => {
+            throw new Error(`Test ${num}`);
+          },
+          { retries: 2 },
+          context,
+        ),
       );
     } catch (err) {
       assertDeepEqual('Test 3', (err as Error).message);
@@ -112,15 +141,22 @@ describe('asyncRetry', () => {
   });
 
   it('with number of retries', async () => {
+    const { context, settle } = retryTimeline();
     let retries = 0;
 
     try {
-      await retry(() => fetch('https://www.fakewikipedia.org'), {
-        retries: 2,
-        onRetry: (_err, i) => {
-          retries = i;
-        },
-      });
+      await settle(
+        retry(
+          () => fetch('https://www.fakewikipedia.org'),
+          {
+            retries: 2,
+            onRetry: (_err, i) => {
+              retries = i;
+            },
+          },
+          context,
+        ),
+      );
     } catch {
       assertDeepEqual(retries, 2);
     }

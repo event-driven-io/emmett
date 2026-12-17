@@ -313,6 +313,7 @@ export const taskProcessor = (processorOptions: TaskProcessorOptions) => {
         scheduleExpiration();
       },
       Math.max(0, nextExpirationMs - clock.now()),
+      { unref: true },
     );
   };
 

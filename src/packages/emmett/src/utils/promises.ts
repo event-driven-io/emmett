@@ -27,7 +27,7 @@ export const delayOrAbort = (
     };
 
     const wait = options?.scheduler
-      ? options.scheduler.schedule(delayed, ms)
+      ? options.scheduler.schedule(delayed, ms, { unref: options.unref })
       : startTimer(delayed, ms, { unref: options?.unref });
 
     const onAbort = () => {
