@@ -86,8 +86,8 @@ yarn add @event-driven-io/emmett
 ### Peer Dependencies
 
 ```bash
-npm install uuid async-retry commander ts-node web-streams-polyfill
-npm install -D @types/uuid @types/async-retry
+npm install uuid commander ts-node web-streams-polyfill
+npm install -D @types/uuid
 ```
 
 ## Quick Start
@@ -576,7 +576,6 @@ src/
 | Package                | Version | Purpose                               |
 | ---------------------- | ------- | ------------------------------------- |
 | `uuid`                 | ^10.0.0 | UUID generation for event/message IDs |
-| `async-retry`          | ^1.3.3  | Retry logic for command handlers      |
 | `web-streams-polyfill` | ^4.0.0  | Web Streams API polyfill              |
 
 ## Related Packages
