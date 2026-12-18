@@ -1175,9 +1175,7 @@ void describe('SQLite event store started consumer', () => {
         const projectionResult: GuestStayEvent[] = [];
         const forwarderResult: GuestStayEvent[] = [];
 
-        const scheduler = Scheduler.fixed();
         await using consumer = sqliteEventStoreConsumer({
-          scheduler,
           driver: durableObjectEventStoreDriver,
           storage,
           pool,
@@ -1219,7 +1217,7 @@ void describe('SQLite event store started consumer', () => {
           ),
         );
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         // Then
         assertThatArray(projectionResult).hasSize(expectedCount);
