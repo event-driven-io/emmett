@@ -27,7 +27,7 @@ import {
   mergeObservability,
 } from '../observability';
 import type { Clock } from '../utils/clock';
-import { Scheduler } from '../utils/scheduler';
+import { Scheduler, whileBusy } from '../utils/scheduler';
 import { FusionStreams } from '../streaming';
 import {
   withSourceBehaviours,
@@ -713,7 +713,7 @@ export const consumer = <
                     processorCount: () =>
                       processors.filter((p) => p.isActive).length,
                   },
-                  fetch,
+                  () => whileBusy(scheduler, fetch),
                 ),
               onReadStarted: ({ from }) => {
                 readTrace = collector.traceRead(lifecycleContext(), {

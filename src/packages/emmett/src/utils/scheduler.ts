@@ -56,7 +56,7 @@ export type FixedScheduler = Scheduler & {
    */
   whenPending: () => Promise<void>;
   /**
-   * Moves the clock while the given promise is pending, the way time-skipping test environments do. Each step moves the clock to the next due task and runs it, as `advanceBy` does. When no task is pending, it waits for the code under test to schedule one or for the promise to settle, so it works with code that waits on real I/O between its scheduled waits.
+   * Moves the clock while the given promise is pending, the way time-skipping test environments do. Each step moves the clock to the next due task and runs it, as `advanceBy` does. When no task is pending, or while a consumer of this scheduler reads its source, it waits for the code under test instead of moving the clock, so it works with code that waits on real I/O between its scheduled waits.
    *
    * @param work Promise of the work the test waits for, or its result when the work finished without waiting.
    * @returns Promise that settles like the given work. Tasks due after it settled stay pending.
@@ -80,6 +80,29 @@ const systemScheduler: Scheduler = {
   waitFor: (work) => Promise.resolve(work),
 };
 
+const busyWork = Symbol('busyWork');
+
+type BusyWork = {
+  [busyWork]: <T>(work: () => PromiseLike<T> | T) => Promise<T>;
+};
+
+const tracksBusyWork = (
+  scheduler: Scheduler,
+): scheduler is Scheduler & BusyWork => busyWork in scheduler;
+
+/**
+ * Runs work that waits on real I/O, such as a consumer's read. `Scheduler.fixed` does not move its clock on its own while such work is in flight, the way the clock of a real process does not jump ahead while it waits on the database. Other schedulers run the work as it is.
+ *
+ * @param scheduler Scheduler of the code that does the work.
+ * @param work Function that starts the work.
+ * @returns Promise that settles like the work.
+ */
+export const whileBusy = async <T>(
+  scheduler: Scheduler,
+  work: () => PromiseLike<T> | T,
+): Promise<T> =>
+  tracksBusyWork(scheduler) ? scheduler[busyWork](work) : work();
+
 type PendingTask = {
   dueAt: number;
   order: number;
@@ -89,10 +112,11 @@ type PendingTask = {
 const fixedScheduler = (
   clock: FixedClock,
   options: FixedSchedulerOptions,
-): FixedScheduler => {
+): FixedScheduler & BusyWork => {
   const pending = new Set<PendingTask>();
   const waiters = new Set<() => void>();
   let scheduled = 0;
+  let busy = 0;
 
   const notifyWaiters = () => {
     for (const notify of waiters) notify();
@@ -146,6 +170,16 @@ const fixedScheduler = (
 
   const whenPending = () => whenTrue(() => pending.size > 0);
 
+  const runBusy = async <T>(work: () => PromiseLike<T> | T): Promise<T> => {
+    busy++;
+    try {
+      return await work();
+    } finally {
+      busy--;
+      notifyWaiters();
+    }
+  };
+
   const awaited = new Set<Promise<void>>();
   let driving = false;
 
@@ -154,9 +188,11 @@ const fixedScheduler = (
     driving = true;
     try {
       while (awaited.size > 0) {
-        await whenTrue(() => awaited.size === 0 || pending.size > 0);
+        await whenTrue(
+          () => awaited.size === 0 || (pending.size > 0 && busy === 0),
+        );
         const next = await settledNextDueBy(Infinity);
-        if (awaited.size > 0 && next !== undefined) run(next);
+        if (awaited.size > 0 && busy === 0 && next !== undefined) run(next);
       }
     } finally {
       driving = false;
@@ -198,6 +234,7 @@ const fixedScheduler = (
       options.autoAdvance === false
         ? Promise.resolve(work)
         : advanceUntil(work),
+    [busyWork]: runBusy,
   };
 };
 
