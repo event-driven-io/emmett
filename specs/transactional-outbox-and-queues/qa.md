@@ -3273,3 +3273,854 @@ Should D1 single-batch atomicity (outbox append and dead-letter + checkpoint upd
 **Decision locked:**
 
 - **Option A:** Reverse Q45 item 3's `execute.batchCommand` spy. Verify D1 single-batch atomicity on real Miniflare D1 via observable rollback/zero-orphan-row assertions, 30-event native 100-bound-parameter tests, and `EventStoreBehaviour` failure injection where needed (no SQL/executor spies anywhere in `plan.md`).
+
+## Q58 (spec r13 / `#485`). Ordered Stop and Close for Consumers and Processors
+
+**Question:**
+Issue `#485`: `Promise.all([consumer.stop(), store.close()])` leaves the `emt_processors` row `running` until the lock timeout, because a second `stop()` returns while the first one is still closing processors. A `start()` during a running stop also starts a second run, and the next `stop()` never resolves. What should `stop()`, `close()`, and the abort signal mean for consumers and processors?
+
+The answer "2." replies to this follow-up, asked after "processors just take what they get from consumers":
+
+1. Should the checkpoint be the only state a processor keeps, so lock acquire, renew and release move to the consumer's run? Or should the lock stay in the processor, with run-scoped state?
+2. What should a processor's `onClose` mean: the end of every run, as today, or only when the consumer closes?
+3. Is changing the public `MessageProcessor.start()` and `close()` acceptable before 1.0, given that tests, and maybe users, call them directly?
+
+**Answer (verbatim):**
+
+- "Stop should stop and allow to start again, close mean disposing consumers"
+- "The abort signal is meant to abort existing runs and kill them"
+- "the initial idea was that processors just take what they get from consumers and they're stateless (excluding the last checkpoint optimisation)"
+- "2. Closing whatever it had open. I mean processors could be stateful if that's better"
+- "ok, adjust spec."
+
+**Decision locked:**
+
+- A consumer run is one unit. `stop()` aborts it and resolves when it has ended; every concurrent `stop()` and `close()` waits for the same run. A run ends in a fixed order: no new batch, the in-flight batch ends, every processor stops. A `QueueConsumer` finishes and settles its in-flight batch (criterion 4.3). For Event Store consumers, see Q61. `close()` disposes and runs once; `start()` after it rejects. What `start()` does during a running stop is still open (spec r15).
+- Processors get the same split: `stop()` releases what the run opened (lock, renewal timer), `close()` also releases what the processor opened for itself (its own pool) and runs `onClose`. The lock stays in the processor (Q48).
+- What a stop does to the in-flight batch, `context.signal` for every consumer, and retry waits on abort: settled in Q61.
+- Recorded in spec criterion 12 and the consumer and processor lifecycle rules.
+
+## Q59 (spec r13 / `#485`). Default Lock Timeout and Lock Acquisition on Start
+
+**Question:**
+The default lock timeout is 300 s, set in Jan 2026 before lock renewal existed. Tools that renew their lease use 5 to 60 s (Kubernetes `client-go` 15 s, River 5 s, Oban 30 s, BullMQ 30 s, AWS KCL 10 s, Azure Event Hubs 60 s). Consumer start fails at once on a held lock, while the projection rebuild retries 100 times (about 8 minutes) without reference to the timeout. Should the timeout change, and how should start and rebuild wait for a held lock?
+
+**Answer (verbatim):**
+
+- "Definitely the timeout should be aligned with retry policy for starting consumer or rebuild projection, right? I think that now we can shorten the time as we have now renew, right? So 30s sounds fine, thoughts?"
+- "ok, adjust spec."
+
+**Decision locked:**
+
+- Default `lockTimeoutSeconds` is `30` for `postgreSQLProcessorLock` and `sqliteProcessorLock` (renewing every `10_000` ms); locks expose `timeoutInMs`.
+- Consumer start and `rebuildPostgreSQLProjections` keep trying for `timeoutInMs + renewIntervalInMs`, so a lock left by a crashed instance is acquired once it expires, and a lock held by a live instance fails the start with an `EmmettError` naming the processor. An explicit `acquisitionPolicy` overrides it.
+
+## Q60 (spec r13 / `#485`). Stable Processor Instance Id
+
+**Question:**
+The lock is always granted to its current owner id, so a process restarted with the same `processorInstanceId` takes its lock back at once after a crash, while a random id waits for the lock timeout. Two live processes with the same id cannot be told apart. Where should the instance id come from?
+
+**Answer (verbatim):**
+
+- "Random id was added only for the accessibility, the instance id should be stable imho, thgouths?"
+- "yes, it should be set by the user, but default should be random, right?"
+
+**Decision locked:**
+
+- The user sets a stable `processorInstanceId` per process; the documentation presents it as the production setup and warns that one id must never run in two live processes.
+- Without a configured id, Emmett keeps generating a random id per process start.
+
+## Q61 (spec r16 / `#485`). What a Stop Does to the In-Flight Batch
+
+**Question:**
+When a consumer stops, one batch may still be in its handler. Today Event Store consumers (PostgreSQL, SQLite, MongoDB, EventStoreDB, in-memory) wait for that batch to finish and store its checkpoint, and handlers get no signal. `QueueConsumer` finishes and settles its in-flight batch and passes `context.signal` (Q26, Q54). Q58 said "The abort signal is meant to abort existing runs and kill them". PR `#484` documents shutdown as "Work: consumers and processors stop and store their last checkpoints", and the error-handling guide says "Closing the processor ends the retries". `exitOnShutdown({ timeoutInMs })` already ends the process when shutdown takes too long. Options: A — finish the in-flight batch for all consumers; B — kill it for all consumers (roll back, run again on the next start); C — kill for Event Store consumers, finish for `QueueConsumer`.
+
+**Answer (verbatim):**
+
+- "Q - I don't understand what are you asking. We should try to gracefully stop the work."
+
+**Decision locked:**
+
+- A stop is graceful for every consumer: no new batch is read or claimed, the in-flight batch finishes and stores its checkpoint (offset) or is settled (`type: 'queue'`), then the processors stop. This keeps Q26 and the PR `#484` shutdown docs.
+- Handlers of every consumer get the run's abort signal as `context.signal`, as `QueueConsumer` handlers do (Q54), so a long handler can end its work early on its own.
+- A batch waiting between retries stops retrying when the run is aborted, as the error-handling guide states ("Closing the processor ends the retries"); its checkpoint is not stored, so it is handled again on the next start (Event Store) or redelivered when its lease expires (`type: 'queue'`).
+- A batch too slow to finish is cut off only by the process, through `exitOnShutdown({ timeoutInMs })`.
+
+## Q62 (spec r16 / `#485`). Starting a Processor After Close
+
+**Question:**
+PR `#484` added the test "runs the close hook again when it is closed after it was started again": a processor is started, closed, started again and closed again, and its `onClose` runs twice. The test exists because the consumer's stop calls `processor.close()` and a restart starts it again. With `processor.stop()` per run and `close()` as disposal, should a processor still start after `close()`?
+
+**Answer (verbatim):**
+
+- "1. Makes sense to not allow starting after close, and only after stop."
+
+**Decision locked:**
+
+- A processor starts again only after `stop()`. `start()` after `close()` rejects with `EmmettError`, as on the consumer. The PR `#484` test is replaced by one where the processor starts again after `stop()`, and `start()` after `close()` rejects.
+
+## Q63 (spec r17 / `#485`). The Processor's Own Shutdown Listener
+
+**Question:**
+On SIGTERM, the consumer's listener and each processor's own listener (`onShutdown` registered in `processor.start()`) run in the same `work` step at the same time. A processor's `close()` does not wait for its in-flight batch, so it can release its lock and close its own pool while the consumer is still inside a batch: the `#485` race, started by SIGTERM. Options: A — the processor's `close()` and `stop()` wait for its own batch; B — only a processor started without a consumer registers a listener; C — no processor listener, only the consumer listens and closes the processors it runs after the batch in progress; D — a separate shutdown step for processors. Research (PR `#332` PoC host `stoppingToken`, River `Client.Stop()`, Azure Event Hubs `CloseReason.Shutdown`) shows one owner stopping its workers. In Emmett's code only consumers call `processor.start()`.
+
+**Answer (verbatim):**
+
+- "2. Are you joking on me? Noone should do it" (on starting a processor without a consumer)
+- "Makes sense to me" (on option C)
+
+**Decision locked:**
+
+- Option C: processors register no shutdown listener. Only the consumer listens for SIGTERM; it stops reading, lets the in-flight batch finish and store its checkpoint, then closes its processors.
+- The processor tests that check a processor closes itself on SIGTERM are replaced by consumer tests that check this order. A processor started without a consumer no longer closes on SIGTERM.
+
+## Q64 (spec r18 / `#485`). Where the Shutdown Docs Belong
+
+**Question:**
+PR `#484` documented graceful shutdown (the three steps, what registers itself, `onShutdown`, `exitOnShutdown`) only in the Fastify guide's "Graceful Shutdown" section, while Express and Hono apps, consumers and event stores register themselves too. This work adds more to document: what `stop()` and `close()` wait for, that only the consumer closes its processors, `processorInstanceId`, and the 30-second lock timeout. Options: A — a new framework-independent guide page, with the framework pages keeping only their entry-points part and linking to it; B — all of it in the consumer docs; C — keep it in the Fastify guide and copy it to Express and Hono.
+
+**Answer (verbatim):**
+
+- "Add resilience guide"
+
+**Decision locked:**
+
+- A new framework-independent "Resilience" guide holds the graceful shutdown docs moved out of the Fastify guide (the three steps, what registers itself, `onShutdown`, `exitOnShutdown`, `await using`) and the stop and close order from `#485`. The Fastify, Express and Hono pages keep only their entry-points part and link to it.
+
+## Q65 (spec r19 / `#485`). Stop or Close While Start Waits for a Lock
+
+**Question:**
+With Q59, `consumer.start()` can wait for a held lock for up to `timeoutInMs + renewIntervalInMs` (40 s by default). If SIGTERM arrives 5 s into that wait, should `stop()` and `close()` wait for the start to finish trying? Options: A — the wait ends at once, locks other processors already got are released, and `start()` resolves as after any stop; B — the same, but `start()` rejects with an `EmmettError`; C — the stop waits until the start finishes trying. Follow-up on A: `whenStarted()` resolves only when every processor has its start position and rejects only when the run fails, so a consumer stopped during the wait would leave it pending forever; it should either reject with an `EmmettError` saying the consumer was stopped before it started, or resolve.
+
+**Answer (verbatim):**
+
+- "I think A, thoughts?"
+- "Yes" (to A with `whenStarted()` rejecting with an `EmmettError`)
+
+**Decision locked:**
+
+- A `stop()` or `close()` during a running `start()` ends every lock acquisition wait at once, releases the locks that processors already acquired, and resolves in the time of those releases. `start()` resolves, as after any stop.
+- `whenStarted()` rejects with an `EmmettError` saying the consumer was stopped before it started.
+
+## Q66 (spec r20 / `#485`). Start While a Stop Is Running
+
+**Question:**
+A stop takes as long as the in-flight batch (Q61). Today a `start()` during a running stop starts a second run next to the stopping one, sharing one abort controller, and the next `stop()` never resolves. Options: A — `start()` waits for the stop to end, then starts a new run, and a later `stop()` or `close()` cancels that waiting start; B — `start()` rejects at once with an `EmmettError` saying the consumer is stopping. Follow-up: to match Q65, a waiting start cancelled by `stop()` or `close()` resolves without starting and `whenStarted()` rejects with an `EmmettError`; only a `start()` called after `close()` rejects.
+
+**Answer (verbatim):**
+
+- "I think A, thoughts?"
+- "so what's your recommendation here?"
+- "OK" (to A aligned with Q65)
+
+**Decision locked:**
+
+- `start()` during a running stop waits for that stop to end, then starts a new run with fresh locks and start positions.
+- A `stop()` or `close()` while that `start()` waits cancels it: the `start()` resolves without starting, and `whenStarted()` rejects with an `EmmettError` saying the consumer was stopped before it started, as in Q65.
+- Only a `start()` called after `close()` rejects with an `EmmettError`. The last call wins.
+
+## Q67 (spec r21 / `#485`). How Long Consumer Start and Projection Rebuild Wait for a Held Lock
+
+**Question:**
+Q59 asked to align the lock timeout with the retry policy of consumer start and projection rebuild. Today consumer start fails at once on a held lock (`{ type: 'fail' }`), and `rebuildPostgreSQLProjections` tries 100 times with a 100 ms to 5 s back-off (about 8 minutes). A start that keeps trying for one lock timeout plus one renewal interval (40 s by default) always gets a lock left by a crashed instance, and after that window it knows a live instance holds it. Options: A — both wait for that window when `acquisitionPolicy` is not set; B — consumer start waits for that window, rebuild keeps its 100 tries. Rebuild registers each projection under the same processor id as the async projector, so the holder it meets is usually a projector from the previous deployment that releases its lock when it stops.
+
+**Answer (verbatim):**
+
+- "I'm leaning to B, thoughts?"
+- "Yes" (to B)
+
+**Decision locked:**
+
+- Without `acquisitionPolicy`, consumer start keeps trying for `timeoutInMs + renewIntervalInMs` (40 s by default) with a 100 ms to 5 s back-off, then fails with an `EmmettError` naming the processor. A lock that does not report `timeoutInMs` fails at once, as today. The same applies to SQLite with `sqliteProcessorLock`.
+- `rebuildPostgreSQLProjections` keeps its default of 100 tries (about 8 minutes), which outlasts one lock timeout plus one renewal interval, so a lock left by a crashed instance always expires while it is still trying.
+- An explicit `acquisitionPolicy` works as today.
+
+## Q68 (spec r22 / `#485`). When Releasing the Lock Fails
+
+**Question:**
+A stop or close ends with one query that releases the processor's lock, and it can fail, for example when the database restarts at shutdown. Today a failed release skips the processor's `onClose` (so its own pool stays open), leaves the processor marked as holding the lock, and rejects the whole consumer stop through `Promise.all`. The lock row then stays `running` until the 30-second timeout; a restart with the same stable `processorInstanceId` takes it back at once. The issue reporter asked: "When a processor's close can't release its lock, say so in the error". Research: River, Oban, AWS KCL and Azure Event Hubs log failed lock operations as errors, keep running, and rely on lease expiry. Options: A — log `emmett.processor.lock.release.exception` naming the processor and lock, still run `onClose` and close the processor's own pool, stop the other processors, and resolve `stop()`; B — the same cleanup, then reject `stop()` and `close()` with an `EmmettError` naming the processor. Neither retries the release.
+
+**Answer (verbatim):**
+
+- "how others are doing, check research"
+- "Go with A"
+
+**Decision locked:**
+
+- A failed lock release is logged as an `error`, `emmett.processor.lock.release.exception`, naming the processor and saying its lock stays held until it expires. The release is not retried.
+- The processor still runs `onClose` and closes its own pool, the other processors still stop, and `stop()` and `close()` resolve. The processor no longer counts the lock as held and can start again.
+
+## Q69 (spec r22 / `#485`). MongoDB and EventStoreDB Consumers in This Work
+
+**Question:**
+The spec's Out of Scope section limits MongoDB and EventStoreDB to `Checkpointer.reset`, but both consumers are built on the core `consumer()`, so the new lifecycle (graceful stop, start during a stop, stop during start, only the consumer closing processors on SIGTERM) reaches them, and their hand-written test processors need the required `stop()`. Neither has a processor lock or accepts `stopWhen`, and `emmett-tests` has no MongoDB or EventStoreDB container. Options: A — run the shared lifecycle suite against them too, adding their containers to `emmett-tests`, except scenarios that need a lock or `stopWhen`; B — change them through the core only and keep their existing tests passing, with no new lifecycle scenarios.
+
+**Answer (verbatim):**
+
+- "Around starting and closing yes, processors lock - no"
+
+**Decision locked:**
+
+- The shared lifecycle suite runs its start, stop and close scenarios against the MongoDB and EventStoreDB consumers too, with their containers added to `emmett-tests`.
+- Lock scenarios do not run against them, as they have no processor lock, and neither do scenarios that need `stopWhen`.
+- Out of Scope keeps only their queue and outbox stores.
+
+## Q70 (spec r22 / `#485`). What the Queue Consumer's `signal` Option Does
+
+**Question:**
+Q54 kept an optional `signal?: AbortSignal` on `QueueConsumerOptions`. Q61 gave every run its own abort signal, passed to handlers as `context.signal` and aborted by `stop()` and `close()`. What should aborting the option signal mean? Options: A — the same as `stop()`: the run stops gracefully, a later `start()` with the signal already aborted resolves without starting, and `whenStarted()` rejects; B — the same as `close()`; C — remove the option. Graceful shutdown starts on SIGTERM, but a serverless invocation gets no signal when its time runs out (AWS Lambda docs: the invocation deadline is not a signal, and a function without extensions gets 0 ms at environment shutdown), so a draining consumer must be told when to stop, for example `signal: AbortSignal.timeout(context.getRemainingTimeInMillis() - 5_000)`. A stopped consumer still holds its shutdown listener, processors' own pools and `onClose` hooks, which only `close()` releases, so a per-invocation consumer is declared with `await using`.
+
+**Answer (verbatim):**
+
+- "Do we need this signal if we have graceful shutdown? If yes, for explicitness, then my quess is A, thoughts?"
+- "ok, then after await consumer.start() would need to go consumer.close()?"
+- "ok" (to A)
+
+**Decision locked:**
+
+- Aborting the `signal` option means `stop()`: the run stops gracefully, and the handlers' `context.signal` is aborted with it. A later `start()` with the signal already aborted resolves without starting, and `whenStarted()` rejects with an `EmmettError`.
+- The Resilience guide shows the serverless form: the consumer is created per invocation with `await using`, `stopWhen: { noMessagesLeft: true }`, and `signal: AbortSignal.timeout(...)`, so it stops before the deadline and is closed before the handler returns, while the caller's `queue` stays open.
+
+## Q71 (spec r22). A Dead-Letter Queue in Another SQLite Database
+
+**Question:**
+A processor that dead-letters a message writes the dead letter and moves its checkpoint past the message. The spec makes both one transaction when `deadLetter.queue` is in the same SQLite database as `emt_processors` (criterion 9.7), and "falls back to regular `queue.enqueue`" when it is in another database, where a crash between the two writes either duplicates the dead letter (dead letter first) or loses the message (checkpoint first). Research: pg-boss moves failed jobs to its dead-letter queue in the same `pgboss.job` table in one statement, Solid Queue keeps `solid_queue_failed_executions` in the same database, and Wolverine keeps `DeadLettersTable` in the same schema as its envelopes. Options: A — creating the processor fails with an `EmmettError` when `deadLetter.queue` is not in the same database as its checkpoints; B — allow it, writing the dead letter first.
+
+**Answer (verbatim):**
+
+- "Dead letter and processors should be the same db, right?"
+- "yes" (to A)
+
+**Decision locked:**
+
+- Dead-letter queues live in the same database as the processor's checkpoints. Creating a processor fails with an `EmmettError` when its `deadLetter.queue` is in another database, so dead-lettering is always one transaction with the checkpoint (criterion 9.7). The `queue.enqueue` fallback is removed.
+
+## Q72 (spec r22). Schema Version of the Processor Lock Migrations
+
+**Question:**
+Q46 ("2. yes, 1.1.0") and Q49 locked the migration IDs `emt:postgresql:eventstore:1.1.0:processor-lock-fencing`, `emt:sqlite:eventstore:1.1.0:processor-lock-timestamps` and `emt:postgresql:eventstore:1.1.0:processors-default-partition`. Commit `ef90c547` ("Moved new processor lock migrations to schema version 1.0.0") moved the first two to `1.0.0` on `main` and kept PostgreSQL `1.1.0` for the staged 0.44.0 cleanup migrations; the spec followed it, also putting `processors-default-partition` under `1.0.0`. Options: A — `1.0.0` for all three; B — `1.1.0` for all three.
+
+**Answer (verbatim):**
+
+- "What migrations? If they're on main, they're 1.0.0 as they do, the fyrther remain for now as 1.1.0"
+
+**Decision locked:**
+
+- The two migrations already on `main` (`emt:postgresql:eventstore:1.0.0:processor-lock-fencing` and `emt:sqlite:eventstore:1.0.0:processor-lock-timestamps`) stay under `1.0.0`.
+- The `#485` work adds no migrations.
+- Migrations not built yet stay under `1.1.0` for now, as Q46 and Q49 said, including `emt:postgresql:eventstore:1.1.0:processors-default-partition` and the `emt:postgresql:queues` and `emt:sqlite:queues` components.
+
+## Q73 (spec r24 / `#485`). Default Lock Acquisition Retry at Processor Start
+
+**Question:**
+When a consumer starts, each processor takes its lock in `emt_processors`. If another instance holds it (a rolling deploy) or a crashed instance left it (until the lock timeout runs out), the processor retries. Spec r23 retries with a 100 ms–5 s back-off for lock timeout plus renewal (30 s + 10 s = 40 s), then fails `consumer.start()` with an `EmmettError` naming the processor. `LockAcquisitionPolicy`'s retry kind is `{ type: 'retry'; retries; minTimeout?; maxTimeout? }`, where `retries` counts all tries. Every other retry setting in Emmett (processor `retry`, `processorDefaults.retry`, lock `renewRetry`, `handleCommand` `retry`, consumer read retry, `restream`) takes `AsyncRetryOptions`, where `retries` counts retries after the first try. How should the retry policy and its default be written?
+
+**Answer (verbatim):**
+
+- "Dude retry should get retry policy right? I don't undeerstand why do we need more and what does it mean " leaving acquisitionPolicy out means "wait"."
+- "retries: 40, minTimeout: 1_000, maxTimeout: 1_00 - what is this retry policy options, or what? Could you stop making things up and check in code"
+- "They should be the asyncRetry options, right or not?"
+- "Then could we align it keeping old entries obsolete and backward compatible?"
+- "I mean, we should use regular retry with jitter and backoff"
+- "I mean, we should use regular retry style with jitter and backoff"
+- "Dude, we need to have maximum time, right, something that fixes to 40s we agreed, just using retry backoff and jitter!"
+
+**Decision locked:**
+
+- The retry kind of `LockAcquisitionPolicy` takes `AsyncRetryOptions` in a nested `retry` field: `{ type: 'retry'; retry: AsyncRetryOptions }`, with `retries` meaning retries after the first try, as everywhere else.
+- The flat `retries`, `minTimeout` and `maxTimeout` stay, marked `@deprecated`, and keep their old meaning (`retries` counts all tries). When `retry` is set, it wins. The flat form is removed in the next major, following the existing `@deprecated` precedent.
+- The default at processor start (no policy given, lock with `timeoutInMs`) uses back-off and jitter like the other Emmett defaults, capped at lock timeout plus renewal: `{ type: 'retry', retry: { forever: true, minTimeout: 100, factor: 1.5, maxTimeout: 5_000, randomize: true, maxRetryTime: timeoutInMs + renewIntervalInMs } }`, 40 s with the defaults. After that, `consumer.start()` fails with an `EmmettError` naming the processor.
+- The waits and `maxRetryTime` run on Emmett's scheduler and clock and end when the run is aborted.
+
+## Q74 (spec r24). How a Processor Tells Its Dead-Letter Queue Is in Another Database
+
+**Question:**
+Q71 locked that a processor's `deadLetter.queue` must be in the same database as its checkpoints, and that a mismatch fails with an `EmmettError`. `MessageQueue` exposes only `enqueue`, `claim`, `ack` and the like, nothing that names its database. Options: A — the queue exposes what it is connected to and the processor compares it with its own connection, failing on a mismatch; B — no check, the dead-letter `enqueue` always runs in the processor's checkpoint transaction.
+
+**Answer (verbatim):**
+
+- "man, the same way we check if consumer and processor share connection."
+
+**Decision locked:**
+
+- The check follows the PostgreSQL and SQLite processors' `sameConnectionAsConsumer` rule: the connections match when the pools are the same object or the connection options are deep-equal.
+- PostgreSQL and SQLite message queues expose the pool and connection options they were created with, so the processor can compare them with the pool and options it uses for its checkpoints.
+- The comparison runs where `sameConnectionAsConsumer` runs, in the processor's processing scope at `start()`, because a processor that shares the consumer's pool knows it only from the consumer's session. A mismatch fails the processor's start with an `EmmettError`.
+
+## Q75 (spec r24 / `#485`). What `isRunning` Reports While Stopping and While a Start Waits
+
+**Question:**
+Today `stop()` sets `isRunning = false` at once, and `start()` while `isRunning` is `true` returns the current run's promise. The agreed design adds stopping (the stop waits for the in-flight batch, its checkpoint and the lock releases) and waiting to start (a `start()` during a stop waits, and a processor's start can wait up to 40 s for its lock). Options: A — `isRunning` follows the last call (`false` on `stop()`, `true` on `start()` even while waiting), so a second `start()` during a stop gets the first one's promise; B — `isRunning` follows what actually runs (`true` until the stop has fully ended, `true` again only once the new run has started), with a separate rule so starts that wait share one waiting start.
+
+**Answer (verbatim):**
+
+- "B, we can maybe also add more granular status"
+
+**Decision locked:**
+
+- `isRunning` stays `true` until a stop has fully ended (batch finished, checkpoint stored, processors stopped), and turns `true` again only once the new run has started.
+- A `start()` called while another `start()` already waits (for a stop or for locks) returns that waiting start's promise, so one stop is followed by one new run.
+- Whether to add a more granular status is asked separately (Q76).
+
+## Q76 (spec r24 / `#485`). Consumer Status
+
+**Question:**
+With Q75, `isRunning` is `true` while a stop finishes its batch and `false` while a start waits for a stop or for locks, so it cannot tell "about to work" from "stopped". Emmett, Pongo and Dumbo have no lifecycle status to copy. Options: A — the consumer gets a `status` field; B — keep `isRunning` only. Follow-up: should "never started" differ from "stopped"?
+
+**Answer (verbatim):**
+
+- "Sounds good, thoughts?"
+- "sounds good to me, question: should we differentiate initiated and stopped? or keep it lean?"
+- "ok" (to keeping it lean)
+
+**Decision locked:**
+
+- The consumer gets `status: 'stopped' | 'starting' | 'running' | 'stopping' | 'closed'`, implemented once in the core consumer that every driver uses.
+- `'stopped'` covers both before the first start and after a stop. `'starting'` covers a start waiting for a stop or for processor locks. `'stopping'` covers the in-flight batch finishing, checkpoints stored and locks released. `'closed'` is set as soon as `close()` is called.
+- `isRunning` stays, equal to `status === 'running' || status === 'stopping'`.
+- Processors get no status; they keep `isActive`.
+
+## Q77 (spec r25 / `#485`). Consumer Status While `close()` Runs
+
+**Question:**
+Q75 says `isRunning` stays `true` until a stop has fully ended. Q76 sets `'closed'` as soon as `close()` is called and derives `isRunning` from `status`, so during a `close()` that still waits for the in-flight batch, `isRunning` is already `false`, against Q75 (spec r24 review, Q&A-2 and Quality-1).
+
+**Answer (verbatim):**
+
+- "1. Closed is set when it's closed, we may need closing, right?"
+
+**Decision locked:**
+
+- `close()` sets `status` to `'closing'`; `'closed'` is set only when the close has ended (run stopped, processors and source closed, `onClose` run). `start()` during `'closing'` rejects with an `EmmettError`, as after `close()`.
+- `status` becomes `ConsumerStatus = 'stopped' | 'starting' | 'running' | 'stopping' | 'closing' | 'closed'`.
+
+## Q78 (spec r25). Dead Letters on MongoDB, EventStoreDB and In-Memory Processors
+
+**Question:**
+Q71 requires a processor's dead-letter queue to be in the same database as its checkpoints, and Q74 checks it only for PostgreSQL and SQLite processors. MongoDB, EventStoreDB and in-memory processors also accept `deadLetter`, and MongoDB and EventStoreDB have no queue in this work (spec r24 review, Q&A-3).
+
+**Answer (verbatim):**
+
+- "2. THe same database either for now for MOngoDB and EventStoreDB"
+- "2. yes" (to: a MongoDB or EventStoreDB processor with `deadLetter` fails at start with an `EmmettError`, and for the in-memory processor "same database" means the same `InMemoryDatabase`)
+
+**Decision locked:**
+
+- The same-database rule applies to every processor. MongoDB and EventStoreDB have no queue in this work, so a MongoDB or EventStoreDB processor with `deadLetter` fails at start with an `EmmettError`.
+- An in-memory processor's `deadLetter.queue` must use the same `InMemoryDatabase` as its checkpoints.
+
+## Q79 (spec r25). Lock Wait of `rebuildSQLiteProjections`
+
+**Question:**
+Spec r23 gave `rebuildSQLiteProjections` the same 100-try lock default as `rebuildPostgreSQLProjections`. `RebuildSQLiteProjectionsOptions` has no `lock` option and SQLite locks are opt-in (Q39), so a SQLite rebuild never holds a lock and the default applies to nothing (spec r24 review, Quality-3).
+
+**Answer (verbatim):**
+
+- "3. ok" (to dropping the SQLite rebuild's 100 tries)
+
+**Decision locked:**
+
+- `rebuildSQLiteProjections` gets no lock acquisition default; only `rebuildPostgreSQLProjections` keeps its 100 tries.
+
+## Q80 (spec r25 / `#485`). The 30-Second Lock Timeout During a Rolling Upgrade
+
+**Question:**
+Lock expiry is judged with the acquiring instance's timeout. Released versions before PR `#480` never renew a lock while idle. During a rolling upgrade, a new instance with the 30-second default takes over a lock 30 s after an old instance's last write, while the old instance keeps handling (spec r24 review, Quality-8).
+
+**Answer (verbatim):**
+
+- "That's something we must accept, right, and user can set higher on their own, right?"
+
+**Decision locked:**
+
+- Accepted. The upgrade notes say to set `lockTimeoutSeconds: 300` until every instance runs a version with lock renewal.
+
+## Q81 (spec r25). Lock Function in a Database With Only Queues
+
+**Question:**
+`type: 'stream'` queues keep checkpoints and locks in `emt_processors` and can run in a database without event store tables. The released `emt_try_acquire_processor_lock_v2` (1.0.0-rc.2, PR `#480`) always writes to `emt_projections`, so in a database with only queue tables the first lock attempt fails (spec r24 review, Quality-4). The spec described a different `_v2` body with an `IF p_projection_name IS NOT NULL` block. A metastore split (separate schema components for `emt_processors`, `emt_projections` and the lock functions) was also raised.
+
+**Answer (verbatim):**
+
+- "3. We'll need to add v3 probably, as v2 was released, right? the queues component also creates the emt_projections hm? In general we should have separated "message store" and "metastore" tables and function eventually, maybe that's the right time? And eventually they should be able to be in different schemas."
+- "3. ok, then we just need another migration. Split into metastore is out of scope of this work unless it's required. emt_projections should and queue tables should be created on startup as any other existing. This could be an additive change to allow custom schema, what do you mean by "split the components now"."
+- "Dude, I answered that already" (to: the queues component creates its tables, plus `emt_processors` and `emt_projections` when they do not exist, at startup like the event store, and the released `_v2` stays unchanged)
+
+**Decision locked:**
+
+- The released `emt_try_acquire_processor_lock_v2` stays unchanged; no `_v3`. The spec drops its different `_v2` body.
+- The queues component's migration creates its queue tables, plus `emt_processors` and `emt_projections` when they do not exist, at startup like the event store's existing tables, so the lock function works in a database with only queues. The migration is additive.
+- A metastore split is out of scope.
+
+## Q82 (spec r25 / `#485`). A Thrown Lock Query Error While a Processor Waits for Its Lock
+
+**Question:**
+In `processor.start()` of a PostgreSQL processor, or a SQLite processor with `sqliteProcessorLock`, each lock try ends as taken, held, or thrown (for example a connection error while the database restarts). The new default retries "held" for up to lock timeout plus renewal (Q73). What should a thrown error do during that wait (spec r24 review, Quality-5)? Today the `fail` default makes `processor.start()` throw, and the consumer's start retry (`withRetry` with `resilience.retryOptions`) calls it again for transient errors; the rebuild's `retry` policy retries every thrown error, as it sets no `shouldRetryError`.
+
+**Answer (verbatim):**
+
+- "I don't understand. Dude, reread what I told, 40s was your proposal, I gave you my recommendations"
+- "5. I told you that I don't understand, and you settled instead ox expanding"
+- "Dude, i asked you to be precise, what are you taling about queue consumer, or consumer in general consumer doesn't do any locking"
+- "Dude, then check tf leftover question in code, qa and research before asking again"
+
+**Decision locked (from `qa.md` and code, after Oskar asked to check qa and keep it consistent):**
+
+- Sources: Q47, "we should have default policy, we already have retries for transient errors, check our code, and explicit that user can override"; Q73, "regular retry style with jitter and backoff" with a maximum time; Q85, "Whatever's the reason of ending retry, then it's an error". Code: every Emmett retry default sets `shouldRetryError: isTransientError` (`DefaultConsumerReadRetryOptions`, `DefaultProcessorLockRenewRetryOptions`, `DefaultMessageHandlerRetryOptions`).
+- The default lock acquisition retry at processor start retries a held lock and a transient thrown error within the same `maxRetryTime` (lock timeout plus renewal), each try logging `warn` `emmett.processor.lock.acquire.retry`. A non-transient thrown error ends the wait at once, and `processor.start()` throws it.
+- An explicit nested `retry` uses its own `shouldRetryError` for thrown errors; a held lock is always retried. The deprecated flat form keeps today's behaviour and retries every thrown error.
+- Code note for the implementation: `asyncRetry` turns a retried result into an `EmmettError` and passes it through `shouldRetryError`, so with `shouldRetryError: isTransientError` a held lock would not be retried. The held-lock retry must not depend on `shouldRetryError`.
+
+## Q83 (spec r25). `QueueConsumer` Claim and Settle Failures
+
+**Question:**
+Event Store consumers retry transient read errors through `readWithRetry` and `resilience.retryOptions`. For `QueueConsumer`, the spec only says a failed claim is logged; it does not say whether a claim error, or an `ack`, `nack` or dead-letter move that fails after the handlers succeeded, is retried or ends the run, and `QueueConsumerOptions` has no `resilience` (spec r24 review, Quality-10).
+
+**Answer (verbatim):**
+
+- "7. I don't understand. Then we had discussion, you have the research do you need more input from me?"
+- "7. Dude we were discussing that, didnt't we? I'm sure numerous times."
+- "7. A claim error: retried through the consumer's existing resilience retry. - wtf does it mean, this is not precise especially in terms of the bs you wrote in 5"
+- "Dude, then check tf leftover question in code, qa and research before asking again"
+
+**Decision:** reopened; Oskar questioned it: "wtf do you mean here?!", "QUeue is not on event store tables".
+
+**Follow-up question (claim):**
+`QueueConsumer` uses the core consumer lifecycle. For a failed claim the spec only logs `emmett.queue.claim.exception`; it does not say whether the consumer claims again, after what wait, or whether the run ends. Event Store consumers retry a failed read through `resilience.retryOptions`: by default transient errors forever (100 ms, 1.5 times longer each wait, at most 10 s, with jitter), and a non-transient error ends the run. `QueueConsumerOptions` has no `resilience`. Options: A, the same core consumer retry with `resilience` added; B, log and claim again at the next poll whatever the error; C, research first.
+
+**Answer (verbatim):**
+
+- "I think that we should have the transient policy plus the similar as we have for retries on lock held, or even shorter, check the research and qa about it. We were discussint aht."
+
+**Decision (partial):** a failed claim retries transient errors with back-off and jitter, capped in time like the lock wait at processor start, or shorter. The cap is still open.
+
+**Follow-up question (claim time limit):**
+When the time limit runs out, the run ends with an error, `start()` rejects, and the consumer claims nothing until it is started again. What should the limit be? A: `leaseTimeoutInMs` (30 s by default) with the back-off and jitter of the lock wait; B: like lock renewal, 3 retries, about half a second. The question cited Kubernetes `client-go` and Azure Service Bus from `lock-renewal-error-handling/findings.md`; both are about lock renewal, not a failed claim.
+
+**Answer (verbatim):**
+
+- "ARE YOU KIDDING me why are you comming up with Kubernetes?! Did you seriously check the research markdown or just made it up?"
+- "NO, I asked to check other queues on db"
+- "STOP BS ME with "from the source code" check first our research, then check docs, then source code"
+- "and keep all the research as said in /brainstorm in the folders"
+- "and?!"
+
+**Research:** `queue-claim-and-settle-errors/findings.md` (our research first, then docs, then source code, for pg-boss, River, Oban, Graphile Worker, Solid Queue and Wolverine). On a failed fetch or claim, none of the six stops claiming for good after a time limit: pg-boss, River, Graphile Worker and Wolverine log and fetch again after the poll interval or a short back-off, with no limit; Oban and Solid Queue let the process crash and their supervisor restarts it. Only the poll interval is configurable.
+
+**Decision:** open; asked again with the research (no time limit, as all six libraries and the Event Store consumer read default, or a time limit).
+
+**Follow-up question (claim, with the research):**
+A: no time limit; retry transient errors forever with back-off and jitter, as an Event Store consumer's read does; a non-transient error ends the run and `start()` rejects; the user can change the policy with `resilience.retryOptions`. B: a time limit (for example 30 s) that ends the run with an error; none of the six libraries does this.
+
+**Answer (verbatim):**
+
+- "A"
+
+**Decision locked (claim):** a failed `claim` goes through the core consumer read retry. `QueueConsumerOptions` gets `resilience` (`MessageConsumerResilienceOptions`), with the same default as Event Store consumers: transient errors are retried forever with back-off and jitter, and there is no time limit. A non-transient error ends the run, and `start()` rejects. As the core read retry does today (`consumers.ts`), each retry logs `warn` `emmett.consumer.read.retry`, and a claim error that ends the run logs `error` `emmett.queue.claim.exception`. Settle failures are still open.
+
+**Follow-up question (settle):**
+After the processors handle a batch, the consumer writes the result to the queue table: `ack` deletes the row, `nack` puts it back with a delay, a dead-letter move sends it to the dead-letter queue. If that write fails, the row stays leased and runs again after its lease ends. Research (`queue-claim-and-settle-errors/findings.md`): Oban and Wolverine retry forever, River 3 tries then keeps retrying in memory, Graphile Worker about 3 hours, pg-boss 2 retries, Solid Queue none. Options: A, retry like the claim (forever); B, retry briefly then give up; C, no retry.
+
+**Answer (verbatim):**
+
+- "And consider how to make it consistent with regular processors locking"
+- "I don't understand what are you asking"
+- "Are we still talking about claims or what?!"
+- "Are you following /brainstorm ?!"
+
+**Code checked (processors today):** a failed checkpoint store is retried with the processor `retry` policy (default 3 retries, 100 ms growing 1.5 times, transient errors only), which runs the batch again; when the retries run out the processor logs `emmett.processor.handle.exception` and stops, its siblings keep running. A failed lock renewal is retried with `renewRetry` (default 3 retries, 100 ms up to 2 s, transient errors only); when the retries run out the processor logs `emmett.processor.lock.renew.exception` and keeps running (Q47).
+
+**Further answers (verbatim):**
+
+- "What's the question behind the question and why are you asking?!"
+- "I ASKED YOU TO CHECK, and then ensure consitency or ask questions"
+
+**Code checked (processor lock renewal, `processors.ts` `runLockRenew`):** a transient error is retried with `renewRetry ?? DefaultProcessorLockRenewRetryOptions` (`{ retries: 3, minTimeout: 100, factor: 1.5, maxTimeout: 2_000, shouldRetryError: isTransientError }`), logging `warn` `emmett.processor.lock.renew.retry` per retry; the retry stops once the processor is stopped or closed. When the retries run out, it logs `error` `emmett.processor.lock.renew.exception` and keeps running; the lock can lapse and fencing stops the old owner. A non-transient error logs the same `error` and stops that processor holding the lock. `renew` returning `false` (taken over) is not an error.
+
+**Withdrawn:** a decision that applied the processor lock renewal rule to `ack`, `nack`, the dead-letter move and lease renewal together, and a question on where to configure that retry.
+
+**Answer (verbatim):**
+
+- "Dude, checkpoiniting and lock renewals are different things, right? Same for DLQ, why are you mixing it? I don't even know what are you asking, but I know that you don't following what's in /brainstorm on how to ask questions"
+
+**Matching parts (each asked separately):** `ack` and `nack` record the outcome of handling, as a processor's checkpoint store does; queue lease renewal (`autoRenewLease`) matches processor lock renewal; the dead-letter move matches a processor's dead-letter write.
+
+**Code checked (checkpoint store failure, `processors.ts`):** the checkpoint is stored inside the batch attempt, so a thrown store error is retried with the processor `retry` policy (`DefaultMessageHandlerRetryOptions`: 3 retries, 100 ms growing 1.5 times, transient errors only), and each retry runs the batch again. When the retries run out, or the error is not transient, the processor logs `emmett.processor.handle.exception` and stops. The consumer keeps delivering to its other processors; when none is active, the run ends (`consumers.ts`).
+
+**Answer (verbatim):**
+
+- "Dude, how many times can we discuss it, read tf qa"
+
+**Decision locked (from `qa.md`):**
+
+- Sources: Q51, "`QueueConsumer` settles `ack`/`nack`/`deadLetterMove` in a separate short tx", so the dead-letter move on `type: 'queue'` is part of the same settle write (Q25); Q47, "we should have default policy, we already have retries for transient errors, check our code, and explicit that user can override" and "why would we stop consumer"; Q83 claim, "we should have the transient policy", answered "A" (no time limit); Q61, a retry wait ends when the run is aborted and the message "is redelivered when its lease expires"; the outbox discussion at the top of this file, "if message wasn't forwarded ... it'll be retried and eventually redelivered".
+- The settle write (`ack`, `nack`, and the dead-letter move with its source-row delete) runs on the queue's database, as `claim` does, and uses the same consumer retry: `resilience.retryOptions`, by default transient errors retried with back-off and jitter and no time limit. Each retry logs `warn` `emmett.queue.ack.retry` (or `nack`, `dead_letter.move`), and an error that ends the run logs `error` `emmett.queue.ack.exception` (or `nack`, `dead_letter.move`), following the `.retry` / `.exception` pattern of the core consumer and processor logs.
+- A non-transient error ends the run, and `start()` rejects, as a non-transient claim error does.
+- A stop or close ends the retry wait; the row is not settled and is redelivered when its lease expires (Q61).
+- A write that changes 0 rows (another worker reclaimed the row after the lease expired) is not an error and is not retried.
+- Queue lease renewal (`autoRenewLease`) is a separate topic.
+
+## Q84 (spec r25). A Plain `{ type: 'STOP' }` Result on a `type: 'queue'` Consumer
+
+**Question:**
+A handler can return `{ type: 'STOP' }` to stop its processor after the current message. On a `type: 'queue'` consumer a row is deleted only when all processors agree (Q25), and a plain `STOP` is neither success, skip nor failure. Is the message that returned `STOP` deleted or returned to the queue, and who settles later messages (spec r24 review, Quality-11)?
+
+**Answer (verbatim):**
+
+- "8. I don't understand we had PARTIAL of what I remember"
+- "8. Then I'm lost, expand."
+- "Dude, then check tf leftover question in code, qa and research before asking again"
+
+**Follow-up question (asked with the Q82 and Q86 decisions in the same message):**
+`p1` and `p2` on one queue consumer claim `m1`, `m2`, `m3`; `p1` returns `STOP` on `m1`, `p2` handles all three. A: `m1` counts as handled, later rows are settled by the active processors, `p1` misses them for good; B: `m1` counts as handled, `m2` and `m3` are nacked and the consumer stops; C: `STOP` is rejected on `type: 'queue'` with more than one processor.
+
+**Answer (verbatim):**
+
+- "DUDE< use /brainstorm !"
+
+**Follow-up question (asked alone):** what happens to `m2` and `m3`, which `p1` never saw after returning `STOP` on `m1`? A: the processors still active settle them, `p1` never gets them; B: they are nacked and the consumer stops; C: `STOP` is an error on a `type: 'queue'` consumer with more than one processor.
+
+**Answer (verbatim):**
+
+- "I think I answered that already today"
+
+**Checked:** today's messages and `qa.md`. Today's replies on this were "8. I don't understand we had PARTIAL of what I remember" and "8. Then I'm lost, expand." `qa.md` covers `PARTIAL` (Q24: `failedMessages` are nacked or dead-lettered, the rest are deleted; Q37: `PARTIAL` only on `type: 'queue'`) but not a plain `STOP`.
+
+**Further answers (verbatim):**
+
+- "Dude, where did I wote now about partial, I didn't even mention it in the last message. How did you think about partial?"
+- "Dude, we were discussing hundreds of time ack/nack, stop how to approach that how the locks should work"
+
+**Decision locked (from `qa.md` and code):**
+
+- Sources: Q47, "why would we stop consumer, procesor may be totally different db, target and whatever" (one processor stopping stops only that processor); Q25, a row is deleted only when the processors agree, nacked when any fails; Q40, handlers return `void` / `ACK` / `SKIP` / `STOP` / `PARTIAL` or throw on `QueueConsumer`; code: `processors.ts` stores the checkpoint at the message that returned `STOP`, and `consumers.ts` keeps delivering while any processor is active and ends the run when none is.
+- The message that returned `STOP` counts as handled by that processor, as its checkpoint does on Event Store consumers.
+- The processor that returned `STOP` is inactive from then on. Later messages of the same batch and later batches are settled by the Q25 rule over the processors still active. The consumer keeps running while any processor is active, and the run ends when none is.
+- On a `type: 'queue'` consumer, rows deleted while a processor is stopped are not delivered to it after a restart; a processor that must see every message uses a `type: 'stream'` queue or an Event Store consumer.
+- The spec already states the rule in its multi-processor settlement paragraph: "`{ type: 'STOP' }` without an error stops only that processor (stopping the consumer only when all processors become inactive); `{ type: 'STOP', error }` settles as a message failure (`nack` / DLQ) without killing the worker." The only missing part was that the message returning a plain `STOP` counts as handled by that processor.
+
+**Further answer (verbatim):**
+
+- "DID you even search for "STOP", "NACK" etc?!"
+
+
+## Q85 (spec r25 / `#485`). Telemetry When a Processor Start Gives Up on a Held Lock
+
+**Question:**
+Spec r23 added `'lock_timeout'` to `emmett.processor.start.result` for a start whose default lock wait ran out, and left open what an explicit `fail` policy or a retry count that runs out records (spec r24 review, Quality-13).
+
+**Answer (verbatim):**
+
+- "9. WOT?"
+- "9. Dude, you're making things up, don't you? Where is the immediate type fail on start, also what retries has to do with the outcome? Whatever's the reason of ending retry, then it's an error, right or not?"
+- "9. so I'll drop 'lock_timeout'. - wtf do you mean, could you stop bs me and ask precise questions with straightforward explanations?!"
+
+**Decision locked:**
+
+- A processor start that gives up on a held lock, whatever ended the retry, is an error: `processor.start()` throws an `EmmettError` naming the processor, and the processor start span records that error as any failed operation does.
+- `emmett.processor.start.result` gets no `'lock_timeout'` value. It keeps `'started'` and `'already_active'`, and adds only `'cancelled'`, for a start that a stop or close cancelled, which resolves and is not an error.
+
+## Q86 (spec r25). `QueueConsumer` Lease Renewal Errors
+
+**Question:** none asked; decided from `qa.md` for consistency, as Oskar asked ("I ASKED YOU TO CHECK, and then ensure consitency or ask questions", "read tf qa"). The spec says only that a failed background `renewLease` logs `emmett.queue.lease.renew.exception` without crashing the in-flight handler.
+
+**Decision locked (from Q47, processor lock renewal, and the code of `runLockRenew` in `processors.ts`):**
+
+- Queue lease renewal (`autoRenewLease`) follows processor lock renewal. A transient error is retried with `renewRetry?: AsyncRetryOptions` on `QueueConsumerOptions`, default the same as `DefaultProcessorLockRenewRetryOptions` (3 retries, 100 ms growing 1.5 times, at most 2 s, transient errors only), each retry logging `warn` `emmett.queue.lease.renew.retry`. The retry stops when the run is stopped or closed.
+- When the retries run out, the consumer logs `error` `emmett.queue.lease.renew.exception` and renews again at the next interval; the handler keeps running.
+- A non-transient error logs the same `error` and stops renewing that batch's leases; the handler keeps running, the leases lapse, and `lease_token` fencing makes a late settle change 0 rows.
+- A renewal that renews 0 rows (`'expired'`) is not an error and is not retried; renewal of those rows stops, as `renew` returning `false` (taken over) stops a processor holding its lock.
+
+## Q87 (spec r26 / `#485`). Status and `isRunning` When `start()` Is Called During a Stop
+
+**Question:**
+Q75 keeps `isRunning` `true` until a stop has fully ended; Q76 sets `'starting'` while a `start()` waits for a stop and derives `isRunning` from `status` (`'running'` or `'stopping'`). Both cannot hold for a `start()` called while a stop still runs, and r25 changed Q76 without asking (spec r25 review, Q&A-1). Example: batch runs until 12:00:03, `stop()` at 12:00:00, `start()` at 12:00:01. Options: A, `'stopping'` and `isRunning: true`; B, `'starting'` and `isRunning: true`; C, `'starting'` and `isRunning: false`.
+
+**Answer (verbatim):**
+
+- "Status stopping, isRunning:false. isRunning should be only set after it's starting or started, we want to have a pipeline, now, right?"
+- "stopping means also running isn't it?"
+- "Dude, closing should do stop first, so I don't understand"
+- "it's state transition, not jumping"
+
+**Code checked:** today `stop()` sets `isRunning = false` as its first step, and `start()` sets `isRunning = true` before it resolves start positions (`consumers.ts`).
+
+**Decision locked:**
+
+- `status` moves step by step, never jumping: `'stopped'` → `'starting'` → `'running'` → `'stopping'` → `'stopped'`. `close()` stops first, so a running consumer goes `'stopping'` → `'stopped'` → `'closing'` → `'closed'`, and a stopped one goes `'closing'` → `'closed'`.
+- `'starting'` covers the whole `start()`: `init`, start positions, processor locks and the consumer's `resilience` retries of a failed start, for every consumer (this also settles spec r25 review Quality-5).
+- A `start()` called during a stop leaves `status` at `'stopping'`; when the stop has ended it moves to `'stopped'` and then `'starting'`.
+- A `stop()` or `close()` that cancels a start moves it `'starting'` → `'stopping'` (lock waits end, acquired locks are released) → `'stopped'`, and a `close()` then goes on to `'closing'` → `'closed'`.
+- `isRunning` is `true` while `status` is `'starting'`, `'running'` or `'stopping'`, so it stays `true` until a stop has fully ended (Q75) and is `false` during `'closing'`, because the stop has ended by then.
+
+## Q88 (spec r26). Queue Lease Renewal While a Stop Lets the Batch Finish
+
+**Question:** none asked; decided from the spec and Q86 for consistency (spec r25 review, Q&A-3: does the lease renewal retry end when `stop()` aborts the run, while the batch still finishes?).
+
+**Decision locked (from Q61, Q86 and the processor stop order in spec section 5):**
+
+- A stop lets the in-flight batch finish and settle (Q61), and processors clear their lock renewal timer only in step 3, after the batch (spec section 5). Queue lease renewal follows processor lock renewal (Q86), so `autoRenewLease` and its retries keep renewing the in-flight batch until that batch is settled or `maxLeaseDurationInMs` is reached, also during a stop. "The retry stops when the run is stopped or closed" in Q86 means once the stop has ended, as for processors. Aborting the handlers' `context.signal` does not end lease renewal.
+
+## Q89 (spec r26). What Closing a Queue Does
+
+**Question:** none asked; decided from the event store close conventions (Q46, PR `#484`) for consistency (spec r25 review, Quality-6).
+
+**Decision locked (from the code of `getInMemoryEventStore` and `getPostgreSQLEventStore`):**
+
+- A queue's `close()` releases only what the queue owns, as an event store's does. `getPostgreSQLMessageQueue` and `getSQLiteMessageQueue` close a pool they created; a later call then fails with the pool's error, as on an event store that closed its own pool. A queue given a pool leaves it open and keeps working after `close()`, as an event store given a pool does.
+- `getInMemoryMessageQueue` owns nothing to release, so its `close()` only runs once and resolves, and the queue keeps working, as `getInMemoryEventStore` keeps working after `close()`.
+
+## Q90 (spec r27 / `#485`). Status When a Run Ends Without `stop()` or `close()`
+
+**Question:** Q87 gives the status path for a run ended by `stop()` or `close()`, and for a start they cancel. A run can also end on its own: `stopWhen: { noMessagesLeft: true }`, every processor becoming inactive (a `STOP` result or a lock takeover), a non-transient claim or settle error, or a `start()` that rejects because a processor failed or the `resilience` retries ran out (spec r26 review, Q&A-2 and Quality-3). Example: a `QueueConsumer` is `'running'`; at 12:00:05 `claim` throws a non-transient error, the run ends and `start()` rejects; a readiness check reads `status` at 12:00:06. Options: A, the same path as a stop, `'running'` → `'stopping'` → `'stopped'`, and a failed start `'starting'` → `'stopping'` → `'stopped'`; B, straight to `'stopped'`.
+
+**Answer (verbatim):**
+
+- "Then it should be stopped, right?"
+- "and we should call stop internally when stopwhen condition is reached"
+
+**Code checked (`consumers.ts`):** today a run that reaches its `until` condition (`noMessagesLeft`, `caughtUp`) or finds every processor inactive aborts its controller and leaves the loop, and the loop's `finally` stops the processors; this path does not go through `stop()`.
+
+**Decision locked (with Q87, "it's state transition, not jumping", and spec section 5, "However a run ends ... it first aborts its signal"):**
+
+- A run that ends on its own ends in `'stopped'`. It moves step by step like a stop: `'running'` → `'stopping'` (the signal is aborted, the batch in progress finishes, locks are released) → `'stopped'`. A start that fails moves `'starting'` → `'stopping'` → `'stopped'`, as a cancelled start does. `start()` rejects or resolves as the spec already says, and `isRunning` is `false` once `status` is `'stopped'`.
+- When the `stopWhen` condition is reached, the consumer calls its own `stop()`, so the run ends through the same stop path, in the same order and with the same status steps, as a `stop()` called by the application. The same applies to every other run that ends on its own (every processor inactive, an error that ends the run), following Oskar's rule for `stopWhen`.
+
+## Q91 (spec r27 / `#485`). A Hook That Runs When a Stop Has Ended
+
+**Question:** Q87 says `status` moves one step at a time, so `close()` goes `'stopping'` → `'stopped'` → `'closing'` → `'closed'` and a restart goes `'stopping'` → `'stopped'` → `'starting'`. No public hook runs while `status` is `'stopped'` (consumer hooks are `onInit` and `onClose`, processor hooks `onStart` and `onClose`), so a test that uses only public APIs cannot see that step, and 12.22–12.24 would pass if the code skipped it (spec r26 review, Quality-4). Options: A, the criteria check only the states a test can see; B, a new public hook.
+
+**Answer (verbatim):**
+
+- "We should have some hook that'd enable that, thoughts?"
+- "could check the full sequence, and a jump from 'stopping' to 'closing' would fail them, because onStop would never run. - why wouldn't it run? I don't understand what are you proposing"
+- "fine by me"
+
+**Research checked (`queue-claim-and-settle-errors/raw/`):** pg-boss emits `stopped` "after `stop()`, once every worker has finished its work and maintenance has shut down"; Graphile Worker emits `pool:gracefulShutdown:complete` and `stop`.
+
+**Code checked (`consumers.ts`):** `ConsumerHooks` has `onInit` and `onClose`; `onClose` runs in the span `emmett.consumer.hooks.on_close`, and an error from it rejects `close()`.
+
+**Decision locked:**
+
+- `ConsumerHooks` gets `onStop?: () => Promise<void>`. The consumer calls it each time a stop has ended (`status` is `'stopped'` and the locks are released), also after a stop the run called on itself (Q90), before `close()` moves on to `'closing'` and before a waiting `start()` moves to `'starting'`. It is awaited like `onClose`.
+- Tests read `status` inside the hooks to check the full sequence, for example `onStop` reads `'stopped'` and `onClose` reads `'closing'` during `close()`. If the code skipped `'stopped'`, `onStop` would read another status and the test would fail.
+- Outside tests, `onStop` tells the application that a consumer stopped, also when it stopped on its own (Q90).
+
+## Q92 (spec r28 / `#485`). When `start()` Returns After a Run Ends on Its Own
+
+**Question:** Today `start()` returns the run's promise. When the run ends on its own (`stopWhen`, every processor inactive, an error), its cleanup stops the processors, releases their locks and logs "Consumer stopped" before that promise settles (`consumers.ts`), so code after `await consumer.start()` can rely on everything being stopped; the serverless drain and `rebuildPostgreSQLProjections` rely on it. Spec r27 said the run calls `stop()` without waiting for it, so `start()` would settle as soon as the loop ends, while `status` may still be `'stopping'` and `onStop` has not run (spec r27 review, Q&A-1 and Quality-1). Example: a serverless function runs `await consumer.start()` with `stopWhen: { noMessagesLeft: true }` and returns, and the platform freezes the process. Options: A, `start()` settles only after the stop has fully ended (`'stopped'`, locks released, `onStop` ran), the run performing the stop steps itself; B, `start()` settles when the loop ends and the stop finishes later, so locks may stay held until the 30-second lock timeout.
+
+**Answer (verbatim):**
+
+- "r27 says the run calls stop() without waiting for it. - what do you mean? Stop referencing stuff by number, I don't care about the numbers, I need o remember. As said, when stopWhen scenario is reached then we need to call stop internally., I think A, thoughts, concerns?"
+- After the explanation (today: loop ends, processors stop and release locks, then `start()` returns; `stop()` and a run that ends on its own share one set of stop steps, because the run cannot wait for the public `stop()`, which waits for the run): "if it throws, then it should be stopped, right or not?" (about `onStop`, asked as its own question next).
+
+**Decision locked:**
+
+- A. `stop()` and a run that ends on its own share one set of stop steps: the signal is aborted, the batch in progress finishes, the processors stop and release their locks, `status` becomes `'stopped'` and `onStop` is called. A `stop()` called from outside aborts the run and waits for those steps. A run that ends on its own, or a start that fails, runs the same steps itself. `start()` settles only after they have finished, as today, where `start()` settles after the processors are stopped.
+
+## Q93 (spec r28 / `#485`). When `onStop` Throws
+
+**Question:** `onStop` runs after the stop steps have finished, so the consumer is already `'stopped'` when it throws. How does the application learn about the error, and what does a `close()` that is running do next (spec r27 review, Q&A-2 and Quality-2)? Every Emmett hook today passes its error to the call that ran it: consumer `onInit` fails `start()`, processor `onStart` fails the processor's start, consumer and processor `onClose` reject `close()` (`consumers.ts`, `processors.ts`). `onStop` is the first hook that runs in the middle of `close()`. Example: on SIGTERM, `close()` runs, the stop finishes, and `onStop` throws "metrics endpoint down". Options: `close()` rejects at once, leaving the processors, the source and the pools open; or `close()` finishes closing, reaches `'closed'`, and then rejects with the error.
+
+**Answer (verbatim):**
+
+- "if it throws, then it should be stopped, right or not?"
+- "i'm not sure if the lock release and onclose should be precedence"
+- "Should close() reject at once, or finish closing and then reject? - we were discussing it, and I think we agreed to the latter. check it"
+
+**Checked:** the failed lock release decision: "The processor still runs `onClose` and closes its own pool, the other processors still stop, and `stop()` and `close()` resolve." Graceful shutdown (`gracefulShutdown.ts`): every handler of a stage runs with `Promise.allSettled`, the later stages still run, and the process exits with code 1 at the end when any handler failed. Both keep closing the rest after one failure; shutdown reports the failure at the end.
+
+**Decision locked:**
+
+- An error from `onStop` does not undo the stop: `status` stays `'stopped'`. A `close()` that is running still closes the processors, the source and the pools and reaches `'closed'`, and then rejects with the error.
+- As every Emmett hook does, the error goes to the call that waited: `stop()`, `close()`, or `start()` when the run stopped on its own or the start failed. The `emmett.consumer.hooks.on_stop` span records the error.
+
+## Q94 (spec r28 / `#485`). When Any Stop or Close Step Fails
+
+**Question:** After the `onStop` error discussion: should one rule cover every step that can fail during stop or close (the lock release, `onStop`, the processors' and the consumer's `onClose`, closing the source and the pools), and should a failed step only be recorded with the call resolving, or should the call reject at the end? The failed lock release was decided earlier as recorded, with `stop()` and `close()` resolving, because the lock expires on its own after 30 seconds.
+
+**Answer (verbatim):**
+
+- "onStop throws "metrics endpoint down". - we should never throw on metrics/traces/logs. And all stop/close steps should be run and one failure shouldn't block the whole stop/close, thoughts? How others are doing it?"
+- "So what does that mean for us?"
+- "I think option 1 and 3 is the closet one, right? or not?" (option 1: run every step, then report; option 3: errors from the application's hooks are caught and do not stop the other steps)
+- "the error is logged as error and nothing else change - stop this "logged" bs, recorded in tracing which can mean log, right?"
+- "that's why I asked what others do, I think reject if anything was errored, but closing all we could, right?"
+
+**Research:** `stop-and-close-step-failures/findings.md`. Most libraries run every stop or close step and report at the end: Graphile Worker throws an `AggregateError` and the .NET Generic Host an `AggregateException` after all steps ran; Fastify's `onClose` rejects `close()` with the last error; BullMQ, Spring, NestJS hooks and Erlang supervisors only report. pg-boss and Wolverine stop at the first failure in their main sequence but protect the steps they care about.
+
+**Decision locked (replaces "`stop()` and `close()` resolve" in the failed lock release decision, and states the `onStop` decision as part of one rule):**
+
+- Every stop and close step runs, whatever fails before it: the processors stop, each lock release, `onStop`, the processors' `onClose`, closing the source, the consumer's `onClose` and closing the pools.
+- Each failure is recorded in telemetry: the step's span gets status Error with `error.type`, and an `error` log named after the span (`.exception`) is written, such as `emmett.processor.lock.release.exception` or `emmett.consumer.hooks.on_stop.exception`.
+- When all steps have run, the call that waited rejects: `stop()`, `close()`, or `start()` when the run stopped on its own or the start failed. It rejects with the error when one step failed, and with an `AggregateError` holding every error when several failed. `status` still reaches `'stopped'`, or `'closed'` for `close()`.
+- A failed lock release is still not retried; the lock expires after its timeout.
+
+## Q95 (spec r28 / `#485`). A `start()` Waiting for a Stop That Had a Failed Step
+
+**Question:** A `start()` called during a stop waits for the stop to end, then starts a new run. If a step of that stop failed, for example one processor's lock release, `stop()` rejects at the end (Q94). Example: `stop()` at 12:00:00 while a batch runs, `start()` at 12:00:01, the stop finishes at 12:00:03 with a failed lock release. Options: the new start goes on (`stop()` rejects, the waiting `start()` starts the new run); or the new start is cancelled (both reject, the consumer stays `'stopped'`).
+
+**Answer (verbatim):**
+
+- "The new start goes on. stop() rejects with the release error, and the waiting start() starts the new run. The failed release doesn't block it: the lock expires after its timeout, or the same processorInstanceId takes it back at once. - I think this one, ofc if the lock is still held as it didn't release correctly then it's a similar case as proces was shut or others are keeping lock, right?"
+
+**Code checked (`processors.ts`):** a processor without a configured `processorInstanceId` generates its id once, when it is created (`getProcessorInstanceId(processorId)`), so a restart of the same processor in the same process keeps the id; the lock function always grants the lock to its current owner.
+
+**Decision locked:**
+
+- A failed step of a stop does not cancel a `start()` that waits for that stop: `stop()` rejects at the end, and the waiting `start()` starts the new run.
+- A lock whose release failed is handled like any lock still held at start. The same processor in the same process keeps its instance id, so it takes the lock back at once, as a restart with the same `processorInstanceId` does. Another instance waits under the lock wait at start until the lock expires. If the database is still failing, the lock query's transient errors are retried within the same wait.
+
+## Q96 (spec r28 / `#485`). `close()`, `stop()` or `start()` Called Inside the Consumer's Own Stop or Close
+
+**Question:** `onStop` and `onClose` run as part of a stop or close, and the call that started it waits for them. If a hook awaits `close()`, `stop()` or `start()` on the same consumer, that call waits for the running stop or close, which waits for the hook, so both hang. Example: `onStop: async () => { await consumer.close(); }`. Should Emmett detect such a nested call, and what should it do with it?
+
+**Answer (verbatim):**
+
+- "How others are dealing with it? we have a similar scenario handled in task processor"
+- "I don't understand your answer, what's your recommendation"
+- "Is it what others do?"
+- "THEN get back to me with research"
+- "Can we detect it?"
+- "Dude, could you stop mansplain me? That's why I mentioned task processor it helps with reentrancy problem. But we cannot use local storage everywhere, we could only in drivers that could use it"
+- "I think that we should try to reuse it if we can, right or not?"
+- "isnt't that the same as withconnection in Dumbo and closing it?"
+- "ok"
+
+**Research:** `reentrant-lifecycle-calls/findings.md`. No surveyed library detects a nested lifecycle call. Libraries that await their hooks hang (Fastify `close()` inside `onClose`, NestJS 12 `app.close()` inside `onApplicationShutdown`). Libraries that do not await their listeners cannot hang: the nested call gets the close in progress (BullMQ, pg-boss, KafkaJS), is rejected (Graphile Worker, Node.js `server.close()`), or returns at once (Spring, .NET `StopApplication()`). KafkaJS issue 1168 reports the same hang for `stop()` inside the message handler. No library tests or documents the case.
+
+**Code checked (Dumbo):** the SQLite singleton pool takes an optional `connectionContext`. When the runtime gives `node:async_hooks`, it is created with `AsyncLocalStorage` (`process.getBuiltinModule?.('node:async_hooks')`); otherwise it is `undefined` and nothing is detected. A nested `withConnection` finds the active connection and runs on it instead of queueing behind itself; the outer `withConnection` releases the connection when it ends. The task processor keeps each caller's context, so the check sees the right caller.
+
+**Decision locked:**
+
+- The core consumer takes an optional lifecycle context, as the Dumbo pool takes `connectionContext`. Drivers whose runtime can use `AsyncLocalStorage` pass one; the consumer runs its stop and close steps inside it. Where no context is passed, nothing is detected, and the documented rule applies: do not await `close()`, `stop()` or `start()` inside `onStop` or `onClose`.
+- A detected nested call reuses the running sequence, as a nested `withConnection` reuses the active connection: it does not run the steps itself and returns at once. It cannot return the in-flight promise, because that promise waits for the hook that made the call.
+- `stop()` inside `onStop`, `stop()` or `close()` inside `onClose`, and `close()` inside `onStop` while the consumer is closing return at once; the running sequence goes on as planned.
+- `close()` inside `onStop` after a plain stop, or after a run that stopped on its own, returns at once and makes the running sequence go on to the close steps after `onStop`: `'closing'`, the processors' `onClose`, the source close, the consumer's `onClose`, the pools, `'closed'`. The outer caller (`stop()`, or `start()` for a run that stopped on its own) waits for these steps too and gets their errors under the stop and close failure rule; it resolves with `status` `'closed'`.
+- `start()` inside `onStop` is asked separately.
+
+## Q97 (spec r28 / `#485`). `start()` Called Inside `onStop`
+
+**Question:** After Q96: a `start()` inside `onStop` has nothing to reuse. Awaited, it hangs, because a `start()` during a stop waits for the stop, which waits for `onStop`; it cannot return the new run's promise either, because that promise settles only when the new run ends. Options: the running sequence starts the new run after `onStop`, as a `start()` waiting for a stop does, and the nested call returns at once; or the nested `start()` rejects at once with an error saying it was called inside the consumer's own stop. No real-world case was found: a restart after a run that ended on its own is covered by the consumer's resilience retry, and a planned restart is done from outside, after `stop()` resolves.
+
+**Answer (verbatim):**
+
+- "What would be the real world example of calling start inside onstop?"
+- "The running sequence starts the new run.  -that seems better to me"
+
+**Decision locked:**
+
+- A detected `start()` inside `onStop` returns at once. After `onStop`, the running sequence starts the new run, as a `start()` that waited for the stop does: `'stopped'` → `'starting'` → `'running'`.
+- The outer `stop()` resolves after `onStop`, as usual. Nobody awaits the new run: its start is seen through `whenStarted()`, and its errors are recorded in telemetry.
+- `start()` inside `onStop` while the consumer is closing, and `start()` inside `onClose`, reject at once, as any `start()` during or after `close()` does.
+
+## Q98 (spec r30 / `#485`, recorded from the retry session of 2026-12-17). Lock Acquisition Runs Through the Ported `asyncRetry`
+
+**Question (asked in the retry work on `processor-lock-outside-transaction`, `#488`):** Can `withRetry`, `readWithRetry` and the lock acquisition loop be merged into the ported `asyncRetry`, once it takes a `clock`, a `scheduler` and an `AbortSignal`, and a retried result no longer goes through `shouldRetryError`?
+
+**Answer (verbatim):**
+
+- "withRetry and readWithRetry could and lock acquisition loop can be now merged into our new async retry, right?"
+- "1. Yes."
+
+**Decision locked (replaces the scheduler-based loop like `withRetry` for lock acquisition, and the Q82 code note about `asyncRetry` passing a retried result to `shouldRetryError`, which describes the `utils/retry.ts` wrapper on `main`):**
+
+- Every lock acquisition policy runs through the `asyncRetry` of `#488`, which takes the processor's `clock` and `scheduler` and the run's `AbortSignal`, and never passes a retried result (a held lock) to `shouldRetryError`. This work builds on `#488`.
+
+## Q99 (spec r30 / `#485`). Which Consumers Get the Re-entrancy Context
+
+**Question:** The spec had only the PostgreSQL, SQLite, MongoDB, EventStoreDB and queue consumers pass the re-entrancy context, so the in-memory consumers detect no nested call: `onStop: async () => { await consumer.close(); }` hangs there and works on PostgreSQL. The helper already checks the runtime and returns `undefined` without `node:async_hooks`. Dumbo's pool creates its context by default (`options.connectionContext ?? createSQLiteConnectionContext()`). Options: drivers only; or core creates it by default, as Dumbo does, the in-memory consumer included, and a driver can still pass its own.
+
+**Answer (verbatim):**
+
+- "Follow the dumbo here"
+
+**Decision locked (replaces "Drivers whose runtime can use `AsyncLocalStorage` pass one" in Q96):**
+
+- The core consumer uses `options.reentrancyContext ?? createConsumerReentrancyContext()`, as Dumbo's pool does. Every consumer, the in-memory ones included, detects nested calls where the runtime has `node:async_hooks`; a driver can pass its own context. Where the runtime has none, nothing is detected, and the documented rule applies.
+
+## Q100 (spec r30 / `#485`). `start()` Inside `onStop` When No Outside `stop()` Waits
+
+**Question:** `onStop` also runs after a run that ended on its own (`stopWhen`, a `STOP` result, an error) and after a failed start. There the call that waits for the stop steps is the first `start()`, which settles only after those steps (Q92). If `onStop` calls `start()` (Q97), options: the first `start()` settles after `onStop`, as after a plain `stop()`, resolving or rejecting with the run or start error, and the new run goes on unawaited, seen through `whenStarted()`; or the first `start()` carries on as the new run's promise and settles when the new run ends, which breaks Q92.
+
+**Answer (verbatim):**
+
+- "I think the first option if it's doable"
+
+**Decision locked:**
+
+- The first `start()` settles after `onStop`, and resolves or rejects with the run or start error, as without a nested call.
+- The sequence starts the new run before that `start()` settles, so `status` and `whenStarted()` already refer to the new run.
+- The consumer catches the new run's promise: its errors are recorded in telemetry and never become an unhandled rejection.
+
+## Q101 (spec r30 / `#485`). Remaining Nested-Call and Failure Cases
+
+**Context:** The r29 review raised a restart loop when `onStop` always calls `start()` after a failed start, what `start()` rejects with when the run failed and a stop step failed too, and the drivers' `try/finally` in `onClose`, where a pool close error replaces the application's `onClose` error.
+
+**Answer (verbatim):**
+
+- "Dude, do we seriously need to discuss all of that? Didn't my answers tell you already how to handle that? This should be pipeline, if we can handle reentrancy, we do, if not we throw, in the worst case we also document best pracices"
+- "I don't want sneaky and overlycomplicated solutions"
+- "Dude, this whole discussion feels discussing some sneaky workarounds"
+- "go"
+
+**Decision locked (the Q96, Q97 and Q100 decisions stay):**
+
+- A restart from `onStop` after a failed start is not limited. The JSDoc of `onStop` and the Resilience guide point to the consumer's `resilience` policy for retrying a failed start.
+- An error that ended the run or failed the start counts like a failed step under Q94: `start()` rejects with it alone when no step failed, and with an `AggregateError` when a step failed too.
+- A driver that closes its own pool in the consumer's `onClose` still closes it when the application's `onClose` throws, and throws by the same rule, so a pool error never replaces the application's error.
+
+## Q102 (plan r11 review / Spec-2). `close()` on the Core `EventStore` and `MessageQueue` Types
+
+**Question:** The plan put `close()` on the core `MessageQueue` type. The spec's core `MessageQueue` type has no `close()`, and only the queues the factories return have `close()` and `[Symbol.asyncDispose]`, as today only the concrete event stores have them and the core `EventStore` type does not. Where should `close()` go?
+
+**Answer (verbatim):**
+
+- "Today the core EventStore type has no close().  -it should have, just add it and call it a day."
+
+**Decision locked:**
+
+- The core `EventStore` type gets `close()`, and the core `MessageQueue` type has `close()` as the plan says.
+
+## Q103 (plan r11 review / Spec-3). Lock Scenarios on a `type: 'stream'` `QueueConsumer`
+
+**Question:** A PostgreSQL `type: 'stream'` `QueueConsumer` uses the same PostgreSQL processor lock as an Event Store consumer, so it also waits for the lock at start, can have that wait cancelled by a stop, and can fail to release. Should the group 12 lock scenarios also run on it?
+
+**Answer (verbatim):**
+
+- "consumers. I suggest running the same tests on the PostgreSQL stream queue consumer too. - agreed"
+
+**Decision locked:**
+
+- The group 12 lock scenarios also run on the PostgreSQL `type: 'stream'` `QueueConsumer`, and on the SQLite one with the opt-in `lock`, which its processors take like the SQLite event store processors (spec r33, following the SQLite precedent).
+
+## Q104 (plan r11 review / Steps-3). How the `type: 'queue'` Claim Retries
+
+**Question:** `readWithRetry` re-reads from the last checkpoint after a failure, which a claim does not have. Should the claim go through `readWithRetry`, or call `asyncRetry` directly with the consumer's `resilience.retryOptions` (`asyncRetry(() => queue.claim(queueName, { batchSize }), options.resilience?.retryOptions ?? DefaultConsumerReadRetryOptions, { signal, clock, scheduler })`)?
+
+**Answer (verbatim):**
+
+- "I mean as long as this matches what we agreed and the general resilience option is enough then yes, but we may need to define multiple resilience policies with default fallback, but we can start with general, right or not?"
+
+**Decision locked:**
+
+- The claim calls `asyncRetry` with `options.resilience?.retryOptions ?? DefaultConsumerReadRetryOptions` and the run's `signal`, `clock` and `scheduler`, as Q83 decided for claims and settles; it does not go through `readWithRetry`.
+- One general `resilience.retryOptions` for now. Separate per-operation policies that fall back to it can be added later without breaking it.
+
+## Q105 (plan r11 review / Steps-5). The Error That Ends the Lock Wait
+
+**Question:** When the default lock wait at processor start ends while the lock query still throws a transient error (a database outage longer than the wait), what does `processor.start()` throw: the last error as it is, or an `EmmettError` naming the processor? The consumer's start retry retries transient errors forever by default, so a non-transient wrapper fails the start after the wait even though the outage was transient.
+
+**Answer (verbatim):**
+
+- "A transient error that lasts past the 40-second lock wait - we should always wrap error with emmett error of the specific type, right?! or what do you mean "original but wrapped"? Wot?"
+- "what f someone doesn't set anything?"
+- "move on please"
+- "Dude, we should do the same error handling as in other places, either throw emmett error as it is or wrap it keeping the internal the one that was thrown, right trying to map code if possible (e.g. for Dumbo/Pongo errrors)"
+- On `mapFrom` keeping the thrown error's own `cause` rather than the thrown error: "Dude, just do what we do atm...", "we have places like that, seriously you need to ask me such things?"
+
+**Decision locked:**
+
+- A thrown lock error that ends the wait goes through `EmmettError.mapFrom`, as the consumer does for processor failures: an `EmmettError` is thrown as it is; any other error becomes an `EmmettError` with its message, stack, `code` and status mapped from its `status` or `errorCode`. Dumbo's transient errors carry `503`, so they stay transient and the consumer's start retry starts the processor again once the database is back. `mapFrom` is used as it is today, keeping the thrown error's own `cause`.
+- A wait that ends on a held lock throws the `EmmettError` naming the processor (Q85).
