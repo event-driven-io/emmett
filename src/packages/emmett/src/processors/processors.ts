@@ -209,8 +209,7 @@ export type MessageProcessor<
    * Resolves once the processor has stored a checkpoint at or past the given
    * one. Resolves immediately when that point was already reached, so it never
    * races an append that has already been processed. Rejects on
-   * {@link WaitOptions.timeout}. On `Scheduler.fixed` the wait moves the
-   * scheduler's clock until it settles.
+   * {@link WaitOptions.timeout}.
    */
   whenProcessed: (
     checkpoint: ProcessorCheckpoint,
@@ -1126,15 +1125,13 @@ export const reactor = <
     };
     checkpointWaiters.add(waiter);
 
-    return scheduler.waitFor(
-      raceWithTimeout(
-        awaiter.wait,
-        options?.timeout,
-        () =>
-          `Processor ${processorId} with instance id ${instanceId} did not process checkpoint ${checkpoint} within ${options!.timeout}ms (last processed checkpoint: ${lastCheckpoint ?? 'none'})`,
-        scheduler,
-      ).finally(() => checkpointWaiters.delete(waiter)),
-    );
+    return raceWithTimeout(
+      awaiter.wait,
+      options?.timeout,
+      () =>
+        `Processor ${processorId} with instance id ${instanceId} did not process checkpoint ${checkpoint} within ${options!.timeout}ms (last processed checkpoint: ${lastCheckpoint ?? 'none'})`,
+      scheduler,
+    ).finally(() => checkpointWaiters.delete(waiter));
   };
 
   const init = async (

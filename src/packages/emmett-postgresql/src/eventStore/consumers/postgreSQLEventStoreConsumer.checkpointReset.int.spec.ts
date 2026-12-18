@@ -7,7 +7,6 @@ import {
   asyncAwaiter,
   type Event,
   type ProcessorCheckpoint,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import { pgEventStoreDriver } from '../../pg';
@@ -68,7 +67,6 @@ void describe.each(postgreSQLConnectionModes)(
       }) as unknown as PostgreSQLProcessorHandlerContext;
 
     void it('rolls back the in-flight batch and stops the consumer without retrying when its checkpoint is reset during handling', async () => {
-      const scheduler = Scheduler.fixed();
       // Given
       const processorId = 'pg-live-reset-rollback';
       const streamId = `orders-${processorId}`;
@@ -93,7 +91,6 @@ void describe.each(postgreSQLConnectionModes)(
       let secondBatchAttempts = 0;
 
       const consumer = postgreSQLEventStoreConsumer<OrderPlaced>({
-        scheduler,
         connectionString,
         pulling: { pullingFrequencyInMs: 20, batchSize: 10 },
       });
@@ -118,7 +115,7 @@ void describe.each(postgreSQLConnectionModes)(
         },
       });
 
-      const run = scheduler.advanceUntil(consumer.start());
+      const run = consumer.start();
       await consumer.whenStarted();
       await consumer.whenProcessed(checkpoint3);
 
@@ -172,12 +169,10 @@ void describe.each(postgreSQLConnectionModes)(
       const checkpoint1: ProcessorCheckpoint = events[0]!.metadata.checkpoint!;
 
       await using firstConsumer = postgreSQLEventStoreConsumer<OrderPlaced>({
-        scheduler: Scheduler.fixed(),
         connectionString,
         pulling: { pullingFrequencyInMs: 20, batchSize: 10 },
       });
       await using secondConsumer = postgreSQLEventStoreConsumer<OrderPlaced>({
-        scheduler: Scheduler.fixed(),
         connectionString,
         pulling: { pullingFrequencyInMs: 20, batchSize: 10 },
       });

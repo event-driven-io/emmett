@@ -3,11 +3,11 @@ import {
   type D1ConnectionPool,
 } from '@event-driven-io/dumbo/cloudflare';
 import {
+  fastPolling,
   assertDeepEqual,
   assertRejects,
   bigIntProcessorCheckpoint,
   type Event,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
@@ -76,11 +76,10 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
     'lets a test append after start and assert once the consumer has caught up',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       // Given
       const processed: GuestStayEvent[] = [];
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: d1EventStoreDriver,
         database,
       });
@@ -117,11 +116,10 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
     'lets a test wait for a specific appended position',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       // Given
       const processed: GuestStayEvent[] = [];
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: d1EventStoreDriver,
         database,
       });
@@ -162,9 +160,8 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
     withDeadline,
     async () => {
       // Given
-      const scheduler = Scheduler.fixed();
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: d1EventStoreDriver,
         database,
       });

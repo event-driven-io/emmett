@@ -1,4 +1,5 @@
 import {
+  fastPolling,
   assertDeepEqual,
   assertEqual,
   assertOk,
@@ -11,7 +12,6 @@ import {
   WorkflowHandler,
   type WorkflowOptions,
   workflowStreamName,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import { MongoClient } from 'mongodb';
 import { v4 as uuid } from 'uuid';
@@ -195,9 +195,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
       const streamName = `shopping_cart-shoppingCart:${uuid()}`;
       const received: ReadEvent<ProductItemAdded>[] = [];
 
-      await using consumer = customStore.consumer({
-        scheduler: Scheduler.fixed(),
-      });
+      await using consumer = customStore.consumer({ pulling: fastPolling });
       consumer.reactor<ProductItemAdded>({
         processorId: uuid(),
         connectionOptions: { client },
@@ -221,12 +219,11 @@ void describe('MongoDB event store consumer with a custom database name', () => 
     'MongoDB reactor appends into the custom database',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-shoppingCart:${uuid()}`;
       const orderStreamName = `order-${uuid()}`;
       await appendProductItem(customStore, streamName);
 
-      await using consumer = customStore.consumer({ scheduler });
+      await using consumer = customStore.consumer({ pulling: fastPolling });
       consumer.reactor<ProductItemAdded>({
         processorId: uuid(),
         connectionOptions: { client },
@@ -241,7 +238,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         stopAfter: isHandledEvent(streamName),
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { actual, expected } = await appendedEvents(
         customStore,
@@ -256,13 +253,12 @@ void describe('MongoDB event store consumer with a custom database name', () => 
     'in-memory reactor on that consumer appends into the custom database',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-shoppingCart:${uuid()}`;
       const orderStreamName = `order-${uuid()}`;
       await appendProductItem(customStore, streamName);
 
       await using consumer = customStore.consumer({
-        scheduler,
+        pulling: fastPolling,
         processors: [
           inMemoryReactor<ProductItemAdded>({
             processorId: uuid(),
@@ -279,7 +275,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         ],
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { actual, expected } = await appendedEvents(
         customStore,
@@ -294,12 +290,11 @@ void describe('MongoDB event store consumer with a custom database name', () => 
     'workflow output lands in the custom database',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid(), uuid()];
       const now = Clock.nowDate();
 
-      await using consumer = customStore.consumer({ scheduler });
+      await using consumer = customStore.consumer({ pulling: fastPolling });
       consumer.workflowProcessor<
         GroupCheckoutInput,
         GroupCheckout,
@@ -324,7 +319,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { events } = await customStore.readStream(
         workflowStreamName({
@@ -371,13 +366,12 @@ void describe('MongoDB event store consumer with a custom database name', () => 
     "checkpoint is in the custom database's emt:processors, not the default database",
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-shoppingCart:${uuid()}`;
       const processorId = uuid();
       const handledCheckpoints: (ProcessorCheckpoint | null | undefined)[] = [];
       await appendProductItem(customStore, streamName);
 
-      await using consumer = customStore.consumer({ scheduler });
+      await using consumer = customStore.consumer({ pulling: fastPolling });
       consumer.reactor<ProductItemAdded>({
         processorId,
         connectionOptions: { client },
@@ -388,7 +382,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         stopAfter: isHandledEvent(streamName),
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const inCustomDatabase = await readProcessorCheckpoint(client, {
         processorId,
@@ -413,13 +407,14 @@ void describe('MongoDB event store consumer with a custom database name', () => 
     'reactor on a custom-database store resumes from its checkpoint in the custom database',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-shoppingCart:${uuid()}`;
       const processorId = uuid();
       const received: ReadEvent<ProductItemAdded>[] = [];
       await appendProductItem(customStore, streamName);
 
-      await using initialConsumer = customStore.consumer({ scheduler });
+      await using initialConsumer = customStore.consumer({
+        pulling: fastPolling,
+      });
       initialConsumer.reactor<ProductItemAdded>({
         processorId,
         connectionOptions: { client },
@@ -427,13 +422,15 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         stopAfter: isHandledEvent(streamName),
       });
 
-      await scheduler.advanceUntil(initialConsumer.start());
+      await initialConsumer.start();
 
       await initialConsumer.close();
 
       await appendProductItem(customStore, streamName);
 
-      await using resumedConsumer = customStore.consumer({ scheduler });
+      await using resumedConsumer = customStore.consumer({
+        pulling: fastPolling,
+      });
       resumedConsumer.reactor<ProductItemAdded>({
         processorId,
         connectionOptions: { client },
@@ -446,7 +443,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
           event.metadata.streamPosition === 2n,
       });
 
-      await scheduler.advanceUntil(resumedConsumer.start());
+      await resumedConsumer.start();
 
       assertDeepEqual(
         [
@@ -471,13 +468,12 @@ void describe('MongoDB event store consumer with a custom database name', () => 
     "projector checkpoint is in the custom database's emt:processors, not the default database",
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-shoppingCart:${uuid()}`;
       const processorId = uuid();
       const handledCheckpoints: (ProcessorCheckpoint | null | undefined)[] = [];
       await appendProductItem(customStore, streamName);
 
-      await using consumer = customStore.consumer({ scheduler });
+      await using consumer = customStore.consumer({ pulling: fastPolling });
       consumer.projector<ProductItemAdded>({
         processorId,
         connectionOptions: { client },
@@ -495,7 +491,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         stopAfter: isHandledEvent(streamName),
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const inCustomDatabase = await readProcessorCheckpoint(client, {
         processorId,
@@ -520,7 +516,6 @@ void describe('MongoDB event store consumer with a custom database name', () => 
     "workflow processor checkpoint is in the custom database's emt:processors, not the default database",
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const groupCheckoutId = uuid();
       const processorId = uuid();
       const inboxCheckpoints: (ProcessorCheckpoint | null | undefined)[] = [];
@@ -532,7 +527,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
             workflowId: groupCheckoutId,
           });
 
-      await using consumer = customStore.consumer({ scheduler });
+      await using consumer = customStore.consumer({ pulling: fastPolling });
       consumer.workflowProcessor<
         GroupCheckoutInput,
         GroupCheckout,
@@ -566,7 +561,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const inCustomDatabase = await readProcessorCheckpoint(client, {
         processorId,
@@ -596,7 +591,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
       const received: ReadEvent<ProductItemAdded>[] = [];
 
       await using consumer = mongoDBEventStoreConsumer({
-        scheduler: Scheduler.fixed(),
+        pulling: fastPolling,
         client,
         storage: customStorage,
       });
@@ -631,12 +626,11 @@ void describe('MongoDB event store consumer with a custom database name', () => 
   );
 
   void it('caller-given processor storage wins', withDeadline, async () => {
-    const scheduler = Scheduler.fixed();
     const streamName = `shopping_cart-shoppingCart:${uuid()}`;
     const orderStreamName = `order-${uuid()}`;
     await appendProductItem(customStore, streamName);
 
-    await using consumer = customStore.consumer({ scheduler });
+    await using consumer = customStore.consumer({ pulling: fastPolling });
     consumer.reactor<ProductItemAdded>({
       processorId: uuid(),
       connectionOptions: { client },
@@ -652,7 +646,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
       stopAfter: isHandledEvent(streamName),
     });
 
-    await scheduler.advanceUntil(consumer.start());
+    await consumer.start();
 
     const { actual, expected } = await appendedEvents(
       otherStore,
@@ -669,13 +663,12 @@ void describe('MongoDB event store consumer with a custom database name', () => 
     'reactor with its own storage and no connection appends through the client of the consumer into its storage',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-shoppingCart:${uuid()}`;
       const orderStreamName = `order-${uuid()}`;
       const sessionClients: MongoClient[] = [];
       await appendProductItem(customStore, streamName);
 
-      await using consumer = customStore.consumer({ scheduler });
+      await using consumer = customStore.consumer({ pulling: fastPolling });
       consumer.reactor<ProductItemAdded>({
         processorId: uuid(),
         storage: otherStorage,
@@ -691,7 +684,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         stopAfter: isHandledEvent(streamName),
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { actual, expected } = await appendedEvents(
         otherStore,
@@ -708,13 +701,12 @@ void describe('MongoDB event store consumer with a custom database name', () => 
     'projector without its own connection stores its checkpoint through the client of the consumer',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-shoppingCart:${uuid()}`;
       const processorId = uuid();
       const handledCheckpoints: (ProcessorCheckpoint | null | undefined)[] = [];
       await appendProductItem(customStore, streamName);
 
-      await using consumer = customStore.consumer({ scheduler });
+      await using consumer = customStore.consumer({ pulling: fastPolling });
       consumer.projector<ProductItemAdded>({
         processorId,
         projection: {
@@ -731,7 +723,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         stopAfter: isHandledEvent(streamName),
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const inCustomDatabase = await readProcessorCheckpoint(client, {
         processorId,
@@ -749,13 +741,12 @@ void describe('MongoDB event store consumer with a custom database name', () => 
   );
 
   void it('caller-given projector storage wins', withDeadline, async () => {
-    const scheduler = Scheduler.fixed();
     const streamName = `shopping_cart-shoppingCart:${uuid()}`;
     const processorId = uuid();
     const handledCheckpoints: (ProcessorCheckpoint | null | undefined)[] = [];
     await appendProductItem(customStore, streamName);
 
-    await using consumer = customStore.consumer({ scheduler });
+    await using consumer = customStore.consumer({ pulling: fastPolling });
     consumer.projector<ProductItemAdded>({
       processorId,
       connectionOptions: { client },
@@ -774,7 +765,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
       stopAfter: isHandledEvent(streamName),
     });
 
-    await scheduler.advanceUntil(consumer.start());
+    await consumer.start();
 
     const inOtherDatabase = await readProcessorCheckpoint(client, {
       processorId,
@@ -799,7 +790,6 @@ void describe('MongoDB event store consumer with a custom database name', () => 
     'caller-given workflow processor storage wins',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid()];
       const now = Clock.nowDate();
@@ -808,7 +798,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         workflowId: groupCheckoutId,
       });
 
-      await using consumer = customStore.consumer({ scheduler });
+      await using consumer = customStore.consumer({ pulling: fastPolling });
       consumer.workflowProcessor<
         GroupCheckoutInput,
         GroupCheckout,
@@ -834,7 +824,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { events } = await otherStore.readStream(workflowStream);
       const { events: inCustomDatabase } =
@@ -892,12 +882,11 @@ void describe('MongoDB event store consumer with a custom database name', () => 
     'built changeStreamReactor keeps its own storage',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-shoppingCart:${uuid()}`;
       const orderStreamName = `order-${uuid()}`;
       await appendProductItem(customStore, streamName);
 
-      await using consumer = customStore.consumer({ scheduler });
+      await using consumer = customStore.consumer({ pulling: fastPolling });
       consumer.reactor(
         changeStreamReactor<ProductItemAdded>({
           processorId: uuid(),
@@ -915,7 +904,7 @@ void describe('MongoDB event store consumer with a custom database name', () => 
         }),
       );
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { actual, expected } = await appendedEvents(
         otherStore,

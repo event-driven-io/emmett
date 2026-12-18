@@ -1,4 +1,5 @@
 import {
+  fastPolling,
   assertEqual,
   assertFalse,
   assertRejects,
@@ -13,7 +14,6 @@ import {
   type MessageSource,
   type RecordedMessage,
   type WorkflowOptions,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import { MongoClient } from 'mongodb';
 import { v4 as uuid } from 'uuid';
@@ -112,7 +112,7 @@ void describe('mongoDB event store consumer', () => {
     const handled: NumberRecorded[] = [];
 
     await using consumer = mongoDBEventStoreConsumer<NumberRecorded>({
-      scheduler: Scheduler.fixed(),
+      pulling: fastPolling,
       connectionString,
       source,
       until: { noMessagesLeft: true },
@@ -137,7 +137,7 @@ void describe('mongoDB event store consumer', () => {
     const { source, wasClosed } = borrowedSource([messageAt(1)]);
 
     await using consumer = mongoDBEventStoreConsumer<NumberRecorded>({
-      scheduler: Scheduler.fixed(),
+      pulling: fastPolling,
       connectionString,
       source,
       until: { noMessagesLeft: true },
@@ -162,6 +162,7 @@ void describe('mongoDB event store consumer', () => {
       eachMessage: () => {},
     });
     await using consumer = mongoDBEventStoreConsumer<NumberRecorded>({
+      pulling: fastPolling,
       connectionString,
       source,
     });
@@ -299,7 +300,9 @@ void describe('mongoDB event store consumer created by the event store', () => {
   void it('returns a strongly typed MongoDB consumer', async () => {
     await using eventStore = getMongoDBEventStore({ connectionString });
 
-    const consumer: MongoDBEventStoreConsumer = eventStore.consumer();
+    const consumer: MongoDBEventStoreConsumer = eventStore.consumer({
+      pulling: fastPolling,
+    });
 
     assertEqual('function', typeof consumer.reactor);
     assertEqual('function', typeof consumer.projector);
@@ -309,15 +312,14 @@ void describe('mongoDB event store consumer created by the event store', () => {
   void it('returns a NEW consumer instance on each call', async () => {
     await using eventStore = getMongoDBEventStore({ connectionString });
 
-    const first = eventStore.consumer();
-    const second = eventStore.consumer();
+    const first = eventStore.consumer({ pulling: fastPolling });
+    const second = eventStore.consumer({ pulling: fastPolling });
 
     assertFalse(first === second);
     assertFalse(first.consumerId === second.consumerId);
   });
 
   void it('forwards the store clock to consumers even when clock is undefined and lets consumer options override it', async () => {
-    const scheduler = Scheduler.fixed();
     const failure = new TransientError('Lost');
     let storeNow = 1_000;
     await using eventStore = getMongoDBEventStore({
@@ -339,7 +341,7 @@ void describe('mongoDB event store consumer created by the event store', () => {
 
     let inheritedAttempts = 0;
     const inheritedConsumer = eventStore.consumer({
-      scheduler,
+      pulling: fastPolling,
       clock: undefined,
       processors: [
         failingInitProcessor(() => {
@@ -359,16 +361,13 @@ void describe('mongoDB event store consumer created by the event store', () => {
       },
     });
 
-    await assertRejects(
-      scheduler.advanceUntil(inheritedConsumer.start()),
-      failure,
-    );
+    await assertRejects(inheritedConsumer.start(), failure);
     assertEqual(3, inheritedAttempts);
 
     let overrideNow = 1_000;
     let overrideAttempts = 0;
     const overrideConsumer = eventStore.consumer({
-      scheduler,
+      pulling: fastPolling,
       clock: { now: () => overrideNow },
       processors: [
         failingInitProcessor(() => {
@@ -388,10 +387,7 @@ void describe('mongoDB event store consumer created by the event store', () => {
       },
     });
 
-    await assertRejects(
-      scheduler.advanceUntil(overrideConsumer.start()),
-      failure,
-    );
+    await assertRejects(overrideConsumer.start(), failure);
     assertEqual(2, overrideAttempts);
   });
 });

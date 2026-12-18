@@ -3,6 +3,7 @@ import {
   assertDeepEqual,
   assertEqual,
   assertFalse,
+  assertRejects,
   assertTrue,
 } from '../testing';
 import { asyncAwaiter } from './promises';
@@ -213,57 +214,61 @@ void describe('Scheduler', () => {
       assertEqual('Failed', (error as Error).message);
     });
 
-    void it('waits for work by moving time to each due task until the work settles', async () => {
+    void it('advances to the next pending task and runs it', async () => {
       const clock = Clock.fixed(startedAt);
       const scheduler = Scheduler.fixed(clock);
-      const done = new Promise<string>((resolve) =>
-        scheduler.schedule(() => resolve('done'), 100),
-      );
-
-      const result = await scheduler.waitFor(done);
-
-      assertEqual('done', result);
-      assertEqual(startedAt + 100, clock.now());
-    });
-
-    void it('waits for work without moving time when time moves only by hand', async () => {
-      const clock = Clock.fixed(startedAt);
-      const scheduler = Scheduler.fixed(clock, { autoAdvance: false });
-      const done = new Promise<void>((resolve) =>
-        scheduler.schedule(resolve, 100),
-      );
-      let settled = false;
-      const waited = scheduler.waitFor(done).then(() => {
-        settled = true;
-      });
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      assertFalse(settled);
-      assertEqual(startedAt, clock.now());
-
-      await scheduler.advanceBy(100);
-      await waited;
-
-      assertTrue(settled);
-    });
-
-    void it('stops moving time once the inner of two nested waits settled', async () => {
-      const clock = Clock.fixed(startedAt);
-      const scheduler = Scheduler.fixed(clock);
-      let laterRan = false;
-      const done = new Promise<void>((resolve) =>
-        scheduler.schedule(resolve, 100),
-      );
+      const ranAt: number[] = [];
       scheduler.schedule(() => {
-        laterRan = true;
-      }, 150);
+        ranAt.push(clock.now() - startedAt);
+      }, 300);
+      scheduler.schedule(() => {
+        ranAt.push(clock.now() - startedAt);
+      }, 100);
 
-      await scheduler.advanceUntil(scheduler.waitFor(done));
-
-      assertFalse(laterRan);
+      assertTrue(await scheduler.advanceToNext());
+      assertDeepEqual([100], ranAt);
       assertEqual(startedAt + 100, clock.now());
+
+      assertTrue(await scheduler.advanceToNext());
+      assertDeepEqual([100, 300], ranAt);
+      assertEqual(startedAt + 300, clock.now());
+
+      assertFalse(await scheduler.advanceToNext());
     });
 
-    void it('runs each task once when two waits move time at the same time', async () => {
+    void it('rejects concurrent advance calls instead of interleaving them', async () => {
+      const scheduler = Scheduler.fixed();
+      scheduler.schedule(() => {}, 100);
+
+      const first = scheduler.advanceBy(100);
+      await assertRejects(scheduler.advanceBy(100), (error: Error) =>
+        error.message.includes('already advancing'),
+      );
+      await assertRejects(scheduler.advanceToNext(), (error: Error) =>
+        error.message.includes('already advancing'),
+      );
+      await assertRejects(
+        scheduler.advanceUntil(Promise.resolve()),
+        (error: Error) => error.message.includes('already advancing'),
+      );
+      await first;
+    });
+
+    void it('rejects when advanceUntil exceeds its step limit on a self-rescheduling task', async () => {
+      const scheduler = Scheduler.fixed();
+      const repeat = () => {
+        scheduler.schedule(repeat, 10);
+      };
+      scheduler.schedule(repeat, 10);
+      const neverSettles = new Promise<void>(() => {});
+
+      await assertRejects(
+        scheduler.advanceUntil(neverSettles, { maxSteps: 5 }),
+        (error: Error) => error.message.includes('exceeded 5 steps'),
+      );
+    });
+
+    void it('runs each task once when two advanceUntil waits run at the same time', async () => {
       const scheduler = Scheduler.fixed();
       let runs = 0;
       scheduler.schedule(() => {
@@ -276,7 +281,10 @@ void describe('Scheduler', () => {
         scheduler.schedule(resolve, 100),
       );
 
-      await Promise.all([scheduler.waitFor(first), scheduler.waitFor(second)]);
+      await Promise.all([
+        scheduler.advanceUntil(first),
+        scheduler.advanceUntil(second),
+      ]);
 
       assertEqual(1, runs);
     });
@@ -346,12 +354,6 @@ void describe('Scheduler', () => {
       await laterRan.wait;
 
       assertDeepEqual(['later'], runs);
-    });
-
-    void it('waits for work as it is', async () => {
-      const result = await Scheduler.system.waitFor(Promise.resolve('done'));
-
-      assertEqual('done', result);
     });
 
     const timersKeepingProcessAlive = () =>

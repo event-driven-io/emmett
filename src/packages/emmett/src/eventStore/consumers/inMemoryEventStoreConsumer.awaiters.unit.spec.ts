@@ -43,7 +43,7 @@ void describe('waiting for an in-memory consumer to catch up in a test', () => {
 
       await eventStore.appendToStream(`guestStay-${guestId}`, events);
 
-      await consumer.whenCaughtUp();
+      await scheduler.advanceUntil(consumer.whenCaughtUp());
 
       // Then
       const { events: stored } = await eventStore.readStream<GuestStayEvent>(
@@ -85,7 +85,9 @@ void describe('waiting for an in-memory consumer to catch up in a test', () => {
         events,
       );
 
-      await consumer.whenProcessed(appendResult.lastEventGlobalPosition);
+      await scheduler.advanceUntil(
+        consumer.whenProcessed(appendResult.lastEventGlobalPosition),
+      );
 
       // Then
       const { events: stored } = await eventStore.readStream<GuestStayEvent>(
@@ -120,70 +122,12 @@ void describe('waiting for an in-memory consumer to catch up in a test', () => {
       // When
       await assertRejects(
         // When
-        consumer.whenProcessed(bigIntProcessorCheckpoint(9_999_999_999n), {
-          timeout: 200,
-        }),
+        scheduler.advanceUntil(
+          consumer.whenProcessed(bigIntProcessorCheckpoint(9_999_999_999n), {
+            timeout: 200,
+          }),
+        ),
       );
-    },
-  );
-  void it(
-    'catches up on a fixed scheduler without the test moving time',
-    withDeadline,
-    async () => {
-      const scheduler = Scheduler.fixed();
-      await using eventStore = getInMemoryEventStore();
-      const processed: GuestStayEvent[] = [];
-      await using consumer = eventStore.consumer({ scheduler });
-      consumer.reactor<GuestStayEvent>({
-        processorId: uuid(),
-        eachMessage: (event) => {
-          processed.push(event);
-        },
-      });
-      const guestId = uuid();
-
-      void consumer.start();
-      await consumer.whenStarted();
-      await eventStore.appendToStream(`guestStay-${guestId}`, [
-        { type: 'GuestCheckedIn', data: { guestId } },
-      ]);
-      await consumer.whenCaughtUp();
-
-      const { events: stored } = await eventStore.readStream<GuestStayEvent>(
-        `guestStay-${guestId}`,
-      );
-      assertDeepEqual(stored, processed);
-    },
-  );
-
-  void it(
-    'runs until no messages are left on a fixed scheduler without the test moving time',
-    withDeadline,
-    async () => {
-      const scheduler = Scheduler.fixed();
-      await using eventStore = getInMemoryEventStore();
-      const guestId = uuid();
-      await eventStore.appendToStream(`guestStay-${guestId}`, [
-        { type: 'GuestCheckedIn', data: { guestId } },
-      ]);
-      const processed: GuestStayEvent[] = [];
-      await using consumer = eventStore.consumer({
-        scheduler,
-        stopWhen: { noMessagesLeft: true },
-      });
-      consumer.reactor<GuestStayEvent>({
-        processorId: uuid(),
-        eachMessage: (event) => {
-          processed.push(event);
-        },
-      });
-
-      await consumer.start();
-
-      const { events: stored } = await eventStore.readStream<GuestStayEvent>(
-        `guestStay-${guestId}`,
-      );
-      assertDeepEqual(stored, processed);
     },
   );
 });

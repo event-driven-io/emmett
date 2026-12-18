@@ -7,12 +7,12 @@ import {
 } from '@event-driven-io/dumbo';
 import { pgDumboDriver, type PgPool } from '@event-driven-io/dumbo/pg';
 import {
+  fastPolling,
   assertDeepEqual,
   assertEqual,
   assertFalse,
   assertRejects,
   assertTrue,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import { getPostgreSQLStartedContainer } from '@event-driven-io/emmett-testcontainers/postgresql';
 import type { Readable } from 'stream';
@@ -135,7 +135,7 @@ void describe('PostgreSQL event store used by a database role that cannot create
         });
         await store
           .consumer<ProductItemAdded>({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             includeAsyncProjections: true,
             stopWhen: { noMessagesLeft: true },
           })
@@ -177,7 +177,7 @@ void describe('PostgreSQL event store used by a database role that cannot create
         await assertRejects(
           store
             .consumer<ProductItemAdded>({
-              scheduler: Scheduler.fixed(),
+              pulling: fastPolling,
               includeAsyncProjections: true,
               stopWhen: { noMessagesLeft: true },
             })
@@ -325,7 +325,7 @@ void describe('PostgreSQL event store used by a database role that cannot create
     store: ReturnType<typeof getPostgreSQLEventStore>,
   ) => {
     await using consumer = store.consumer<ProductItemAdded>({
-      scheduler: Scheduler.fixed(),
+      pulling: fastPolling,
       includeAsyncProjections: true,
     });
 

@@ -685,6 +685,67 @@ void describe('Processor lock', () => {
       assertEqual(1, lock.renewCalls);
     });
 
+    void it('does not notify onLockRenewed or schedule another renewal when closed while renewal is in flight', async () => {
+      const scheduler = Scheduler.fixed();
+      const renewStarted = asyncAwaiter<void>();
+      const finishRenew = asyncAwaiter<boolean>();
+      let notified = false;
+      const lock = renewingLock(() => {
+        renewStarted.resolve();
+        return finishRenew.wait;
+      });
+
+      const processor = reactor<TestEvent, TestMetadata>({
+        processorId: uuid(),
+        scheduler,
+        lock: { lock },
+        hooks: {
+          onLockRenewed: () => {
+            notified = true;
+            return Promise.resolve();
+          },
+        },
+        eachMessage: () => {},
+      });
+
+      await processor.start();
+      await scheduler.advanceBy(1_000);
+      await renewStarted.wait;
+
+      await processor.close();
+      finishRenew.resolve(true);
+      await scheduler.advanceBy(5_000);
+
+      assertFalse(notified);
+      assertEqual(1, lock.renewCalls);
+      assertEqual(0, scheduler.countPending());
+    });
+
+    void it('resets the lock renewal timer when storing a checkpoint', async () => {
+      const scheduler = Scheduler.fixed();
+      const lock = renewingLock();
+
+      await using processor = reactor<TestEvent, TestMetadata>({
+        processorId: uuid(),
+        scheduler,
+        checkpoints: inMemoryCheckpointer<TestEvent, TestMetadata>(),
+        lock: { lock },
+        eachMessage: () => {},
+      });
+
+      await processor.start();
+      await scheduler.advanceBy(999);
+      assertEqual(0, lock.renewCalls);
+
+      await processor.handle([testMessage(1)], {});
+
+      await scheduler.advanceBy(999);
+      assertEqual(0, lock.renewCalls);
+
+      await scheduler.advanceBy(1);
+      assertEqual(1, lock.renewCalls);
+    });
+
     void it('stops only the processor whose lock another instance took over, while its sibling keeps receiving messages', async () => {
       const scheduler = Scheduler.fixed();
       const takenOverProcessorId = uuid();

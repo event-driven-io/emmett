@@ -1560,6 +1560,54 @@ void describe('Processors', () => {
         `Expected the wait to fail with EmmettError after close, got: ${String(outcome)}`,
       );
     });
+
+    void it('rejects whenProcessed only once the exact timeout elapses', async () => {
+      const scheduler = Scheduler.fixed();
+      await using processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => {},
+        checkpoints: positionCheckpointer(),
+        scheduler,
+      });
+      await processor.start();
+
+      let settled = false;
+      const wait = processor.whenProcessed(bigIntProcessorCheckpoint(1n), {
+        timeout: 50,
+      });
+      const rejected = assertRejects(wait, (error: EmmettError) => {
+        settled = true;
+        return error instanceof EmmettError;
+      });
+
+      await scheduler.advanceBy(49);
+      assertFalse(settled);
+
+      await scheduler.advanceBy(1);
+      await rejected;
+      assertTrue(settled);
+    });
+
+    void it('cancels the timeout timer when whenProcessed resolves before the timeout', async () => {
+      const scheduler = Scheduler.fixed();
+      await using processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => {},
+        checkpoints: positionCheckpointer(),
+        scheduler,
+      });
+      await processor.start();
+
+      const wait = processor.whenProcessed(bigIntProcessorCheckpoint(1n), {
+        timeout: 50,
+      });
+      assertEqual(1, scheduler.countPending());
+
+      await processor.handle([recordedEvent(1n)], {});
+      await wait;
+
+      assertEqual(0, scheduler.countPending());
+    });
   });
 
   void describe('skipping and stopping from a reactor', () => {

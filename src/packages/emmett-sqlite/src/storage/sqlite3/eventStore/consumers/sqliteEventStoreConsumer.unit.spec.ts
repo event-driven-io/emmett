@@ -1,5 +1,6 @@
 import { InMemorySQLiteDatabase } from '@event-driven-io/dumbo/sqlite3';
 import {
+  fastPolling,
   assertDeepEqual,
   assertEqual,
   inMemoryMessageSource,
@@ -9,7 +10,6 @@ import {
   type MessageSource,
   type ReadEventMetadataWithGlobalPosition,
   type RecordedMessage,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
 import { describe, it } from 'vitest';
@@ -82,7 +82,6 @@ void describe('SQLite event store consumer with injected message source', () => 
   };
 
   void it('handles messages read from the injected source', async () => {
-    const scheduler = Scheduler.fixed();
     const { source, messages } = injectedSource();
     const result: GuestStayEvent[] = [];
 
@@ -90,7 +89,7 @@ void describe('SQLite event store consumer with injected message source', () => 
       GuestStayEvent,
       typeof sqlite3EventStoreDriver
     >({
-      scheduler,
+      pulling: fastPolling,
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       source,
@@ -110,14 +109,13 @@ void describe('SQLite event store consumer with injected message source', () => 
   });
 
   void it('does NOT close the injected source when consumer is closed', async () => {
-    const scheduler = Scheduler.fixed();
     const { source, closes } = injectedSource();
 
     await using consumer = sqliteEventStoreConsumer<
       GuestStayEvent,
       typeof sqlite3EventStoreDriver
     >({
-      scheduler,
+      pulling: fastPolling,
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       source,
@@ -146,6 +144,7 @@ void describe('SQLite event store consumer with injected message source', () => 
       GuestStayEvent,
       typeof sqlite3EventStoreDriver
     >({
+      pulling: fastPolling,
       driver: sqlite3EventStoreDriver,
       fileName: InMemorySQLiteDatabase,
       source,
@@ -164,7 +163,9 @@ void describe('SQLite event store consumer with injected message source', () => 
       fileName: InMemorySQLiteDatabase,
     });
 
-    const consumer: SQLiteEventStoreConsumer = eventStore.consumer();
+    const consumer: SQLiteEventStoreConsumer = eventStore.consumer({
+      pulling: fastPolling,
+    });
 
     assertEqual('function', typeof consumer.projector);
     assertEqual('function', typeof consumer.reactor);

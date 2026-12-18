@@ -1,4 +1,4 @@
-import { EmmettTelemetryNaming, Scheduler } from '@event-driven-io/emmett';
+import { fastPolling, EmmettTelemetryNaming } from '@event-driven-io/emmett';
 import type { DurableObjectStorage } from '@cloudflare/workers-types';
 import {
   cloudflareDurableObjectSQLitePool,
@@ -836,7 +836,6 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
   });
 
   void it('should keep processor checkpoints in the configured schema', async () => {
-    const scheduler = Scheduler.fixed();
     const productItem: PricedProductItem = {
       productId: '123',
       quantity: 10,
@@ -850,7 +849,7 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
     ]);
 
     await using consumer = eventStore.consumer<ShoppingCartEvent>({
-      scheduler,
+      pulling: fastPolling,
       stopWhen: { noMessagesLeft: true },
     });
     consumer.reactor({

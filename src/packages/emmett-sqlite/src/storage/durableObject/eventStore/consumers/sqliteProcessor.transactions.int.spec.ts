@@ -1,13 +1,13 @@
 import type { DurableObjectStorage } from '@cloudflare/workers-types';
 import { cloudflareDurableObjectSQLitePool } from '@event-driven-io/dumbo/cloudflare';
 import {
+  fastPolling,
   assertEqual,
   assertTrue,
   Clock,
   WorkflowHandler,
   type WorkflowOptions,
   workflowStreamName,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -90,14 +90,13 @@ void describe('SQLite processor transaction handling', () => {
     'gives every processor a message store bound to its own transaction',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       // Given
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid()];
       const now = Clock.nowDate();
 
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: durableObjectEventStoreDriver,
         storage,
       });
@@ -143,7 +142,7 @@ void describe('SQLite processor transaction handling', () => {
         },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       // Then
       assertEqual(1, reactorMessageStores.length);

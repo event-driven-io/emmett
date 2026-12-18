@@ -16,6 +16,7 @@ import {
   type D1ConnectionPool,
 } from '@event-driven-io/dumbo/cloudflare';
 import {
+  fastPolling,
   assertEqual,
   assertFalse,
   assertRejects,
@@ -24,7 +25,6 @@ import {
   EmmettError,
   inMemoryReactor,
   type Event,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
@@ -384,13 +384,12 @@ void describe('SQLite projection schema', () => {
     'creates no projection tables in projector initialization when the consumer skips migrations',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       await using store = eventStore({ schema: { autoMigration: 'None' } });
 
       await store.schema.migrate();
 
       const consumer = store.consumer<ProductItemAdded>({
-        scheduler,
+        pulling: fastPolling,
         stopWhen: { noMessagesLeft: true },
         schema: { autoMigration: 'None' },
       });
@@ -409,13 +408,12 @@ void describe('SQLite projection schema', () => {
     'creates no projection tables in projector initialization when the event store skips migrations',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       await using store = eventStore({ schema: { autoMigration: 'None' } });
 
       await store.schema.migrate();
 
       const consumer = store.consumer<ProductItemAdded>({
-        scheduler,
+        pulling: fastPolling,
         stopWhen: { noMessagesLeft: true },
       });
       consumer.projector({
@@ -438,6 +436,7 @@ void describe('SQLite projection schema', () => {
       await store.schema.migrate();
 
       const consumer = store.consumer<ProductItemAdded>({
+        pulling: fastPolling,
         stopWhen: { noMessagesLeft: true },
         schema: { autoMigration: 'EnsureMigrated' },
       });
@@ -459,7 +458,6 @@ void describe('SQLite projection schema', () => {
     'projects events with the async projections registered on the event store',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       await using store = eventStore({
         schema: { autoMigration: 'None' },
         projections: [
@@ -473,7 +471,7 @@ void describe('SQLite projection schema', () => {
       ]);
 
       await using consumer = store.consumer<ProductItemAdded>({
-        scheduler,
+        pulling: fastPolling,
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
       });
@@ -502,6 +500,7 @@ void describe('SQLite projection schema', () => {
       });
 
       const consumer = store.consumer<ProductItemAdded>({
+        pulling: fastPolling,
         includeAsyncProjections: true,
       });
 
@@ -525,6 +524,7 @@ void describe('SQLite projection schema', () => {
       assertThrows(
         () =>
           store.consumer<ProductItemAdded>({
+            pulling: fastPolling,
             includeAsyncProjections: true,
             processors: [sqliteProjector({ projection })],
           }),
@@ -537,7 +537,6 @@ void describe('SQLite projection schema', () => {
     'projects events once when the user registers the event store async projection in the consumer',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const projection = shoppingCartProjection(collectionName);
       await using store = eventStore({
         schema: { autoMigration: 'None' },
@@ -550,7 +549,7 @@ void describe('SQLite projection schema', () => {
       ]);
 
       const consumer = store.consumer<ProductItemAdded>({
-        scheduler,
+        pulling: fastPolling,
         stopWhen: { noMessagesLeft: true },
       });
       consumer.projector({ projection });
@@ -574,7 +573,6 @@ void describe('SQLite projection schema', () => {
     'does not run the event store async projections when the consumer does not include them',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       await using store = eventStore({
         schema: { autoMigration: 'None' },
         projections: [
@@ -588,7 +586,7 @@ void describe('SQLite projection schema', () => {
       ]);
 
       const consumer = store.consumer<ProductItemAdded>({
-        scheduler,
+        pulling: fastPolling,
         stopWhen: { noMessagesLeft: true },
       });
       consumer.reactor({
@@ -613,7 +611,6 @@ void describe('SQLite projection schema', () => {
     'runs the event store async projections next to the processors passed to the consumer when it includes them',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       await using store = eventStore({
         schema: { autoMigration: 'None' },
         projections: [
@@ -627,7 +624,7 @@ void describe('SQLite projection schema', () => {
       ]);
 
       await using consumer = store.consumer<ProductItemAdded>({
-        scheduler,
+        pulling: fastPolling,
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
         processors: [
@@ -852,9 +849,8 @@ void describe('SQLite projection schema', () => {
         await using store = eventStore({
           schema: { migrations: [createSettings()] },
         });
-        const scheduler = Scheduler.fixed();
         const consumer = store.consumer({
-          scheduler,
+          pulling: fastPolling,
           stopWhen: { noMessagesLeft: true },
           schema: { autoMigration },
         });
@@ -1024,9 +1020,8 @@ void describe('SQLite projection schema', () => {
             ],
           },
         });
-        const scheduler = Scheduler.fixed();
         const consumer = store.consumer({
-          scheduler,
+          pulling: fastPolling,
           stopWhen: { noMessagesLeft: true },
           schema: { autoMigration },
         });

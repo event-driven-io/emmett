@@ -1,5 +1,6 @@
 import type { EmmettError } from '@event-driven-io/emmett';
 import {
+  fastPolling,
   assertDeepEqual,
   assertEqual,
   assertFails,
@@ -16,7 +17,6 @@ import {
   isTransientError,
   type MessageProcessor,
   type ReadEvent,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import type { EventStoreDBClient } from '@eventstore/db-client';
 import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
@@ -59,6 +59,7 @@ void describe('EventStoreDB event store consumer', () => {
 
   void it('creates not-started consumer for the specified connection string', async () => {
     await using consumer = eventStoreDBEventStoreConsumer({
+      pulling: fastPolling,
       connectionString,
       processors: [dummyProcessor],
     });
@@ -69,6 +70,7 @@ void describe('EventStoreDB event store consumer', () => {
   void it('runs the init and close hooks it was given', async () => {
     const calls: string[] = [];
     await using consumer = eventStoreDBEventStoreConsumer({
+      pulling: fastPolling,
       connectionString,
       processors: [dummyProcessor],
       hooks: {
@@ -94,6 +96,7 @@ void describe('EventStoreDB event store consumer', () => {
     {
       await using store = getEventStoreDBEventStore(eventStoreDB.getClient());
       const consumer = store.consumer({
+        pulling: fastPolling,
         processors: [dummyProcessor],
         hooks: {
           onClose: () => {
@@ -112,6 +115,7 @@ void describe('EventStoreDB event store consumer', () => {
     const connectionStringToNotExistingDB =
       'esdb://not-existing:2113?tls=false';
     await using consumer = eventStoreDBEventStoreConsumer({
+      pulling: fastPolling,
       connectionString: connectionStringToNotExistingDB,
       processors: [dummyProcessor],
     });
@@ -122,7 +126,7 @@ void describe('EventStoreDB event store consumer', () => {
   void describe('created consumer', () => {
     void it('subscribes to existing event store', async () => {
       await using consumer = eventStoreDBEventStoreConsumer({
-        scheduler: Scheduler.fixed(),
+        pulling: fastPolling,
         connectionString,
         processors: [dummyProcessor],
       });
@@ -133,12 +137,11 @@ void describe('EventStoreDB event store consumer', () => {
     });
 
     void it('fails to start after the configured retries if connection string targets not existing EventStoreDB database', async () => {
-      const scheduler = Scheduler.fixed();
       const retried: unknown[] = [];
       const connectionStringToNotExistingDB =
         'esdb://not-existing:2113?tls=false';
       await using consumerToNotExistingServer = eventStoreDBEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         connectionString: connectionStringToNotExistingDB,
         processors: [dummyProcessor],
         resilience: {
@@ -152,21 +155,20 @@ void describe('EventStoreDB event store consumer', () => {
         },
       });
       await assertThrowsAsync(
-        () => scheduler.advanceUntil(consumerToNotExistingServer.start()),
+        () => consumerToNotExistingServer.start(),
         isTransientError,
       );
       assertEqual(2, retried.length);
     });
 
     void it('fails to start if there are no processors', async () => {
-      const scheduler = Scheduler.fixed();
       await using consumerToNotExistingServer = eventStoreDBEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         connectionString,
         processors: [],
       });
       await assertThrowsAsync<EmmettError>(
-        () => scheduler.advanceUntil(consumerToNotExistingServer.start()),
+        () => consumerToNotExistingServer.start(),
         (error) => {
           return (
             error.message ===
@@ -178,7 +180,7 @@ void describe('EventStoreDB event store consumer', () => {
 
     void it('started resolves after successful start', async () => {
       await using startedConsumer = eventStoreDBEventStoreConsumer({
-        scheduler: Scheduler.fixed(),
+        pulling: fastPolling,
         connectionString,
         processors: [dummyProcessor],
       });
@@ -190,7 +192,7 @@ void describe('EventStoreDB event store consumer', () => {
 
     void it('started rejects if there are no processors', async () => {
       await using consumerWithoutProcessors = eventStoreDBEventStoreConsumer({
-        scheduler: Scheduler.fixed(),
+        pulling: fastPolling,
         connectionString,
         processors: [],
       });
@@ -210,6 +212,7 @@ void describe('EventStoreDB event store consumer', () => {
 
     void it(`stopping not started consumer doesn't fail`, async () => {
       await using consumer = eventStoreDBEventStoreConsumer({
+        pulling: fastPolling,
         connectionString,
         processors: [dummyProcessor],
       });
@@ -221,6 +224,7 @@ void describe('EventStoreDB event store consumer', () => {
 
     void it(`stopping not started consumer is idempotent`, async () => {
       await using consumer = eventStoreDBEventStoreConsumer({
+        pulling: fastPolling,
         connectionString,
         processors: [dummyProcessor],
       });
@@ -235,6 +239,7 @@ void describe('EventStoreDB event store consumer', () => {
   void describe('started consumer', () => {
     void it('stops started consumer', async () => {
       await using consumer = eventStoreDBEventStoreConsumer({
+        pulling: fastPolling,
         connectionString,
         processors: [dummyProcessor],
       });
@@ -267,14 +272,13 @@ void describe('EventStoreDB event store consumer', () => {
     afterAll(() => eventStore.close());
 
     void it('catches up with events appended before it was started', async () => {
-      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-${uuid()}`;
       const { lastEventGlobalPosition } = await eventStore.appendToStream(
         streamName,
         summaryEvents,
       );
 
-      await using consumer = eventStore.consumer({ scheduler });
+      await using consumer = eventStore.consumer({ pulling: fastPolling });
       consumer.projector<ShoppingCartSummaryEvent>({
         processorId: uuid(),
         projection: shoppingCartsSummaryProjection,
@@ -283,7 +287,7 @@ void describe('EventStoreDB event store consumer', () => {
           event.metadata.globalPosition === lastEventGlobalPosition,
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertMatches(
         {
@@ -296,7 +300,10 @@ void describe('EventStoreDB event store consumer', () => {
     });
 
     void it('leaves the event store usable after the consumer is closed', async () => {
-      const consumer = eventStore.consumer({ processors: [dummyProcessor] });
+      const consumer = eventStore.consumer({
+        pulling: fastPolling,
+        processors: [dummyProcessor],
+      });
       await consumer.close();
 
       const streamName = `shopping_cart-${uuid()}`;
@@ -308,9 +315,8 @@ void describe('EventStoreDB event store consumer', () => {
     });
 
     void it('returns distinct consumers with separate checkpoints', async () => {
-      const scheduler = Scheduler.fixed();
-      const first = eventStore.consumer({ scheduler });
-      const second = eventStore.consumer({ scheduler: Scheduler.fixed() });
+      const first = eventStore.consumer({ pulling: fastPolling });
+      const second = eventStore.consumer({ pulling: fastPolling });
 
       assertNotEqual(first.consumerId, second.consumerId);
 
@@ -343,7 +349,7 @@ void describe('EventStoreDB event store consumer', () => {
         await second.close();
       });
 
-      firstPromise = scheduler.advanceUntil(first.start());
+      firstPromise = first.start();
       void second.start();
       await Promise.all([first.whenStarted(), second.whenStarted()]);
 
