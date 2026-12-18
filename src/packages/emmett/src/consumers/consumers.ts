@@ -27,7 +27,7 @@ import {
   mergeObservability,
 } from '../observability';
 import type { Clock } from '../utils/clock';
-import type { Scheduler } from '../utils/scheduler';
+import { Scheduler } from '../utils/scheduler';
 import { FusionStreams } from '../streaming';
 import {
   withSourceBehaviours,
@@ -268,6 +268,9 @@ export const consumer = <
   WorkflowProcessorFactory
 > => {
   const { batchSize, batchDeadlineInMs, hooks, until } = options;
+  const scheduler = options.scheduler ?? Scheduler.system;
+  const stopsOnItsOwn =
+    until?.noMessagesLeft === true || until?.caughtUp === true;
   const source = withSourceBehaviours(options.source, options.behaviours);
 
   const processors: NonNullable<typeof options.processors> = [];
@@ -491,7 +494,7 @@ export const consumer = <
       return isRunning;
     },
     processors,
-    whenStarted: (): Promise<void> => startedAwaiter.wait,
+    whenStarted: (): Promise<void> => scheduler.waitFor(startedAwaiter.wait),
     whenProcessed: (position, waitOptions): Promise<void> =>
       Promise.all(
         processors.map((p) => p.whenProcessed(position, waitOptions)),
@@ -693,7 +696,7 @@ export const consumer = <
                     processorCount: () =>
                       processors.filter((p) => p.isActive).length,
                   },
-                  fetch,
+                  () => scheduler.whileBusy(fetch),
                 ),
               onReadStarted: ({ from }) => {
                 readTrace = collector.traceRead(lifecycleContext(), {
@@ -742,10 +745,7 @@ export const consumer = <
               break;
             }
 
-            if (
-              caughtUp &&
-              (until?.noMessagesLeft === true || until?.caughtUp === true)
-            ) {
+            if (caughtUp && stopsOnItsOwn) {
               controller.abort();
               break;
             }
@@ -788,7 +788,7 @@ export const consumer = <
         }
       })();
 
-      return start;
+      return stopsOnItsOwn ? scheduler.waitFor(start) : start;
     },
     stop,
     close,

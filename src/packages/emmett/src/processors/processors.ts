@@ -1125,13 +1125,15 @@ export const reactor = <
     };
     checkpointWaiters.add(waiter);
 
-    return raceWithTimeout(
-      awaiter.wait,
-      options?.timeout,
-      () =>
-        `Processor ${processorId} with instance id ${instanceId} did not process checkpoint ${checkpoint} within ${options!.timeout}ms (last processed checkpoint: ${lastCheckpoint ?? 'none'})`,
-      scheduler,
-    ).finally(() => checkpointWaiters.delete(waiter));
+    return scheduler.waitFor(
+      raceWithTimeout(
+        awaiter.wait,
+        options?.timeout,
+        () =>
+          `Processor ${processorId} with instance id ${instanceId} did not process checkpoint ${checkpoint} within ${options!.timeout}ms (last processed checkpoint: ${lastCheckpoint ?? 'none'})`,
+        scheduler,
+      ).finally(() => checkpointWaiters.delete(waiter)),
+    );
   };
 
   const init = async (
