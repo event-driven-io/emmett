@@ -2,6 +2,7 @@ import {
   assertEqual,
   assertRejects,
   asyncAwaiter,
+  Scheduler,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
 import { afterAll, beforeAll, describe, it } from 'vitest';
@@ -65,7 +66,7 @@ void describe('PostgreSQLEventStore on process shutdown', () => {
       },
     });
 
-    const consumer = eventStore.consumer();
+    const consumer = eventStore.consumer({ scheduler: Scheduler.fixed() });
     consumer.reactor<ShoppingCartEvent>({
       processorId: uuid(),
       eachMessage: () => {},

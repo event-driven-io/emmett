@@ -76,11 +76,12 @@ void describe.each(postgreSQLConnectionModes)(
       await database?.close();
     });
 
-    const sourceWithoutMessages = () =>
+    const sourceWithoutMessages = (scheduler: Scheduler) =>
       pollingMessageSource<
         OrderPlaced,
         RecordedMessageMetadataWithGlobalPosition
       >({
+        scheduler,
         readBatch: () => ({
           messages: [],
           currentCheckpoint: null,
@@ -93,14 +94,16 @@ void describe.each(postgreSQLConnectionModes)(
       processorId: string;
       lockTimeoutSeconds: number;
       clock: FixedClock;
-      source?: ReturnType<typeof sourceWithoutMessages>;
+      source?: typeof sourceWithoutMessages;
     }) => {
+      const scheduler = Scheduler.fixed();
       const replicaB = postgreSQLEventStoreConsumer<OrderPlaced>({
         driver: pgEventStoreDriver,
         connectionString: database.connectionString,
         pool,
         clock: options.clock,
-        source: options.source,
+        scheduler,
+        source: options.source?.(scheduler),
       });
       onTestFinished(() => replicaB.close());
       replicaB.reactor({
@@ -117,7 +120,8 @@ void describe.each(postgreSQLConnectionModes)(
       const scheduler = Scheduler.fixed();
       const replicaB = postgreSQLEventStoreConsumer<OrderPlaced>({
         connectionString: database.connectionString,
-        source: sourceWithoutMessages(),
+        scheduler,
+        source: sourceWithoutMessages(scheduler),
       });
       replicaB.reactor({
         processorId,
@@ -151,7 +155,8 @@ void describe.each(postgreSQLConnectionModes)(
           driver: pgEventStoreDriver,
           connectionString: database.connectionString,
           pool,
-          source: sourceWithoutMessages(),
+          scheduler: schedulerA,
+          source: sourceWithoutMessages(schedulerA),
           clock: clockA,
           observability,
         });
@@ -173,11 +178,11 @@ void describe.each(postgreSQLConnectionModes)(
             processorId,
             lockTimeoutSeconds,
             clock: clockB,
-            source: sourceWithoutMessages(),
+            source: sourceWithoutMessages,
           });
           await schedulerA.advanceBy((lockTimeoutSeconds * 1000) / 3);
 
-          await run;
+          await schedulerA.advanceUntil(run);
           return processor.isActive;
         })
         // Then
@@ -200,6 +205,7 @@ void describe.each(postgreSQLConnectionModes)(
       const orderId = uuid();
       const lockTimeoutSeconds = 30;
       const clock = Clock.fixed();
+      const schedulerA = Scheduler.fixed();
       const checkpointPaused =
         EventStoreBehaviours.pausesBeforeTheNextCheckpoint();
 
@@ -213,6 +219,7 @@ void describe.each(postgreSQLConnectionModes)(
         connectionString: database.connectionString,
         pool,
         clock,
+        scheduler: schedulerA,
         behaviours: [checkpointPaused],
       });
       const processorA = replicaA.reactor({
@@ -227,7 +234,7 @@ void describe.each(postgreSQLConnectionModes)(
       });
 
       const runA = replicaA.start();
-      await checkpointPaused.reached;
+      await schedulerA.advanceUntil(checkpointPaused.reached);
 
       // When
       clock.advanceBy(lockTimeoutSeconds * 1000 + 1);
@@ -239,7 +246,7 @@ void describe.each(postgreSQLConnectionModes)(
       await replicaB.whenProcessed(lastEventGlobalPosition);
 
       checkpointPaused.resume();
-      await runA;
+      await schedulerA.advanceUntil(runA);
 
       // Then
       const projected = await pool.execute.query<{ order_id: string }>(
@@ -270,6 +277,7 @@ void describe.each(postgreSQLConnectionModes)(
         driver: pgEventStoreDriver,
         connectionString: database.connectionString,
         pool,
+        scheduler: Scheduler.fixed(),
       });
       consumer.reactor({
         processorId,
@@ -296,9 +304,11 @@ void describe.each(postgreSQLConnectionModes)(
       const processorId = `competing-${uuid()}`;
       await using owner = postgreSQLEventStoreConsumer<OrderPlaced>({
         connectionString: database.connectionString,
+        scheduler: Scheduler.fixed(),
       });
       await using competitor = postgreSQLEventStoreConsumer<OrderPlaced>({
         connectionString: database.connectionString,
+        scheduler: Scheduler.fixed(),
       });
       owner.reactor({ processorId, eachMessage: () => {} });
       competitor.reactor({
@@ -322,9 +332,11 @@ void describe.each(postgreSQLConnectionModes)(
     void it('holds no advisory locks while Replica B waits to retry the processor lock Replica A holds', async () => {
       // Given
       const processorId = `waiting-${uuid()}`;
+      const schedulerA = Scheduler.fixed();
       const replicaA = postgreSQLEventStoreConsumer<OrderPlaced>({
         connectionString: database.connectionString,
-        source: sourceWithoutMessages(),
+        scheduler: schedulerA,
+        source: sourceWithoutMessages(schedulerA),
       });
       onTestFinished(() => replicaA.close());
       replicaA.reactor({ processorId, eachMessage: () => {} });
@@ -352,6 +364,7 @@ void describe.each(postgreSQLConnectionModes)(
         driver: pgEventStoreDriver,
         connectionString: database.connectionString,
         pool,
+        scheduler: Scheduler.fixed(),
       });
       onTestFinished(() => replicaA.close());
       replicaA.reactor({ processorId, eachMessage: () => {} });
@@ -382,7 +395,8 @@ void describe.each(postgreSQLConnectionModes)(
       const renewed = asyncAwaiter();
       const replicaA = postgreSQLEventStoreConsumer<OrderPlaced>({
         connectionString: database.connectionString,
-        source: sourceWithoutMessages(),
+        scheduler: schedulerA,
+        source: sourceWithoutMessages(schedulerA),
       });
       onTestFinished(() => replicaA.close());
       const processorA = replicaA.reactor({
@@ -414,9 +428,11 @@ void describe.each(postgreSQLConnectionModes)(
     void it('lets Replica B acquire the processor lock on its next attempt after Replica A released it while Replica B waited', async () => {
       // Given
       const processorId = `waiting-${uuid()}`;
+      const schedulerA = Scheduler.fixed();
       const replicaA = postgreSQLEventStoreConsumer<OrderPlaced>({
         connectionString: database.connectionString,
-        source: sourceWithoutMessages(),
+        scheduler: schedulerA,
+        source: sourceWithoutMessages(schedulerA),
       });
       replicaA.reactor({ processorId, eachMessage: () => {} });
       void replicaA.start();

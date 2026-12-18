@@ -2,6 +2,7 @@ import {
   assertDeepEqual,
   assertRejects,
   type Event,
+  Scheduler,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
@@ -58,6 +59,7 @@ void describe('waiting for a PostgreSQL consumer to catch up in a test', () => {
       // Given
       const processed: GuestStayEvent[] = [];
       await using consumer = postgreSQLEventStoreConsumer({
+        scheduler: Scheduler.fixed(),
         connectionString,
       });
       consumer.reactor<GuestStayEvent>({
@@ -96,6 +98,7 @@ void describe('waiting for a PostgreSQL consumer to catch up in a test', () => {
       // Given
       const processed: GuestStayEvent[] = [];
       await using consumer = postgreSQLEventStoreConsumer({
+        scheduler: Scheduler.fixed(),
         connectionString,
       });
       consumer.reactor<GuestStayEvent>({
@@ -136,6 +139,7 @@ void describe('waiting for a PostgreSQL consumer to catch up in a test', () => {
     async () => {
       // Given
       await using consumer = postgreSQLEventStoreConsumer({
+        scheduler: Scheduler.fixed(),
         connectionString,
       });
       consumer.reactor<GuestStayEvent>({

@@ -1,4 +1,4 @@
-import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
+import { EmmettTelemetryNaming, Scheduler } from '@event-driven-io/emmett';
 import { ObservabilitySpec } from '@event-driven-io/almanac';
 import {
   assertDeepEqual,
@@ -102,6 +102,7 @@ void describe('MongoDB event store started consumer', () => {
 
   void describe('eachMessage', () => {
     void it(`handles events SEQUENTIALLY`, { timeout: 30000 }, async () => {
+      const scheduler = Scheduler.fixed();
       // Given
       const guestId = uuid();
       const otherGuestId = uuid();
@@ -124,6 +125,7 @@ void describe('MongoDB event store started consumer', () => {
 
       // When
       await using consumer = mongoDBEventStoreConsumer({
+        scheduler,
         connectionString,
         processors: [
           inMemoryReactor<NumberRecorded>({
@@ -143,7 +145,7 @@ void describe('MongoDB event store started consumer', () => {
         clientOptions: { directConnection: true },
       });
 
-      await consumer.start();
+      await scheduler.advanceUntil(consumer.start());
 
       const { events: stored } =
         await eventStore.readStream<NumberRecorded>(streamName);
@@ -160,6 +162,7 @@ void describe('MongoDB event store started consumer', () => {
       `stops processing on unhandled error in handler`,
       { timeout: 1500000 },
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const otherGuestId = uuid();
@@ -192,6 +195,7 @@ void describe('MongoDB event store started consumer', () => {
 
         // When
         await using consumer = mongoDBEventStoreConsumer({
+          scheduler,
           connectionString,
           processors: [
             inMemoryReactor<NumberRecorded>({
@@ -218,7 +222,7 @@ void describe('MongoDB event store started consumer', () => {
           clientOptions: { directConnection: true },
         });
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         const { events: stored } =
           await eventStore.readStream<NumberRecorded>(streamName);
@@ -230,6 +234,7 @@ void describe('MongoDB event store started consumer', () => {
     );
 
     void it(`handles all events`, withDeadline, async () => {
+      const scheduler = Scheduler.fixed();
       // Given
       const guestId = uuid();
       const otherGuestId = uuid();
@@ -252,6 +257,7 @@ void describe('MongoDB event store started consumer', () => {
 
       // When
       await using consumer = mongoDBEventStoreConsumer({
+        scheduler,
         connectionString,
         processors: [
           inMemoryReactor<GuestStayEvent>({
@@ -272,7 +278,7 @@ void describe('MongoDB event store started consumer', () => {
         clientOptions: { directConnection: true },
       });
 
-      await consumer.start();
+      await scheduler.advanceUntil(consumer.start());
 
       const { events: stored } =
         await eventStore.readStream<GuestStayEvent>(streamName);
@@ -303,6 +309,7 @@ void describe('MongoDB event store started consumer', () => {
 
         // When
         await using consumer = mongoDBEventStoreConsumer({
+          scheduler: Scheduler.fixed(),
           connectionString,
           clientOptions: { directConnection: true },
           processors: [
@@ -336,6 +343,7 @@ void describe('MongoDB event store started consumer', () => {
       'handles ONLY events AFTER provided checkpoint',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const otherGuestId = uuid();
@@ -355,6 +363,7 @@ void describe('MongoDB event store started consumer', () => {
         // First, capture the checkpoint of the last initial event
         let startCheckpoint: ProcessorCheckpoint | undefined;
         await using captureConsumer = mongoDBEventStoreConsumer({
+          scheduler,
           connectionString,
           clientOptions: { directConnection: true },
           processors: [
@@ -375,7 +384,7 @@ void describe('MongoDB event store started consumer', () => {
           ],
         });
 
-        await captureConsumer.start();
+        await scheduler.advanceUntil(captureConsumer.start());
 
         await captureConsumer.close();
 
@@ -386,6 +395,7 @@ void describe('MongoDB event store started consumer', () => {
 
         // When
         await using consumer = mongoDBEventStoreConsumer({
+          scheduler: Scheduler.fixed(),
           connectionString,
           clientOptions: { directConnection: true },
           processors: [
@@ -443,6 +453,7 @@ void describe('MongoDB event store started consumer', () => {
 
         // When
         await using consumer = mongoDBEventStoreConsumer({
+          scheduler: Scheduler.fixed(),
           connectionString,
           clientOptions: { directConnection: true },
           processors: [
@@ -477,6 +488,7 @@ void describe('MongoDB event store started consumer', () => {
       'handles only new events when CURRENT position is stored for a new consumer',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const otherGuestId = uuid();
@@ -501,6 +513,7 @@ void describe('MongoDB event store started consumer', () => {
 
         // When - first consumer catches up with CURRENT and persists checkpoint
         await using consumer = mongoDBEventStoreConsumer({
+          scheduler,
           connectionString,
           clientOptions: { directConnection: true },
         });
@@ -519,13 +532,14 @@ void describe('MongoDB event store started consumer', () => {
           },
         });
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         await consumer.close();
 
         result = [];
 
         await using newConsumer = mongoDBEventStoreConsumer({
+          scheduler: Scheduler.fixed(),
           connectionString,
           clientOptions: { directConnection: true },
         });
@@ -584,6 +598,7 @@ void describe('MongoDB event store started consumer', () => {
 
         // When
         await using consumer = mongoDBEventStoreConsumer({
+          scheduler: Scheduler.fixed(),
           connectionString,
           clientOptions: { directConnection: true },
           processors: [
@@ -634,6 +649,7 @@ void describe('MongoDB event store started consumer', () => {
 
         // When
         await using consumer = mongoDBEventStoreConsumer({
+          scheduler: Scheduler.fixed(),
           connectionString,
           clientOptions: { directConnection: true },
           processors: [
@@ -692,6 +708,7 @@ void describe('MongoDB event store started consumer', () => {
         >[] = [];
 
         await using consumer = mongoDBEventStoreConsumer({
+          scheduler: Scheduler.fixed(),
           connectionString,
           clientOptions: { directConnection: true },
           processors: [
@@ -760,6 +777,7 @@ void describe('MongoDB event store started consumer', () => {
         >[] = [];
 
         await using consumer = mongoDBEventStoreConsumer({
+          scheduler: Scheduler.fixed(),
           connectionString,
           clientOptions: { directConnection: true },
           processors: [
@@ -820,6 +838,7 @@ void describe('MongoDB event store started consumer', () => {
         >[] = [];
 
         await using consumer = mongoDBEventStoreConsumer({
+          scheduler: Scheduler.fixed(),
           connectionString,
           clientOptions: { directConnection: true },
         });
@@ -931,6 +950,7 @@ void describe('MongoDB event store started consumer', () => {
         };
 
         await using firstConsumer = mongoDBEventStoreConsumer({
+          scheduler: Scheduler.fixed(),
           connectionString,
           clientOptions: { directConnection: true },
         });
@@ -956,6 +976,7 @@ void describe('MongoDB event store started consumer', () => {
 
         // Run 2: process events appended while stopped
         await using secondConsumer = mongoDBEventStoreConsumer({
+          scheduler: Scheduler.fixed(),
           connectionString,
           clientOptions: { directConnection: true },
         });
@@ -1028,6 +1049,7 @@ void describe('MongoDB event store started consumer', () => {
           >[] = [];
 
           await using firstConsumer = mongoDBEventStoreConsumer({
+            scheduler: Scheduler.fixed(),
             connectionString,
             clientOptions: { directConnection: true },
           });
@@ -1053,6 +1075,7 @@ void describe('MongoDB event store started consumer', () => {
           await firstConsumer.close();
 
           await using secondConsumer = mongoDBEventStoreConsumer({
+            scheduler: Scheduler.fixed(),
             connectionString,
             clientOptions: { directConnection: true },
           });
@@ -1136,6 +1159,7 @@ void describe('MongoDB event store started consumer', () => {
           };
 
           await using firstConsumer = mongoDBEventStoreConsumer({
+            scheduler: Scheduler.fixed(),
             connectionString,
             clientOptions: { directConnection: true },
           });
@@ -1159,6 +1183,7 @@ void describe('MongoDB event store started consumer', () => {
           await firstConsumer.close();
 
           await using secondConsumer = mongoDBEventStoreConsumer({
+            scheduler: Scheduler.fixed(),
             connectionString,
             clientOptions: { directConnection: true },
           });
@@ -1205,6 +1230,7 @@ void describe('MongoDB event store started consumer', () => {
       'handles ONLY events matching canHandle filter',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const otherGuestId = uuid();
@@ -1224,6 +1250,7 @@ void describe('MongoDB event store started consumer', () => {
 
         // When
         await using consumer = mongoDBEventStoreConsumer({
+          scheduler,
           connectionString,
           clientOptions: { directConnection: true },
           processors: [
@@ -1243,7 +1270,7 @@ void describe('MongoDB event store started consumer', () => {
           ],
         });
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         // Then - should only have GuestCheckedIn events, not GuestCheckedOut
         const { events: stored } =
@@ -1262,6 +1289,7 @@ void describe('MongoDB event store started consumer', () => {
         'resumes each processor from its own checkpoint while retaining messages',
         withDeadline,
         async () => {
+          const scheduler = Scheduler.fixed();
           const guestId = uuid();
           const streamName = `guestStay-${guestId}`;
           const resumedProcessorId = uuid();
@@ -1278,6 +1306,7 @@ void describe('MongoDB event store started consumer', () => {
           await eventStore.appendToStream(streamName, [initialEvent]);
 
           await using initialConsumer = mongoDBEventStoreConsumer({
+            scheduler,
             connectionString,
             clientOptions: { directConnection: true },
           });
@@ -1293,7 +1322,7 @@ void describe('MongoDB event store started consumer', () => {
             eachMessage: () => undefined,
           });
 
-          await initialConsumer.start();
+          await scheduler.advanceUntil(initialConsumer.start());
 
           await initialConsumer.close();
 
@@ -1308,6 +1337,7 @@ void describe('MongoDB event store started consumer', () => {
             MongoDBChangeStreamMessageMetadata
           >[] = [];
           await using consumer = mongoDBEventStoreConsumer({
+            scheduler,
             connectionString,
             clientOptions: { directConnection: true },
           });
@@ -1341,7 +1371,7 @@ void describe('MongoDB event store started consumer', () => {
             },
           });
 
-          await consumer.start();
+          await scheduler.advanceUntil(consumer.start());
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1383,6 +1413,7 @@ void describe('MongoDB event store started consumer', () => {
             >[],
           ) => {
             const consumer = mongoDBEventStoreConsumer({
+              scheduler: Scheduler.fixed(),
               connectionString,
               clientOptions: { directConnection: true },
             });
@@ -1442,6 +1473,7 @@ void describe('MongoDB event store started consumer', () => {
         'new consumer with same processorId resumes despite startFrom BEGINNING after graceful stop',
         withDeadline,
         async () => {
+          const scheduler = Scheduler.fixed();
           const processorId = uuid();
           const guestId = uuid();
           const streamName = `guestStay-${guestId}`;
@@ -1451,6 +1483,7 @@ void describe('MongoDB event store started consumer', () => {
           ]);
 
           await using consumer1 = mongoDBEventStoreConsumer({
+            scheduler,
             connectionString,
             clientOptions: { directConnection: true },
           });
@@ -1467,7 +1500,7 @@ void describe('MongoDB event store started consumer', () => {
             eachMessage: () => {},
           });
 
-          await consumer1.start();
+          await scheduler.advanceUntil(consumer1.start());
 
           await consumer1.close();
 
@@ -1482,6 +1515,7 @@ void describe('MongoDB event store started consumer', () => {
           >[] = [];
 
           await using consumer2 = mongoDBEventStoreConsumer({
+            scheduler,
             connectionString,
             clientOptions: { directConnection: true },
           });
@@ -1500,7 +1534,7 @@ void describe('MongoDB event store started consumer', () => {
             },
           });
 
-          await consumer2.start();
+          await scheduler.advanceUntil(consumer2.start());
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
           assertDeepEqual(
@@ -1516,6 +1550,7 @@ void describe('MongoDB event store started consumer', () => {
         'does not flood END processor when mixed with BEGINNING processor in one consumer',
         withDeadline,
         async () => {
+          const scheduler = Scheduler.fixed();
           // Given
           const guestId = uuid();
           const otherGuestId = uuid();
@@ -1543,6 +1578,7 @@ void describe('MongoDB event store started consumer', () => {
 
           // When
           await using consumer = mongoDBEventStoreConsumer({
+            scheduler,
             connectionString,
             clientOptions: { directConnection: true },
             processors: [
@@ -1618,6 +1654,7 @@ void describe('MongoDB event store started consumer', () => {
     const appendedThroughConsumerStore = async (options: {
       consumer: (
         store: MongoDBEventStore,
+        scheduler: Scheduler,
       ) => MongoDBEventStoreConsumer<GuestStayEvent>;
       reactorConnection?: (
         client: MongoClient,
@@ -1646,7 +1683,8 @@ void describe('MongoDB event store started consumer', () => {
         },
       });
 
-      await using consumer = options.consumer(store);
+      const scheduler = Scheduler.fixed();
+      await using consumer = options.consumer(store, scheduler);
       consumer.reactor<GuestStayEvent>({
         processorId: uuid(),
         connectionOptions: options.reactorConnection?.(client),
@@ -1664,7 +1702,7 @@ void describe('MongoDB event store started consumer', () => {
           event.metadata.streamPosition === 1n,
       });
 
-      await consumer.start();
+      await scheduler.advanceUntil(consumer.start());
 
       const { events } =
         await eventStore.readStream<GuestStayEvent>(orderStreamName);
@@ -1684,7 +1722,7 @@ void describe('MongoDB event store started consumer', () => {
       async () => {
         const { committed, orderStreamName } =
           await appendedThroughConsumerStore({
-            consumer: (store) => store.consumer(),
+            consumer: (store, scheduler) => store.consumer({ scheduler }),
           });
 
         assertDeepEqual([orderStreamName], committed);
@@ -1697,7 +1735,7 @@ void describe('MongoDB event store started consumer', () => {
       async () => {
         const { committed, orderStreamName } =
           await appendedThroughConsumerStore({
-            consumer: (store) => store.consumer(),
+            consumer: (store, scheduler) => store.consumer({ scheduler }),
             reactorConnection: (client) => ({ client }),
           });
 
@@ -1711,8 +1749,9 @@ void describe('MongoDB event store started consumer', () => {
       async () => {
         const { committed, orderStreamName } =
           await appendedThroughConsumerStore({
-            consumer: (messageStore) =>
+            consumer: (messageStore, scheduler) =>
               mongoDBEventStoreConsumer({
+                scheduler,
                 connectionString,
                 clientOptions: { directConnection: true },
                 messageStore,
@@ -1733,8 +1772,9 @@ void describe('MongoDB event store started consumer', () => {
       async () => {
         const { committed, appended, guestId, sessionConnections } =
           await appendedThroughConsumerStore({
-            consumer: (messageStore) =>
+            consumer: (messageStore, scheduler) =>
               mongoDBEventStoreConsumer({
+                scheduler,
                 connectionString,
                 clientOptions: { directConnection: true },
                 messageStore,
@@ -1766,6 +1806,7 @@ void describe('MongoDB event store started consumer', () => {
       "MongoDB reactor appends through the session's message store",
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const guestId = uuid();
         const streamName = `guestStay-${guestId}`;
         const orderStreamName = `order-${uuid()}`;
@@ -1774,6 +1815,7 @@ void describe('MongoDB event store started consumer', () => {
         ]);
 
         await using consumer = mongoDBEventStoreConsumer({
+          scheduler,
           connectionString,
           clientOptions: { directConnection: true },
         });
@@ -1796,7 +1838,7 @@ void describe('MongoDB event store started consumer', () => {
             event.metadata.streamPosition === 1n,
         });
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         const { actual, handled } = await appendedThroughMessageStore(
           eventStore,
@@ -1825,6 +1867,7 @@ void describe('MongoDB event store started consumer', () => {
       'MongoDB reactor created with its own client gets the session client and message store from that client',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const reactorDatabase = sharedMongoDBDatabase();
         await using reactorClient = new MongoClient(
           reactorDatabase.connectionString,
@@ -1845,6 +1888,7 @@ void describe('MongoDB event store started consumer', () => {
         ]);
 
         await using consumer = mongoDBEventStoreConsumer({
+          scheduler,
           connectionString,
           clientOptions: { directConnection: true },
         });
@@ -1865,7 +1909,7 @@ void describe('MongoDB event store started consumer', () => {
             event.metadata.streamPosition === 1n,
         });
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         const { actual, handled } = await appendedThroughMessageStore(
           reactorStore,
@@ -1899,6 +1943,7 @@ void describe('MongoDB event store started consumer', () => {
       'MongoDB reactor connected to another server appends there, not to the server of the consumer',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const reactorServerConnectionString = inject(
           'otherMongoDBServerConnectionString',
         );
@@ -1915,6 +1960,7 @@ void describe('MongoDB event store started consumer', () => {
         ]);
 
         await using consumer = mongoDBEventStoreConsumer({
+          scheduler,
           connectionString,
           clientOptions: { directConnection: true },
         });
@@ -1937,7 +1983,7 @@ void describe('MongoDB event store started consumer', () => {
             event.metadata.streamPosition === 1n,
         });
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         const { events: onConsumerServer } =
           await eventStore.readStream<GuestStayEvent>(orderStreamName);
@@ -1974,18 +2020,20 @@ void describe('MongoDB event store started consumer', () => {
       'processor lifecycle logs and spans reach the configured observability',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const processorId = uuid();
         const reactor = await reactorStoppingAfterAppended(processorId);
 
         await given((observability) =>
           mongoDBEventStoreConsumer({
+            scheduler,
             connectionString,
             processors: [reactor],
             clientOptions: { directConnection: true },
             observability,
           }),
         )
-          .when((consumer) => consumer.start())
+          .when((consumer) => scheduler.advanceUntil(consumer.start()))
           .then(({ spans }) => {
             spans
               .hasSingleSpanNamed(EmmettSpans.processor.start.operation)
@@ -2011,6 +2059,7 @@ void describe('MongoDB event store started consumer', () => {
       'a consumer with no observability configured logs nothing',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const reactor = await reactorStoppingAfterAppended(uuid());
         const outputs = [
           vi.spyOn(console, 'log').mockImplementation(() => {}),
@@ -2025,12 +2074,13 @@ void describe('MongoDB event store started consumer', () => {
         onTestFinished(() => outputs.forEach((o) => o.mockRestore()));
 
         await using consumer = mongoDBEventStoreConsumer({
+          scheduler,
           connectionString,
           processors: [reactor],
           clientOptions: { directConnection: true },
         });
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         const calls = outputs.reduce((sum, o) => sum + o.mock.calls.length, 0);
 
@@ -2054,6 +2104,7 @@ void describe('MongoDB event store started consumer', () => {
     const handleAppended = async (
       storage: MongoDBEventStoreStorageOptions,
       streamNames: string[],
+      scheduler: Scheduler,
     ) => {
       const store = storeWith(storage);
       const appended = new Map<string, bigint>();
@@ -2069,6 +2120,7 @@ void describe('MongoDB event store started consumer', () => {
       const handled = new Set<string>();
       return given((observability) => {
         const consumer = mongoDBEventStoreConsumer({
+          scheduler,
           connectionString,
           clientOptions: { directConnection: true },
           storage,
@@ -2094,14 +2146,17 @@ void describe('MongoDB event store started consumer', () => {
       'records the collection on the batch and message spans of a store that keeps all streams in one collection',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const databaseName = `emmett_${uuid().replaceAll('-', '')}`;
 
         await (
-          await handleAppended({ type: 'SINGLE_COLLECTION', databaseName }, [
-            `shopping_cart:${uuid()}`,
-          ])
+          await handleAppended(
+            { type: 'SINGLE_COLLECTION', databaseName },
+            [`shopping_cart:${uuid()}`],
+            scheduler,
+          )
         )
-          .when((consumer) => consumer.start())
+          .when((consumer) => scheduler.advanceUntil(consumer.start()))
           .then(({ spans }) => {
             spans
               .haveSpansNamed(`${S.processor.handle.operation} guest-summary`)
@@ -2119,15 +2174,17 @@ void describe('MongoDB event store started consumer', () => {
       'records no destination on the batch and message spans of a store with a collection per stream type',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const databaseName = `emmett_${uuid().replaceAll('-', '')}`;
 
         await (
           await handleAppended(
             { type: 'COLLECTION_PER_STREAM_TYPE', databaseName },
             [`shopping_cart:${uuid()}`, `orders:${uuid()}`],
+            scheduler,
           )
         )
-          .when((consumer) => consumer.start())
+          .when((consumer) => scheduler.advanceUntil(consumer.start()))
           .then(({ spans }) => {
             spans
               .haveSpansNamed(`${S.processor.handle.operation} guest-summary`)
@@ -2146,6 +2203,7 @@ void describe('MongoDB event store started consumer', () => {
       'records no processor lag, because its checkpoint is a change stream resume token',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const databaseName = `emmett_${uuid().replaceAll('-', '')}`;
 
         const store = storeWith({ type: 'SINGLE_COLLECTION', databaseName });
@@ -2158,6 +2216,7 @@ void describe('MongoDB event store started consumer', () => {
 
         await given((observability) => {
           const consumer = mongoDBEventStoreConsumer({
+            scheduler,
             connectionString,
             clientOptions: { directConnection: true },
             storage: { type: 'SINGLE_COLLECTION', databaseName },
@@ -2174,7 +2233,7 @@ void describe('MongoDB event store started consumer', () => {
           return consumer;
         })
           .when(async (consumer, { meter }) => {
-            const running = consumer.start();
+            const running = scheduler.advanceUntil(consumer.start());
             await reached.wait;
             await meter.collect();
             const gauges = meter.gauges.map((gauge) => gauge.name);

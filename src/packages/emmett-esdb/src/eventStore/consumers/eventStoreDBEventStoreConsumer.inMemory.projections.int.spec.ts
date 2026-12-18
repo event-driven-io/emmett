@@ -12,6 +12,7 @@ import {
   inMemorySingleStreamProjection,
   projection,
   type ReadEvent,
+  Scheduler,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
 import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
@@ -54,6 +55,7 @@ void describe('EventStoreDB event store started consumer', () => {
       'handles all events appended to event store BEFORE projector was started',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const shoppingCartId = `shoppingCart:${uuid()}`;
         const streamName = `shopping_cart-${shoppingCartId}`;
@@ -78,11 +80,12 @@ void describe('EventStoreDB event store started consumer', () => {
         // When
         await using consumer =
           eventStoreDBEventStoreConsumer<ShoppingCartSummaryEvent>({
+            scheduler,
             connectionString,
             processors: [inMemoryProcessor],
           });
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
@@ -111,6 +114,7 @@ void describe('EventStoreDB event store started consumer', () => {
         });
         await using consumer =
           eventStoreDBEventStoreConsumer<ShoppingCartSummaryEvent>({
+            scheduler: Scheduler.fixed(),
             connectionString,
             processors: [inMemoryProcessor],
           });
@@ -186,6 +190,7 @@ void describe('EventStoreDB event store started consumer', () => {
 
         await using consumer =
           eventStoreDBEventStoreConsumer<ShoppingCartSummaryEvent>({
+            scheduler: Scheduler.fixed(),
             connectionString,
             processors: [inMemoryProcessor],
           });
@@ -243,6 +248,7 @@ void describe('EventStoreDB event store started consumer', () => {
 
         await using consumer =
           eventStoreDBEventStoreConsumer<ShoppingCartSummaryEvent>({
+            scheduler: Scheduler.fixed(),
             connectionString,
             processors: [inMemoryProcessor],
           });
@@ -272,6 +278,7 @@ void describe('EventStoreDB event store started consumer', () => {
       'handles only new events when CURRENT position is stored for restarted consumer',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const shoppingCartId = `shoppingCart:${uuid()}`;
         const streamName = `shopping_cart-${shoppingCartId}`;
@@ -299,12 +306,15 @@ void describe('EventStoreDB event store started consumer', () => {
 
         await using consumer =
           eventStoreDBEventStoreConsumer<ShoppingCartSummaryEvent>({
+            scheduler,
             connectionString,
             processors: [inMemoryProcessor],
           });
 
         // When
-        let consumerPromise: Promise<void> | undefined = consumer.start();
+        let consumerPromise: Promise<void> | undefined = scheduler.advanceUntil(
+          consumer.start(),
+        );
         await consumer.whenCaughtUp();
         await consumer.stop();
         await consumerPromise;
@@ -313,7 +323,7 @@ void describe('EventStoreDB event store started consumer', () => {
           await consumerPromise;
         });
 
-        consumerPromise = consumer.start();
+        consumerPromise = scheduler.advanceUntil(consumer.start());
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, events);
@@ -365,6 +375,7 @@ void describe('EventStoreDB event store started consumer', () => {
 
         await using consumer =
           eventStoreDBEventStoreConsumer<ShoppingCartSummaryEvent>({
+            scheduler: Scheduler.fixed(),
             connectionString,
             processors: [inMemoryProcessor],
           });
@@ -376,6 +387,7 @@ void describe('EventStoreDB event store started consumer', () => {
         await consumer.close();
 
         await using newConsumer = eventStoreDBEventStoreConsumer({
+          scheduler: Scheduler.fixed(),
           connectionString,
           processors: [inMemoryProcessor],
         });
@@ -406,6 +418,7 @@ void describe('EventStoreDB event store started consumer', () => {
     `in-memory reactor appends through the session's message store`,
     withDeadline,
     async () => {
+      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-shoppingCart:${uuid()}`;
       const orderStreamName = `order-${uuid()}`;
       const { lastEventGlobalPosition } = await eventStore.appendToStream(
@@ -433,11 +446,12 @@ void describe('EventStoreDB event store started consumer', () => {
       });
 
       await using consumer = eventStoreDBEventStoreConsumer({
+        scheduler,
         connectionString,
         processors: [inMemoryProcessor],
       });
 
-      await consumer.start();
+      await scheduler.advanceUntil(consumer.start());
 
       const {
         events: [handled],
@@ -482,6 +496,7 @@ void describe('EventStoreDB event store started consumer', () => {
     'in-memory projector created through the consumer sees the session client',
     withDeadline,
     async () => {
+      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-shoppingCart:${uuid()}`;
       const { lastEventGlobalPosition } = await eventStore.appendToStream(
         streamName,
@@ -492,7 +507,10 @@ void describe('EventStoreDB event store started consumer', () => {
       const client = eventStoreDB.getClient();
       const seenClients: unknown[] = [];
 
-      await using consumer = eventStoreDBEventStoreConsumer({ client });
+      await using consumer = eventStoreDBEventStoreConsumer({
+        scheduler,
+        client,
+      });
       consumer.projector<ProductItemAdded>({
         processorId: uuid(),
         projection: projection<ProductItemAdded>({
@@ -509,7 +527,7 @@ void describe('EventStoreDB event store started consumer', () => {
           event.metadata.globalPosition === lastEventGlobalPosition,
       });
 
-      await consumer.start();
+      await scheduler.advanceUntil(consumer.start());
 
       assertEqual(1, seenClients.length);
       assertEqual(client, seenClients[0]);
@@ -520,6 +538,7 @@ void describe('EventStoreDB event store started consumer', () => {
     `in-memory reactor on the event store's consumer appends through that event store`,
     withDeadline,
     async () => {
+      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-shoppingCart:${uuid()}`;
       const orderStreamName = `order-${uuid()}`;
       const appendedMessageId = uuid();
@@ -560,10 +579,11 @@ void describe('EventStoreDB event store started consumer', () => {
       });
 
       await using consumer = storeWithContextGenerator.consumer({
+        scheduler,
         processors: [inMemoryProcessor],
       });
 
-      await consumer.start();
+      await scheduler.advanceUntil(consumer.start());
 
       const {
         events: [stored],

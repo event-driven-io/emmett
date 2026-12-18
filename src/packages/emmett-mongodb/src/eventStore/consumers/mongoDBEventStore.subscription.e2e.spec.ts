@@ -8,6 +8,7 @@ import {
   type Closeable,
   ProcessorCheckpoint,
   STREAM_DOES_NOT_EXIST,
+  Scheduler,
 } from '@event-driven-io/emmett';
 import { MongoClient, type Collection } from 'mongodb';
 import { v4 as uuid, v4 } from 'uuid';
@@ -42,6 +43,7 @@ void describe('MongoDBEventStore subscription', () => {
   let consumer: MongoDBEventStoreConsumer<ShoppingCartEvent>;
   let processor: MongoDBProcessor<ProductItemAdded> | undefined;
   let lastResumeToken: MongoDBCheckpoint | null = null;
+  const scheduler = Scheduler.fixed();
 
   const messageProcessingPromise1 = new CancellationPromise<void>();
   const messageProcessingPromise2 = new CancellationPromise<void>();
@@ -81,6 +83,7 @@ void describe('MongoDBEventStore subscription', () => {
 
     consumer = mongoDBEventStoreConsumer<ShoppingCartEvent>({
       client,
+      scheduler,
     });
   });
 
@@ -163,8 +166,8 @@ void describe('MongoDBEventStore subscription', () => {
 
       const consumerPromise = consumer.start();
 
-      await messageProcessingPromise1;
-      await consumerPromise;
+      await scheduler.advanceUntil(messageProcessingPromise1);
+      await scheduler.advanceUntil(consumerPromise);
 
       await consumer.stop();
 
@@ -226,8 +229,8 @@ void describe('MongoDBEventStore subscription', () => {
       { expectedStreamVersion: 3n },
     );
 
-    await messageProcessingPromise2;
-    await consumerPromise;
+    await scheduler.advanceUntil(messageProcessingPromise2);
+    await scheduler.advanceUntil(consumerPromise);
 
     await consumer.stop();
 

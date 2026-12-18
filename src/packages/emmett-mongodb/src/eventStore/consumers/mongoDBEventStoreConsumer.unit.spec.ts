@@ -13,6 +13,7 @@ import {
   type MessageSource,
   type RecordedMessage,
   type WorkflowOptions,
+  Scheduler,
 } from '@event-driven-io/emmett';
 import { MongoClient } from 'mongodb';
 import { v4 as uuid } from 'uuid';
@@ -111,6 +112,7 @@ void describe('mongoDB event store consumer', () => {
     const handled: NumberRecorded[] = [];
 
     await using consumer = mongoDBEventStoreConsumer<NumberRecorded>({
+      scheduler: Scheduler.fixed(),
       connectionString,
       source,
       until: { noMessagesLeft: true },
@@ -135,6 +137,7 @@ void describe('mongoDB event store consumer', () => {
     const { source, wasClosed } = borrowedSource([messageAt(1)]);
 
     await using consumer = mongoDBEventStoreConsumer<NumberRecorded>({
+      scheduler: Scheduler.fixed(),
       connectionString,
       source,
       until: { noMessagesLeft: true },
@@ -314,6 +317,7 @@ void describe('mongoDB event store consumer created by the event store', () => {
   });
 
   void it('forwards the store clock to consumers even when clock is undefined and lets consumer options override it', async () => {
+    const scheduler = Scheduler.fixed();
     const failure = new TransientError('Lost');
     let storeNow = 1_000;
     await using eventStore = getMongoDBEventStore({
@@ -335,6 +339,7 @@ void describe('mongoDB event store consumer created by the event store', () => {
 
     let inheritedAttempts = 0;
     const inheritedConsumer = eventStore.consumer({
+      scheduler,
       clock: undefined,
       processors: [
         failingInitProcessor(() => {
@@ -354,12 +359,16 @@ void describe('mongoDB event store consumer created by the event store', () => {
       },
     });
 
-    await assertRejects(inheritedConsumer.start(), failure);
+    await assertRejects(
+      scheduler.advanceUntil(inheritedConsumer.start()),
+      failure,
+    );
     assertEqual(3, inheritedAttempts);
 
     let overrideNow = 1_000;
     let overrideAttempts = 0;
     const overrideConsumer = eventStore.consumer({
+      scheduler,
       clock: { now: () => overrideNow },
       processors: [
         failingInitProcessor(() => {
@@ -379,7 +388,10 @@ void describe('mongoDB event store consumer created by the event store', () => {
       },
     });
 
-    await assertRejects(overrideConsumer.start(), failure);
+    await assertRejects(
+      scheduler.advanceUntil(overrideConsumer.start()),
+      failure,
+    );
     assertEqual(2, overrideAttempts);
   });
 });

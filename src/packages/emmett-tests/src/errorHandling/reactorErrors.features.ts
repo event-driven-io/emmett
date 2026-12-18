@@ -6,6 +6,7 @@ import {
   type AnyMessage,
   type Event,
   type EventStore,
+  type FixedScheduler,
   type MessageConsumer,
   type ReactorOptions,
   type RecordedMessage,
@@ -37,6 +38,7 @@ export type ReactorConsumer = MessageConsumer<AnyMessage, ReactorFactory>;
 export type ConsumerTestContext = {
   eventStore: EventStore;
   consumer: ReactorConsumer;
+  scheduler: FixedScheduler;
   teardown?: () => Promise<void>;
 };
 
@@ -44,6 +46,7 @@ export type ConsumerFactory = () => Promise<ConsumerTestContext>;
 
 let eventStore: EventStore;
 let consumer: ReactorConsumer;
+let scheduler: FixedScheduler;
 
 export class PaymentDeclinedError extends Error {
   constructor(public readonly reason: string) {
@@ -166,6 +169,7 @@ const setupStore = (consumerFactory: ConsumerFactory) => {
     const context = await consumerFactory();
     eventStore = context.eventStore;
     consumer = context.consumer;
+    scheduler = context.scheduler;
     teardown = context.teardown;
     charged.length = 0;
   });
@@ -192,7 +196,7 @@ export function testReactorRecordsFailureAsEvent(
       registerRecordingReactor();
 
       try {
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         const declined = await eventStore.readStream<PaymentEvent>(
           paymentStream(declinedOrderId),
@@ -244,7 +248,7 @@ export function testReactorSkipsAndStops(consumerFactory: ConsumerFactory) {
       registerChargingReactor();
 
       try {
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         assertDeepEqual([paidOrderId], charged);
       } finally {
@@ -265,7 +269,7 @@ export function testReactorSkipsAndStops(consumerFactory: ConsumerFactory) {
       registerChargingReactor();
 
       try {
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         assertDeepEqual([firstOrderId], charged);
       } finally {

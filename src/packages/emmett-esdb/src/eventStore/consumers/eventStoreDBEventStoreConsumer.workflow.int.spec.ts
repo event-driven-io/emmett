@@ -11,6 +11,7 @@ import {
   type WorkflowOptions,
   workflowOutputHandler,
   workflowStreamName,
+  Scheduler,
 } from '@event-driven-io/emmett';
 import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import { v4 as uuid } from 'uuid';
@@ -123,6 +124,7 @@ void describe('EventStoreDB event store workflow processor', () => {
     const nonExistentStreamId = uuid();
 
     await using consumer = eventStoreDBEventStoreConsumer({
+      scheduler: Scheduler.fixed(),
       connectionString,
     });
 
@@ -164,6 +166,7 @@ void describe('EventStoreDB event store workflow processor', () => {
       const now = Clock.nowDate();
 
       await using consumer = eventStoreDBEventStoreConsumer({
+        scheduler: Scheduler.fixed(),
         connectionString,
       });
 
@@ -220,11 +223,13 @@ void describe('EventStoreDB event store workflow processor', () => {
     'stores the input, then appends the outputs of its decision (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
+      const scheduler = Scheduler.fixed();
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid(), uuid()];
       const now = Clock.nowDate();
 
       await using consumer = eventStoreDBEventStoreConsumer({
+        scheduler,
         connectionString,
       });
 
@@ -241,7 +246,7 @@ void describe('EventStoreDB event store workflow processor', () => {
           message.data.groupCheckoutId === groupCheckoutId,
       });
 
-      const consumerPromise = consumer.start();
+      const consumerPromise = scheduler.advanceUntil(consumer.start());
       await consumer.whenStarted();
 
       await handleWorkflowWithSeparateInbox(eventStore, {
@@ -289,6 +294,7 @@ void describe('EventStoreDB event store workflow processor', () => {
       `recreated workflow consumer resumes from its persisted checkpoint using ${clientUsage}`,
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         const groupCheckoutId = uuid();
         const guestStayAccountIds = [uuid()];
         const processorId = uuid();
@@ -300,6 +306,7 @@ void describe('EventStoreDB event store workflow processor', () => {
         const firstClient = eventStoreDB.getClient();
 
         await using firstConsumer = eventStoreDBEventStoreConsumer({
+          scheduler,
           client: firstClient,
           from: { stream: workflowStream },
         });
@@ -315,7 +322,9 @@ void describe('EventStoreDB event store workflow processor', () => {
           stopAfter: (message) => message.type === 'GroupCheckoutInitiated',
         });
 
-        const firstConsumerPromise = firstConsumer.start();
+        const firstConsumerPromise = scheduler.advanceUntil(
+          firstConsumer.start(),
+        );
         await firstConsumer.whenStarted();
 
         await handleWorkflowWithSeparateInbox(eventStore, {
@@ -345,6 +354,7 @@ void describe('EventStoreDB event store workflow processor', () => {
         });
 
         await using recreatedConsumer = eventStoreDBEventStoreConsumer({
+          scheduler: Scheduler.fixed(),
           client: reuseClient ? firstClient : eventStoreDB.getClient(),
           from: { stream: workflowStream },
           until: { caughtUp: true },
@@ -400,6 +410,7 @@ void describe('EventStoreDB event store workflow processor', () => {
       };
 
       await using consumer = eventStoreDBEventStoreConsumer({
+        scheduler: Scheduler.fixed(),
         connectionString,
       });
 
@@ -431,6 +442,7 @@ void describe('EventStoreDB event store workflow processor', () => {
     'evolves state once when the same message is delivered twice (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
+      const scheduler = Scheduler.fixed();
       const paymentId = uuid();
       const laterPaymentId = uuid();
       const paymentAuthorized: PaymentAuthorized = {
@@ -453,6 +465,7 @@ void describe('EventStoreDB event store workflow processor', () => {
       });
 
       await using consumer = eventStoreDBEventStoreConsumer({
+        scheduler,
         connectionString,
       });
 
@@ -466,7 +479,7 @@ void describe('EventStoreDB event store workflow processor', () => {
         stopAfter: (message) => message.data.paymentId === laterPaymentId,
       });
 
-      await consumer.start();
+      await scheduler.advanceUntil(consumer.start());
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -489,6 +502,7 @@ void describe('EventStoreDB event store workflow processor', () => {
     'runs decide once when the consumer delivers the same message twice (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
+      const scheduler = Scheduler.fixed();
       const paymentId = uuid();
       const laterPaymentId = uuid();
 
@@ -505,6 +519,7 @@ void describe('EventStoreDB event store workflow processor', () => {
 
       const redelivery = EventStoreBehaviours.deliversTwice();
       await using consumer = eventStoreDBEventStoreConsumer({
+        scheduler,
         connectionString,
         behaviours: [redelivery],
       });
@@ -521,7 +536,7 @@ void describe('EventStoreDB event store workflow processor', () => {
 
       redelivery.times(1);
 
-      await consumer.start();
+      await scheduler.advanceUntil(consumer.start());
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -538,6 +553,7 @@ void describe('EventStoreDB event store workflow processor', () => {
     'does not run decide again when outputs were appended but the checkpoint was not stored (useCausationIdForIdempotencyCheck: true)',
     withDeadline,
     async () => {
+      const scheduler = Scheduler.fixed();
       const paymentId = uuid();
       const laterPaymentId = uuid();
 
@@ -558,6 +574,7 @@ void describe('EventStoreDB event store workflow processor', () => {
 
       const processUntilLaterPayment = async () => {
         await using consumer = eventStoreDBEventStoreConsumer({
+          scheduler,
           connectionString,
           behaviours: [checkpointFailures],
         });
@@ -573,7 +590,7 @@ void describe('EventStoreDB event store workflow processor', () => {
           stopAfter: (message) => message.data.paymentId === laterPaymentId,
         });
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
       };
 
       checkpointFailures.times(
@@ -599,11 +616,13 @@ void describe('EventStoreDB event store workflow processor', () => {
     'decides a message that the output handler returns (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
+      const scheduler = Scheduler.fixed();
       const groupCheckoutId = uuid();
       const guestStayAccountId = uuid();
       const now = Clock.nowDate();
 
       await using consumer = eventStoreDBEventStoreConsumer({
+        scheduler,
         connectionString,
       });
 
@@ -638,7 +657,7 @@ void describe('EventStoreDB event store workflow processor', () => {
           message.data.groupCheckoutId === groupCheckoutId,
       });
 
-      const consumerPromise = consumer.start();
+      const consumerPromise = scheduler.advanceUntil(consumer.start());
       await consumer.whenStarted();
 
       await handleWorkflow(eventStore, {
@@ -676,11 +695,13 @@ void describe('EventStoreDB event store workflow processor', () => {
     'completes group checkout after two guests check out (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
+      const scheduler = Scheduler.fixed();
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid(), uuid()];
       const now = Clock.nowDate();
 
       await using consumer = eventStoreDBEventStoreConsumer({
+        scheduler,
         connectionString,
       });
 
@@ -715,7 +736,7 @@ void describe('EventStoreDB event store workflow processor', () => {
           message.data.groupCheckoutId === groupCheckoutId,
       });
 
-      const consumerPromise = consumer.start();
+      const consumerPromise = scheduler.advanceUntil(consumer.start());
       await consumer.whenStarted();
 
       await handleWorkflow(eventStore, {
@@ -755,6 +776,7 @@ void describe('EventStoreDB event store workflow processor', () => {
     'stores an event from another stream before deciding it (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
+      const scheduler = Scheduler.fixed();
       const groupCheckoutId = uuid();
       const guestId = uuid();
       const now = Clock.nowDate();
@@ -771,6 +793,7 @@ void describe('EventStoreDB event store workflow processor', () => {
       });
 
       await using consumer = eventStoreDBEventStoreConsumer({
+        scheduler,
         connectionString,
       });
 
@@ -787,7 +810,7 @@ void describe('EventStoreDB event store workflow processor', () => {
           message.data.groupCheckoutId === groupCheckoutId,
       });
 
-      const consumerPromise = consumer.start();
+      const consumerPromise = scheduler.advanceUntil(consumer.start());
       await consumer.whenStarted();
 
       await eventStore.appendToStream(`guestStay-${guestId}`, [

@@ -1,3 +1,4 @@
+import { Scheduler } from '@event-driven-io/emmett';
 import {
   getPostgreSQLEventStore,
   postgreSQLEventStoreConsumer,
@@ -33,13 +34,16 @@ const postgreSQLConsumerFactory: ConsumerFactory = () => {
     connectionString: connectionString,
   });
 
+  const scheduler = Scheduler.fixed();
   const consumer = postgreSQLEventStoreConsumer({
     connectionString,
+    scheduler,
   }) as unknown as ReactorConsumer;
 
   return Promise.resolve({
     eventStore,
     consumer,
+    scheduler,
     teardown: () => eventStore.close(),
   });
 };

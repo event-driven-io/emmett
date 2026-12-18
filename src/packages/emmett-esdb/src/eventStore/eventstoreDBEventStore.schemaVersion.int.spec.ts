@@ -3,6 +3,7 @@ import {
   reactor,
   type Event,
   type RecordedMessage,
+  Scheduler,
 } from '@event-driven-io/emmett';
 import { jsonEvent, type EventStoreDBClient } from '@eventstore/db-client';
 import { v4 as uuid } from 'uuid';
@@ -56,7 +57,9 @@ void describe('EventStoreDBEventStore schema version', () => {
     streamName: string,
     append: () => Promise<void>,
   ): Promise<RecordedMessage<Event>[]> => {
-    await using consumer = eventStore.consumer<Event>();
+    await using consumer = eventStore.consumer<Event>({
+      scheduler: Scheduler.fixed(),
+    });
     const received: RecordedMessage<Event>[] = [];
 
     consumer.reactor(
