@@ -93,7 +93,7 @@ void describe('In-memory event store started consumer', () => {
           { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
         ] as ShoppingCartSummaryEvent[]);
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         assertMatches(
           {
@@ -137,7 +137,7 @@ void describe('In-memory event store started consumer', () => {
           { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
         ] as ShoppingCartSummaryEvent[]);
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         assertMatches(
           {
@@ -180,7 +180,7 @@ void describe('In-memory event store started consumer', () => {
           { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
         ] as ShoppingCartSummaryEvent[]);
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         assertMatches(
           {
@@ -228,7 +228,7 @@ void describe('In-memory event store started consumer', () => {
           { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
         ] as ShoppingCartSummaryEvent[]);
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         assertMatches(
           {
@@ -286,7 +286,7 @@ void describe('In-memory event store started consumer', () => {
           { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
         ] as ShoppingCartSummaryEvent[]);
 
-        await scheduler.advanceUntil(newConsumer.whenCaughtUp());
+        await newConsumer.whenCaughtUp();
 
         assertMatches(
           {

@@ -103,7 +103,7 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
 
       await eventStore.appendToStream(`guestStay-${guestId}`, events);
 
-      await scheduler.advanceUntil(consumer.whenCaughtUp());
+      await consumer.whenCaughtUp();
 
       // Then
       const { events: stored } = await eventStore.readStream<GuestStayEvent>(
@@ -147,9 +147,7 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
         events,
       );
 
-      await scheduler.advanceUntil(
-        consumer.whenProcessed(appendResult.lastEventGlobalPosition),
-      );
+      await consumer.whenProcessed(appendResult.lastEventGlobalPosition);
 
       // Then
       const { events: stored } = await eventStore.readStream<GuestStayEvent>(
@@ -186,11 +184,9 @@ void describe('waiting for a SQLite consumer to catch up in a test', () => {
       // When
       await assertRejects(
         // When
-        scheduler.advanceUntil(
-          consumer.whenProcessed(bigIntProcessorCheckpoint(9_999_999_999n), {
-            timeout: 200,
-          }),
-        ),
+        consumer.whenProcessed(bigIntProcessorCheckpoint(9_999_999_999n), {
+          timeout: 200,
+        }),
       );
     },
   );

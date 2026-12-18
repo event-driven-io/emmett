@@ -164,7 +164,7 @@ void describe('SQLite event store workflow processor', () => {
       },
     ]);
 
-    await scheduler.advanceUntil(consumer.whenCaughtUp());
+    await consumer.whenCaughtUp();
 
     // No workflow stream should have been created
     const { events } = await eventStore.readStream(nonExistentStreamId);
@@ -210,7 +210,7 @@ void describe('SQLite event store workflow processor', () => {
         },
       ] as unknown as Event[]);
 
-      await scheduler.advanceUntil(consumer.whenCaughtUp());
+      await consumer.whenCaughtUp();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -330,7 +330,7 @@ void describe('SQLite event store workflow processor', () => {
       await handlePaymentCapture(eventStore, paymentAuthorized);
       await handlePaymentCapture(eventStore, paymentAuthorized);
 
-      await scheduler.advanceUntil(consumer.whenCaughtUp());
+      await consumer.whenCaughtUp();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({

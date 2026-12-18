@@ -666,7 +666,7 @@ void describe('consumer', () => {
       until: { noMessagesLeft: true },
     });
 
-    await scheduler.advanceUntil(messageConsumer.start());
+    await messageConsumer.start();
     await messageConsumer.stop();
 
     const handled = state.handled.flat();
@@ -693,7 +693,7 @@ void describe('consumer', () => {
       until: { noMessagesLeft: true },
     });
 
-    await scheduler.advanceUntil(messageConsumer.start());
+    await messageConsumer.start();
 
     assertDeepEqual(
       [ProcessorCheckpoint('1'), ProcessorCheckpoint('2')],
@@ -720,7 +720,7 @@ void describe('consumer', () => {
       until: { caughtUp: true },
     });
 
-    await scheduler.advanceUntil(messageConsumer.start());
+    await messageConsumer.start();
 
     assertDeepEqual(
       [
@@ -859,9 +859,9 @@ void describe('consumer', () => {
       until: { noMessagesLeft: true },
     });
 
-    await scheduler.advanceUntil(messageConsumer.start());
+    await messageConsumer.start();
     await messageConsumer.stop();
-    await scheduler.advanceUntil(messageConsumer.start());
+    await messageConsumer.start();
 
     assertEqual(2, state.starts);
     assertEqual(2, sourceState.teardowns);
@@ -892,7 +892,7 @@ void describe('consumer', () => {
       },
     });
 
-    await scheduler.advanceUntil(messageConsumer.start());
+    await messageConsumer.start();
 
     assertTrue(scopeCalls >= 4);
     assertTrue(
@@ -938,7 +938,7 @@ void describe('consumer', () => {
       },
     });
 
-    await scheduler.advanceUntil(messageConsumer.start());
+    await messageConsumer.start();
 
     assertFalse(readFromInsideScope);
   });
@@ -966,7 +966,7 @@ void describe('consumer', () => {
       until: { noMessagesLeft: true },
     });
 
-    await scheduler.advanceUntil(messageConsumer.start());
+    await messageConsumer.start();
 
     assertEqual(0, lastCheckpointReads);
   });
@@ -1130,7 +1130,7 @@ void describe('consumer', () => {
     });
 
     await messageConsumer.init();
-    await scheduler.advanceUntil(messageConsumer.start());
+    await messageConsumer.start();
 
     assertDeepEqual(['init hook', 'processor init'], calls);
   });
@@ -1162,7 +1162,7 @@ void describe('consumer', () => {
 
     await assertRejects(messageConsumer.start(), failure);
 
-    await scheduler.advanceUntil(messageConsumer.start());
+    await messageConsumer.start();
 
     assertEqual(2, initHookCalls);
     assertEqual(1, state.inits);
@@ -1614,9 +1614,7 @@ void describe('consumer observability', () => {
     )
       .when(async (consumer, { meter }) => {
         void consumer.start();
-        await scheduler.advanceUntil(
-          consumer.whenProcessed(ProcessorCheckpoint('1')),
-        );
+        await consumer.whenProcessed(ProcessorCheckpoint('1'));
         await meter.collect();
         await consumer.stop();
         return meter.gauges.map(({ name, value }) => ({ name, value }));
@@ -1663,9 +1661,7 @@ void describe('consumer observability', () => {
     )
       .when(async (consumer, { meter }) => {
         void consumer.start();
-        await scheduler.advanceUntil(
-          consumer.whenProcessed(ProcessorCheckpoint('1')),
-        );
+        await consumer.whenProcessed(ProcessorCheckpoint('1'));
         await meter.collect();
         await consumer.stop();
         return meter.gauges
@@ -1715,9 +1711,7 @@ void describe('consumer observability', () => {
     )
       .when(async (consumer, { meter }) => {
         void consumer.start();
-        await scheduler.advanceUntil(
-          consumer.whenProcessed(ProcessorCheckpoint('1')),
-        );
+        await consumer.whenProcessed(ProcessorCheckpoint('1'));
         await meter.collect();
         await consumer.stop();
         return meter.gauges

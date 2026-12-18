@@ -399,7 +399,7 @@ void describe('SQLite projection schema', () => {
         projection: shoppingCartProjection(collectionName),
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertFalse(await tableExists(pool.execute, collectionName));
     },
@@ -423,7 +423,7 @@ void describe('SQLite projection schema', () => {
         projection: shoppingCartProjection(collectionName),
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertFalse(await tableExists(pool.execute, collectionName));
     },
@@ -478,7 +478,7 @@ void describe('SQLite projection schema', () => {
         stopWhen: { noMessagesLeft: true },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertEqual(
         1,
@@ -555,7 +555,7 @@ void describe('SQLite projection schema', () => {
       });
       consumer.projector({ projection });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertEqual(1, consumer.processors.length);
 
@@ -596,7 +596,7 @@ void describe('SQLite projection schema', () => {
         eachMessage: () => {},
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertEqual(
         0,
@@ -638,7 +638,7 @@ void describe('SQLite projection schema', () => {
         ],
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertEqual(
         1,
@@ -866,7 +866,7 @@ void describe('SQLite projection schema', () => {
         if (autoMigration === 'EnsureMigrated') {
           await assertRejects(consumer.start(), isCustomMigrationPending);
         } else {
-          await scheduler.advanceUntil(consumer.start());
+          await consumer.start();
         }
         assertEqual(
           autoMigration === undefined || autoMigration === 'CreateOrUpdate',
@@ -1038,7 +1038,7 @@ void describe('SQLite projection schema', () => {
         if (autoMigration === 'EnsureMigrated') {
           await assertRejects(consumer.start(), isCustomMigrationPending);
         } else {
-          await scheduler.advanceUntil(consumer.start());
+          await consumer.start();
         }
         assertEqual(
           autoMigration === undefined || autoMigration === 'CreateOrUpdate',

@@ -237,9 +237,7 @@ void describe('In-memory event store consumer', () => {
 
       const { streamName, events } = guestStay();
       const result = await eventStore.appendToStream(streamName, events);
-      await scheduler.advanceUntil(
-        running.whenProcessed(result.lastEventGlobalPosition),
-      );
+      await running.whenProcessed(result.lastEventGlobalPosition);
 
       const { events: stored } =
         await eventStore.readStream<GuestStayEvent>(streamName);
@@ -262,7 +260,7 @@ void describe('In-memory event store consumer', () => {
       });
       const received = collectingReactor(consumer);
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { events: stored } =
         await eventStore.readStream<GuestStayEvent>(streamName);
@@ -305,9 +303,7 @@ void describe('In-memory event store consumer', () => {
           second.streamName,
           second.events,
         );
-        await scheduler.advanceUntil(
-          consumer.whenProcessed(result.lastEventGlobalPosition),
-        );
+        await consumer.whenProcessed(result.lastEventGlobalPosition);
 
         const { events: firstStored } =
           await eventStore.readStream<GuestStayEvent>(first.streamName);
@@ -337,9 +333,7 @@ void describe('In-memory event store consumer', () => {
           first.streamName,
           first.events,
         );
-        await scheduler.advanceUntil(
-          consumer.whenProcessed(firstResult.lastEventGlobalPosition),
-        );
+        await consumer.whenProcessed(firstResult.lastEventGlobalPosition);
 
         await consumer.stop();
         await consumerPromise;
@@ -350,9 +344,7 @@ void describe('In-memory event store consumer', () => {
         );
         consumerPromise = consumer.start();
         await consumer.whenStarted();
-        await scheduler.advanceUntil(
-          consumer.whenProcessed(secondResult.lastEventGlobalPosition),
-        );
+        await consumer.whenProcessed(secondResult.lastEventGlobalPosition);
 
         const { events: firstStored } =
           await eventStore.readStream<GuestStayEvent>(first.streamName);
@@ -391,10 +383,8 @@ void describe('In-memory event store consumer', () => {
         await eventStore.appendToStream(streamName, [
           { type: 'GuestCheckedIn', data: { guestId } },
         ]);
-        await scheduler.advanceUntil(
-          consumer.whenProcessed(
-            bigIntProcessorCheckpoint(BigInt(appends + 1)),
-          ),
+        await consumer.whenProcessed(
+          bigIntProcessorCheckpoint(BigInt(appends + 1)),
         );
 
         const { events: stored } =
@@ -422,9 +412,7 @@ void describe('In-memory event store consumer', () => {
 
         const { streamName, events } = guestStay();
         const result = await eventStore.appendToStream(streamName, events);
-        await scheduler.advanceUntil(
-          running.whenProcessed(result.lastEventGlobalPosition),
-        );
+        await running.whenProcessed(result.lastEventGlobalPosition);
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -458,9 +446,7 @@ void describe('In-memory event store consumer', () => {
           result,
         );
 
-        await scheduler.advanceUntil(
-          consumer.whenProcessed(result.lastEventGlobalPosition),
-        );
+        await consumer.whenProcessed(result.lastEventGlobalPosition);
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -606,7 +592,7 @@ void describe('In-memory event store consumer', () => {
         await eventStore.appendToStream(second.streamName, second.events);
         await eventStore.appendToStream(first.streamName, [first.events[1]!]);
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         const { events: firstStored } =
           await eventStore.readStream<GuestStayEvent>(first.streamName);
@@ -712,9 +698,7 @@ void describe('In-memory event store consumer', () => {
             },
           },
         );
-        await scheduler.advanceUntil(
-          consumer.whenProcessed(result.lastEventGlobalPosition),
-        );
+        await consumer.whenProcessed(result.lastEventGlobalPosition);
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -750,9 +734,7 @@ void describe('In-memory event store consumer', () => {
             },
           },
         );
-        await scheduler.advanceUntil(
-          consumer.whenProcessed(result.lastEventGlobalPosition),
-        );
+        await consumer.whenProcessed(result.lastEventGlobalPosition);
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -782,9 +764,7 @@ void describe('In-memory event store consumer', () => {
         const result = await eventStore.appendToStream(streamName, events);
         const { events: beforeHandling } =
           await eventStore.readStream<GuestStayEvent>(streamName);
-        await scheduler.advanceUntil(
-          consumer.whenProcessed(result.lastEventGlobalPosition),
-        );
+        await consumer.whenProcessed(result.lastEventGlobalPosition);
 
         const { events: afterHandling } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -823,7 +803,7 @@ void describe('In-memory event store consumer', () => {
           failingStore.appendToStream(streamName, events),
         );
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         const { events: stored } =
           await failingStore.readStream<GuestStayEvent>(streamName);
@@ -853,9 +833,7 @@ void describe('In-memory event store consumer', () => {
         const result = await eventStore.appendToStream(streamName, [
           events[0]!,
         ]);
-        await scheduler.advanceUntil(
-          consumer.whenProcessed(result.lastEventGlobalPosition),
-        );
+        await consumer.whenProcessed(result.lastEventGlobalPosition);
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -878,9 +856,7 @@ void describe('In-memory event store consumer', () => {
 
         await consumer.whenStarted();
         const result = await eventStore.appendToStream(streamName, events);
-        await scheduler.advanceUntil(
-          consumer.whenProcessed(result.lastEventGlobalPosition),
-        );
+        await consumer.whenProcessed(result.lastEventGlobalPosition);
 
         const checkpoint = await eventStore.database
           .collection<CheckpointDocument>('emt_processor_checkpoints')
@@ -922,7 +898,7 @@ void describe('In-memory event store consumer', () => {
 
       void consumer.start();
 
-      await scheduler.advanceUntil(consumer.whenCaughtUp());
+      await consumer.whenCaughtUp();
 
       const { events: stored } =
         await eventStore.readStream<GuestStayEvent>(streamName);
@@ -982,14 +958,14 @@ void describe('In-memory event store consumer', () => {
         void consumer.start();
 
         await eventStore.appendToStream(first.streamName, first.events);
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         const { events: firstStored } =
           await eventStore.readStream<GuestStayEvent>(first.streamName);
         assertDeepEqual(firstStored, received);
 
         await eventStore.appendToStream(second.streamName, second.events);
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         const { events: secondStored } =
           await eventStore.readStream<GuestStayEvent>(second.streamName);
@@ -1034,7 +1010,7 @@ void describe('In-memory event store consumer', () => {
         void consumer.start();
 
         await eventStore.appendToStream(streamName, events);
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         const summary = await eventStore.database
           .collection<GuestSummary>('guestSummaries')
@@ -1069,7 +1045,7 @@ void describe('In-memory event store consumer', () => {
         void consumer.start();
 
         await eventStore.appendToStream(streamName, events);
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         const own = await ownDatabase
           .collection<GuestSummary>('guestSummaries')
@@ -1170,7 +1146,7 @@ void describe('In-memory event store consumer', () => {
             }),
           },
         })(store, initiateGroupCheckout(groupCheckoutId, guestId));
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         const workflowStream = workflowStreamName({
           workflowName: GroupCheckoutWorkflow.name,
@@ -1282,7 +1258,7 @@ void describe('In-memory event store consumer', () => {
           eventStore,
           initiateGroupCheckout(groupCheckoutId, uuid()),
         );
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         const checkpoint = await eventStore.database
           .collection<CheckpointDocument>('emt_processor_checkpoints')
@@ -1324,7 +1300,7 @@ void describe('In-memory event store consumer', () => {
           eventStore,
           initiateGroupCheckout(groupCheckoutId, uuid()),
         );
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         const checkpoint = await eventStore.database
           .collection<CheckpointDocument>('emt_processor_checkpoints')

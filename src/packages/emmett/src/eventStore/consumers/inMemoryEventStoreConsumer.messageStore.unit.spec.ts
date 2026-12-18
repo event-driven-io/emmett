@@ -96,9 +96,7 @@ void describe('In-memory event store consumer message store', () => {
         streamName,
         [event],
       );
-      await scheduler.advanceUntil(
-        consumer.whenProcessed(lastEventGlobalPosition),
-      );
+      await consumer.whenProcessed(lastEventGlobalPosition);
 
       await assertWelcomed(streamName, welcomeStreamName, guestId);
     },
@@ -131,9 +129,7 @@ void describe('In-memory event store consumer message store', () => {
         streamName,
         [event],
       );
-      await scheduler.advanceUntil(
-        consumer.whenProcessed(lastEventGlobalPosition),
-      );
+      await consumer.whenProcessed(lastEventGlobalPosition);
 
       const {
         events: [handled],
@@ -186,9 +182,7 @@ void describe('In-memory event store consumer message store', () => {
         streamName,
         [event],
       );
-      await scheduler.advanceUntil(
-        consumer.whenProcessed(lastEventGlobalPosition),
-      );
+      await consumer.whenProcessed(lastEventGlobalPosition);
 
       await assertWelcomed(streamName, welcomeStreamName, guestId);
     },

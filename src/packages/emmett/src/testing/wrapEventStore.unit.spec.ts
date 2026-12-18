@@ -401,7 +401,7 @@ void describe('WrapEventStore', () => {
           happened('first'),
           happened('second'),
         ]);
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
       });
 
       // Then
@@ -429,7 +429,7 @@ void describe('WrapEventStore', () => {
           streamName,
           Array.from({ length: count }, (_, index) => happened(`${index + 1}`)),
         );
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
       });
 
       return deliveries.messages.map(
@@ -532,7 +532,7 @@ void describe('WrapEventStore', () => {
         happened('first'),
         happened('second'),
       ]);
-      await scheduler.advanceUntil(consumer.whenCaughtUp());
+      await consumer.whenCaughtUp();
 
       assertEqual(3, deliveries.messages.length);
       assertDeepEqual(['first', 'second'], handled);
@@ -562,7 +562,7 @@ void describe('WrapEventStore', () => {
       // When
       await consuming(consumer, async () => {
         await eventStore.appendToStream('stream-21', [happened('first')]);
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
       });
 
       // Then
@@ -612,7 +612,7 @@ void describe('WrapEventStore', () => {
       // When
       await consuming(consumer, async () => {
         await eventStore.appendToStream('stream-22', [happened('first')]);
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
       });
 
       // Then
@@ -648,7 +648,7 @@ void describe('WrapEventStore', () => {
       // When
       await consuming(consumer, async () => {
         await eventStore.setup('stream-23', [happened('first')]);
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
       });
 
       // Then
