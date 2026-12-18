@@ -1,7 +1,9 @@
 export * from './async';
 export { Clock, systemClock, type FixedClock } from './clock';
 export {
+  DefaultAdvanceUntilMaxSteps,
   Scheduler,
+  type AdvanceUntilOptions,
   type FixedScheduler,
   type ScheduledTask,
 } from './scheduler';

@@ -1,4 +1,4 @@
-import { Scheduler } from '@event-driven-io/emmett';
+import { fastPolling } from '@event-driven-io/emmett';
 import {
   assertThatSpans,
   collectingMeter,
@@ -32,7 +32,7 @@ describe('EventStoreDB consumer observability', () => {
     const tracer = collectingTracer();
     const meter = collectingMeter();
     await using consumer = eventStoreDBEventStoreConsumer({
-      scheduler: Scheduler.fixed(),
+      pulling: fastPolling,
       client: {} as EventStoreDBClient,
       observability: { tracer, meter },
     });
@@ -56,7 +56,7 @@ describe('EventStoreDB consumer observability', () => {
     const processorTracer = collectingTracer();
     const meter = collectingMeter();
     await using consumer = eventStoreDBEventStoreConsumer({
-      scheduler: Scheduler.fixed(),
+      pulling: fastPolling,
       client: {} as EventStoreDBClient,
       observability: { tracer: consumerTracer, meter },
     });
@@ -81,7 +81,7 @@ describe('EventStoreDB consumer observability', () => {
 
   it('keeps logging disabled by default', async () => {
     await using consumer = eventStoreDBEventStoreConsumer({
-      scheduler: Scheduler.fixed(),
+      pulling: fastPolling,
       client: {} as EventStoreDBClient,
     });
     const processor = consumer.reactor({

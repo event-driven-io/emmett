@@ -11,13 +11,13 @@ import {
 } from '@event-driven-io/dumbo';
 import { pgDumboDriver, type PgPool } from '@event-driven-io/dumbo/pg';
 import {
+  fastPolling,
   assertDeepEqual,
   assertEqual,
   assertFalse,
   assertRejects,
   assertTrue,
   type Event,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
@@ -664,7 +664,7 @@ void describe('PostgreSQL projection schema', () => {
           schema: { migrations: [createSettings()] },
         });
         const consumer = store.consumer({
-          scheduler: Scheduler.fixed(),
+          pulling: fastPolling,
           stopWhen: { noMessagesLeft: true },
           schema: { autoMigration },
         });
@@ -823,7 +823,7 @@ void describe('PostgreSQL projection schema', () => {
           },
         });
         const consumer = store.consumer({
-          scheduler: Scheduler.fixed(),
+          pulling: fastPolling,
           stopWhen: { noMessagesLeft: true },
           schema: { autoMigration },
         });

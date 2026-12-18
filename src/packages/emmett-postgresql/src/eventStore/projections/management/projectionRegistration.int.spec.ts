@@ -11,8 +11,8 @@ import {
   asyncAwaiter,
   Clock,
   defaultTag,
+  fastPolling,
   projections,
-  Scheduler,
   type Event,
   type ProjectionRegistration,
 } from '@event-driven-io/emmett';
@@ -945,7 +945,7 @@ void describe('projectionRegistration', () => {
       });
 
       const consumer = eventStore.consumer<TestEvent>({
-        scheduler: Scheduler.fixed(clock),
+        pulling: fastPolling,
         stopWhen: { noMessagesLeft: true },
       });
       consumer.projector({

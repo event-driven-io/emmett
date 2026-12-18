@@ -1,3 +1,4 @@
+import { EmmettError } from '../errors';
 import { Clock, unrefTimer, type FixedClock } from './clock';
 
 export type ScheduledTask = { cancel: () => void };
@@ -18,21 +19,16 @@ export type Scheduler = {
     delayInMs: number,
     options?: ScheduleOptions,
   ) => ScheduledTask;
-  /**
-   * Waits for work the code under test does, such as a consumer reaching a checkpoint. `Scheduler.system` waits in real time. `Scheduler.fixed` moves its clock to each due task until the work settles.
-   *
-   * @param work Promise of the work, or its result when the work finished without waiting.
-   * @returns Promise that settles like the work.
-   */
-  waitFor: <T>(work: PromiseLike<T> | T) => Promise<T>;
 };
 
 /**
- * Options of `Scheduler.fixed`.
+ * Options for `FixedScheduler.advanceUntil`.
  *
- * @property autoAdvance When `false`, `waitFor` does not move the clock, so time moves only through `advanceBy` and `advanceUntil`. Use it in tests that move time by hand to reach a precise point. Defaults to `true`.
+ * @property maxSteps Maximum number of scheduled tasks to run before rejecting with an error instead of looping indefinitely. Defaults to `10_000`.
  */
-export type FixedSchedulerOptions = { autoAdvance?: boolean };
+export type AdvanceUntilOptions = { maxSteps?: number };
+
+export const DefaultAdvanceUntilMaxSteps = 10_000;
 
 /**
  * Scheduler for tests that runs tasks only when the test moves its clock.
@@ -46,6 +42,12 @@ export type FixedScheduler = Scheduler & {
    */
   advanceBy: (ms: number) => Promise<void>;
   /**
+   * Moves the clock to the next pending task and runs it. Returns `false` when no task is pending.
+   *
+   * @returns Promise that resolves to `true` if a task ran, or `false` if none was pending.
+   */
+  advanceToNext: () => Promise<boolean>;
+  /**
    * @returns Number of tasks that are scheduled and neither ran nor were cancelled.
    */
   countPending: () => number;
@@ -56,12 +58,16 @@ export type FixedScheduler = Scheduler & {
    */
   whenPending: () => Promise<void>;
   /**
-   * Moves the clock while the given promise is pending, the way time-skipping test environments do. Each step moves the clock to the next due task and runs it, as `advanceBy` does. When no task is pending, or while a consumer of this scheduler reads its source, it waits for the code under test instead of moving the clock, so it works with code that waits on real I/O between its scheduled waits.
+   * Moves the clock to each due task until the given promise settles. Intended for pure in-memory work without external I/O; rejects with an error if more than `maxSteps` tasks run before the promise settles.
    *
    * @param work Promise of the work the test waits for, or its result when the work finished without waiting.
+   * @param options Optional step limit.
    * @returns Promise that settles like the given work. Tasks due after it settled stay pending.
    */
-  advanceUntil: <T>(work: PromiseLike<T> | T) => Promise<T>;
+  advanceUntil: <T>(
+    work: PromiseLike<T> | T,
+    options?: AdvanceUntilOptions,
+  ) => Promise<T>;
 };
 
 export const startTimer = (
@@ -77,31 +83,7 @@ export const startTimer = (
 const systemScheduler: Scheduler = {
   schedule: (task, delayInMs, options) =>
     startTimer(() => void task(), delayInMs, options),
-  waitFor: (work) => Promise.resolve(work),
 };
-
-const busyWork = Symbol('busyWork');
-
-type BusyWork = {
-  [busyWork]: <T>(work: () => PromiseLike<T> | T) => Promise<T>;
-};
-
-const tracksBusyWork = (
-  scheduler: Scheduler,
-): scheduler is Scheduler & BusyWork => busyWork in scheduler;
-
-/**
- * Runs work that waits on real I/O, such as a consumer's read. `Scheduler.fixed` does not move its clock on its own while such work is in flight, the way the clock of a real process does not jump ahead while it waits on the database. Other schedulers run the work as it is.
- *
- * @param scheduler Scheduler of the code that does the work.
- * @param work Function that starts the work.
- * @returns Promise that settles like the work.
- */
-export const whileBusy = async <T>(
-  scheduler: Scheduler,
-  work: () => PromiseLike<T> | T,
-): Promise<T> =>
-  tracksBusyWork(scheduler) ? scheduler[busyWork](work) : work();
 
 type PendingTask = {
   dueAt: number;
@@ -109,14 +91,16 @@ type PendingTask = {
   task: () => void | Promise<void>;
 };
 
-const fixedScheduler = (
-  clock: FixedClock,
-  options: FixedSchedulerOptions,
-): FixedScheduler & BusyWork => {
+type AwaitedEntry = {
+  maxSteps: number;
+  fail: (error: EmmettError) => void;
+};
+
+const fixedScheduler = (clock: FixedClock): FixedScheduler => {
   const pending = new Set<PendingTask>();
   const waiters = new Set<() => void>();
   let scheduled = 0;
-  let busy = 0;
+  let advancing = false;
 
   const notifyWaiters = () => {
     for (const notify of waiters) notify();
@@ -142,10 +126,12 @@ const fixedScheduler = (
     return next;
   };
 
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
   const settledNextDueBy = async (
     time: number,
   ): Promise<PendingTask | undefined> => {
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await settle();
     return nextDueBy(time);
   };
 
@@ -155,64 +141,125 @@ const fixedScheduler = (
     void task.task();
   };
 
+  const enterManualAdvance = (method: 'advanceBy' | 'advanceToNext') => {
+    if (advancing || awaited.size > 0)
+      throw new EmmettError(
+        `FixedScheduler.${method} cannot be called while time is already advancing`,
+      );
+    advancing = true;
+  };
+
   const advanceBy = async (ms: number) => {
-    const target = clock.now() + ms;
+    enterManualAdvance('advanceBy');
+    try {
+      const target = clock.now() + ms;
 
-    for (
-      let next = await settledNextDueBy(target);
-      next !== undefined;
-      next = await settledNextDueBy(target)
-    )
+      for (
+        let next = await settledNextDueBy(target);
+        next !== undefined;
+        next = await settledNextDueBy(target)
+      )
+        run(next);
+
+      clock.set(target);
+    } finally {
+      advancing = false;
+    }
+  };
+
+  const advanceToNext = async (): Promise<boolean> => {
+    enterManualAdvance('advanceToNext');
+    try {
+      const next = await settledNextDueBy(Infinity);
+      if (next === undefined) return false;
+
       run(next);
-
-    clock.set(target);
+      await settle();
+      return true;
+    } finally {
+      advancing = false;
+    }
   };
 
   const whenPending = () => whenTrue(() => pending.size > 0);
 
-  const runBusy = async <T>(work: () => PromiseLike<T> | T): Promise<T> => {
-    busy++;
-    try {
-      return await work();
-    } finally {
-      busy--;
-      notifyWaiters();
-    }
-  };
-
-  const awaited = new Set<Promise<void>>();
+  const awaited = new Set<AwaitedEntry>();
   let driving = false;
+  let driveSteps = 0;
+
+  const stepLimit = (): number => {
+    let limit = DefaultAdvanceUntilMaxSteps;
+    for (const entry of awaited) {
+      if (entry.maxSteps < limit) limit = entry.maxSteps;
+    }
+    return limit;
+  };
 
   const drive = async () => {
     if (driving) return;
     driving = true;
     try {
       while (awaited.size > 0) {
-        await whenTrue(
-          () => awaited.size === 0 || (pending.size > 0 && busy === 0),
-        );
+        await whenTrue(() => awaited.size === 0 || pending.size > 0);
+        if (awaited.size === 0) return;
         const next = await settledNextDueBy(Infinity);
-        if (awaited.size > 0 && busy === 0 && next !== undefined) run(next);
+        if (awaited.size === 0 || next === undefined) continue;
+
+        const limit = stepLimit();
+        if (driveSteps >= limit) {
+          const error = new EmmettError(
+            `FixedScheduler.advanceUntil exceeded ${limit} steps without settling. Use advanceBy or advanceToNext when waiting on real I/O or self-rescheduling timers.`,
+          );
+          const entries = [...awaited];
+          awaited.clear();
+          driveSteps = 0;
+          for (const entry of entries) entry.fail(error);
+          notifyWaiters();
+          return;
+        }
+
+        driveSteps++;
+        run(next);
       }
     } finally {
       driving = false;
+      if (awaited.size === 0) driveSteps = 0;
     }
   };
 
-  const advanceUntil = <T>(work: PromiseLike<T> | T): Promise<T> => {
+  const advanceUntil = <T>(
+    work: PromiseLike<T> | T,
+    options?: AdvanceUntilOptions,
+  ): Promise<T> => {
+    if (advancing)
+      return Promise.reject(
+        new EmmettError(
+          'FixedScheduler.advanceUntil cannot be called while time is already advancing',
+        ),
+      );
+
     const promise = Promise.resolve(work);
-    const settled: Promise<void> = promise.then(
-      () => forget(),
-      () => forget(),
-    );
+    let rejectLimit!: (error: EmmettError) => void;
+    const limitReached = new Promise<never>((_resolve, reject) => {
+      rejectLimit = reject;
+    });
+
+    const entry: AwaitedEntry = {
+      maxSteps: options?.maxSteps ?? DefaultAdvanceUntilMaxSteps,
+      fail: rejectLimit,
+    };
+
     const forget = () => {
-      awaited.delete(settled);
+      awaited.delete(entry);
+      if (awaited.size === 0) driveSteps = 0;
       notifyWaiters();
     };
-    awaited.add(settled);
+
+    void promise.then(forget, forget);
+    awaited.add(entry);
     void drive();
 
-    return promise;
+    return Promise.race([promise, limitReached]);
   };
 
   return {
@@ -227,26 +274,20 @@ const fixedScheduler = (
       return { cancel: () => pending.delete(pendingTask) };
     },
     advanceBy,
+    advanceToNext,
     countPending: () => pending.size,
     whenPending,
     advanceUntil,
-    waitFor: (work) =>
-      options.autoAdvance === false
-        ? Promise.resolve(work)
-        : advanceUntil(work),
-    [busyWork]: runBusy,
   };
 };
 
 /**
  * Schedulers to pass to the code that waits.
  *
- * `system` runs tasks on real timers. `fixed(clock, options)` runs tasks only when time moves: `clock` is the fixed clock it moves (a new one at zero by default), and `options.autoAdvance` decides whether `waitFor` moves it on its own (by default it does).
+ * `system` runs tasks on real timers. `fixed(clock)` runs tasks only when the test moves its clock (a new fixed clock at zero by default).
  */
 export const Scheduler = {
   system: systemScheduler,
-  fixed: (
-    clock: FixedClock = Clock.fixed(0),
-    options: FixedSchedulerOptions = {},
-  ): FixedScheduler => fixedScheduler(clock, options),
+  fixed: (clock: FixedClock = Clock.fixed(0)): FixedScheduler =>
+    fixedScheduler(clock),
 };

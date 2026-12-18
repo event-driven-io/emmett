@@ -1,4 +1,5 @@
 import {
+  fastPolling,
   assertDeepEqual,
   assertEqual,
   assertMatches,
@@ -6,7 +7,6 @@ import {
   assertTrue,
   Clock,
   type ReadEvent,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import {
   pongoClient,
@@ -75,7 +75,6 @@ void describe('PostgreSQL event store started consumer', () => {
       'handles all events appended to event store BEFORE projector was started',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         // Given
         const shoppingCartId = `shoppingCart:${uuid()}`;
         const streamName = `shopping_cart-${shoppingCartId}`;
@@ -90,7 +89,7 @@ void describe('PostgreSQL event store started consumer', () => {
 
         // When
         await using consumer = postgreSQLEventStoreConsumer<ShoppingCartEvent>({
-          scheduler,
+          pulling: fastPolling,
           connectionString,
         });
         consumer.projector<ShoppingCartSummaryEvent>({
@@ -101,7 +100,7 @@ void describe('PostgreSQL event store started consumer', () => {
             appendResult.lastEventGlobalPosition,
         });
 
-        await scheduler.advanceUntil(consumer.start());
+        await consumer.start();
 
         const summary = await summaries.findOne({ _id: streamName });
 
@@ -123,7 +122,7 @@ void describe('PostgreSQL event store started consumer', () => {
       async () => {
         // Given
         await using consumer = postgreSQLEventStoreConsumer({
-          scheduler: Scheduler.fixed(),
+          pulling: fastPolling,
           connectionString,
         });
         consumer.projector({
@@ -192,7 +191,7 @@ void describe('PostgreSQL event store started consumer', () => {
 
         // When
         await using consumer = postgreSQLEventStoreConsumer({
-          scheduler: Scheduler.fixed(),
+          pulling: fastPolling,
           connectionString,
         });
         consumer.projector({
@@ -249,7 +248,7 @@ void describe('PostgreSQL event store started consumer', () => {
 
         // When
         await using consumer = postgreSQLEventStoreConsumer({
-          scheduler: Scheduler.fixed(),
+          pulling: fastPolling,
           connectionString,
         });
         consumer.projector({
@@ -284,7 +283,6 @@ void describe('PostgreSQL event store started consumer', () => {
       'handles only new events when CURRENT position is stored for restarted consumer',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         // Given
         const shoppingCartId = `shoppingCart:${uuid()}`;
         const streamName = `shopping_cart-${shoppingCartId}`;
@@ -306,7 +304,7 @@ void describe('PostgreSQL event store started consumer', () => {
 
         // When
         await using consumer = postgreSQLEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           connectionString,
         });
         consumer.projector({
@@ -316,7 +314,7 @@ void describe('PostgreSQL event store started consumer', () => {
           stopAfter: (event) => event.metadata.globalPosition === startPosition,
         });
 
-        await scheduler.advanceUntil(consumer.start());
+        await consumer.start();
         await consumer.stop();
 
         void consumer.start();
@@ -344,7 +342,6 @@ void describe('PostgreSQL event store started consumer', () => {
       'handles only new events when CURRENT position is stored for a new consumer',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         // Given
         const shoppingCartId = `shoppingCart:${uuid()}`;
         const streamName = `shopping_cart-${shoppingCartId}`;
@@ -375,18 +372,18 @@ void describe('PostgreSQL event store started consumer', () => {
 
         // When
         await using consumer = postgreSQLEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           connectionString,
         });
 
         consumer.projector<ShoppingCartSummaryEvent>(processorOptions);
 
-        await scheduler.advanceUntil(consumer.start());
+        await consumer.start();
 
         await consumer.close();
 
         await using newConsumer = postgreSQLEventStoreConsumer({
-          scheduler: Scheduler.fixed(),
+          pulling: fastPolling,
           connectionString,
         });
         newConsumer.projector<ShoppingCartSummaryEvent>(processorOptions);
@@ -428,9 +425,7 @@ void describe('PostgreSQL event store started consumer', () => {
         await eventStore.appendToStream(streamName, events);
 
         // When
-        await using consumer = eventStore.consumer({
-          scheduler: Scheduler.fixed(),
-        });
+        await using consumer = eventStore.consumer({ pulling: fastPolling });
         consumer.projector<ShoppingCartSummaryEvent>({
           processorId: uuid(),
           projection: shoppingCartsSummaryProjection,
@@ -465,7 +460,7 @@ void describe('PostgreSQL event store started consumer', () => {
         const shoppingCartId = `shoppingCart:${uuid()}`;
         const streamName = `shopping_cart-${shoppingCartId}`;
 
-        const consumer = store.consumer({ scheduler: Scheduler.fixed() });
+        const consumer = store.consumer({ pulling: fastPolling });
         consumer.reactor<ShoppingCartSummaryEvent>({
           processorId: uuid(),
           eachMessage: () => {},
@@ -491,13 +486,12 @@ void describe('PostgreSQL event store started consumer', () => {
     );
 
     void it('is a separate instance on each call', withDeadline, async () => {
-      const scheduler = Scheduler.fixed();
       // Given
       const shoppingCartId = `shoppingCart:${uuid()}`;
       const streamName = `shopping_cart-${shoppingCartId}`;
 
-      await using first = eventStore.consumer({ scheduler });
-      await using second = eventStore.consumer({ scheduler });
+      await using first = eventStore.consumer({ pulling: fastPolling });
+      await using second = eventStore.consumer({ pulling: fastPolling });
 
       assertNotEqual(first.consumerId, second.consumerId);
 
@@ -519,8 +513,8 @@ void describe('PostgreSQL event store started consumer', () => {
         },
       });
 
-      const firstPromise = scheduler.advanceUntil(first.start());
-      const secondPromise = scheduler.advanceUntil(second.start());
+      const firstPromise = first.start();
+      const secondPromise = second.start();
       onTestFinished(async () => {
         await Promise.all([firstPromise, secondPromise]);
       });

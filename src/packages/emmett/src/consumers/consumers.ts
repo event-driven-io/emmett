@@ -27,7 +27,7 @@ import {
   mergeObservability,
 } from '../observability';
 import type { Clock } from '../utils/clock';
-import { Scheduler, whileBusy } from '../utils/scheduler';
+import type { Scheduler } from '../utils/scheduler';
 import { FusionStreams } from '../streaming';
 import {
   withSourceBehaviours,
@@ -114,15 +114,13 @@ export type MessageConsumer<
   /**
    * Starts consuming messages. Resolves when the consumer stops. With
    * `until` set to stop when no messages are left or when caught up, the
-   * consumer stops on its own, and on `Scheduler.fixed` the wait moves the
-   * scheduler's clock until it does.
+   * consumer stops on its own.
    */
   start: () => Promise<void>;
   stop: () => Promise<void>;
   close: () => Promise<void>;
   /**
-   * Resolves once the consumer started. On `Scheduler.fixed` the wait moves
-   * the scheduler's clock until it does.
+   * Resolves once the consumer started.
    */
   whenStarted: () => Promise<void>;
   /**
@@ -130,8 +128,7 @@ export type MessageConsumer<
    * typically an append result's `lastEventGlobalPosition`. Resolves
    * immediately when that point was already processed, so a test can append
    * and then wait without racing the poller. Rejects on
-   * {@link WaitOptions.timeout}. On `Scheduler.fixed` the wait moves the
-   * scheduler's clock until it settles.
+   * {@link WaitOptions.timeout}.
    */
   whenProcessed: (
     position: ProcessorCheckpoint,
@@ -140,8 +137,7 @@ export type MessageConsumer<
   /**
    * Resolves once every processor has processed up to the store's last
    * committed checkpoint as of the call. The everyday test wait: start, append,
-   * `whenCaughtUp`, assert. Rejects on {@link WaitOptions.timeout}. On
-   * `Scheduler.fixed` the wait moves the scheduler's clock until it settles.
+   * `whenCaughtUp`, assert. Rejects on {@link WaitOptions.timeout}.
    */
   whenCaughtUp: (options?: WaitOptions) => Promise<void>;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -280,7 +276,6 @@ export const consumer = <
   WorkflowProcessorFactory
 > => {
   const { batchSize, batchDeadlineInMs, hooks, until } = options;
-  const scheduler = options.scheduler ?? Scheduler.system;
   const stopsOnItsOwn =
     until?.noMessagesLeft === true || until?.caughtUp === true;
   const source = withSourceBehaviours(options.source, options.behaviours);
@@ -516,15 +511,12 @@ export const consumer = <
       return isRunning;
     },
     processors,
-    whenStarted: (): Promise<void> => scheduler.waitFor(startedAwaiter.wait),
+    whenStarted: (): Promise<void> => startedAwaiter.wait,
     whenProcessed: (position, waitOptions): Promise<void> =>
-      scheduler.waitFor(
-        Promise.all(
-          processors.map((p) => p.whenProcessed(position, waitOptions)),
-        ).then(() => undefined),
-      ),
-    whenCaughtUp: (waitOptions): Promise<void> =>
-      scheduler.waitFor(whenCaughtUp(waitOptions)),
+      Promise.all(
+        processors.map((p) => p.whenProcessed(position, waitOptions)),
+      ).then(() => undefined),
+    whenCaughtUp,
     init: () => init(),
     reactor: withMessageProcessorFactory(
       register,
@@ -713,7 +705,7 @@ export const consumer = <
                     processorCount: () =>
                       processors.filter((p) => p.isActive).length,
                   },
-                  () => whileBusy(scheduler, fetch),
+                  fetch,
                 ),
               onReadStarted: ({ from }) => {
                 readTrace = collector.traceRead(lifecycleContext(), {
@@ -805,7 +797,7 @@ export const consumer = <
         }
       })();
 
-      return stopsOnItsOwn ? scheduler.waitFor(start) : start;
+      return start;
     },
     stop,
     close,

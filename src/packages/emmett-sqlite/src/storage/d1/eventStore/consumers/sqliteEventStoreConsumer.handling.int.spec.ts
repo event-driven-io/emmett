@@ -5,12 +5,12 @@ import {
   type D1ConnectionPool,
 } from '@event-driven-io/dumbo/cloudflare';
 import {
+  fastPolling,
   assertDeepEqual,
   assertNotEqual,
   assertThatArray,
   assertThrowsAsync,
   type Event,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
@@ -103,6 +103,7 @@ void describe('SQLite event store started consumer', () => {
         await Promise.all(
           Array.from({ length: iterations }, async () => {
             const consumer = sqliteEventStoreConsumer({
+              pulling: fastPolling,
               driver: d1EventStoreDriver,
               database,
               pool,
@@ -126,7 +127,6 @@ void describe('SQLite event store started consumer', () => {
       'catches up with events appended before it was created',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const streamName = `guestStay-${guestId}`;
@@ -139,7 +139,7 @@ void describe('SQLite event store started consumer', () => {
         const projected: GuestStayEvent[] = [];
 
         // When
-        await using consumer = eventStore.consumer({ scheduler });
+        await using consumer = eventStore.consumer({ pulling: fastPolling });
         consumer.projector<GuestStayEvent>({
           processorId: uuid(),
           projection: collectingProjection(projected, `guestStays-${uuid()}`),
@@ -169,7 +169,7 @@ void describe('SQLite event store started consumer', () => {
         const guestId = uuid();
         const streamName = `guestStay-${guestId}`;
 
-        const consumer = ownedStore.consumer({ scheduler: Scheduler.fixed() });
+        const consumer = ownedStore.consumer({ pulling: fastPolling });
         consumer.reactor<GuestStayEvent>({
           processorId: uuid(),
           eachMessage: () => {},
@@ -203,10 +203,9 @@ void describe('SQLite event store started consumer', () => {
       'returns distinct consumers with separate checkpoints',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         // Given
-        const first = eventStore.consumer({ scheduler });
-        const second = eventStore.consumer({ scheduler });
+        const first = eventStore.consumer({ pulling: fastPolling });
+        const second = eventStore.consumer({ pulling: fastPolling });
 
         assertNotEqual(first.consumerId, second.consumerId);
 
@@ -243,15 +242,11 @@ void describe('SQLite event store started consumer', () => {
         // When
         firstPromise = first.start();
         void second.start();
-        await scheduler.advanceUntil(
-          Promise.all([first.whenStarted(), second.whenStarted()]),
-        );
+        await Promise.all([first.whenStarted(), second.whenStarted()]);
 
         await eventStore.appendToStream(streamName, events);
 
-        await scheduler.advanceUntil(
-          Promise.all([first.whenCaughtUp(), second.whenCaughtUp()]),
-        );
+        await Promise.all([first.whenCaughtUp(), second.whenCaughtUp()]);
 
         // Then
         const { events: stored } =
@@ -286,7 +281,6 @@ void describe('SQLite event store started consumer', () => {
       'handles all events appended to event store BEFORE processor was started',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const streamName = `guestStay-${guestId}`;
@@ -302,7 +296,7 @@ void describe('SQLite event store started consumer', () => {
 
         // When
         await using consumer = sqliteEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           driver: d1EventStoreDriver,
           database,
         });
@@ -316,7 +310,7 @@ void describe('SQLite event store started consumer', () => {
           },
         });
 
-        await scheduler.advanceUntil(consumer.start());
+        await consumer.start();
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(stored, result);
@@ -327,14 +321,13 @@ void describe('SQLite event store started consumer', () => {
       'handles all events appended to event store AFTER processor was started',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         // Given
 
         const result: GuestStayEvent[] = [];
 
         // When
         await using consumer = sqliteEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           driver: d1EventStoreDriver,
           database,
         });
@@ -369,7 +362,6 @@ void describe('SQLite event store started consumer', () => {
       'handles ONLY events AFTER provided global position',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const otherGuestId = uuid();
@@ -391,7 +383,7 @@ void describe('SQLite event store started consumer', () => {
 
         // When
         await using consumer = sqliteEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           driver: d1EventStoreDriver,
           database,
         });
@@ -422,7 +414,6 @@ void describe('SQLite event store started consumer', () => {
       'handles all events when CURRENT position is NOT stored',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const otherGuestId = uuid();
@@ -444,7 +435,7 @@ void describe('SQLite event store started consumer', () => {
 
         // When
         await using consumer = sqliteEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           driver: d1EventStoreDriver,
           database,
         });
@@ -474,7 +465,6 @@ void describe('SQLite event store started consumer', () => {
         'does not flood END processor when mixed with BEGINNING processor in one consumer',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           // Given
           const guestId = uuid();
           const otherGuestId = uuid();
@@ -496,7 +486,7 @@ void describe('SQLite event store started consumer', () => {
 
           // When
           await using consumer = sqliteEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             driver: d1EventStoreDriver,
             database,
           });
@@ -535,7 +525,6 @@ void describe('SQLite event store started consumer', () => {
         'resumes a checkpointed projection from its checkpoint while an END reactor sees only new events',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           const guestId = uuid();
           const otherGuestId = uuid();
           const streamName = `guestStay-${guestId}`;
@@ -562,7 +551,7 @@ void describe('SQLite event store started consumer', () => {
           const fromEnd: GuestStayEvent[] = [];
 
           await using consumer = sqliteEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             driver: d1EventStoreDriver,
             database,
           });
@@ -602,7 +591,6 @@ void describe('SQLite event store started consumer', () => {
         'multiple END reactors in one consumer each handle only new events',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           const guestId = uuid();
           const otherGuestId = uuid();
           const streamName = `guestStay-${guestId}`;
@@ -621,7 +609,7 @@ void describe('SQLite event store started consumer', () => {
           const secondEnd: GuestStayEvent[] = [];
 
           await using consumer = sqliteEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             driver: d1EventStoreDriver,
             database,
           });
@@ -659,7 +647,6 @@ void describe('SQLite event store started consumer', () => {
       'delivers all events appended after starting from END as the stream grows',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         const guestId = uuid();
         const otherGuestId = uuid();
         const streamName = `guestStay-${guestId}`;
@@ -679,7 +666,7 @@ void describe('SQLite event store started consumer', () => {
         const fromEnd: GuestStayEvent[] = [];
 
         await using consumer = sqliteEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           driver: d1EventStoreDriver,
           database,
         });
@@ -713,7 +700,6 @@ void describe('SQLite event store started consumer', () => {
         `does not persist a reactor checkpoint across a restart when checkpoints are DISABLED (startFrom ${startFrom})`,
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           const guestId = uuid();
           const otherGuestId = uuid();
           const thirdGuestId = uuid();
@@ -739,7 +725,7 @@ void describe('SQLite event store started consumer', () => {
           const secondRun: GuestStayEvent[] = [];
 
           await using firstConsumer = sqliteEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             driver: d1EventStoreDriver,
             database,
           });
@@ -760,7 +746,7 @@ void describe('SQLite event store started consumer', () => {
           await firstConsumer.close();
 
           await using secondConsumer = sqliteEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             driver: d1EventStoreDriver,
             database,
           });
@@ -797,7 +783,6 @@ void describe('SQLite event store started consumer', () => {
         `does not persist a projector checkpoint across a restart when checkpoints are DISABLED (startFrom ${startFrom})`,
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           const guestId = uuid();
           const otherGuestId = uuid();
           const thirdGuestId = uuid();
@@ -824,7 +809,7 @@ void describe('SQLite event store started consumer', () => {
           const secondRun: GuestStayEvent[] = [];
 
           await using firstConsumer = sqliteEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             driver: d1EventStoreDriver,
             database,
           });
@@ -843,7 +828,7 @@ void describe('SQLite event store started consumer', () => {
           await firstConsumer.close();
 
           await using secondConsumer = sqliteEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             driver: d1EventStoreDriver,
             database,
           });
@@ -879,7 +864,6 @@ void describe('SQLite event store started consumer', () => {
       'handles only new events when CURRENT position is stored for restarted consumer',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const otherGuestId = uuid();
@@ -901,7 +885,7 @@ void describe('SQLite event store started consumer', () => {
 
         // When
         await using consumer = sqliteEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           driver: d1EventStoreDriver,
           database,
         });
@@ -914,7 +898,7 @@ void describe('SQLite event store started consumer', () => {
           },
         });
 
-        await scheduler.advanceUntil(consumer.start());
+        await consumer.start();
         await consumer.stop();
 
         result = [];
@@ -936,7 +920,6 @@ void describe('SQLite event store started consumer', () => {
       'handles only new events when CURRENT position is stored for a new consumer',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const otherGuestId = uuid();
@@ -971,21 +954,21 @@ void describe('SQLite event store started consumer', () => {
 
         // When
         await using consumer = sqliteEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           driver: d1EventStoreDriver,
           database,
         });
 
         consumer.reactor<GuestStayEvent>(processorOptions);
 
-        await scheduler.advanceUntil(consumer.start());
+        await consumer.start();
 
         await consumer.close();
 
         result = [];
 
         await using newConsumer = sqliteEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           driver: d1EventStoreDriver,
           database,
         });
@@ -1008,7 +991,6 @@ void describe('SQLite event store started consumer', () => {
       'handles only new events when startFrom END is specified',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const otherGuestId = uuid();
@@ -1029,7 +1011,7 @@ void describe('SQLite event store started consumer', () => {
 
         // When
         await using consumer = sqliteEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           driver: d1EventStoreDriver,
           database,
         });
@@ -1058,7 +1040,6 @@ void describe('SQLite event store started consumer', () => {
       'handles events on empty store when startFrom END is specified',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const streamName = `guestStay-${guestId}`;
@@ -1072,7 +1053,7 @@ void describe('SQLite event store started consumer', () => {
 
         // When
         await using consumer = sqliteEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           driver: d1EventStoreDriver,
           database,
         });
@@ -1101,7 +1082,6 @@ void describe('SQLite event store started consumer', () => {
       'restarted END consumer resumes from last checkpoint',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const otherGuestId = uuid();
@@ -1122,7 +1102,7 @@ void describe('SQLite event store started consumer', () => {
         let result: GuestStayEvent[] = [];
 
         await using consumer = sqliteEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           driver: d1EventStoreDriver,
           database,
         });
@@ -1177,6 +1157,7 @@ void describe('SQLite event store started consumer', () => {
         const forwarderResult: GuestStayEvent[] = [];
 
         await using consumer = sqliteEventStoreConsumer({
+          pulling: fastPolling,
           driver: d1EventStoreDriver,
           database,
           pool,

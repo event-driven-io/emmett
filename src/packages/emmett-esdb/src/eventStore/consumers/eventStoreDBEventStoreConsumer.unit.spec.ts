@@ -1,4 +1,5 @@
 import {
+  fastPolling,
   assertEqual,
   assertRejects,
   bigIntProcessorCheckpoint,
@@ -8,7 +9,6 @@ import {
   type MessageProcessor,
   type MessageSource,
   type RecordedMessage,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import { EventStoreDBClient } from '@eventstore/db-client';
 import { describe, expectTypeOf, it, vi, onTestFinished } from 'vitest';
@@ -50,6 +50,7 @@ void describe('eventStoreDBEventStoreConsumer client ownership', () => {
     onTestFinished(() => connectionString.mockRestore());
 
     await using consumer = eventStoreDBEventStoreConsumer({
+      pulling: fastPolling,
       connectionString: 'esdb://localhost:2113?tls=false',
     });
 
@@ -61,7 +62,10 @@ void describe('eventStoreDBEventStoreConsumer client ownership', () => {
   void it('leaves a client it was given to its owner', async () => {
     const { client, disposals } = fakeClient();
 
-    await using consumer = eventStoreDBEventStoreConsumer({ client });
+    await using consumer = eventStoreDBEventStoreConsumer({
+      pulling: fastPolling,
+      client,
+    });
 
     await consumer.close();
 
@@ -69,7 +73,6 @@ void describe('eventStoreDBEventStoreConsumer client ownership', () => {
   });
 
   void it('closes a processor that fails to initialise exactly once', async () => {
-    const scheduler = Scheduler.fixed();
     const { client } = fakeClient();
     let closes = 0;
     const failure = new Error('Init failed');
@@ -90,7 +93,7 @@ void describe('eventStoreDBEventStoreConsumer client ownership', () => {
       whenProcessed: () => Promise.resolve(),
     } as MessageProcessor;
     await using consumer = eventStoreDBEventStoreConsumer({
-      scheduler,
+      pulling: fastPolling,
       client,
       processors: [processor],
     });
@@ -98,7 +101,7 @@ void describe('eventStoreDBEventStoreConsumer client ownership', () => {
 
     onTestFinished(() => log.mockRestore());
 
-    await assertRejects(scheduler.advanceUntil(consumer.start()), failure);
+    await assertRejects(consumer.start(), failure);
     await consumer.close();
 
     assertEqual(1, closes);
@@ -152,7 +155,6 @@ const countingSource = (): {
 
 void describe('eventStoreDBEventStoreConsumer injected message source', () => {
   void it('consumes messages from the injected source', async () => {
-    const scheduler = Scheduler.fixed();
     const { client } = fakeClient();
     const { source } = countingSource();
     const handled: RecordedMessage<
@@ -161,7 +163,7 @@ void describe('eventStoreDBEventStoreConsumer injected message source', () => {
     >[] = [];
 
     await using consumer = eventStoreDBEventStoreConsumer<GuestCheckedIn>({
-      scheduler,
+      pulling: fastPolling,
       client,
       source,
     });
@@ -175,7 +177,7 @@ void describe('eventStoreDBEventStoreConsumer injected message source', () => {
       },
     });
 
-    await scheduler.advanceUntil(consumer.start());
+    await consumer.start();
 
     assertEqual(2, handled.length);
     assertEqual('GuestCheckedIn', handled[0]!.type);
@@ -186,6 +188,7 @@ void describe('eventStoreDBEventStoreConsumer injected message source', () => {
     const { source, closes } = countingSource();
 
     await using consumer = eventStoreDBEventStoreConsumer<GuestCheckedIn>({
+      pulling: fastPolling,
       client,
       source,
     });
@@ -203,6 +206,7 @@ void describe('eventStoreDBEventStoreConsumer injected message source', () => {
       eachMessage: () => {},
     });
     await using consumer = eventStoreDBEventStoreConsumer<GuestCheckedIn>({
+      pulling: fastPolling,
       client,
       source,
     });
@@ -224,8 +228,9 @@ void describe('eventStoreDBEventStore consumer typing', () => {
   void it('returns the EventStoreDB consumer, not the base message consumer', () => {
     const { client } = fakeClient();
 
-    const consumer: EventStoreDBEventStoreConsumer =
-      getEventStoreDBEventStore(client).consumer();
+    const consumer: EventStoreDBEventStoreConsumer = getEventStoreDBEventStore(
+      client,
+    ).consumer({ pulling: fastPolling });
 
     assertEqual('function', typeof consumer.projector);
     assertEqual('function', typeof consumer.reactor);

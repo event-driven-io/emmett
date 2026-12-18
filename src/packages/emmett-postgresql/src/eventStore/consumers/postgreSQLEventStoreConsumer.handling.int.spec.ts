@@ -1,8 +1,4 @@
-import {
-  Clock,
-  EmmettTelemetryNaming,
-  Scheduler,
-} from '@event-driven-io/emmett';
+import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
 import {
   ObservabilitySpec,
   type CollectingMeter,
@@ -15,15 +11,18 @@ import {
   assertThrowsAsync,
   assertTrue,
   asyncAwaiter,
+  Clock,
   defaultTag,
   EmmettAttributes,
   EmmettError,
   EmmettMetrics,
   EmmettSpans,
+  fastPolling,
   getCheckpoint,
   getProjectorId,
   MessagingAttributes,
   NoRetries,
+  Scheduler,
   unknownTag,
   type Event,
   type RecordedMessage,
@@ -119,7 +118,6 @@ void describe.each(postgreSQLConnectionModes)(
         'handles all events appended to event store BEFORE reactor was started',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           // Given
           const guestId = uuid();
           const streamName = `guestStay-${guestId}`;
@@ -136,7 +134,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           // When
           await using consumer = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -149,7 +147,7 @@ void describe.each(postgreSQLConnectionModes)(
             },
           });
 
-          await scheduler.advanceUntil(consumer.start());
+          await consumer.start();
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
@@ -167,7 +165,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           // When
           await using consumer = postgreSQLEventStoreConsumer({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -222,7 +220,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           // When
           await using consumer = postgreSQLEventStoreConsumer({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -273,7 +271,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           // When
           await using consumer = postgreSQLEventStoreConsumer({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -301,7 +299,6 @@ void describe.each(postgreSQLConnectionModes)(
         'handles only new events when CURRENT position is stored for restarted consumer',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           // Given
           const guestId = uuid();
           const otherGuestId = uuid();
@@ -323,7 +320,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           // When
           await using consumer = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -336,7 +333,7 @@ void describe.each(postgreSQLConnectionModes)(
             },
           });
 
-          await scheduler.advanceUntil(consumer.start());
+          await consumer.start();
           await consumer.stop();
 
           result = [];
@@ -358,7 +355,6 @@ void describe.each(postgreSQLConnectionModes)(
         'handles only new events when CURRENT position is stored for a new consumer',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           // Given
           const guestId = uuid();
           const otherGuestId = uuid();
@@ -390,20 +386,20 @@ void describe.each(postgreSQLConnectionModes)(
 
           // When
           await using consumer = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
           });
 
           consumer.reactor<GuestStayEvent>(processorOptions);
 
-          await scheduler.advanceUntil(consumer.start());
+          await consumer.start();
 
           await consumer.close();
 
           result = [];
 
           await using newConsumer = postgreSQLEventStoreConsumer({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString,
           });
           newConsumer.reactor<GuestStayEvent>(processorOptions);
@@ -445,7 +441,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           // When
           await using consumer = postgreSQLEventStoreConsumer({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -486,7 +482,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           // When
           await using consumer = postgreSQLEventStoreConsumer({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -534,7 +530,7 @@ void describe.each(postgreSQLConnectionModes)(
           let result: GuestStayEvent[] = [];
 
           await using consumer = postgreSQLEventStoreConsumer({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -630,7 +626,7 @@ void describe.each(postgreSQLConnectionModes)(
           };
 
           await using firstConsumer = postgreSQLEventStoreConsumer({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString,
           });
           firstConsumer.reactor<GuestStayEvent>(reactorDefinition);
@@ -653,7 +649,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           // Run 2: process events appended while stopped
           await using secondConsumer = postgreSQLEventStoreConsumer({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString,
           });
           secondConsumer.reactor<GuestStayEvent>(reactorDefinition);
@@ -713,7 +709,7 @@ void describe.each(postgreSQLConnectionModes)(
 
             // When
             await using consumer = postgreSQLEventStoreConsumer({
-              scheduler: Scheduler.fixed(),
+              pulling: fastPolling,
               connectionString,
             });
             consumer.reactor<GuestStayEvent>({
@@ -777,7 +773,7 @@ void describe.each(postgreSQLConnectionModes)(
             const fromEnd: GuestStayEvent[] = [];
 
             await using consumer = postgreSQLEventStoreConsumer({
-              scheduler: Scheduler.fixed(),
+              pulling: fastPolling,
               connectionString,
             });
             consumer.reactor<GuestStayEvent>({
@@ -835,7 +831,7 @@ void describe.each(postgreSQLConnectionModes)(
             const secondEnd: GuestStayEvent[] = [];
 
             await using consumer = postgreSQLEventStoreConsumer({
-              scheduler: Scheduler.fixed(),
+              pulling: fastPolling,
               connectionString,
             });
             consumer.reactor<GuestStayEvent>({
@@ -892,7 +888,7 @@ void describe.each(postgreSQLConnectionModes)(
           const fromEnd: GuestStayEvent[] = [];
 
           await using consumer = postgreSQLEventStoreConsumer({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -947,7 +943,7 @@ void describe.each(postgreSQLConnectionModes)(
             const secondRun: GuestStayEvent[] = [];
 
             await using firstConsumer = postgreSQLEventStoreConsumer({
-              scheduler: Scheduler.fixed(),
+              pulling: fastPolling,
               connectionString,
             });
             firstConsumer.reactor<GuestStayEvent>({
@@ -967,7 +963,7 @@ void describe.each(postgreSQLConnectionModes)(
             await firstConsumer.close();
 
             await using secondConsumer = postgreSQLEventStoreConsumer({
-              scheduler: Scheduler.fixed(),
+              pulling: fastPolling,
               connectionString,
             });
             secondConsumer.reactor<GuestStayEvent>({
@@ -1029,7 +1025,7 @@ void describe.each(postgreSQLConnectionModes)(
             const secondRun: GuestStayEvent[] = [];
 
             await using firstConsumer = postgreSQLEventStoreConsumer({
-              scheduler: Scheduler.fixed(),
+              pulling: fastPolling,
               connectionString,
             });
             firstConsumer.projector<GuestStayEvent>({
@@ -1047,7 +1043,7 @@ void describe.each(postgreSQLConnectionModes)(
             await firstConsumer.close();
 
             await using secondConsumer = postgreSQLEventStoreConsumer({
-              scheduler: Scheduler.fixed(),
+              pulling: fastPolling,
               connectionString,
             });
             secondConsumer.projector<GuestStayEvent>({
@@ -1097,7 +1093,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           // When
           await using consumer = postgreSQLEventStoreConsumer({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -1182,13 +1178,12 @@ void describe.each(postgreSQLConnectionModes)(
         'processor lifecycle logs and spans reach the configured observability',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           const processorId = uuid();
           const { lastEventGlobalPosition } = await appendGuestCheckedIn();
 
           await given((config) => {
             const consumer = postgreSQLEventStoreConsumer({
-              scheduler,
+              pulling: fastPolling,
               connectionString,
               observability: config,
             });
@@ -1200,7 +1195,7 @@ void describe.each(postgreSQLConnectionModes)(
             });
             return consumer;
           })
-            .when((consumer) => scheduler.advanceUntil(consumer.start()))
+            .when((consumer) => consumer.start())
             .then(({ spans }) => {
               spans
                 .hasSingleSpanNamed(EmmettSpans.processor.start.operation)
@@ -1226,7 +1221,6 @@ void describe.each(postgreSQLConnectionModes)(
         "a consumer created from an event store logs through the store's observability",
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           const processorId = uuid();
           const { lastEventGlobalPosition } = await appendGuestCheckedIn();
           let storeWithOwnLogger: PostgresEventStore | undefined;
@@ -1239,7 +1233,9 @@ void describe.each(postgreSQLConnectionModes)(
               connectionString,
               observability: config,
             });
-            const consumer = storeWithOwnLogger.consumer({ scheduler });
+            const consumer = storeWithOwnLogger.consumer({
+              pulling: fastPolling,
+            });
             consumer.reactor<GuestStayEvent>({
               processorId,
               stopAfter: (event) =>
@@ -1248,7 +1244,7 @@ void describe.each(postgreSQLConnectionModes)(
             });
             return consumer;
           })
-            .when((consumer) => scheduler.advanceUntil(consumer.start()))
+            .when((consumer) => consumer.start())
             .then(({ spans }) => {
               spans
                 .hasSingleSpanNamed(EmmettSpans.processor.start.operation)
@@ -1272,7 +1268,6 @@ void describe.each(postgreSQLConnectionModes)(
         'a consumer with no observability configured logs nothing',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           const { lastEventGlobalPosition } = await appendGuestCheckedIn();
           const outputs = [
             vi.spyOn(console, 'log').mockImplementation(() => {}),
@@ -1287,7 +1282,7 @@ void describe.each(postgreSQLConnectionModes)(
           onTestFinished(() => outputs.forEach((o) => o.mockRestore()));
 
           await using consumer = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -1297,7 +1292,7 @@ void describe.each(postgreSQLConnectionModes)(
             eachMessage: () => {},
           });
 
-          await scheduler.advanceUntil(consumer.start());
+          await consumer.start();
 
           const calls = outputs.reduce(
             (sum, o) => sum + o.mock.calls.length,
@@ -1331,12 +1326,11 @@ void describe.each(postgreSQLConnectionModes)(
         'records the table and partition it reads on the poll span, next to its messaging attributes',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           const { lastEventGlobalPosition } = await appendGuests(3);
 
           await given((config) => {
             const consumer = postgreSQLEventStoreConsumer({
-              scheduler,
+              pulling: fastPolling,
               connectionString,
               consumerId: 'c-1',
               observability: { ...config, pollTracing: 'verbose' },
@@ -1349,7 +1343,7 @@ void describe.each(postgreSQLConnectionModes)(
             });
             return consumer;
           })
-            .when((consumer) => scheduler.advanceUntil(consumer.start()))
+            .when((consumer) => consumer.start())
             .then(({ spans }) =>
               spans
                 .hasSingleSpanNamed(S.consumer.poll.operation, {
@@ -1375,7 +1369,7 @@ void describe.each(postgreSQLConnectionModes)(
         async () => {
           await given((config) => {
             const consumer = postgreSQLEventStoreConsumer({
-              scheduler: Scheduler.fixed(),
+              pulling: fastPolling,
               connectionString,
               consumerId: 'c-1',
               stopWhen: { noMessagesLeft: true },
@@ -1401,12 +1395,11 @@ void describe.each(postgreSQLConnectionModes)(
         'records the messaging attributes and the table and partition on the batch span of a projector',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           const { lastEventGlobalPosition } = await appendGuests(2);
 
           await given((config) => {
             const consumer = postgreSQLEventStoreConsumer({
-              scheduler,
+              pulling: fastPolling,
               connectionString,
               observability: config,
             });
@@ -1422,7 +1415,7 @@ void describe.each(postgreSQLConnectionModes)(
             });
             return consumer;
           })
-            .when((consumer) => scheduler.advanceUntil(consumer.start()))
+            .when((consumer) => consumer.start())
             .then(({ spans }) =>
               spans
                 .hasSingleSpanNamed(
@@ -1448,7 +1441,6 @@ void describe.each(postgreSQLConnectionModes)(
         'records exactly the example attributes on the message span of a reactor',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           await eventStore.appendToStream<ProductItemAdded>(
             'shopping_cart-123',
             Array.from({ length: 41 }, () => ({
@@ -1472,7 +1464,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           await given((config) => {
             const consumer = postgreSQLEventStoreConsumer({
-              scheduler,
+              pulling: fastPolling,
               connectionString,
               observability: config,
             });
@@ -1486,7 +1478,7 @@ void describe.each(postgreSQLConnectionModes)(
             return consumer;
           })
             .when(async (consumer, { tracer }) => {
-              await scheduler.advanceUntil(consumer.start());
+              await consumer.start();
               return tracer.spans.find(
                 (span) =>
                   span.name ===
@@ -1525,7 +1517,6 @@ void describe.each(postgreSQLConnectionModes)(
         'records the schema in the table on the poll, batch and message spans',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           const databaseSchemaName = `orders_${uuid().replaceAll('-', '_')}`;
           await using schemaStore = getPostgreSQLEventStore({
             driver: pgEventStoreDriver,
@@ -1541,7 +1532,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           await given((config) => {
             const consumer = schemaStore.consumer({
-              scheduler,
+              pulling: fastPolling,
               observability: { ...config, pollTracing: 'verbose' },
             });
             consumer.reactor<GuestStayEvent>({
@@ -1552,7 +1543,7 @@ void describe.each(postgreSQLConnectionModes)(
             });
             return consumer;
           })
-            .when((consumer) => scheduler.advanceUntil(consumer.start()))
+            .when((consumer) => consumer.start())
             .then(({ spans }) => {
               const table = {
                 [M.destination.name]: `${databaseSchemaName}.emt_messages`,
@@ -1580,7 +1571,6 @@ void describe.each(postgreSQLConnectionModes)(
         'handles only the partition its message source reads, and records that partition on its spans',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           await pool.execute.command(SQL`SELECT emt_add_partition('tenant-a')`);
           await appendGuests(1);
           const tenantMessageId = uuid();
@@ -1611,7 +1601,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           await given((config) => {
             const consumer = postgreSQLEventStoreConsumer({
-              scheduler,
+              pulling: fastPolling,
               connectionString,
               source: postgreSQLMessageSource({ pool, partition: 'tenant-a' }),
               observability: config,
@@ -1626,7 +1616,7 @@ void describe.each(postgreSQLConnectionModes)(
             });
             return consumer;
           })
-            .when((consumer) => scheduler.advanceUntil(consumer.start()))
+            .when((consumer) => consumer.start())
             .then(({ spans }) => {
               assertDeepEqual([tenantMessageId], handled);
               spans
@@ -1647,13 +1637,12 @@ void describe.each(postgreSQLConnectionModes)(
         "records the partition its source reads, not the processor's checkpoint partition",
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           await pool.execute.command(SQL`SELECT emt_add_partition('tenant-b')`);
           const { lastEventGlobalPosition } = await appendGuests(1);
 
           await given((config) => {
             const consumer = postgreSQLEventStoreConsumer({
-              scheduler,
+              pulling: fastPolling,
               connectionString,
               observability: config,
             });
@@ -1666,7 +1655,7 @@ void describe.each(postgreSQLConnectionModes)(
             });
             return consumer;
           })
-            .when((consumer) => scheduler.advanceUntil(consumer.start()))
+            .when((consumer) => consumer.start())
             .then(({ spans }) => {
               spans
                 .hasSingleSpanNamed(
@@ -1686,7 +1675,6 @@ void describe.each(postgreSQLConnectionModes)(
         'never puts the table or partition into a span name or a metric attribute',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           await given((config) =>
             getPostgreSQLEventStore({
               driver: pgEventStoreDriver,
@@ -1703,14 +1691,14 @@ void describe.each(postgreSQLConnectionModes)(
                     { type: 'GuestCheckedIn', data: { guestId: uuid() } },
                   ],
                 );
-              const consumer = store.consumer({ scheduler });
+              const consumer = store.consumer({ pulling: fastPolling });
               consumer.reactor<GuestStayEvent>({
                 processorId: 'cart-summary',
                 stopAfter: (event) =>
                   event.metadata.globalPosition === lastEventGlobalPosition,
                 eachMessage: () => {},
               });
-              await scheduler.advanceUntil(consumer.start());
+              await consumer.start();
               await meter.collect();
               await consumer.close();
               return {
@@ -1758,7 +1746,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           await given((config) => {
             const consumer = postgreSQLEventStoreConsumer({
-              scheduler: Scheduler.fixed(),
+              pulling: fastPolling,
               connectionString,
               observability: { ...config, pollTracing: 'off' },
             });
@@ -1788,12 +1776,11 @@ void describe.each(postgreSQLConnectionModes)(
         'keeps the poll and batch spans roots while a read is open',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           const { lastEventGlobalPosition } = await appendGuests(1);
 
           await given((config) => {
             const consumer = postgreSQLEventStoreConsumer({
-              scheduler,
+              pulling: fastPolling,
               connectionString,
               observability: { ...config, pollTracing: 'active' },
             });
@@ -1805,7 +1792,7 @@ void describe.each(postgreSQLConnectionModes)(
             });
             return consumer;
           })
-            .when((consumer) => scheduler.advanceUntil(consumer.start()))
+            .when((consumer) => consumer.start())
             .then(({ spans }) => {
               spans.hasSingleSpanNamed(S.consumer.poll.operation).hasNoParent();
               spans
@@ -1823,7 +1810,6 @@ void describe.each(postgreSQLConnectionModes)(
         'starting a processor logs the lock outcome at debug inside the acquire_lock span',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           const guestId = uuid();
           const processorId = uuid();
           const appendResult = await eventStore.appendToStream(
@@ -1837,7 +1823,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           await given((config) => {
             const consumer = postgreSQLEventStoreConsumer({
-              scheduler,
+              pulling: fastPolling,
               connectionString,
               observability: config,
             });
@@ -1850,7 +1836,7 @@ void describe.each(postgreSQLConnectionModes)(
             });
             return consumer;
           })
-            .when((consumer) => scheduler.advanceUntil(consumer.start()))
+            .when((consumer) => consumer.start())
             .then(({ spans }) =>
               spans
                 .hasSingleSpanNamed(
@@ -1868,7 +1854,6 @@ void describe.each(postgreSQLConnectionModes)(
         'fails to start when another instance holds the processor lock and the acquisition policy is fail',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           const processorId = uuid();
 
           const otherInstanceLock = postgreSQLProcessorLock({
@@ -1882,7 +1867,7 @@ void describe.each(postgreSQLConnectionModes)(
           );
 
           await using consumer = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -1892,7 +1877,7 @@ void describe.each(postgreSQLConnectionModes)(
           });
 
           await assertThrowsAsync<EmmettError>(
-            () => scheduler.advanceUntil(consumer.start()),
+            () => consumer.start(),
             (error) => error.message.includes(processorId),
           );
         },
@@ -1902,7 +1887,6 @@ void describe.each(postgreSQLConnectionModes)(
         'fails to start a projector when another instance holds the processor lock and the acquisition policy is fail',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           const projectionName = `lockedProjection-${uuid()}`;
           const processorId = getProjectorId({ projectionName });
 
@@ -1923,7 +1907,7 @@ void describe.each(postgreSQLConnectionModes)(
           );
 
           await using consumer = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
           });
           consumer.projector<GuestStayEvent>({
@@ -1932,7 +1916,7 @@ void describe.each(postgreSQLConnectionModes)(
           });
 
           await assertThrowsAsync<EmmettError>(
-            () => scheduler.advanceUntil(consumer.start()),
+            () => consumer.start(),
             (error) => error.message.includes(processorId),
           );
         },
@@ -1942,7 +1926,6 @@ void describe.each(postgreSQLConnectionModes)(
         'resumes from saved checkpoint after crash when lockTimeoutSeconds is 0',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           const processorId = uuid();
           const guestId = uuid();
           const streamName = `guestStay-${guestId}`;
@@ -1982,7 +1965,7 @@ void describe.each(postgreSQLConnectionModes)(
           const result: GuestStayEvent[] = [];
 
           await using consumer = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -1995,7 +1978,7 @@ void describe.each(postgreSQLConnectionModes)(
             },
           });
 
-          await scheduler.advanceUntil(consumer.start());
+          await consumer.start();
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
@@ -2007,7 +1990,6 @@ void describe.each(postgreSQLConnectionModes)(
         'second consumer with same processorId fails while first consumer is running',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           const processorId = uuid();
           const guestId = uuid();
 
@@ -2021,7 +2003,7 @@ void describe.each(postgreSQLConnectionModes)(
           });
 
           const consumer1 = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
           });
           consumer1.reactor<GuestStayEvent>({
@@ -2033,10 +2015,10 @@ void describe.each(postgreSQLConnectionModes)(
           });
 
           consumer1.start().catch(console.error);
-          await scheduler.advanceUntil(consumer1HasLock);
+          await consumer1HasLock;
 
           const consumer2 = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
           });
           consumer2.reactor<GuestStayEvent>({
@@ -2050,7 +2032,7 @@ void describe.each(postgreSQLConnectionModes)(
           });
 
           await assertThrowsAsync<EmmettError>(
-            () => scheduler.advanceUntil(consumer2.start()),
+            () => consumer2.start(),
             (error) => error.message.includes(processorId),
           );
         },
@@ -2060,7 +2042,6 @@ void describe.each(postgreSQLConnectionModes)(
         'new consumer with same processorId resumes despite startFrom BEGINNING after graceful stop',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           const processorId = uuid();
           const guestId = uuid();
           const streamName = `guestStay-${guestId}`;
@@ -2071,7 +2052,7 @@ void describe.each(postgreSQLConnectionModes)(
           );
 
           await using consumer1 = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
           });
           consumer1.reactor<GuestStayEvent>({
@@ -2082,7 +2063,7 @@ void describe.each(postgreSQLConnectionModes)(
             eachMessage: () => {},
           });
 
-          await scheduler.advanceUntil(consumer1.start());
+          await consumer1.start();
 
           await consumer1.close();
 
@@ -2095,7 +2076,7 @@ void describe.each(postgreSQLConnectionModes)(
           const result: GuestStayEvent[] = [];
 
           await using consumer2 = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
           });
           consumer2.reactor<GuestStayEvent>({
@@ -2108,7 +2089,7 @@ void describe.each(postgreSQLConnectionModes)(
             },
           });
 
-          await scheduler.advanceUntil(consumer2.start());
+          await consumer2.start();
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
           assertDeepEqual(stored.slice(1), result);
@@ -2119,7 +2100,6 @@ void describe.each(postgreSQLConnectionModes)(
         'new consumer resumes from checkpoint saved by previous consumer after graceful stop',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           const processorId = uuid();
           const guestId = uuid();
           const streamName = `guestStay-${guestId}`;
@@ -2130,7 +2110,7 @@ void describe.each(postgreSQLConnectionModes)(
             ]);
 
           await using consumer1 = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
           });
           consumer1.reactor<GuestStayEvent>({
@@ -2140,7 +2120,7 @@ void describe.each(postgreSQLConnectionModes)(
             eachMessage: () => {},
           });
 
-          await scheduler.advanceUntil(consumer1.start());
+          await consumer1.start();
 
           await consumer1.close();
 
@@ -2151,7 +2131,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           const result: GuestStayEvent[] = [];
           await using consumer2 = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
           });
           consumer2.reactor<GuestStayEvent>({
@@ -2163,7 +2143,7 @@ void describe.each(postgreSQLConnectionModes)(
             },
           });
 
-          await scheduler.advanceUntil(consumer2.start());
+          await consumer2.start();
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
@@ -2175,7 +2155,6 @@ void describe.each(postgreSQLConnectionModes)(
         'consumer with explicit processorInstanceId reclaims its own stale lock',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           const processorId = uuid();
           const processorInstanceId = `reconnecting-instance-${uuid()}`;
           const guestId = uuid();
@@ -2198,7 +2177,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           const result: GuestStayEvent[] = [];
           await using consumer = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
@@ -2212,7 +2191,7 @@ void describe.each(postgreSQLConnectionModes)(
             },
           });
 
-          await scheduler.advanceUntil(consumer.start());
+          await consumer.start();
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
@@ -2265,12 +2244,13 @@ void describe.each(postgreSQLConnectionModes)(
 
           const result: GuestStayEvent[] = [];
           await using consumer = postgreSQLEventStoreConsumer({
-            scheduler,
             clock,
+            pulling: fastPolling,
             connectionString,
           });
           consumer.reactor<GuestStayEvent>({
             processorId,
+            scheduler,
             stopAfter: (event) =>
               event.metadata.globalPosition === secondPosition,
             lock: {
@@ -2278,8 +2258,8 @@ void describe.each(postgreSQLConnectionModes)(
               acquisitionPolicy: {
                 type: 'retry',
                 retries: 10,
-                minTimeout: 200,
-                maxTimeout: 1000,
+                minTimeout: 1001,
+                maxTimeout: 1001,
               },
             },
             eachMessage: (event) => {
@@ -2287,7 +2267,10 @@ void describe.each(postgreSQLConnectionModes)(
             },
           });
 
-          await scheduler.advanceUntil(consumer.start());
+          const started = consumer.start();
+          await scheduler.whenPending();
+          await scheduler.advanceToNext();
+          await started;
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
@@ -2299,7 +2282,6 @@ void describe.each(postgreSQLConnectionModes)(
         'processes events in concurrent consumers with separate checkpoints',
         withDeadline,
         async () => {
-          const scheduler = Scheduler.fixed();
           const guestId = uuid();
           const streamName = `guestStay-${guestId}`;
           const event: GuestStayEvent = {
@@ -2309,7 +2291,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           const result1: GuestStayEvent[] = [];
           const consumer1 = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
           });
           consumer1.reactor<GuestStayEvent>({
@@ -2322,7 +2304,7 @@ void describe.each(postgreSQLConnectionModes)(
 
           const result2: GuestStayEvent[] = [];
           const consumer2 = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
           });
           consumer2.reactor<GuestStayEvent>({
@@ -2333,8 +2315,8 @@ void describe.each(postgreSQLConnectionModes)(
             },
           });
 
-          const consumer1Promise = scheduler.advanceUntil(consumer1.start());
-          const consumer2Promise = scheduler.advanceUntil(consumer2.start());
+          const consumer1Promise = consumer1.start();
+          const consumer2Promise = consumer2.start();
 
           onTestFinished(async () => {
             await Promise.all([consumer1.close(), consumer2.close()]);
@@ -2464,13 +2446,12 @@ void describe.each(postgreSQLConnectionModes)(
       'counts the messages a processor still has to handle when metrics are collected',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         const handling = pausedAt(11n);
         const handledUpTo = await appendGuests(10);
 
         await given((observability) => {
           const consumer = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
             observability,
           });
@@ -2484,7 +2465,7 @@ void describe.each(postgreSQLConnectionModes)(
             void consumer.start();
             await consumer.whenProcessed(handledUpTo);
             await appendGuests(4);
-            await scheduler.advanceUntil(handling.reached);
+            await handling.reached;
             await meter.collect();
             handling.release();
             await consumer.stop();
@@ -2505,13 +2486,12 @@ void describe.each(postgreSQLConnectionModes)(
       'counts no messages once the processor has handled up to the last one',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         const handling = pausedAt(11n);
         const handledUpTo = await appendGuests(10);
 
         await given((observability) => {
           const consumer = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
             observability,
           });
@@ -2525,7 +2505,7 @@ void describe.each(postgreSQLConnectionModes)(
             void consumer.start();
             await consumer.whenProcessed(handledUpTo);
             const last = await appendGuests(4);
-            await scheduler.advanceUntil(handling.reached);
+            await handling.reached;
             await meter.collect();
             handling.release();
             await consumer.whenProcessed(last);
@@ -2541,13 +2521,12 @@ void describe.each(postgreSQLConnectionModes)(
       'follows the handled messages of a reactor that stores no checkpoints',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         const handling = pausedAt(11n);
         const handledUpTo = await appendGuests(10);
 
         await given((observability) => {
           const consumer = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
             observability,
           });
@@ -2562,7 +2541,7 @@ void describe.each(postgreSQLConnectionModes)(
             void consumer.start();
             await consumer.whenProcessed(handledUpTo);
             await appendGuests(4);
-            await scheduler.advanceUntil(handling.reached);
+            await handling.reached;
             await meter.collect();
             handling.release();
             await consumer.stop();
@@ -2576,13 +2555,12 @@ void describe.each(postgreSQLConnectionModes)(
       'keeps counting from the last handled message after a batch failed',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         const handling = pausedAt(12n);
         const handledUpTo = await appendGuests(10);
 
         await given((observability) => {
           const consumer = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
             observability,
           });
@@ -2603,7 +2581,7 @@ void describe.each(postgreSQLConnectionModes)(
             void consumer.start();
             await consumer.whenProcessed(handledUpTo);
             await appendGuests(4);
-            await scheduler.advanceUntil(handling.reached);
+            await handling.reached;
             await meter.collect();
             handling.release();
             await consumer.stop();
@@ -2622,7 +2600,7 @@ void describe.each(postgreSQLConnectionModes)(
 
         await given((observability) => {
           const consumer = postgreSQLEventStoreConsumer({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString,
             observability,
           });
@@ -2662,7 +2640,7 @@ void describe.each(postgreSQLConnectionModes)(
 
         await given((observability) => {
           const consumer = postgreSQLEventStoreConsumer({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString,
             observability,
           });
@@ -2714,7 +2692,7 @@ void describe.each(postgreSQLConnectionModes)(
 
         await given((observability) => {
           const consumer = postgreSQLEventStoreConsumer({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString,
             source: postgreSQLMessageSource({ pool, partition: 'tenant-a' }),
             observability,
@@ -2755,7 +2733,7 @@ void describe.each(postgreSQLConnectionModes)(
 
         await given((observability) => {
           const consumer = postgreSQLEventStoreConsumer({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString,
             observability,
           });
@@ -2791,13 +2769,12 @@ void describe.each(postgreSQLConnectionModes)(
       'records how long ago the last handled message was appended, by the processor clock',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         const handling = pausedAt(2n);
         const handledUpTo = await appendGuestAt(appendedAt);
 
         await given((observability) => {
           const consumer = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
             observability,
           });
@@ -2812,7 +2789,7 @@ void describe.each(postgreSQLConnectionModes)(
             void consumer.start();
             await consumer.whenProcessed(handledUpTo);
             await appendGuests(2);
-            await scheduler.advanceUntil(handling.reached);
+            await handling.reached;
             await meter.collect();
             handling.release();
             await consumer.stop();
@@ -2833,7 +2810,6 @@ void describe.each(postgreSQLConnectionModes)(
       'forwards the store clock to consumers even when clock is undefined',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         const handling = pausedAt(2n);
         const handledUpTo = await appendGuestAt(appendedAt);
         await using clockedStore = getPostgreSQLEventStore({
@@ -2844,7 +2820,7 @@ void describe.each(postgreSQLConnectionModes)(
 
         await given((observability) => {
           const consumer = clockedStore.consumer({
-            scheduler,
+            pulling: fastPolling,
             observability,
             clock: undefined,
           });
@@ -2858,7 +2834,7 @@ void describe.each(postgreSQLConnectionModes)(
             void consumer.start();
             await consumer.whenProcessed(handledUpTo);
             await appendGuests(2);
-            await scheduler.advanceUntil(handling.reached);
+            await handling.reached;
             await meter.collect();
             handling.release();
             await consumer.stop();
@@ -2879,13 +2855,12 @@ void describe.each(postgreSQLConnectionModes)(
       'records zero lag duration once the processor has handled up to the last message',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         const handling = pausedAt(2n);
         const handledUpTo = await appendGuestAt(appendedAt);
 
         await given((observability) => {
           const consumer = postgreSQLEventStoreConsumer({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
             observability,
           });
@@ -2900,7 +2875,7 @@ void describe.each(postgreSQLConnectionModes)(
             void consumer.start();
             await consumer.whenProcessed(handledUpTo);
             const last = await appendGuests(2);
-            await scheduler.advanceUntil(handling.reached);
+            await handling.reached;
             await meter.collect();
             handling.release();
             await consumer.whenProcessed(last);

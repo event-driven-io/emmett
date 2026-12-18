@@ -2,6 +2,7 @@ import { dumbo, DumboError, SQL } from '@event-driven-io/dumbo';
 import { pgDumboDriver } from '@event-driven-io/dumbo/pg';
 import type { EmmettError, Event } from '@event-driven-io/emmett';
 import {
+  fastPolling,
   assertDeepEqual,
   assertEqual,
   assertFails,
@@ -10,7 +11,6 @@ import {
   assertTrue,
   getProjectorId,
   MessageProcessorType,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import { v4 as uuid } from 'uuid';
@@ -72,6 +72,7 @@ void describe('PostgreSQL event store consumer', () => {
     withDeadline,
     async () => {
       await using consumer = postgreSQLEventStoreConsumer({
+        pulling: fastPolling,
         connectionString,
         processors: [dummyProcessor],
       });
@@ -85,6 +86,7 @@ void describe('PostgreSQL event store consumer', () => {
   void it('runs the init and close hooks it was given', async () => {
     const calls: string[] = [];
     await using consumer = postgreSQLEventStoreConsumer({
+      pulling: fastPolling,
       connectionString,
       processors: [dummyProcessor],
       hooks: {
@@ -108,6 +110,7 @@ void describe('PostgreSQL event store consumer', () => {
   void it('runs the init and close hooks given to a consumer created by the event store', async () => {
     const calls: string[] = [];
     const consumer = eventStore.consumer({
+      pulling: fastPolling,
       processors: [dummyProcessor],
       hooks: {
         onInit: () => {
@@ -134,6 +137,7 @@ void describe('PostgreSQL event store consumer', () => {
       const connectionStringToNotExistingDB =
         'postgresql://postgres:postgres@not-existing-database:5432/postgres';
       await using consumer = postgreSQLEventStoreConsumer({
+        pulling: fastPolling,
         connectionString: connectionStringToNotExistingDB,
         processors: [dummyProcessor],
       });
@@ -147,7 +151,7 @@ void describe('PostgreSQL event store consumer', () => {
   void describe('created consumer', withDeadline, () => {
     void it('subscribes to existing event store', async () => {
       await using consumer = postgreSQLEventStoreConsumer({
-        scheduler: Scheduler.fixed(),
+        pulling: fastPolling,
         connectionString,
         processors: [dummyProcessor],
       });
@@ -161,11 +165,10 @@ void describe('PostgreSQL event store consumer', () => {
       'fails to start if connection string targets not existing PostgreSQL database',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         const connectionStringToNotExistingDB =
           'postgresql://postgres:postgres@not-existing-database:5432/postgres';
         await using consumerToNotExistingServer = postgreSQLEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           connectionString: connectionStringToNotExistingDB,
           processors: [dummyProcessor],
           resilience: {
@@ -178,7 +181,7 @@ void describe('PostgreSQL event store consumer', () => {
           },
         });
         await assertThrowsAsync(
-          () => scheduler.advanceUntil(consumerToNotExistingServer.start()),
+          () => consumerToNotExistingServer.start(),
           (error) => {
             // TODO: Wrap it with Emmett error internally
             return (
@@ -197,14 +200,13 @@ void describe('PostgreSQL event store consumer', () => {
       'fails to start if there are no processors',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         await using consumerToNotExistingServer = postgreSQLEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           connectionString,
           processors: [],
         });
         await assertThrowsAsync<EmmettError>(
-          () => scheduler.advanceUntil(consumerToNotExistingServer.start()),
+          () => consumerToNotExistingServer.start(),
           (error) => {
             return (
               error.message ===
@@ -222,7 +224,7 @@ void describe('PostgreSQL event store consumer', () => {
       withDeadline,
       async () => {
         await using startedConsumer = postgreSQLEventStoreConsumer({
-          scheduler: Scheduler.fixed(),
+          pulling: fastPolling,
           connectionString,
           processors: [dummyProcessor],
         });
@@ -238,7 +240,7 @@ void describe('PostgreSQL event store consumer', () => {
       withDeadline,
       async () => {
         await using consumerWithoutProcessors = postgreSQLEventStoreConsumer({
-          scheduler: Scheduler.fixed(),
+          pulling: fastPolling,
           connectionString,
           processors: [],
         });
@@ -262,6 +264,7 @@ void describe('PostgreSQL event store consumer', () => {
       withDeadline,
       async () => {
         await using consumer = postgreSQLEventStoreConsumer({
+          pulling: fastPolling,
           connectionString,
           processors: [dummyProcessor],
         });
@@ -277,6 +280,7 @@ void describe('PostgreSQL event store consumer', () => {
       withDeadline,
       async () => {
         await using consumer = postgreSQLEventStoreConsumer({
+          pulling: fastPolling,
           connectionString,
           processors: [dummyProcessor],
         });
@@ -293,10 +297,9 @@ void describe('PostgreSQL event store consumer', () => {
     'retries a failed read as its resilience says, then stops with the error',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const retried: unknown[] = [];
       await using consumer = postgreSQLEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         connectionString,
         schema: {
           autoMigration: 'None',
@@ -312,7 +315,7 @@ void describe('PostgreSQL event store consumer', () => {
         },
       });
 
-      await assertThrowsAsync(() => scheduler.advanceUntil(consumer.start()));
+      await assertThrowsAsync(() => consumer.start());
 
       assertEqual(2, retried.length);
     },
@@ -322,9 +325,8 @@ void describe('PostgreSQL event store consumer', () => {
     'stops at once on a read that cannot succeed',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       await using consumer = postgreSQLEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         connectionString,
         schema: {
           autoMigration: 'None',
@@ -333,7 +335,7 @@ void describe('PostgreSQL event store consumer', () => {
         processors: [{ ...dummyProcessor, id: uuid(), isActive: true }],
       });
 
-      await assertThrowsAsync(() => scheduler.advanceUntil(consumer.start()));
+      await assertThrowsAsync(() => consumer.start());
     },
   );
 
@@ -341,10 +343,9 @@ void describe('PostgreSQL event store consumer', () => {
     'retries a read while the database is unreachable',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const retried: unknown[] = [];
       await using consumer = postgreSQLEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         connectionString: 'postgresql://postgres:postgres@127.0.0.1:1/postgres',
         schema: { autoMigration: 'None' },
         processors: [{ ...dummyProcessor, id: uuid(), isActive: true }],
@@ -359,7 +360,7 @@ void describe('PostgreSQL event store consumer', () => {
         },
       });
 
-      await assertThrowsAsync(() => scheduler.advanceUntil(consumer.start()));
+      await assertThrowsAsync(() => consumer.start());
 
       assertEqual(2, retried.length);
     },
@@ -368,7 +369,7 @@ void describe('PostgreSQL event store consumer', () => {
   void describe('started consumer', () => {
     void it('stops started consumer', async () => {
       await using consumer = postgreSQLEventStoreConsumer({
-        scheduler: Scheduler.fixed(),
+        pulling: fastPolling,
         connectionString,
         processors: [dummyProcessor],
       });
@@ -413,7 +414,6 @@ void describe.each(postgreSQLConnectionModes)(
         const reacted: string[] = [];
 
         await using consumer = postgreSQLEventStoreConsumer<OrderPlaced>({
-          scheduler: Scheduler.fixed(),
           driver: pgEventStoreDriver,
           connectionString: database.connectionString,
           pulling: { pullingFrequencyInMs: 20 },

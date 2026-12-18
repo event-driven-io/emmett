@@ -1,4 +1,4 @@
-import { getInMemoryEventStore, Scheduler } from '@event-driven-io/emmett';
+import { fastPolling, getInMemoryEventStore } from '@event-driven-io/emmett';
 import { describe } from 'vitest';
 import {
   testReactorRecordsFailureAsEvent,
@@ -10,10 +10,11 @@ import {
 const inMemoryConsumerFactory: ConsumerFactory = () => {
   const eventStore = getInMemoryEventStore();
 
-  const scheduler = Scheduler.fixed();
-  const consumer: ReactorConsumer = eventStore.consumer({ scheduler });
+  const consumer: ReactorConsumer = eventStore.consumer({
+    pulling: fastPolling,
+  });
 
-  return Promise.resolve({ eventStore, consumer, scheduler });
+  return Promise.resolve({ eventStore, consumer });
 };
 
 void describe('In-memory consumer', () => {

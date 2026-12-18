@@ -1,6 +1,7 @@
 import { JSONSerializer } from '@event-driven-io/dumbo';
 import { sqlite3Pool } from '@event-driven-io/dumbo/sqlite3';
 import {
+  fastPolling,
   assertDeepEqual,
   assertEqual,
   assertThatArray,
@@ -13,7 +14,6 @@ import {
   type WorkflowOptions,
   workflowOutputHandler,
   workflowStreamName,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -133,12 +133,11 @@ void describe('SQLite event store workflow processor', () => {
   });
 
   void it('ignores a message without a workflow id', withDeadline, async () => {
-    const scheduler = Scheduler.fixed();
     const guestId = uuid();
     const nonExistentStreamId = uuid();
 
     await using consumer = sqliteEventStoreConsumer({
-      scheduler,
+      pulling: fastPolling,
       driver: sqlite3EventStoreDriver,
       fileName,
     });
@@ -175,13 +174,12 @@ void describe('SQLite event store workflow processor', () => {
     'appends the input and its outputs together (separateInputInboxFromProcessing: false)',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid()];
       const now = Clock.nowDate();
 
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
       });
@@ -241,13 +239,12 @@ void describe('SQLite event store workflow processor', () => {
     'stores the input, then appends the outputs of its decision (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid(), uuid()];
       const now = Clock.nowDate();
 
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
       });
@@ -275,7 +272,7 @@ void describe('SQLite event store workflow processor', () => {
         },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -305,7 +302,6 @@ void describe('SQLite event store workflow processor', () => {
     'runs decide once when the same message is delivered twice (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const paymentId = uuid();
       const paymentAuthorized: PaymentAuthorized = {
         type: 'PaymentAuthorized',
@@ -314,7 +310,7 @@ void describe('SQLite event store workflow processor', () => {
       };
 
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
       });
@@ -347,7 +343,6 @@ void describe('SQLite event store workflow processor', () => {
     'evolves state once when the same message is delivered twice (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const paymentId = uuid();
       const laterPaymentId = uuid();
       const paymentAuthorized: PaymentAuthorized = {
@@ -370,7 +365,7 @@ void describe('SQLite event store workflow processor', () => {
       });
 
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
       });
@@ -385,7 +380,7 @@ void describe('SQLite event store workflow processor', () => {
         stopAfter: (message) => message.data.paymentId === laterPaymentId,
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -408,7 +403,6 @@ void describe('SQLite event store workflow processor', () => {
     'runs decide once when the consumer delivers the same message twice (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const paymentId = uuid();
       const laterPaymentId = uuid();
 
@@ -425,7 +419,7 @@ void describe('SQLite event store workflow processor', () => {
 
       const redelivery = EventStoreBehaviours.deliversTwice();
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
         behaviours: [redelivery],
@@ -443,7 +437,7 @@ void describe('SQLite event store workflow processor', () => {
 
       redelivery.times(1);
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -460,7 +454,6 @@ void describe('SQLite event store workflow processor', () => {
     'does not run decide again when outputs were appended but the checkpoint was not stored (useCausationIdForIdempotencyCheck: true)',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const paymentId = uuid();
       const laterPaymentId = uuid();
 
@@ -481,7 +474,7 @@ void describe('SQLite event store workflow processor', () => {
 
       const processUntilLaterPayment = async () => {
         await using consumer = sqliteEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           driver: sqlite3EventStoreDriver,
           fileName,
           behaviours: [checkpointFailures],
@@ -498,7 +491,7 @@ void describe('SQLite event store workflow processor', () => {
           stopAfter: (message) => message.data.paymentId === laterPaymentId,
         });
 
-        await scheduler.advanceUntil(consumer.start());
+        await consumer.start();
       };
 
       checkpointFailures.times(
@@ -524,13 +517,12 @@ void describe('SQLite event store workflow processor', () => {
     'decides a message that the output handler returns (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const groupCheckoutId = uuid();
       const guestStayAccountId = uuid();
       const now = Clock.nowDate();
 
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
       });
@@ -580,7 +572,7 @@ void describe('SQLite event store workflow processor', () => {
         },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -604,13 +596,12 @@ void describe('SQLite event store workflow processor', () => {
     'completes group checkout after two guests check out (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid(), uuid()];
       const now = Clock.nowDate();
 
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
       });
@@ -660,7 +651,7 @@ void describe('SQLite event store workflow processor', () => {
         },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -686,7 +677,6 @@ void describe('SQLite event store workflow processor', () => {
     'stores an event from another stream before deciding it (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const groupCheckoutId = uuid();
       const guestId = uuid();
       const now = Clock.nowDate();
@@ -703,7 +693,7 @@ void describe('SQLite event store workflow processor', () => {
       });
 
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
       });
@@ -731,7 +721,7 @@ void describe('SQLite event store workflow processor', () => {
         },
       ]);
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({

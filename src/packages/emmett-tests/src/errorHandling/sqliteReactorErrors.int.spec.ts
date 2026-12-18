@@ -1,5 +1,5 @@
 import { sqlite3Pool } from '@event-driven-io/dumbo/sqlite3';
-import { Scheduler } from '@event-driven-io/emmett';
+import { fastPolling } from '@event-driven-io/emmett';
 import {
   getSQLiteEventStore,
   sqliteEventStoreConsumer,
@@ -35,18 +35,16 @@ const sqliteConsumerFactory: ConsumerFactory = () => {
     pool,
   });
 
-  const scheduler = Scheduler.fixed();
   const consumer = sqliteEventStoreConsumer({
     driver: sqlite3EventStoreDriver,
     fileName,
     pool,
-    scheduler,
+    pulling: fastPolling,
   }) as unknown as ReactorConsumer;
 
   return Promise.resolve({
     eventStore,
     consumer,
-    scheduler,
     teardown: async () => {
       await eventStore.close();
       await pool.close();

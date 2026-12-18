@@ -150,7 +150,7 @@ void describe('In-memory event store consumer with injected message source', () 
 
     void consumer.start();
 
-    await consumer.whenCaughtUp();
+    await scheduler.advanceUntil(consumer.whenCaughtUp());
 
     assertDeepEqual(messages, result);
   });
@@ -170,7 +170,7 @@ void describe('In-memory event store consumer with injected message source', () 
     });
 
     void consumer.start();
-    await consumer.whenCaughtUp();
+    await scheduler.advanceUntil(consumer.whenCaughtUp());
     await consumer.close();
 
     assertEqual(0, closes());
@@ -198,7 +198,7 @@ void describe('In-memory event store consumer with injected message source', () 
     });
 
     void consumer.start();
-    await consumer.whenCaughtUp();
+    await scheduler.advanceUntil(consumer.whenCaughtUp());
     await consumer.close();
 
     assertEqual(1, hookCalls);
@@ -259,7 +259,7 @@ void describe('In-memory event store consumer with injected message source', () 
 
     void consumer.start();
 
-    await consumer.whenCaughtUp();
+    await scheduler.advanceUntil(consumer.whenCaughtUp());
 
     const summary = await messageStore.database
       .collection('guestSummaries')
@@ -297,7 +297,7 @@ void describe('In-memory event store consumer with injected message source', () 
 
     void consumer.start();
 
-    await consumer.whenCaughtUp();
+    await scheduler.advanceUntil(consumer.whenCaughtUp());
 
     assertDeepEqual(
       {
@@ -327,7 +327,7 @@ void describe('In-memory event store consumer with injected message source', () 
 
     void consumer.start();
 
-    await consumer.whenCaughtUp();
+    await scheduler.advanceUntil(consumer.whenCaughtUp());
 
     assertDeepEqual(
       {
@@ -386,7 +386,7 @@ void describe('In-memory event store consumer with injected message source', () 
 
     void consumer.start();
 
-    await consumer.whenCaughtUp();
+    await scheduler.advanceUntil(consumer.whenCaughtUp());
 
     assertDeepEqual(
       {
@@ -443,7 +443,7 @@ void describe('In-memory event store consumer with injected message source', () 
 
     void consumer.start();
 
-    await consumer.whenCaughtUp();
+    await scheduler.advanceUntil(consumer.whenCaughtUp());
 
     assertDeepEqual(
       {
@@ -527,7 +527,7 @@ void describe('In-memory event store consumer with injected message source', () 
 
       void consumer.start();
 
-      await consumer.whenCaughtUp();
+      await scheduler.advanceUntil(consumer.whenCaughtUp());
 
       const workflowStream = workflowStreamName({
         workflowName: GroupCheckoutWorkflow.name,
@@ -618,7 +618,7 @@ void describe('In-memory event store consumer with injected message source', () 
 
       void consumer.start();
 
-      await consumer.whenCaughtUp();
+      await scheduler.advanceUntil(consumer.whenCaughtUp());
 
       const checkpoint = await checkpointIn(messageStore.database, processorId);
       assertOk(checkpoint);

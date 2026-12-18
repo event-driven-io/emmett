@@ -2,6 +2,7 @@ import { assertThatMetrics, collectingMeter } from '@event-driven-io/almanac';
 import { JSONSerializer } from '@event-driven-io/dumbo';
 import { sqlite3Pool } from '@event-driven-io/dumbo/sqlite3';
 import {
+  fastPolling,
   assertDeepEqual,
   assertEqual,
   assertTrue,
@@ -19,7 +20,6 @@ import {
   WorkflowHandler,
   type WorkflowOptions,
   workflowStreamName,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -101,14 +101,13 @@ void describe('SQLite processor transaction handling', () => {
     'gives every processor a message store bound to its own transaction',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       // Given
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid()];
       const now = Clock.nowDate();
 
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
       });
@@ -154,7 +153,7 @@ void describe('SQLite processor transaction handling', () => {
         },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       // Then
       assertEqual(1, reactorMessageStores.length);
@@ -178,7 +177,6 @@ void describe('SQLite processor transaction handling', () => {
     'rolls back the whole batch and keeps the checkpoint before it when a handler throws',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       // Given
       const id = uuid();
       const processorId = `failing-${id}`;
@@ -187,7 +185,7 @@ void describe('SQLite processor transaction handling', () => {
 
       const pool = sqlite3Pool({ fileName, serializer: JSONSerializer });
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
       });
@@ -214,7 +212,7 @@ void describe('SQLite processor transaction handling', () => {
 
       // When
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       // Then
       onTestFinished(() => pool.close());
@@ -234,7 +232,6 @@ void describe('SQLite processor transaction handling', () => {
     'rolls back the appends of the batch when storing its checkpoint failed',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       // Given
       const id = uuid();
       const processorId = `checkpoint-failing-${id}`;
@@ -244,7 +241,7 @@ void describe('SQLite processor transaction handling', () => {
 
       const pool = sqlite3Pool({ fileName, serializer: JSONSerializer });
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
         behaviours: [checkpointFailures],
@@ -271,7 +268,7 @@ void describe('SQLite processor transaction handling', () => {
 
       // When
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       // Then
       onTestFinished(() => pool.close());
@@ -291,7 +288,6 @@ void describe('SQLite processor transaction handling', () => {
     'retries a reactor whose append in the processing transaction conflicted',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       // Given
       const id = uuid();
       const sideEffectStream = `side-effect-${id}`;
@@ -299,7 +295,7 @@ void describe('SQLite processor transaction handling', () => {
       const conflicts = EventStoreBehaviours.conflictsOnTheNextAppends();
 
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
         behaviours: [conflicts],
@@ -330,7 +326,7 @@ void describe('SQLite processor transaction handling', () => {
 
       // When
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       // Then
       assertEqual(2, attempts);
@@ -347,7 +343,6 @@ void describe('SQLite processor transaction handling', () => {
     'retries a reactor whose command handler conflicted in the processing transaction',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       // Given
       const id = uuid();
       const sideEffectStream = `side-effect-${id}`;
@@ -360,7 +355,7 @@ void describe('SQLite processor transaction handling', () => {
       });
 
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
         behaviours: [conflicts],
@@ -386,7 +381,7 @@ void describe('SQLite processor transaction handling', () => {
 
       // When
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       // Then
       assertEqual(2, attempts);
@@ -403,14 +398,13 @@ void describe('SQLite processor transaction handling', () => {
     'handles the rolled back batch again when the consumer starts again',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       // Given
       const id = uuid();
       const reactionsStream = `reactions-${id}`;
       let failed = false;
 
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
       });
@@ -440,8 +434,8 @@ void describe('SQLite processor transaction handling', () => {
 
       // When
 
-      await scheduler.advanceUntil(consumer.start());
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
+      await consumer.start();
 
       // Then
       const { events } = await eventStore.readStream(reactionsStream);
@@ -455,7 +449,6 @@ void describe('SQLite processor transaction handling', () => {
     'releases the database lock between the attempts of a retried batch',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       // Given
       const id = uuid();
       const sideEffectStream = `side-effect-${id}`;
@@ -464,7 +457,7 @@ void describe('SQLite processor transaction handling', () => {
       const firstAttemptStarted = asyncAwaiter();
 
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
         processorDefaults: {
@@ -496,7 +489,7 @@ void describe('SQLite processor transaction handling', () => {
         { type: 'Triggered', data: { id } },
       ]);
 
-      await scheduler.advanceUntil(firstAttemptStarted.wait);
+      await firstAttemptStarted.wait;
 
       await eventStore.appendToStream(concurrentStream, [
         { type: 'Concurrent', data: {} },
@@ -521,7 +514,6 @@ void describe('SQLite processor transaction handling', () => {
     'runs the inline projections and the commit hook of the store for appends through the handler context',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       // Given
       const id = uuid();
       const reactionStream = `reaction-${id}`;
@@ -546,7 +538,7 @@ void describe('SQLite processor transaction handling', () => {
           },
         },
       });
-      const consumer = store.consumer({ scheduler });
+      const consumer = store.consumer({ pulling: fastPolling });
       consumer.reactor({
         processorId: `reacting-${id}`,
         canHandle: ['Triggered'],
@@ -563,7 +555,7 @@ void describe('SQLite processor transaction handling', () => {
 
       // When
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       // Then
       assertDeepEqual([id], projected);
@@ -575,7 +567,6 @@ void describe('SQLite processor transaction handling', () => {
     'records the observability of the store for appends through the handler context',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       // Given
       const id = uuid();
       const meter = collectingMeter();
@@ -583,7 +574,7 @@ void describe('SQLite processor transaction handling', () => {
         ...config,
         observability: { meter },
       });
-      const consumer = store.consumer({ scheduler });
+      const consumer = store.consumer({ pulling: fastPolling });
       consumer.reactor({
         processorId: `observed-${id}`,
         canHandle: ['Triggered'],
@@ -600,7 +591,7 @@ void describe('SQLite processor transaction handling', () => {
 
       // When
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       // Then
       assertThatMetrics(meter)

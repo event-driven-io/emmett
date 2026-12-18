@@ -1,8 +1,8 @@
 import {
+  fastPolling,
   assertEqual,
   assertThrowsAsync,
   asyncAwaiter,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import { MongoNotConnectedError } from 'mongodb';
 import { v4 as uuid } from 'uuid';
@@ -60,7 +60,7 @@ void describe('MongoDBEventStore on process shutdown', () => {
       },
     });
 
-    const consumer = eventStore.consumer({ scheduler: Scheduler.fixed() });
+    const consumer = eventStore.consumer({ pulling: fastPolling });
     consumer.reactor<ShoppingCartEvent>({
       processorId: uuid(),
       eachMessage: () => {},

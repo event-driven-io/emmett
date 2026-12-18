@@ -14,6 +14,7 @@ import {
   type SQLitePool,
 } from '@event-driven-io/dumbo/sqlite3';
 import {
+  fastPolling,
   assertDeepEqual,
   assertEqual,
   assertFalse,
@@ -26,7 +27,6 @@ import {
   WorkflowHandler,
   type WorkflowOptions,
   workflowStreamName,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -111,7 +111,6 @@ void describe('SQLite event store consumer schema configuration', () => {
     'keeps processor checkpoints in the configured event-store schema',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const processorId = `processor:${uuid()}`;
       await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
@@ -119,7 +118,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         schema: { autoMigration: 'CreateOrUpdate', databaseSchemaName },
       });
       const consumer = eventStore.consumer<GuestStayEvent>({
-        scheduler,
+        pulling: fastPolling,
         stopWhen: { noMessagesLeft: true },
       });
       consumer.reactor({
@@ -148,7 +147,6 @@ void describe('SQLite event store consumer schema configuration', () => {
     'keeps messages stored by workflow processors in the configured event-store schema',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const groupCheckoutId = uuid();
       await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
@@ -161,7 +159,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         initiateGroupCheckout(groupCheckoutId),
       );
 
-      const consumer = eventStore.consumer({ scheduler });
+      const consumer = eventStore.consumer({ pulling: fastPolling });
       consumer.workflowProcessor<
         GroupCheckoutInput,
         GroupCheckout,
@@ -174,7 +172,7 @@ void describe('SQLite event store consumer schema configuration', () => {
           message.data.groupCheckoutId === groupCheckoutId,
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertDeepEqual(
         [
@@ -193,7 +191,6 @@ void describe('SQLite event store consumer schema configuration', () => {
     'keeps messages stored by directly created consumers in the configured event-store schema',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const groupCheckoutId = uuid();
       await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
@@ -207,7 +204,7 @@ void describe('SQLite event store consumer schema configuration', () => {
       );
 
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
         schema: { databaseSchemaName },
@@ -224,7 +221,7 @@ void describe('SQLite event store consumer schema configuration', () => {
           message.data.groupCheckoutId === groupCheckoutId,
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertDeepEqual(
         [
@@ -288,7 +285,6 @@ void describe('SQLite event store consumer schema configuration', () => {
     'reads events from the event-store schema and stores async Pongo projections in the projection schema',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const projectionsDatabaseSchemaName = 'read_models';
       const collectionName = 'shopping_cart_summary';
       const streamName = `shopping_cart-${uuid()}`;
@@ -314,7 +310,7 @@ void describe('SQLite event store consumer schema configuration', () => {
       ]);
 
       await using consumer = eventStore.consumer<GuestStayEvent>({
-        scheduler,
+        pulling: fastPolling,
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
       });
@@ -343,7 +339,6 @@ void describe('SQLite event store consumer schema configuration', () => {
     'records projector migrations in the event-store schema when the projector sets its own schema names and autoMigration',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const projectionsDatabaseSchemaName = 'read_models';
       const collectionName = 'shopping_cart_summary';
       await using eventStore = getSQLiteEventStore({
@@ -355,7 +350,7 @@ void describe('SQLite event store consumer schema configuration', () => {
       await eventStore.schema.migrate();
 
       const consumer = eventStore.consumer<GuestStayEvent>({
-        scheduler,
+        pulling: fastPolling,
         stopWhen: { noMessagesLeft: true },
       });
       consumer.projector({
@@ -391,7 +386,6 @@ void describe('SQLite event store consumer schema configuration', () => {
     'creates no projection tables when the projector sets its own schema names without autoMigration and the event store skips migrations',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const projectionsDatabaseSchemaName = 'read_models';
       const collectionName = 'shopping_cart_summary';
       await using eventStore = getSQLiteEventStore({
@@ -403,7 +397,7 @@ void describe('SQLite event store consumer schema configuration', () => {
       await eventStore.schema.migrate();
 
       const consumer = eventStore.consumer<GuestStayEvent>({
-        scheduler,
+        pulling: fastPolling,
         stopWhen: { noMessagesLeft: true },
       });
       consumer.projector({
@@ -433,11 +427,10 @@ void describe('SQLite event store consumer schema configuration', () => {
     "creates the projection in the projector's own projections schema when the projector sets its own schema names without autoMigration",
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const projectionsDatabaseSchemaName = 'read_models';
       const collectionName = 'shopping_cart_summary';
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -532,7 +525,6 @@ void describe('SQLite event store consumer schema configuration', () => {
     "does not migrate the store's projections again when its consumer starts after the store migrated",
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const collectionName = 'guest_stay_summary';
       await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
@@ -550,7 +542,7 @@ void describe('SQLite event store consumer schema configuration', () => {
       await dropTableWithMigrations(databaseSchemaName, collectionName);
 
       await using consumer = eventStore.consumer<GuestStayEvent>({
-        scheduler,
+        pulling: fastPolling,
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
       });
@@ -570,7 +562,6 @@ void describe('SQLite event store consumer schema configuration', () => {
     "migrates the store's projections when its consumer starts before the store migrated",
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const collectionName = 'guest_stay_summary';
       await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
@@ -585,7 +576,7 @@ void describe('SQLite event store consumer schema configuration', () => {
       });
 
       await using consumer = eventStore.consumer<GuestStayEvent>({
-        scheduler,
+        pulling: fastPolling,
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
       });
@@ -606,7 +597,6 @@ void describe('SQLite event store consumer schema configuration', () => {
     "migrates the store's projections when the consumer sets its own autoMigration and the store skips migrations",
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const collectionName = 'guest_stay_summary';
       await using eventStoreWithoutProjections = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
@@ -628,7 +618,7 @@ void describe('SQLite event store consumer schema configuration', () => {
       await eventStoreWithoutProjections.schema.migrate();
 
       await using consumer = eventStore.consumer<GuestStayEvent>({
-        scheduler,
+        pulling: fastPolling,
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
         schema: { autoMigration: 'CreateOrUpdate' },
@@ -670,6 +660,7 @@ void describe('SQLite event store consumer schema configuration', () => {
       await eventStoreWithoutProjections.schema.migrate();
 
       await using consumer = eventStore.consumer<GuestStayEvent>({
+        pulling: fastPolling,
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
       });
@@ -696,7 +687,6 @@ void describe('SQLite event store consumer schema configuration', () => {
     "migrates the store's projections when its consumer runs only the user's own processors",
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const collectionName = 'guest_stay_summary';
       await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
@@ -711,7 +701,7 @@ void describe('SQLite event store consumer schema configuration', () => {
       });
 
       await using consumer = eventStore.consumer<GuestStayEvent>({
-        scheduler,
+        pulling: fastPolling,
         stopWhen: { noMessagesLeft: true },
         processors: [
           inMemoryReactor<GuestStayEvent>({
@@ -737,10 +727,9 @@ void describe('SQLite event store consumer schema configuration', () => {
     "creates the event store schema and its projectors' projections when a consumer created without the store starts",
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const collectionName = 'guest_stay_summary';
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -777,6 +766,7 @@ void describe('SQLite event store consumer schema configuration', () => {
     async () => {
       const tableName = 'guest_stays';
       await using consumer = sqliteEventStoreConsumer({
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -817,6 +807,7 @@ void describe('SQLite event store consumer schema configuration', () => {
       const projectionsDatabaseSchemaName = 'read_models';
       const tableName = 'guest_stays';
       await using consumer = sqliteEventStoreConsumer({
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -860,6 +851,7 @@ void describe('SQLite event store consumer schema configuration', () => {
     async () => {
       const collectionName = 'guest_stay_summary';
       await using consumer = sqliteEventStoreConsumer({
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -896,7 +888,6 @@ void describe('SQLite event store consumer schema configuration', () => {
     'projects events when a projector ensures migrations with its own migration options and its projection is migrated',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const collectionName = 'guest_stay_summary';
       const projection = guestStaySummaryProjection(collectionName);
       await using eventStore = getSQLiteEventStore({
@@ -909,7 +900,7 @@ void describe('SQLite event store consumer schema configuration', () => {
       await eventStore.schema.migrate();
 
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
         schema: { databaseSchemaName },
@@ -941,7 +932,6 @@ void describe('SQLite event store consumer schema configuration', () => {
     "creates the reactor's tables in the event store schema when the event store's consumer starts",
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const tableName = 'sent_emails';
       await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
@@ -950,7 +940,7 @@ void describe('SQLite event store consumer schema configuration', () => {
       });
 
       const consumer = eventStore.consumer<GuestStayEvent>({
-        scheduler,
+        pulling: fastPolling,
         stopWhen: { noMessagesLeft: true },
       });
       consumer.reactor({
@@ -975,10 +965,9 @@ void describe('SQLite event store consumer schema configuration', () => {
     "creates the reactor's tables in the event store schema together with it when a consumer created without the store starts",
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const tableName = 'sent_emails';
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -1014,11 +1003,10 @@ void describe('SQLite event store consumer schema configuration', () => {
     "creates the reactor's tables in the schema that its component names",
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const emailsSchemaName = 'emails';
       const tableName = 'sent_emails';
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -1053,11 +1041,10 @@ void describe('SQLite event store consumer schema configuration', () => {
     "creates the reactor's tables from the migrations the user provided",
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const tableName = 'sent_emails';
       const migrationName = `test:${tableName}:create`;
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -1091,7 +1078,6 @@ void describe('SQLite event store consumer schema configuration', () => {
     'creates no reactor tables when the consumer skips migrations',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const tableName = 'sent_emails';
       await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
@@ -1102,7 +1088,7 @@ void describe('SQLite event store consumer schema configuration', () => {
       await eventStore.schema.migrate();
 
       const consumer = eventStore.consumer<GuestStayEvent>({
-        scheduler,
+        pulling: fastPolling,
         stopWhen: { noMessagesLeft: true },
         schema: { autoMigration: 'None' },
       });
@@ -1127,7 +1113,6 @@ void describe('SQLite event store consumer schema configuration', () => {
     "creates the reactor's tables when the reactor sets its own autoMigration and the event store skips migrations",
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const tableName = 'sent_emails';
       await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
@@ -1138,7 +1123,7 @@ void describe('SQLite event store consumer schema configuration', () => {
       await eventStore.schema.migrate();
 
       const consumer = eventStore.consumer<GuestStayEvent>({
-        scheduler,
+        pulling: fastPolling,
         stopWhen: { noMessagesLeft: true },
       });
       consumer.reactor({
@@ -1177,6 +1162,7 @@ void describe('SQLite event store consumer schema configuration', () => {
       await eventStore.schema.migrate();
 
       const consumer = eventStore.consumer<GuestStayEvent>({
+        pulling: fastPolling,
         stopWhen: { noMessagesLeft: true },
         schema: { autoMigration: 'EnsureMigrated' },
       });
@@ -1212,6 +1198,7 @@ void describe('SQLite event store consumer schema configuration', () => {
     async () => {
       const tableName = 'sent_emails';
       await using consumer = sqliteEventStoreConsumer({
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -1245,10 +1232,9 @@ void describe('SQLite event store consumer schema configuration', () => {
     "creates the workflow processor's tables in the event store schema together with it when a consumer created without the store starts",
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const tableName = 'group_checkouts';
       await using consumer = sqliteEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },
@@ -1287,7 +1273,6 @@ void describe('SQLite event store consumer schema configuration', () => {
     'creates no workflow processor tables when the consumer skips migrations',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const tableName = 'group_checkouts';
       await using eventStore = getSQLiteEventStore({
         driver: sqlite3EventStoreDriver,
@@ -1298,7 +1283,7 @@ void describe('SQLite event store consumer schema configuration', () => {
       await eventStore.schema.migrate();
 
       const consumer = eventStore.consumer({
-        scheduler,
+        pulling: fastPolling,
         stopWhen: { noMessagesLeft: true },
         schema: { autoMigration: 'None' },
       });

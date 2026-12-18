@@ -186,9 +186,11 @@ Write `Clock.nowDate()` for a date that only fills a field, such as `confirmedAt
 
 Why: every read of the time goes through `Clock`, so a test can switch to a fixed clock in one place when it starts to depend on the time.
 
-### Move time with `Clock.fixed` and `Scheduler.fixed`
+### Move time explicitly with `Clock.fixed` and `Scheduler.fixed`
 
-Pass a fixed scheduler to the code under test, start the work, then move time. This test, from `consumers.unit.spec.ts`, checks that a lone message waits for the batch deadline:
+Use `Clock.fixed` whenever the test asserts on timestamps or depends on elapsed time (event timestamps, projection stamps, lock expiration, `maxRetryTime`).
+
+Use `Scheduler.fixed` for timing and concurrency edge-case tests, both in-memory and against real databases: batch deadlines, polling backoff, retry backoff, lock renewal, lock takeover, and wait timeouts. Pass the fixed scheduler to the component whose timers you control, freeze the state with a hook or an `asyncAwaiter`, and advance time explicitly with `advanceBy(ms)` or `advanceToNext()`. This test, from `consumers.unit.spec.ts`, checks that a lone message waits for the batch deadline:
 
 ```ts
 const scheduler = Scheduler.fixed();
@@ -211,7 +213,22 @@ await scheduler.advanceBy(1);
 
 `Scheduler.fixed(clock)` moves the given `Clock.fixed` as it runs due tasks. Pass the same clock to the code under test when it also reads the time. A handler or a source that should take time moves the clock instead of sleeping: `clock.advanceBy(30)`. An OTel tracer takes the same clock, `otelTracer('test', { clock })`, so span start and end times are exact.
 
-Why: the test asserts exact moments, such as "nothing at 49 ms, the batch at 50 ms", and runs in microseconds.
+`scheduler.advanceUntil(work)` is only for pure in-memory unit tests where all work settles inside the process without external I/O. Do not use `advanceUntil` with real databases, network calls, or self-rescheduling background timers; it rejects once it reaches its step limit instead of hanging.
+
+Why: virtual time never moves while real I/O or a user handler is running, so tests assert exact moments ("nothing at 49 ms, the batch at 50 ms", or lock renewal firing while a handler is paused) deterministically without runaway timers or deadlocks.
+
+### Use `fastPolling` on `Scheduler.system` for non-timing database tests
+
+Integration and end-to-end tests against PostgreSQL, SQLite, MongoDB, or EventStoreDB that test database behaviour rather than timers (handling, projections, workflows, schema migrations, checkpoint resets, concurrent writes) run their consumers on `Scheduler.system` with `pulling: fastPolling` from `@event-driven-io/emmett`, and wait exclusively on hooks (`whenStarted`, `whenProcessed`, `whenCaughtUp`, `stopAfter`):
+
+```ts
+await using consumer = postgreSQLEventStoreConsumer({
+  connectionString,
+  pulling: fastPolling,
+});
+```
+
+Why: `fastPolling` removes the default 50 ms batch deadline and 50–250 ms poll backoff without mixing fake timers and real database I/O. Background timers such as lock renewal stay on real time, `WaitOptions.timeout` behaves truthfully, and handlers can run any async I/O.
 
 ## Waiting
 

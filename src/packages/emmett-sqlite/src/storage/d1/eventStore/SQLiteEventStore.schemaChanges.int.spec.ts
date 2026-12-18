@@ -12,13 +12,13 @@ import {
   type D1ConnectionPool,
 } from '@event-driven-io/dumbo/cloudflare';
 import {
+  fastPolling,
   assertDeepEqual,
   assertEqual,
   assertFalse,
   assertRejects,
   assertTrue,
   type Event,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import { Miniflare } from 'miniflare';
 import { v4 as uuid } from 'uuid';
@@ -115,9 +115,8 @@ void describe('SQLite event store schema changes after the user migrated the sch
         ],
       });
 
-      const scheduler = Scheduler.fixed();
       await using consumer = eventStore.consumer<GuestCheckedIn>({
-        scheduler,
+        pulling: fastPolling,
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
       });
@@ -149,6 +148,7 @@ void describe('SQLite event store schema changes after the user migrated the sch
       });
 
       await using consumer = eventStore.consumer<GuestCheckedIn>({
+        pulling: fastPolling,
         includeAsyncProjections: true,
         stopWhen: { noMessagesLeft: true },
       });
@@ -239,9 +239,8 @@ void describe('SQLite event store schema changes after the user migrated the sch
   const projectEvent = async (
     eventStore: ReturnType<typeof getSQLiteEventStore>,
   ) => {
-    const scheduler = Scheduler.fixed();
     await using consumer = eventStore.consumer<GuestCheckedIn>({
-      scheduler,
+      pulling: fastPolling,
       includeAsyncProjections: true,
     });
 

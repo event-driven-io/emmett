@@ -1,12 +1,12 @@
 import { dumbo, type Dumbo } from '@event-driven-io/dumbo';
 import { sqlite3DumboDriver } from '@event-driven-io/dumbo/sqlite3';
 import {
+  fastPolling,
   assertDeepEqual,
   assertEqual,
   assertFalse,
   assertTrue,
   type Event,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -81,12 +81,11 @@ void describe('SQLite processor pool', () => {
     let seenPool: Dumbo | undefined;
     let handled = 0;
 
-    const scheduler = Scheduler.fixed();
     await using consumer = sqliteEventStoreConsumer<
       GuestCheckedIn,
       SQLite3EventStoreDriver
     >({
-      scheduler,
+      pulling: fastPolling,
       driver: sqlite3EventStoreDriver,
       pool: consumerPool,
       stopWhen: { noMessagesLeft: true },
@@ -141,7 +140,6 @@ void describe('SQLite processor pool', () => {
   const appendedThroughMessageStore = async (options: {
     consumer: (
       messageStore: SQLiteEventStore,
-      scheduler: Scheduler,
     ) => SQLiteEventStoreConsumer<GuestCheckedIn, SQLite3EventStoreDriver>;
     processorConnection: SQLiteProcessorConnectionOptions<SQLite3EventStoreDriver>;
   }) => {
@@ -166,8 +164,7 @@ void describe('SQLite processor pool', () => {
       { type: 'GuestCheckedIn', data: { guestId } },
     ]);
 
-    const scheduler = Scheduler.fixed();
-    await using consumer = options.consumer(store, scheduler);
+    await using consumer = options.consumer(store);
     consumer.reactor<GuestCheckedIn>({
       processorId: uuid(),
       startFrom: 'BEGINNING',
@@ -184,7 +181,7 @@ void describe('SQLite processor pool', () => {
       },
     });
 
-    await scheduler.advanceUntil(consumer.start());
+    await consumer.start();
 
     return { guestId, orderStreamName, committedInConsumerStore, seenPool };
   };
@@ -195,9 +192,9 @@ void describe('SQLite processor pool', () => {
     async () => {
       const { guestId, orderStreamName, committedInConsumerStore } =
         await appendedThroughMessageStore({
-          consumer: (store, scheduler) =>
+          consumer: (store) =>
             store.consumer<GuestCheckedIn>({
-              scheduler,
+              pulling: fastPolling,
               stopWhen: { noMessagesLeft: true },
             }),
           processorConnection: { fileName: otherFileName },
@@ -227,9 +224,9 @@ void describe('SQLite processor pool', () => {
 
       const { orderStreamName, committedInConsumerStore, seenPool } =
         await appendedThroughMessageStore({
-          consumer: (messageStore, scheduler) =>
+          consumer: (messageStore) =>
             sqliteEventStoreConsumer<GuestCheckedIn, SQLite3EventStoreDriver>({
-              scheduler,
+              pulling: fastPolling,
               driver: sqlite3EventStoreDriver,
               pool: consumerPool,
               messageStore,
@@ -249,9 +246,9 @@ void describe('SQLite processor pool', () => {
     async () => {
       const { orderStreamName, committedInConsumerStore } =
         await appendedThroughMessageStore({
-          consumer: (messageStore, scheduler) =>
+          consumer: (messageStore) =>
             sqliteEventStoreConsumer<GuestCheckedIn, SQLite3EventStoreDriver>({
-              scheduler,
+              pulling: fastPolling,
               driver: sqlite3EventStoreDriver,
               fileName,
               messageStore,
@@ -268,7 +265,6 @@ void describe('SQLite processor pool', () => {
     'handles messages on a file based database without pinning a connection',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const guestIds = [uuid(), uuid(), uuid()];
       const handled: string[] = [];
 
@@ -276,7 +272,7 @@ void describe('SQLite processor pool', () => {
         GuestCheckedIn,
         SQLite3EventStoreDriver
       >({
-        scheduler,
+        pulling: fastPolling,
         driver: sqlite3EventStoreDriver,
         fileName,
         stopWhen: { noMessagesLeft: true },

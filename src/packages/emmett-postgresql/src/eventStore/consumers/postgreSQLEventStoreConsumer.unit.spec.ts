@@ -4,11 +4,11 @@ import {
   inMemoryMessageSource,
   ProcessorCheckpoint,
   reactor,
+  Scheduler,
   type Event,
   type MessageSource,
   type RecordedMessage,
   type RecordedMessageMetadataWithGlobalPosition,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
 import { describe, expectTypeOf, it } from 'vitest';
@@ -64,18 +64,19 @@ void describe('PostgreSQL event store consumer', () => {
       >({
         messages: [messageAt(1), messageAt(2)],
       });
+      const scheduler = Scheduler.fixed();
       const handled: number[] = [];
 
       await using consumer = postgreSQLEventStoreConsumer<Tested>({
-        scheduler: Scheduler.fixed(),
         connectionString,
         source,
+        scheduler,
         processors: [collectingReactor(handled)],
         stopWhen: { noMessagesLeft: true },
         schema: { autoMigration: 'None' },
       });
 
-      await consumer.start();
+      await scheduler.advanceUntil(consumer.start());
 
       assertDeepEqual([1, 2], handled);
     });
@@ -96,16 +97,18 @@ void describe('PostgreSQL event store consumer', () => {
         },
       };
 
+      const scheduler = Scheduler.fixed();
+
       await using consumer = postgreSQLEventStoreConsumer<Tested>({
-        scheduler: Scheduler.fixed(),
         connectionString,
         source: trackedSource,
+        scheduler,
         processors: [collectingReactor([])],
         stopWhen: { noMessagesLeft: true },
         schema: { autoMigration: 'None' },
       });
 
-      await consumer.start();
+      await scheduler.advanceUntil(consumer.start());
       await consumer.close();
 
       assertEqual(0, closeCount);

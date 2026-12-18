@@ -124,7 +124,7 @@ void describe('In-memory event store workflow processor', () => {
       },
     ]);
 
-    await consumer.whenCaughtUp();
+    await scheduler.advanceUntil(consumer.whenCaughtUp());
 
     // No workflow stream should have been created
     const { events } = await eventStore.readStream(nonExistentStreamId);
@@ -168,7 +168,7 @@ void describe('In-memory event store workflow processor', () => {
         },
       ] as unknown as Event[]);
 
-      await consumer.whenCaughtUp();
+      await scheduler.advanceUntil(consumer.whenCaughtUp());
 
       const { events } = await eventStore.readStream(
         workflowStreamName({

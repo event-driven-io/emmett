@@ -1,11 +1,11 @@
 import { dumbo, single, SQL, type Dumbo } from '@event-driven-io/dumbo';
 import { pgDumboDriver } from '@event-driven-io/dumbo/pg';
 import {
+  fastPolling,
   assertEqual,
   assertFalse,
   Clock,
   type ReadEvent,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
 import {
@@ -104,13 +104,12 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
     'builds its own pool from a connection string alone',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-${uuid()}`;
       const appendResult = await appendProductItemAdded(streamName, 1);
       const handled: string[] = [];
 
       await using consumer = postgreSQLEventStoreConsumer<ShoppingCartEvent>({
-        scheduler,
+        pulling: fastPolling,
         connectionString,
       });
       consumer.reactor<ShoppingCartEvent>({
@@ -123,7 +122,7 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
         },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertEqual(1, handled.length);
       assertEqual('ProductItemAdded', handled[0]);
@@ -135,7 +134,6 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
     'opens no pool of its own when handed a Dumbo instance',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-${uuid()}`;
       const appendResult = await appendProductItemAdded(streamName, 1);
       const handled: string[] = [];
@@ -147,7 +145,7 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
       });
 
       await using consumer = postgreSQLEventStoreConsumer<ShoppingCartEvent>({
-        scheduler,
+        pulling: fastPolling,
         connectionString,
         pool,
       });
@@ -163,7 +161,7 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
 
       onTestFinished(() => pool.close());
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertEqual(1, handled.length);
       assertEqual('ProductItemAdded', handled[0]);
@@ -174,13 +172,12 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
     'builds the processor pool and the nested message store from a connection string alone',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-${uuid()}`;
       const reactionStream = `reaction-${uuid()}`;
       const appendResult = await appendProductItemAdded(streamName, 1);
 
       await using consumer = postgreSQLEventStoreConsumer<ShoppingCartEvent>({
-        scheduler,
+        pulling: fastPolling,
         connectionString,
       });
       consumer.reactor<ShoppingCartEvent>({
@@ -199,7 +196,7 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
         },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       await withVerificationPool(async (pool) => {
         const reactions = await single<{ count: number }>(
@@ -221,7 +218,7 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
       await appendProductItemAdded(streamName, 2);
 
       await using consumer = rebuildPostgreSQLProjections<ProductItemAdded>({
-        scheduler: Scheduler.fixed(),
+        pulling: fastPolling,
         connectionString,
         projection: postgreSQLRawSQLProjection<ProductItemAdded>({
           name: `driver-rebuild-${uuid()}`,
@@ -250,13 +247,12 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
     'connects from driver options alone, with no top-level connection string',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-${uuid()}`;
       const appendResult = await appendProductItemAdded(streamName, 1);
       const handled: string[] = [];
 
       await using consumer = postgreSQLEventStoreConsumer<ShoppingCartEvent>({
-        scheduler,
+        pulling: fastPolling,
         driver: pgEventStoreDriver,
         connectionOptions: { connectionString },
       });
@@ -270,7 +266,7 @@ void describe('Postgres consumer without registered dumbo drivers', () => {
         },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertEqual(1, handled.length);
     },

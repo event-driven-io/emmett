@@ -8,6 +8,7 @@ import {
 } from '@event-driven-io/dumbo';
 import { pgDumboDriver } from '@event-driven-io/dumbo/pg';
 import {
+  fastPolling,
   assertDeepEqual,
   assertEqual,
   assertFalse,
@@ -16,7 +17,6 @@ import {
   getProjectorId,
   projections,
   type ReadEvent,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import {
   pongoClient,
@@ -136,7 +136,7 @@ void describe('Rebuilding PostgreSQL Projections', () => {
         ]);
 
         await using consumer = rebuildPostgreSQLProjections({
-          scheduler: Scheduler.fixed(),
+          pulling: fastPolling,
           connectionString,
           schema: {
             databaseSchemaName: eventSchemaName,
@@ -219,7 +219,7 @@ void describe('Rebuilding PostgreSQL Projections', () => {
       // When
       // #region rebuild-projection
       await using consumer = rebuildPostgreSQLProjections({
-        scheduler: Scheduler.fixed(),
+        pulling: fastPolling,
         connectionString,
         projection: shoppingCartsSummaryProjectionNew,
       });
@@ -298,7 +298,7 @@ void describe('Rebuilding PostgreSQL Projections', () => {
 
       // When
       await using consumer = rebuildPostgreSQLProjections({
-        scheduler: Scheduler.fixed(),
+        pulling: fastPolling,
         connectionString,
         projections: [
           shoppingCartsSummaryProjectionNew,
@@ -387,7 +387,7 @@ void describe('Rebuilding PostgreSQL Projections', () => {
 
         // When
         await using consumer = rebuildPostgreSQLProjections({
-          scheduler: Scheduler.fixed(),
+          pulling: fastPolling,
           connectionString,
           projections: [
             shoppingCartsSummaryProjectionV2,
@@ -485,7 +485,6 @@ void describe('Rebuilding PostgreSQL Projections', () => {
           );
 
         await using consumer1 = rebuildPostgreSQLProjections({
-          scheduler: Scheduler.fixed(),
           connectionString,
           projection,
           pulling: { batchSize: 1 },
@@ -506,7 +505,7 @@ void describe('Rebuilding PostgreSQL Projections', () => {
         shouldCrash = false;
 
         await using consumer2 = rebuildPostgreSQLProjections({
-          scheduler: Scheduler.fixed(),
+          pulling: fastPolling,
           connectionString,
           projection,
         });
@@ -554,7 +553,6 @@ void describe('Rebuilding PostgreSQL Projections', () => {
           );
 
         await using consumer1 = rebuildPostgreSQLProjections({
-          scheduler: Scheduler.fixed(),
           connectionString,
           projection,
           pulling: { batchSize: 1 },
@@ -573,7 +571,7 @@ void describe('Rebuilding PostgreSQL Projections', () => {
         waitBeforeProcessing.resolve();
 
         await using consumer2 = rebuildPostgreSQLProjections({
-          scheduler: Scheduler.fixed(),
+          pulling: fastPolling,
           connectionString,
           projection,
         });

@@ -1,4 +1,5 @@
 import {
+  fastPolling,
   assertDeepEqual,
   assertEqual,
   assertThatArray,
@@ -12,7 +13,6 @@ import {
   type WorkflowOptions,
   workflowOutputHandler,
   workflowStreamName,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import { MongoClient } from 'mongodb';
 import {
@@ -148,7 +148,7 @@ void describe('MongoDB event store workflow processor', () => {
     const nonExistentStreamId = uuid();
 
     await using consumer = mongoDBEventStoreConsumer({
-      scheduler: Scheduler.fixed(),
+      pulling: fastPolling,
       connectionString,
       clientOptions: { directConnection: true },
     });
@@ -189,7 +189,7 @@ void describe('MongoDB event store workflow processor', () => {
       const now = Clock.nowDate();
 
       await using consumer = mongoDBEventStoreConsumer({
-        scheduler: Scheduler.fixed(),
+        pulling: fastPolling,
         connectionString,
         clientOptions: { directConnection: true },
       });
@@ -245,7 +245,6 @@ void describe('MongoDB event store workflow processor', () => {
     'appends through the store that created the consumer and runs its hooks',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const groupCheckoutId = uuid();
       const workflowStream = workflowStreamName({
         workflowName: 'GroupCheckoutWorkflow',
@@ -265,7 +264,7 @@ void describe('MongoDB event store workflow processor', () => {
         },
       });
 
-      const consumer = store.consumer({ scheduler });
+      const consumer = store.consumer({ pulling: fastPolling });
       consumer.workflowProcessor<
         GroupCheckoutInput,
         GroupCheckout,
@@ -289,7 +288,7 @@ void describe('MongoDB event store workflow processor', () => {
         },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertDeepEqual(
         [workflowStream, workflowStream],
@@ -302,7 +301,6 @@ void describe('MongoDB event store workflow processor', () => {
     'with its own client to another database appends its output there, not through the store that created the consumer',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const groupCheckoutId = uuid();
       const workflowStream = workflowStreamName({
         workflowName: 'GroupCheckoutWorkflow',
@@ -332,7 +330,7 @@ void describe('MongoDB event store workflow processor', () => {
         },
       });
 
-      const consumer = store.consumer({ scheduler });
+      const consumer = store.consumer({ pulling: fastPolling });
       consumer.workflowProcessor<
         GroupCheckoutInput,
         GroupCheckout,
@@ -357,7 +355,7 @@ void describe('MongoDB event store workflow processor', () => {
         },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { events: inConsumerDatabase } =
         await eventStore.readStream(workflowStream);
@@ -382,13 +380,12 @@ void describe('MongoDB event store workflow processor', () => {
     'stores the input, then appends the outputs of its decision (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid(), uuid()];
       const now = Clock.nowDate();
 
       await using consumer = mongoDBEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         connectionString,
         clientOptions: { directConnection: true },
       });
@@ -416,7 +413,7 @@ void describe('MongoDB event store workflow processor', () => {
         },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -452,7 +449,7 @@ void describe('MongoDB event store workflow processor', () => {
       };
 
       await using consumer = mongoDBEventStoreConsumer({
-        scheduler: Scheduler.fixed(),
+        pulling: fastPolling,
         connectionString,
         clientOptions: { directConnection: true },
       });
@@ -485,7 +482,6 @@ void describe('MongoDB event store workflow processor', () => {
     'evolves state once when the same message is delivered twice (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const paymentId = uuid();
       const laterPaymentId = uuid();
       const paymentAuthorized: PaymentAuthorized = {
@@ -508,7 +504,7 @@ void describe('MongoDB event store workflow processor', () => {
       });
 
       await using consumer = mongoDBEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         connectionString,
         clientOptions: { directConnection: true },
       });
@@ -523,7 +519,7 @@ void describe('MongoDB event store workflow processor', () => {
         stopAfter: (message) => message.data.paymentId === laterPaymentId,
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -546,7 +542,6 @@ void describe('MongoDB event store workflow processor', () => {
     'runs decide once when the consumer delivers the same message twice (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const paymentId = uuid();
       const laterPaymentId = uuid();
 
@@ -563,7 +558,7 @@ void describe('MongoDB event store workflow processor', () => {
 
       const redelivery = EventStoreBehaviours.deliversTwice();
       await using consumer = mongoDBEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         connectionString,
         clientOptions: { directConnection: true },
         behaviours: [redelivery],
@@ -581,7 +576,7 @@ void describe('MongoDB event store workflow processor', () => {
 
       redelivery.times(1);
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -598,7 +593,6 @@ void describe('MongoDB event store workflow processor', () => {
     'does not run decide again when outputs were appended but the checkpoint was not stored (useCausationIdForIdempotencyCheck: true)',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const paymentId = uuid();
       const laterPaymentId = uuid();
 
@@ -619,7 +613,7 @@ void describe('MongoDB event store workflow processor', () => {
 
       const processUntilLaterPayment = async () => {
         await using consumer = mongoDBEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           connectionString,
           clientOptions: { directConnection: true },
           behaviours: [checkpointFailures],
@@ -636,7 +630,7 @@ void describe('MongoDB event store workflow processor', () => {
           stopAfter: (message) => message.data.paymentId === laterPaymentId,
         });
 
-        await scheduler.advanceUntil(consumer.start());
+        await consumer.start();
       };
 
       checkpointFailures.times(
@@ -662,13 +656,12 @@ void describe('MongoDB event store workflow processor', () => {
     'decides a message that the output handler returns (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const groupCheckoutId = uuid();
       const guestStayAccountId = uuid();
       const now = Clock.nowDate();
 
       await using consumer = mongoDBEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         connectionString,
         clientOptions: { directConnection: true },
       });
@@ -714,7 +707,7 @@ void describe('MongoDB event store workflow processor', () => {
         },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -738,13 +731,12 @@ void describe('MongoDB event store workflow processor', () => {
     'completes group checkout after two guests check out (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const groupCheckoutId = uuid();
       const guestStayAccountIds = [uuid(), uuid()];
       const now = Clock.nowDate();
 
       await using consumer = mongoDBEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         connectionString,
         clientOptions: { directConnection: true },
       });
@@ -790,7 +782,7 @@ void describe('MongoDB event store workflow processor', () => {
         },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({
@@ -816,7 +808,6 @@ void describe('MongoDB event store workflow processor', () => {
     'stores an event from another stream before deciding it (separateInputInboxFromProcessing: true)',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const groupCheckoutId = uuid();
       const guestId = uuid();
       const now = Clock.nowDate();
@@ -833,7 +824,7 @@ void describe('MongoDB event store workflow processor', () => {
       });
 
       await using consumer = mongoDBEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         connectionString,
         clientOptions: { directConnection: true },
       });
@@ -861,7 +852,7 @@ void describe('MongoDB event store workflow processor', () => {
         },
       ]);
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { events } = await eventStore.readStream(
         workflowStreamName({

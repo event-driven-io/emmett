@@ -1,4 +1,5 @@
 import {
+  fastPolling,
   assertDeepEqual,
   assertEqual,
   assertFalse,
@@ -16,7 +17,6 @@ import {
   type ProcessorCheckpoint,
   projections,
   type ReadEvent,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import { v4 as uuid } from 'uuid';
@@ -66,7 +66,6 @@ void describe('mongoDB event store started consumer', () => {
       'handles all events appended to event store BEFORE projector was started',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         // Given
         const shoppingCartId = `shoppingCart:${uuid()}`;
         const streamName = `shopping_cart-${shoppingCartId}`;
@@ -92,13 +91,13 @@ void describe('mongoDB event store started consumer', () => {
         // When
         await using consumer =
           mongoDBEventStoreConsumer<ShoppingCartSummaryEvent>({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
             clientOptions: { directConnection: true },
             processors: [inMemoryProcessor],
           });
 
-        await scheduler.advanceUntil(consumer.start());
+        await consumer.start();
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
@@ -128,7 +127,7 @@ void describe('mongoDB event store started consumer', () => {
         });
         await using consumer =
           mongoDBEventStoreConsumer<ShoppingCartSummaryEvent>({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString,
             clientOptions: { directConnection: true },
             processors: [inMemoryProcessor],
@@ -177,7 +176,7 @@ void describe('mongoDB event store started consumer', () => {
         // as MongoDB checkpoints are resume tokens that cannot be synthesised.
         let startCheckpoint: ProcessorCheckpoint | undefined;
         await using capturingConsumer = mongoDBEventStoreConsumer({
-          scheduler: Scheduler.fixed(),
+          pulling: fastPolling,
           connectionString,
           clientOptions: { directConnection: true },
           processors: [
@@ -213,7 +212,7 @@ void describe('mongoDB event store started consumer', () => {
         });
         await using consumer =
           mongoDBEventStoreConsumer<ShoppingCartSummaryEvent>({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString,
             clientOptions: { directConnection: true },
             processors: [inMemoryProcessor],
@@ -268,7 +267,7 @@ void describe('mongoDB event store started consumer', () => {
 
         await using consumer =
           mongoDBEventStoreConsumer<ShoppingCartSummaryEvent>({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString,
             clientOptions: { directConnection: true },
             processors: [inMemoryProcessor],
@@ -298,7 +297,6 @@ void describe('mongoDB event store started consumer', () => {
       'handles only new events when CURRENT position is stored for restarted consumer',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         // Given
         const shoppingCartId = `shoppingCart:${uuid()}`;
         const streamName = `shopping_cart-${shoppingCartId}`;
@@ -327,14 +325,14 @@ void describe('mongoDB event store started consumer', () => {
 
         await using consumer =
           mongoDBEventStoreConsumer<ShoppingCartSummaryEvent>({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
             clientOptions: { directConnection: true },
             processors: [inMemoryProcessor],
           });
 
         // When
-        await scheduler.advanceUntil(consumer.start());
+        await consumer.start();
         await consumer.stop();
 
         void consumer.start();
@@ -361,7 +359,6 @@ void describe('mongoDB event store started consumer', () => {
       'handles only new events when CURRENT position is stored for a new consumer',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         // Given
         const shoppingCartId = `shoppingCart:${uuid()}`;
         const streamName = `shopping_cart-${shoppingCartId}`;
@@ -392,13 +389,13 @@ void describe('mongoDB event store started consumer', () => {
         // When
         await using consumer =
           mongoDBEventStoreConsumer<ShoppingCartSummaryEvent>({
-            scheduler,
+            pulling: fastPolling,
             connectionString,
             clientOptions: { directConnection: true },
             processors: [inMemoryProcessor],
           });
 
-        await scheduler.advanceUntil(consumer.start());
+        await consumer.start();
 
         await consumer.close();
 
@@ -411,7 +408,7 @@ void describe('mongoDB event store started consumer', () => {
           });
         await using newConsumer =
           mongoDBEventStoreConsumer<ShoppingCartSummaryEvent>({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString,
             clientOptions: { directConnection: true },
             processors: [newInMemoryProcessor],
@@ -443,7 +440,6 @@ void describe('mongoDB event store started consumer', () => {
       'catches up with events appended BEFORE it was started',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         // Given
         const shoppingCartId = `shoppingCart:${uuid()}`;
         const streamName = `shopping_cart-${shoppingCartId}`;
@@ -458,7 +454,7 @@ void describe('mongoDB event store started consumer', () => {
 
         // When
         await using consumer = eventStore.consumer<ShoppingCartSummaryEvent>({
-          scheduler,
+          pulling: fastPolling,
           processors: [
             inMemoryProjector<ShoppingCartSummaryEvent>({
               processorId: uuid(),
@@ -472,7 +468,7 @@ void describe('mongoDB event store started consumer', () => {
           ],
         });
 
-        await scheduler.advanceUntil(consumer.start());
+        await consumer.start();
 
         const summary = await summaries.findOne((d) => d._id === streamName);
 
@@ -491,7 +487,6 @@ void describe('mongoDB event store started consumer', () => {
       'BORROWS the event store connection, so closing it keeps the store usable',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         // Given
         await using ownEventStore = getMongoDBEventStore({
           connectionString,
@@ -504,7 +499,7 @@ void describe('mongoDB event store started consumer', () => {
         ]);
 
         const consumer = ownEventStore.consumer<ShoppingCartSummaryEvent>({
-          scheduler,
+          pulling: fastPolling,
           processors: [
             inMemoryReactor<ShoppingCartSummaryEvent>({
               processorId: uuid(),
@@ -518,7 +513,7 @@ void describe('mongoDB event store started consumer', () => {
         });
 
         // When
-        await scheduler.advanceUntil(consumer.start());
+        await consumer.start();
         await consumer.close();
 
         // Then
@@ -539,7 +534,6 @@ void describe('mongoDB event store started consumer', () => {
       'returns INDEPENDENT consumers on each call',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         // Given
         const shoppingCartId = `shoppingCart:${uuid()}`;
         const streamName = `shopping_cart-${shoppingCartId}`;
@@ -548,7 +542,7 @@ void describe('mongoDB event store started consumer', () => {
         const second: ShoppingCartSummaryEvent[] = [];
 
         const firstConsumer = eventStore.consumer<ShoppingCartSummaryEvent>({
-          scheduler,
+          pulling: fastPolling,
           processors: [
             inMemoryReactor<ShoppingCartSummaryEvent>({
               processorId: uuid(),
@@ -560,7 +554,7 @@ void describe('mongoDB event store started consumer', () => {
           ],
         });
         const secondConsumer = eventStore.consumer<ShoppingCartSummaryEvent>({
-          scheduler: Scheduler.fixed(),
+          pulling: fastPolling,
           processors: [
             inMemoryReactor<ShoppingCartSummaryEvent>({
               processorId: uuid(),
@@ -583,7 +577,7 @@ void describe('mongoDB event store started consumer', () => {
           await secondConsumer.close();
         });
 
-        firstPromise = scheduler.advanceUntil(firstConsumer.start());
+        firstPromise = firstConsumer.start();
         void secondConsumer.start();
         await Promise.all([
           firstConsumer.whenStarted(),
@@ -621,7 +615,6 @@ void describe('mongoDB event store started consumer', () => {
     `in-memory reactor appends through the session's message store`,
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-shoppingCart:${uuid()}`;
       const orderStreamName = `order-${uuid()}`;
       await eventStore.appendToStream(streamName, [
@@ -647,13 +640,13 @@ void describe('mongoDB event store started consumer', () => {
       });
 
       await using consumer = mongoDBEventStoreConsumer({
-        scheduler,
+        pulling: fastPolling,
         connectionString,
         clientOptions: { directConnection: true },
         processors: [inMemoryProcessor],
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const {
         events: [handled],
@@ -691,7 +684,6 @@ void describe('mongoDB event store started consumer', () => {
     `in-memory reactor on the event store's consumer appends through that event store`,
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-shoppingCart:${uuid()}`;
       const orderStreamName = `order-${uuid()}`;
       await eventStore.appendToStream(streamName, [
@@ -735,11 +727,11 @@ void describe('mongoDB event store started consumer', () => {
       });
 
       const consumer = storeWithInlineProjection.consumer({
-        scheduler,
+        pulling: fastPolling,
         processors: [inMemoryProcessor],
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const {
         events: [stored],

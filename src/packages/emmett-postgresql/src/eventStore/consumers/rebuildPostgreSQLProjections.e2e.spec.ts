@@ -1,13 +1,13 @@
 import { dumbo, single, SQL, type Dumbo } from '@event-driven-io/dumbo';
 import { pgDumboDriver } from '@event-driven-io/dumbo/pg';
 import {
+  fastPolling,
   assertDeepEqual,
   assertEqual,
   assertRejects,
   asyncAwaiter,
   projections,
   type ReadEvent,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
 import {
@@ -117,7 +117,7 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
           assertDeepEqual(0, beforeRebuild.rows.length);
 
           await using consumer = rebuildPostgreSQLProjections({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString,
             projection,
           });
@@ -176,7 +176,6 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
             );
 
           await using consumer1 = rebuildPostgreSQLProjections({
-            scheduler: Scheduler.fixed(),
             connectionString,
             projection,
             pulling: { batchSize: 1 },
@@ -201,7 +200,6 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
           shouldCrash = false;
 
           await using consumer2 = rebuildPostgreSQLProjections({
-            scheduler: Scheduler.fixed(),
             connectionString,
             projection,
             pulling: { batchSize: 1 },
@@ -286,7 +284,7 @@ void describe('PostgreSQL projection rebuild with advisory locking', () => {
             },
           });
           const rebuildConsumer = rebuildPostgreSQLProjections({
-            scheduler: Scheduler.fixed(),
+            pulling: fastPolling,
             connectionString: database.connectionStringFor({
               applicationName: 'rebuild-worker',
             }),

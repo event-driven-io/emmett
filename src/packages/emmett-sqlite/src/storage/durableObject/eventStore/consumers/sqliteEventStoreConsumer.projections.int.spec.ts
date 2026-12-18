@@ -5,11 +5,11 @@ import {
   type CloudflareDurableObjectSQLiteConnectionPool,
 } from '@event-driven-io/dumbo/cloudflare';
 import {
+  fastPolling,
   assertDeepEqual,
   assertMatches,
   Clock,
   type ReadEvent,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import { pongoClient } from '@event-driven-io/pongo';
 import { runInDurableObject } from 'cloudflare:test';
@@ -80,7 +80,6 @@ void describe('SQLite event store started consumer', () => {
       'handles all events appended to event store BEFORE projector was started',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         const streamName = `shopping_cart-shoppingCart:${uuid()}`;
         const appendResult = await eventStore.appendToStream(streamName, [
           { type: 'ProductItemAdded', data: { productItem } },
@@ -88,7 +87,7 @@ void describe('SQLite event store started consumer', () => {
         ] as ShoppingCartSummaryEvent[]);
 
         await using consumer = sqliteEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           driver: durableObjectEventStoreDriver,
           storage,
         });
@@ -100,7 +99,7 @@ void describe('SQLite event store started consumer', () => {
             appendResult.lastEventGlobalPosition,
         });
 
-        await scheduler.advanceUntil(consumer.start());
+        await consumer.start();
 
         assertDeepEqual(
           {
@@ -118,10 +117,9 @@ void describe('SQLite event store started consumer', () => {
       'handles all events appended to event store AFTER projector was started',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         const streamName = `shopping_cart-shoppingCart:${uuid()}`;
         await using consumer = sqliteEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           driver: durableObjectEventStoreDriver,
           storage,
         });
@@ -156,7 +154,6 @@ void describe('SQLite event store started consumer', () => {
       'handles ONLY events AFTER provided global position',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         const streamName = `shopping_cart-shoppingCart:${uuid()}`;
         const { lastEventGlobalPosition: startPosition } =
           await eventStore.appendToStream(streamName, [
@@ -165,7 +162,7 @@ void describe('SQLite event store started consumer', () => {
           ] as ShoppingCartSummaryEvent[]);
 
         await using consumer = sqliteEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           driver: durableObjectEventStoreDriver,
           storage,
         });
@@ -201,7 +198,6 @@ void describe('SQLite event store started consumer', () => {
       'handles all events when CURRENT position is NOT stored',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         const streamName = `shopping_cart-shoppingCart:${uuid()}`;
         await eventStore.appendToStream(streamName, [
           { type: 'ProductItemAdded', data: { productItem } },
@@ -209,7 +205,7 @@ void describe('SQLite event store started consumer', () => {
         ] as ShoppingCartSummaryEvent[]);
 
         await using consumer = sqliteEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           driver: durableObjectEventStoreDriver,
           storage,
         });
@@ -246,7 +242,6 @@ void describe('SQLite event store started consumer', () => {
       'handles only new events when CURRENT position is stored for restarted consumer',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         const streamName = `shopping_cart-shoppingCart:${uuid()}`;
         const { lastEventGlobalPosition: startPosition } =
           await eventStore.appendToStream(streamName, [
@@ -255,7 +250,7 @@ void describe('SQLite event store started consumer', () => {
           ] as ShoppingCartSummaryEvent[]);
 
         await using consumer = sqliteEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           driver: durableObjectEventStoreDriver,
           storage,
         });
@@ -266,7 +261,7 @@ void describe('SQLite event store started consumer', () => {
           stopAfter: (event) => event.metadata.globalPosition === startPosition,
         });
 
-        await scheduler.advanceUntil(consumer.start());
+        await consumer.start();
         await consumer.stop();
 
         void consumer.start();
@@ -295,7 +290,6 @@ void describe('SQLite event store started consumer', () => {
       'handles only new events when CURRENT position is stored for a new consumer',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         const streamName = `shopping_cart-shoppingCart:${uuid()}`;
         const { lastEventGlobalPosition: startPosition } =
           await eventStore.appendToStream(streamName, [
@@ -315,19 +309,19 @@ void describe('SQLite event store started consumer', () => {
         };
 
         await using consumer = sqliteEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           driver: durableObjectEventStoreDriver,
           storage,
         });
 
         consumer.projector<ShoppingCartSummaryEvent>(processorOptions);
 
-        await scheduler.advanceUntil(consumer.start());
+        await consumer.start();
 
         await consumer.close();
 
         await using newConsumer = sqliteEventStoreConsumer({
-          scheduler,
+          pulling: fastPolling,
           driver: durableObjectEventStoreDriver,
           storage,
         });
@@ -361,7 +355,6 @@ void describe('SQLite event store started consumer', () => {
       'catches up with events appended before it was started',
       withDeadline,
       async () => {
-        const scheduler = Scheduler.fixed();
         const streamName = `shopping_cart-shoppingCart:${uuid()}`;
         await eventStore.appendToStream(streamName, [
           { type: 'ProductItemAdded', data: { productItem } },
@@ -369,7 +362,7 @@ void describe('SQLite event store started consumer', () => {
         ] as ShoppingCartSummaryEvent[]);
 
         await using consumer = eventStore.consumer({
-          scheduler,
+          pulling: fastPolling,
           schema: { autoMigration: 'CreateOrUpdate' },
         });
         consumer.projector<ShoppingCartSummaryEvent>({

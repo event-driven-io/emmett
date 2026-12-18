@@ -4,11 +4,11 @@ import {
   type D1ConnectionPool,
 } from '@event-driven-io/dumbo/cloudflare';
 import {
+  fastPolling,
   assertDeepEqual,
   Clock,
   projections,
   type ReadEvent,
-  Scheduler,
 } from '@event-driven-io/emmett';
 import {
   pongoClient,
@@ -97,7 +97,6 @@ void describe('Rebuilding SQLite projections', () => {
   });
 
   void it('rebuilds a single inline projection', withDeadline, async () => {
-    const scheduler = Scheduler.fixed();
     // Given
     const streamName = `shopping_cart-shoppingCart:${uuid()}`;
     await eventStore.appendToStream(streamName, events);
@@ -114,7 +113,7 @@ void describe('Rebuilding SQLite projections', () => {
 
     // When
     await using consumer = rebuildSQLiteProjections({
-      scheduler,
+      pulling: fastPolling,
       driver: d1EventStoreDriver,
       database,
       projection: shoppingCartsSummaryProjectionNew,
@@ -135,7 +134,6 @@ void describe('Rebuilding SQLite projections', () => {
   });
 
   void it('rebuilds multiple inline projections', withDeadline, async () => {
-    const scheduler = Scheduler.fixed();
     // Given
     const streamName = `shopping_cart-shoppingCart:${uuid()}`;
     const otherStreamName = `shopping_cart-shoppingCart:${uuid()}`;
@@ -150,7 +148,7 @@ void describe('Rebuilding SQLite projections', () => {
 
     // When
     await using consumer = rebuildSQLiteProjections({
-      scheduler,
+      pulling: fastPolling,
       driver: d1EventStoreDriver,
       database,
       projections: [
@@ -181,7 +179,6 @@ void describe('Rebuilding SQLite projections', () => {
     'leaves no documents behind for streams that were rebuilt',
     withDeadline,
     async () => {
-      const scheduler = Scheduler.fixed();
       // Given
       const streamNames = [
         `shopping_cart-shoppingCart:${uuid()}`,
@@ -193,7 +190,7 @@ void describe('Rebuilding SQLite projections', () => {
 
       // When
       await using consumer = rebuildSQLiteProjections({
-        scheduler,
+        pulling: fastPolling,
         driver: d1EventStoreDriver,
         database,
         projection: shoppingCartsSummaryProjectionNew,
