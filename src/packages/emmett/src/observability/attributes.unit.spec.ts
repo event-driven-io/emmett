@@ -229,6 +229,7 @@ describe('EmmettSpans', () => {
           },
         },
         start: { operation: 'emmett.processor.start', requiresTarget: false },
+        stop: { operation: 'emmett.processor.stop', requiresTarget: false },
         close: { operation: 'emmett.processor.close', requiresTarget: false },
         lock: {
           acquire: {

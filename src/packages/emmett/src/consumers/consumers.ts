@@ -344,17 +344,14 @@ export const consumer = <
     scheduler: processorOptions.scheduler ?? options.scheduler,
   });
 
-  // A processor that fails to initialise is closed there and then, so the
-  // teardown that follows the failed start must not close it a second time and
-  // run its onClose hook twice.
-  const closedDuringInit = new Set<string>();
+  const stoppedDuringInit = new Set<string>();
 
   const stopProcessors = (observabilityScope: ObservabilityScope) =>
     withObservabilityScope(observabilityScope)(async (context) => {
-      const toClose = processors.filter((p) => !closedDuringInit.has(p.id));
-      closedDuringInit.clear();
+      const toStop = processors.filter((p) => !stoppedDuringInit.has(p.id));
+      stoppedDuringInit.clear();
 
-      await Promise.all(toClose.map((p) => p.close(context)));
+      await Promise.all(toStop.map((p) => p.stop(context)));
     });
 
   let failedProcessorId: string | undefined;
@@ -369,17 +366,17 @@ export const consumer = <
         for (const processor of processors) {
           try {
             await processor.init(context);
-            closedDuringInit.delete(processor.id);
+            stoppedDuringInit.delete(processor.id);
           } catch (error) {
             failedProcessorId = processor.id;
-            closedDuringInit.add(processor.id);
-            await processor.close(context).catch((closeError: unknown) => {
+            stoppedDuringInit.add(processor.id);
+            await processor.stop(context).catch((stopError: unknown) => {
               context.observabilityScope?.log(
                 LogEvent.warn(
-                  `${EmmettSpans.processor.close.operation}.exception`,
+                  `${EmmettSpans.processor.stop.operation}.exception`,
                   {
                     body: 'Processor cleanup after failed init failed',
-                    error: closeError,
+                    error: stopError,
                     attributes: {
                       [EmmettAttributes.processor.id]: processor.id,
                     },
@@ -478,6 +475,12 @@ export const consumer = <
       lifecycleContext(),
       async (closeScope) => {
         await stop();
+
+        if (processors.length > 0) {
+          await withObservabilityScope(closeScope)(async (context) => {
+            await Promise.all(processors.map((p) => p.close(context)));
+          });
+        }
 
         if (source.close) {
           await closeScope.scope(EmmettSpans.consumer.source.close, () =>

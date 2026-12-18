@@ -13,14 +13,15 @@ import type {
 } from './message';
 
 /**
- * What a context carries on its own. The session, the observability scope and
- * the message source are added by `MessageHandlerContext`, so a root may not
- * declare them.
+ * What a context carries on its own. The session, the observability scope, the
+ * message source and the abort signal are added by `MessageHandlerContext`, so
+ * a root may not declare them.
  */
 export type HandlerContextRoot = DefaultRecord & {
   session?: never;
   observabilityScope?: never;
   messageSource?: never;
+  signal?: never;
 };
 
 /**
@@ -28,7 +29,8 @@ export type HandlerContextRoot = DefaultRecord & {
  * handed to talk to the outside lives under `context.session`: a SQL store
  * puts the connection, the transaction you are inside, the pool and the driver
  * options there, a document store puts its client there. A processor that
- * names no session gets one it knows nothing about.
+ * names no session gets one it knows nothing about. `context.signal` is
+ * aborted when the consumer run stops so a long handler can end early.
  */
 export type MessageHandlerContext<
   HandlerContext extends HandlerContextRoot = Record<never, never>,
@@ -37,20 +39,33 @@ export type MessageHandlerContext<
   HandlerContext & {
     session: Session;
     messageSource?: Pick<MessageSource, 'name' | 'partition'>;
+    signal?: AbortSignal;
   }
 >;
 
+/**
+ * Structural base for any {@link MessageHandlerContext}, including the
+ * optional `signal` aborted when the owning run stops.
+ */
 export type AnyMessageHandlerContext = {
   session: DefaultRecord;
   observabilityScope: ObservabilityScope;
   messageSource?: Pick<MessageSource, 'name' | 'partition'>;
+  signal?: AbortSignal;
 };
 
+/**
+ * Partial context accepted by processor lifecycle methods and scopes before
+ * the processor fills in defaults such as the session or observability scope.
+ */
 export type PartialHandlerContext<Ctx extends AnyMessageHandlerContext> =
-  Partial<Omit<Ctx, 'session' | 'observabilityScope' | 'messageSource'>> & {
+  Partial<
+    Omit<Ctx, 'session' | 'observabilityScope' | 'messageSource' | 'signal'>
+  > & {
     session?: Partial<Ctx['session']>;
     observabilityScope?: ObservabilityScope;
     messageSource?: Pick<MessageSource, 'name' | 'partition'>;
+    signal?: AbortSignal;
   };
 
 export type SingleRawMessageHandlerWithoutContext<

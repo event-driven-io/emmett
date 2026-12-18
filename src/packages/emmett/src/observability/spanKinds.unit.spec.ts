@@ -83,6 +83,7 @@ describe('Emmett span kinds', () => {
             },
           });
           await scheduler.advanceUntil(consumer.start());
+          await consumer.close();
         },
       )
       .then(({ spans }) => {
@@ -96,7 +97,9 @@ describe('Emmett span kinds', () => {
           'emmett.consumer.deliver cart-reactor',
           'emmett.consumer.start',
           'emmett.consumer.stop',
+          'emmett.consumer.close',
           'emmett.processor.start',
+          'emmett.processor.stop',
           'emmett.processor.close',
           'emmett.processor.lock.acquire',
           'emmett.processor.lock.release',

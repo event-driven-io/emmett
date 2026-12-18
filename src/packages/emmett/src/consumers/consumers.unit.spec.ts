@@ -196,6 +196,7 @@ const finishingSource = (
 type TestProcessorState = {
   handled: RecordedMessage[][];
   inits: number;
+  stops: number;
   closes: number;
   starts: number;
   contexts: unknown[];
@@ -217,6 +218,7 @@ const testProcessor = (
   const state: TestProcessorState = {
     handled: [],
     inits: 0,
+    stops: 0,
     closes: 0,
     starts: 0,
     contexts: [],
@@ -238,6 +240,11 @@ const testProcessor = (
         state.starts++;
         state.contexts.push(context);
         return Promise.resolve(options?.startFrom);
+      },
+      stop: (context: unknown) => {
+        state.stops++;
+        state.contexts.push(context);
+        return Promise.resolve();
       },
       [Symbol.asyncDispose]: () => Promise.resolve(),
       close: (context: unknown) => {
@@ -1027,7 +1034,7 @@ void describe('consumer', () => {
     assertEqual(0, lastCheckpointReads);
   });
 
-  void it('closes a processor that failed to initialise exactly once', async () => {
+  void it('stops a processor that failed to initialise exactly once', async () => {
     const { source } = testSource([]);
     const { processor, state } = testProcessor('a');
 
@@ -1044,7 +1051,7 @@ void describe('consumer', () => {
 
     await assertRejects(messageConsumer.start(), failure);
 
-    assertEqual(1, state.closes);
+    assertEqual(1, state.stops);
   });
 
   void it('closes the source and runs the close hook', async () => {
@@ -1328,7 +1335,7 @@ void describe('consumer reading the source again', () => {
     );
   });
 
-  void it('closes a processor whose init succeeded on a retry when stopped', async () => {
+  void it('stops a processor whose init succeeded on a retry when stopped', async () => {
     const scheduler = Scheduler.fixed();
     const { processor, state } = testProcessor('a');
     const init = processor.init;
@@ -1347,7 +1354,7 @@ void describe('consumer reading the source again', () => {
       }).start(),
     );
 
-    assertEqual(2, state.closes);
+    assertEqual(2, state.stops);
   });
 
   void it('stops waiting for the next read when stopped', async () => {
@@ -2091,7 +2098,7 @@ void describe('consumer observability', () => {
           })
           .loggedCount(1);
         spans
-          .hasSingleSpanNamed(S.processor.close.operation)
+          .hasSingleSpanNamed(S.processor.stop.operation)
           .hasParentSpanNamed(S.consumer.stop.operation);
       });
   });
@@ -2173,10 +2180,10 @@ void describe('consumer observability', () => {
 
   void it('a failing cleanup after init failure logs a warning with the processor id', async () => {
     const initFailure = new EmmettError('init failed');
-    const closeFailure = new EmmettError('close failed');
+    const stopFailure = new EmmettError('stop failed');
     const { processor } = testProcessor('a');
     processor.init = () => Promise.reject(initFailure);
-    processor.close = () => Promise.reject(closeFailure);
+    processor.stop = () => Promise.reject(stopFailure);
 
     await given((config) =>
       testConsumer({
@@ -2189,7 +2196,7 @@ void describe('consumer observability', () => {
       .then(({ spans }) =>
         spans
           .hasSingleSpanNamed(S.consumer.start.operation)
-          .logged('warn', 'emmett.processor.close.exception', {
+          .logged('warn', 'emmett.processor.stop.exception', {
             attributes: {
               [A.processor.id]: 'a',
             },
