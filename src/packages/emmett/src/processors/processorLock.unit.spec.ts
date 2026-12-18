@@ -535,14 +535,14 @@ void describe('Processor lock', () => {
     });
   });
 
-  void describe('renew and TAKEN_OVER fencing', () => {
-    const givenObservability = ObservabilitySpec.for({
-      naming: {
-        ...EmmettTelemetryNaming,
-        externalNames: ['almanac.scope.main'],
-      },
-    });
+  const givenObservability = ObservabilitySpec.for({
+    naming: {
+      ...EmmettTelemetryNaming,
+      externalNames: ['almanac.scope.main'],
+    },
+  });
 
+  void describe('renew and TAKEN_OVER fencing', () => {
     type TestMetadata = {
       streamName: string;
       messageId: string;
@@ -1440,7 +1440,7 @@ void describe('Processor lock', () => {
       assertEqual(0, lock.renewCalls);
     });
 
-    void it('acquires a lock that has no renew again when the processor restarts after close', async () => {
+    void it('acquires a lock that has no renew again when the processor restarts after stop', async () => {
       const lock = inMemoryProcessorLock();
       const processor = reactor<TestEvent, TestMetadata>({
         processorId: uuid(),
@@ -1450,7 +1450,7 @@ void describe('Processor lock', () => {
 
       await processor.start();
       await processor.handle([testMessage(1)], {});
-      await processor.close();
+      await processor.stop();
       await processor.start();
 
       assertTrue(processor.isActive);
@@ -1479,6 +1479,228 @@ void describe('Processor lock', () => {
       await processor.close();
 
       assertDeepEqual([undefined], storedInstanceIds);
+    });
+  });
+
+  void describe('failed lock release during stop and close', () => {
+    void it('logs emmett.processor.lock.release.exception without retrying and rejects stop with the release error', async () => {
+      const releaseError = new Error('database restarted');
+      let releaseCalls = 0;
+      const processorId = 'orders-lock-release';
+      const instanceId = 'orders-lock-release-1';
+
+      await givenObservability((config) => ({
+        processor: reactor<TestEvent>({
+          processorId,
+          processorInstanceId: instanceId,
+          eachMessage: () => {},
+          lock: {
+            lock: {
+              tryAcquire: () => Promise.resolve(true),
+              release: () => {
+                releaseCalls++;
+                return Promise.reject(releaseError);
+              },
+            },
+          },
+          observability: config,
+        }),
+      }))
+        .when(async ({ processor }) => {
+          await processor.start();
+          await processor.stop();
+        })
+        .thenThrows(({ error, spans }) => {
+          assertEqual(releaseError, error);
+          assertEqual(1, releaseCalls);
+          spans
+            .hasSingleSpanNamed(EmmettSpans.processor.lock.release.operation)
+            .hasParentSpanNamed(EmmettSpans.processor.stop.operation)
+            .hasError(releaseError)
+            .logged('error', 'emmett.processor.lock.release.exception', {
+              attributes: {
+                [EmmettAttributes.processor.id]: processorId,
+                [EmmettAttributes.processor.instanceId]: instanceId,
+                [EmmettAttributes.processor.type]: 'reactor',
+              },
+              error: releaseError,
+            })
+            .loggedCount(1);
+        });
+    });
+
+    void it('counts the lock as no longer held after a failed release so a second stop does not retry and a later start acquires again', async () => {
+      const releaseError = new Error('database restarted');
+      let failRelease = true;
+      let releaseCalls = 0;
+      let acquireCalls = 0;
+
+      await using processor = reactor<TestEvent>({
+        processorId: uuid(),
+        eachMessage: () => {},
+        lock: {
+          lock: {
+            tryAcquire: () => {
+              acquireCalls++;
+              return Promise.resolve(true);
+            },
+            release: () => {
+              releaseCalls++;
+              return failRelease
+                ? Promise.reject(releaseError)
+                : Promise.resolve();
+            },
+          },
+        },
+      });
+
+      await processor.start();
+      await assertRejects(processor.stop(), releaseError);
+
+      await processor.stop();
+      assertEqual(1, releaseCalls);
+
+      await processor.start();
+      assertTrue(processor.isActive);
+      assertEqual(2, acquireCalls);
+
+      failRelease = false;
+    });
+
+    void it('still runs hooks.onClose on close when lock.release fails and rejects close with the release error', async () => {
+      const releaseError = new Error('connection dropped');
+      let onCloseCalls = 0;
+      let releaseCalls = 0;
+      const processorId = 'orders-close-after-release-fail';
+      const instanceId = 'orders-close-after-release-fail-1';
+
+      await givenObservability((config) => ({
+        processor: reactor<TestEvent>({
+          processorId,
+          processorInstanceId: instanceId,
+          eachMessage: () => {},
+          lock: {
+            lock: {
+              tryAcquire: () => Promise.resolve(true),
+              release: () => {
+                releaseCalls++;
+                return Promise.reject(releaseError);
+              },
+            },
+          },
+          hooks: {
+            onClose: () => {
+              onCloseCalls++;
+              return Promise.resolve();
+            },
+          },
+          observability: config,
+        }),
+      }))
+        .when(async ({ processor }) => {
+          await processor.start();
+          await processor.close();
+        })
+        .thenThrows(({ error, spans }) => {
+          assertEqual(1, releaseCalls);
+          assertEqual(1, onCloseCalls);
+          assertEqual(releaseError, error);
+          spans
+            .hasSingleSpanNamed(EmmettSpans.processor.lock.release.operation)
+            .hasParentSpanNamed(EmmettSpans.processor.stop.operation)
+            .hasError(releaseError)
+            .logged('error', 'emmett.processor.lock.release.exception', {
+              attributes: {
+                [EmmettAttributes.processor.id]: processorId,
+                [EmmettAttributes.processor.instanceId]: instanceId,
+                [EmmettAttributes.processor.type]: 'reactor',
+              },
+              error: releaseError,
+            });
+          spans
+            .hasSingleSpanNamed(EmmettSpans.processor.close.operation)
+            .hasError(releaseError);
+        });
+    });
+
+    void it('rejects start after close even when lock.release failed during close', async () => {
+      const releaseError = new Error('connection dropped');
+      const processor = reactor<TestEvent>({
+        processorId: uuid(),
+        eachMessage: () => {},
+        lock: {
+          lock: {
+            tryAcquire: () => Promise.resolve(true),
+            release: () => Promise.reject(releaseError),
+          },
+        },
+      });
+
+      await processor.start();
+      await assertRejects(processor.close(), releaseError);
+
+      await assertRejects(
+        processor.start(),
+        (error: unknown) => error instanceof EmmettError,
+      );
+    });
+
+    void it('rejects close with AggregateError when both lock.release and hooks.onClose throw', async () => {
+      const releaseError = new Error('lock release failed');
+      const onCloseError = new Error('pool close failed');
+      let onCloseCalls = 0;
+      const processorId = 'orders-aggregate-close';
+      const instanceId = 'orders-aggregate-close-1';
+
+      await givenObservability((config) => ({
+        processor: reactor<TestEvent>({
+          processorId,
+          processorInstanceId: instanceId,
+          eachMessage: () => {},
+          lock: {
+            lock: {
+              tryAcquire: () => Promise.resolve(true),
+              release: () => Promise.reject(releaseError),
+            },
+          },
+          hooks: {
+            onClose: () => {
+              onCloseCalls++;
+              return Promise.reject(onCloseError);
+            },
+          },
+          observability: config,
+        }),
+      }))
+        .when(async ({ processor }) => {
+          await processor.start();
+          await processor.close();
+        })
+        .thenThrows(({ error, spans }) => {
+          assertEqual(1, onCloseCalls);
+          assertTrue(error instanceof AggregateError);
+          assertDeepEqual(
+            [releaseError, onCloseError],
+            (error as AggregateError).errors,
+          );
+          spans
+            .hasSingleSpanNamed(EmmettSpans.processor.lock.release.operation)
+            .hasError(releaseError)
+            .logged('error', 'emmett.processor.lock.release.exception', {
+              error: releaseError,
+            });
+          spans
+            .hasSingleSpanNamed(EmmettSpans.processor.close.operation)
+            .hasError(error)
+            .logged('error', 'emmett.processor.close.exception', {
+              attributes: {
+                [EmmettAttributes.processor.id]: processorId,
+                [EmmettAttributes.processor.instanceId]: instanceId,
+                [EmmettAttributes.processor.type]: 'reactor',
+              },
+              error: onCloseError,
+            });
+        });
     });
   });
 });

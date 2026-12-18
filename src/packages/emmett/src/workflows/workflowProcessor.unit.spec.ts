@@ -530,53 +530,6 @@ void describe('Workflow Processor', () => {
       assertEqual(false, processor.isActive);
     });
 
-    void it('should automatically close on SIGTERM', async () => {
-      // Given
-      await using eventStore = getInMemoryEventStore();
-      let closeCalled = false;
-
-      const processor = workflowProcessor({
-        ...workflowOptions,
-        hooks: {
-          onClose: () => {
-            closeCalled = true;
-            return Promise.resolve();
-          },
-        },
-      });
-
-      await processor.start({
-        session: { messageStore: eventStore },
-      });
-      assertEqual(true, processor.isActive);
-
-      // When - emit SIGTERM
-      process.emit('SIGTERM');
-      await Promise.resolve();
-
-      // Then
-      assertEqual(false, processor.isActive);
-      assertEqual(true, closeCalled);
-    });
-
-    void it('should automatically close on SIGINT', async () => {
-      // Given
-      await using eventStore = getInMemoryEventStore();
-      const processor = workflowProcessor(workflowOptions);
-
-      await processor.start({
-        session: { messageStore: eventStore },
-      });
-      assertEqual(true, processor.isActive);
-
-      // When
-      process.emit('SIGINT');
-      await Promise.resolve();
-
-      // Then
-      assertEqual(false, processor.isActive);
-    });
-
     void it('should not process messages not in canHandle list', async () => {
       // Given
       await using eventStore = getInMemoryEventStore();

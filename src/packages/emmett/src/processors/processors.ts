@@ -46,9 +46,13 @@ import {
 } from '../typing';
 import { systemClock, type Clock } from '../utils/clock';
 import { Scheduler, type ScheduledTask } from '../utils/scheduler';
-import { asyncDisposable } from '../utils/closeable';
-import { onShutdown } from '../utils/lifecycle';
-import { asyncAwaiter } from '../utils/promises';
+import {
+  asyncDisposable,
+  runSteps,
+  type OrderedStep,
+} from '../utils/closeable';
+import { asyncAwaiter, type AsyncAwaiter } from '../utils/promises';
+import { stateMachine } from '../utils/stateMachine';
 import { asyncRetry, type AsyncRetryOptions } from '../resiliency';
 import { DefaultMessageHandlerRetryOptions } from '../typing';
 import {
@@ -179,7 +183,8 @@ const raceWithTimeout = (
 /**
  * Handles the messages a consumer passes to it and stores its checkpoint.
  * Create it with {@link reactor}, {@link projector} or a driver's factory, which
- * fill in the defaults. Close it with `close()` or `await using`.
+ * fill in the defaults. Stop a run with `stop()` (so it can start again), and
+ * dispose it with `close()` or `await using`.
  */
 export type MessageProcessor<
   MessageType extends AnyMessage = AnyMessage,
@@ -194,6 +199,17 @@ export type MessageProcessor<
   start: (
     options?: PartialHandlerContext<HandlerContext>,
   ) => Promise<CurrentMessageProcessorPosition | undefined>;
+  /**
+   * Stops the current run: clears lock renewal, aborts any in-progress start,
+   * rejects pending `whenProcessed` waits, drops the cached checkpoint, and
+   * releases the lock. A stopped processor can be started again.
+   */
+  stop: (stopOptions?: PartialHandlerContext<HandlerContext>) => Promise<void>;
+  /**
+   * Stops the processor if running and disposes resources it owns, running
+   * `hooks.onClose`. Runs once; calling `start()` after `close()` rejects with
+   * an {@link EmmettError}.
+   */
   close: (
     closeOptions?: PartialHandlerContext<HandlerContext>,
   ) => Promise<void>;
@@ -237,6 +253,7 @@ const isMessageProcessor = (value: unknown): value is AnyMessageProcessor => {
     typeof candidate.instanceId === 'string' &&
     typeof candidate.init === 'function' &&
     typeof candidate.start === 'function' &&
+    typeof candidate.stop === 'function' &&
     typeof candidate.close === 'function' &&
     typeof candidate.whenProcessed === 'function' &&
     typeof candidate.handle === 'function'
@@ -602,6 +619,7 @@ const acquireProcessorLock = async <
     acquisitionPolicy?: LockAcquisitionPolicy;
     scheduler: Scheduler;
     processingScope: MessageProcessingScope<HandlerContext>;
+    signal?: AbortSignal;
   },
   partialContext: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
 ): Promise<boolean> => {
@@ -627,7 +645,7 @@ const acquireProcessorLock = async <
         minTimeout: policy.minTimeout,
         maxTimeout: policy.maxTimeout,
       },
-      { scheduler: options.scheduler },
+      { scheduler: options.scheduler, signal: options.signal },
     );
     return true;
   }
@@ -724,17 +742,19 @@ export const reactor = <
   const batchAttempt = (
     number: number,
     retryOptions: AsyncRetryOptions,
+    signal?: AbortSignal,
   ): BatchAttempt => {
     let decided: RetryDecision | undefined;
 
     const decision = (error: unknown): RetryDecision =>
-      (decided ??= isClosed
-        ? 'closed'
-        : !(retryOptions.shouldRetryError?.(error) ?? true)
-          ? 'not_retryable'
-          : number > retriesOf(retryOptions)
-            ? 'attempts_exhausted'
-            : 'retry');
+      (decided ??=
+        isStoppedOrClosing() || signal?.aborted
+          ? 'closed'
+          : !(retryOptions.shouldRetryError?.(error) ?? true)
+            ? 'not_retryable'
+            : number > retriesOf(retryOptions)
+              ? 'attempts_exhausted'
+              : 'retry');
 
     return {
       number,
@@ -912,12 +932,57 @@ export const reactor = <
         return result;
       };
 
+  type ProcessorStart = {
+    readonly promise: Promise<CurrentMessageProcessorPosition | undefined>;
+    readonly settled: Promise<void>;
+    readonly abortController: AbortController;
+  };
+
+  type QueuedStart = {
+    readonly promise: Promise<CurrentMessageProcessorPosition | undefined>;
+    readonly begin: () => void;
+    readonly cancel: (error: EmmettError) => void;
+  };
+
+  type ProcessorState =
+    | { readonly status: 'stopped' }
+    | ({ readonly status: 'starting' } & ProcessorStart)
+    | { readonly status: 'active' }
+    | { readonly status: 'inactive' }
+    | {
+        readonly status: 'stopping';
+        readonly promise: Promise<void>;
+        readonly queuedStart?: QueuedStart;
+      }
+    | {
+        readonly status: 'closing';
+        readonly promise: Promise<void>;
+        readonly stopPromise: Promise<void>;
+      }
+    | { readonly status: 'closed'; readonly promise: Promise<void> };
+
+  const lifecycle = stateMachine<ProcessorState>({
+    initial: { status: 'stopped' },
+    transitions: {
+      stopped: ['starting', 'closing'],
+      starting: ['active', 'inactive', 'stopped', 'stopping', 'closing'],
+      active: ['inactive', 'stopping', 'closing'],
+      inactive: ['starting', 'active', 'stopping', 'closing'],
+      stopping: ['stopping', 'stopped', 'starting', 'closing'],
+      closing: ['closed'],
+      closed: [],
+    },
+  });
+
   let isInitiated = false;
-  let isActive = false;
-  let isClosed = false;
   let isLockAcquired = false;
   let lockRenewTimer: ScheduledTask | null = null;
   let lockRenewContext: PartialHandlerContext<HandlerContext> = {};
+
+  const isStoppedOrClosing = () => {
+    const { status } = lifecycle;
+    return status !== 'active' && status !== 'inactive';
+  };
 
   const clearLockRenewTimer = () => {
     if (lockRenewTimer !== null) {
@@ -935,7 +1000,11 @@ export const reactor = <
 
   const scheduleLockRenew = () => {
     clearLockRenewTimer();
-    if (!isActive || isClosed || !isLockAcquired || !lockOptions.lock?.renew)
+    if (
+      lifecycle.status !== 'active' ||
+      !isLockAcquired ||
+      !lockOptions.lock?.renew
+    )
       return;
 
     const intervalMs = lockRenewIntervalMs();
@@ -957,7 +1026,8 @@ export const reactor = <
   };
 
   const stopHoldingLock = () => {
-    isActive = false;
+    if (lifecycle.status === 'active')
+      lifecycle.transition({ status: 'inactive' });
     isLockAcquired = false;
     lastCheckpoint = null;
     clearLockRenewTimer();
@@ -976,7 +1046,8 @@ export const reactor = <
 
   const runLockRenew = async (): Promise<void> => {
     const lock = lockOptions.lock;
-    if (!isActive || isClosed || !isLockAcquired || !lock?.renew) return;
+    if (lifecycle.status !== 'active' || !isLockAcquired || !lock?.renew)
+      return;
 
     const renewRetry =
       lockOptions.renewRetry ?? DefaultProcessorLockRenewRetryOptions;
@@ -991,7 +1062,8 @@ export const reactor = <
           try {
             renewed = await asyncRetry(
               async () => {
-                if (!isActive || isClosed || !isLockAcquired) return false;
+                if (lifecycle.status !== 'active' || !isLockAcquired)
+                  return false;
                 return await processingScope<boolean>(
                   (context) =>
                     lock.renew!({
@@ -1007,7 +1079,9 @@ export const reactor = <
               {
                 ...renewRetry,
                 shouldRetryError: (error) =>
-                  isActive && !isClosed && isLockAcquired && shouldRetry(error),
+                  lifecycle.status === 'active' &&
+                  isLockAcquired &&
+                  shouldRetry(error),
                 onRetry: (error, attempt) => {
                   renewScope.log(
                     LogEvent.warn(renewRetryEventName, {
@@ -1035,7 +1109,7 @@ export const reactor = <
             throw err;
           }
 
-          if (!isActive || isClosed || !isLockAcquired) return;
+          if (lifecycle.status !== 'active' || !isLockAcquired) return;
 
           if (renewed) {
             await runLockHook(
@@ -1055,11 +1129,11 @@ export const reactor = <
         },
       );
 
-      if (!isActive || isClosed || !isLockAcquired) return;
+      if (lifecycle.status !== 'active' || !isLockAcquired) return;
 
       scheduleLockRenew();
     } catch (err) {
-      if (!isActive || isClosed || !isLockAcquired) return;
+      if (lifecycle.status !== 'active' || !isLockAcquired) return;
 
       if (!shouldRetry(err)) {
         stopHoldingLock();
@@ -1074,8 +1148,6 @@ export const reactor = <
   let lastStoredCheckpoint: ProcessorCheckpoint | null = null;
   let lastHandledCheckpoint: ProcessorCheckpoint | null = null;
   let lastHandledTimestamp: Date | undefined = undefined;
-  let closeSignal: (() => void) | null = null;
-  let closing: Promise<void> | undefined;
 
   const checkpointWaiters = new Set<{
     target: ProcessorCheckpoint;
@@ -1096,15 +1168,18 @@ export const reactor = <
     }
   };
 
-  const closedBeforeCheckpointError = (checkpoint: ProcessorCheckpoint) =>
+  const stoppedBeforeCheckpointError = (
+    checkpoint: ProcessorCheckpoint,
+    action: 'stopped' | 'closed',
+  ) =>
     new EmmettError(
-      `Processor ${processorId} with instance id ${instanceId} was closed before reaching checkpoint ${checkpoint} (last processed checkpoint: ${lastCheckpoint ?? 'none'})`,
+      `Processor ${processorId} with instance id ${instanceId} was ${action} before reaching checkpoint ${checkpoint} (last processed checkpoint: ${lastCheckpoint ?? 'none'})`,
     );
 
-  const rejectCheckpointWaiters = () => {
+  const rejectCheckpointWaiters = (action: 'stopped' | 'closed') => {
     for (const waiter of checkpointWaiters) {
       checkpointWaiters.delete(waiter);
-      waiter.reject(closedBeforeCheckpointError(waiter.target));
+      waiter.reject(stoppedBeforeCheckpointError(waiter.target, action));
     }
   };
 
@@ -1114,8 +1189,8 @@ export const reactor = <
   ): Promise<void> => {
     if (hasProcessed(checkpoint)) return Promise.resolve();
 
-    if (isClosed)
-      return Promise.reject(closedBeforeCheckpointError(checkpoint));
+    if (lifecycle.status === 'closing' || lifecycle.status === 'closed')
+      return Promise.reject(stoppedBeforeCheckpointError(checkpoint, 'closed'));
 
     const awaiter = asyncAwaiter<void>();
     const waiter = {
@@ -1150,47 +1225,218 @@ export const reactor = <
     }, initOptions);
   };
 
+  const releaseLock = async (
+    stopScope: ObservabilityScope,
+    stopOptions: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
+  ): Promise<void> => {
+    const { lock } = lockOptions;
+    if (!isLockAcquired || !lock) return;
+
+    try {
+      await stopScope.scope(
+        EmmettSpans.processor.lock.release,
+        async (lockScope) => {
+          try {
+            await processingScope(
+              (context) =>
+                lock.release({ ...context, observabilityScope: lockScope }),
+              { ...stopOptions, observabilityScope: lockScope },
+            );
+          } catch (error) {
+            lockScope.log(
+              LogEvent.error(
+                `${EmmettSpans.processor.lock.release.operation}.exception`,
+                {
+                  body: `Processor '${processorId}' failed to release its lock; the lock stays held until it expires`,
+                  error,
+                  attributes: { ...processorIds },
+                },
+              ),
+            );
+            throw error;
+          }
+        },
+      );
+    } finally {
+      isLockAcquired = false;
+    }
+  };
+
+  const runStopWork = (
+    stopOptions: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
+    action: 'stopped' | 'closed',
+    inFlightStart?: ProcessorStart,
+  ): Promise<void> =>
+    collector.lifecycleScope(
+      EmmettSpans.processor.stop,
+      { processorId, instanceId, type },
+      async (stopScope) => {
+        clearLockRenewTimer();
+
+        if (inFlightStart) {
+          inFlightStart.abortController.abort();
+          await inFlightStart.settled;
+        }
+
+        rejectCheckpointWaiters(
+          lifecycle.status === 'closing' ? 'closed' : action,
+        );
+
+        lastCheckpoint = null;
+        lastStoredCheckpoint = null;
+        lastHandledCheckpoint = null;
+        lastHandledTimestamp = undefined;
+
+        await releaseLock(stopScope, stopOptions);
+      },
+      stopOptions.observabilityScope,
+    );
+
+  const stop = (
+    stopOptions: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
+  ): Promise<void> => {
+    const current = lifecycle.state;
+
+    if (current.status === 'stopped' || current.status === 'closed') {
+      return Promise.resolve();
+    }
+
+    if (current.status === 'closing') {
+      return current.stopPromise;
+    }
+
+    if (current.status === 'stopping') {
+      if (current.queuedStart) {
+        current.queuedStart.cancel(
+          new EmmettError(
+            `Processor '${processorId}' was stopped while starting`,
+          ),
+        );
+        lifecycle.transition({
+          status: 'stopping',
+          promise: current.promise,
+        });
+      }
+      return current.promise;
+    }
+
+    const inFlightStart = current.status === 'starting' ? current : undefined;
+    const stopRun = asyncAwaiter<void>();
+    lifecycle.transition({
+      status: 'stopping',
+      promise: stopRun.wait,
+    });
+
+    const stopPromise = runStopWork(
+      stopOptions,
+      'stopped',
+      inFlightStart,
+    ).finally(() => {
+      const latest = lifecycle.state;
+      if (latest.status === 'stopping') {
+        if (latest.queuedStart) {
+          latest.queuedStart.begin();
+        } else {
+          lifecycle.transition({ status: 'stopped' });
+        }
+      }
+    });
+
+    stopPromise.then(stopRun.resolve, stopRun.reject);
+    return stopRun.wait;
+  };
+
   const close = (
     closeOptions: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
-  ): Promise<void> =>
-    (closing ??= collector.lifecycleScope(
+  ): Promise<void> => {
+    const previousState = lifecycle.state;
+    if (
+      previousState.status === 'closing' ||
+      previousState.status === 'closed'
+    ) {
+      return previousState.promise;
+    }
+
+    if (previousState.status === 'stopping' && previousState.queuedStart) {
+      previousState.queuedStart.cancel(
+        new EmmettError(
+          `Processor '${processorId}' is closed and cannot be started again`,
+        ),
+      );
+    }
+
+    const closeRun = asyncAwaiter<void>();
+    const stopPhase =
+      previousState.status === 'stopping' || previousState.status === 'stopped'
+        ? undefined
+        : asyncAwaiter<void>();
+    const stopPromise =
+      previousState.status === 'stopping'
+        ? previousState.promise
+        : stopPhase
+          ? stopPhase.wait
+          : Promise.resolve();
+
+    lifecycle.transition({
+      status: 'closing',
+      promise: closeRun.wait,
+      stopPromise,
+    });
+
+    const closePromise = collector.lifecycleScope(
       EmmettSpans.processor.close,
       { processorId, instanceId, type },
       async (closeScope) => {
-        // TODO: Align when active is set to false
-        // if (!isActive) return;
+        const steps: OrderedStep[] = [];
 
-        isActive = false;
-        isClosed = true;
-        clearLockRenewTimer();
-
-        if (closeSignal) {
-          closeSignal();
-          closeSignal = null;
+        if (previousState.status === 'stopping') {
+          steps.push(() => previousState.promise);
+        } else if (stopPhase) {
+          const inFlightStart =
+            previousState.status === 'starting' ? previousState : undefined;
+          steps.push(() => {
+            const stopping = runStopWork(
+              { ...closeOptions, observabilityScope: closeScope },
+              'closed',
+              inFlightStart,
+            );
+            stopping.then(stopPhase.resolve, stopPhase.reject);
+            return stopping;
+          });
         }
 
-        rejectCheckpointWaiters();
+        steps.push(() => {
+          rejectCheckpointWaiters('closed');
+        });
 
-        if (isLockAcquired || hooks.onClose) {
-          await processingScope(
-            async (context) => {
-              // released before the close hooks, as those may tear down the
-              // connection the lock is held on
-              const { lock } = lockOptions;
-              if (isLockAcquired && lock) {
-                await context.observabilityScope.scope(
-                  EmmettSpans.processor.lock.release,
-                  (lockScope) =>
-                    lock.release({ ...context, observabilityScope: lockScope }),
-                );
-                isLockAcquired = false;
-              }
-
-              if (hooks.onClose) await hooks.onClose(context);
-            },
-            { ...closeOptions, observabilityScope: closeScope },
-          );
+        if (hooks.onClose) {
+          steps.push(async () => {
+            try {
+              await processingScope((context) => hooks.onClose!(context), {
+                ...closeOptions,
+                observabilityScope: closeScope,
+              });
+            } catch (error) {
+              closeScope.log(
+                LogEvent.error(
+                  `${EmmettSpans.processor.close.operation}.exception`,
+                  {
+                    body: `Processor '${processorId}' failed in onClose hook`,
+                    error,
+                    attributes: { ...processorIds },
+                  },
+                ),
+              );
+              throw error;
+            }
+          });
         }
+
+        steps.push(() => {
+          lifecycle.transition({ status: 'closed', promise: closeRun.wait });
+        });
+
+        await runSteps(steps, `Processor '${processorId}' failed to close`);
 
         closeScope.log(
           LogEvent.info(`${EmmettSpans.processor.close.operation}.completed`, {
@@ -1200,7 +1446,11 @@ export const reactor = <
         );
       },
       closeOptions.observabilityScope,
-    ));
+    );
+
+    closePromise.then(closeRun.resolve, closeRun.reject);
+    return closeRun.wait;
+  };
 
   const attemptBatch = async (
     messages: RecordedMessage<MessageType, MessageMetadataType>[],
@@ -1251,6 +1501,9 @@ export const reactor = <
               ...withSessionStoreBehaviours(context, behaviours),
               ...(partialContext.messageSource
                 ? { messageSource: partialContext.messageSource }
+                : {}),
+              ...(partialContext.signal
+                ? { signal: partialContext.signal }
                 : {}),
               observabilityScope: scope,
             });
@@ -1317,7 +1570,7 @@ export const reactor = <
             if (storeCheckpointResult.success) {
               lastCheckpoint = storeCheckpointResult.newCheckpoint;
               lastStoredCheckpoint = storeCheckpointResult.newCheckpoint;
-              if (lockRenewTimer !== null) scheduleLockRenew();
+              if (isLockAcquired) scheduleLockRenew();
               scope.setAttributes({
                 [EmmettAttributes.processor.checkpoint.after]:
                   storeCheckpointResult.newCheckpoint ?? undefined,
@@ -1327,7 +1580,8 @@ export const reactor = <
               storeCheckpointResult.reason === 'MISMATCH'
             ) {
               checkpointStopReason = storeCheckpointResult.reason;
-              isActive = false;
+              if (lifecycle.status === 'active')
+                lifecycle.transition({ status: 'inactive' });
               if (storeCheckpointResult.reason === 'TAKEN_OVER') {
                 isLockAcquired = false;
               }
@@ -1355,7 +1609,8 @@ export const reactor = <
           });
 
           if (isStop) {
-            isActive = false;
+            if (lifecycle.status === 'active')
+              lifecycle.transition({ status: 'inactive' });
             clearLockRenewTimer();
             return messageProcessingResult;
           }
@@ -1439,10 +1694,15 @@ export const reactor = <
 
     await asyncRetry(
       async () => {
-        if (isClosed) return;
+        if (isStoppedOrClosing()) return;
 
-        isActive = true;
-        currentAttempt = batchAttempt(++attemptNumber, retryOptions);
+        if (lifecycle.status === 'inactive')
+          lifecycle.transition({ status: 'active' });
+        currentAttempt = batchAttempt(
+          ++attemptNumber,
+          retryOptions,
+          partialContext.signal,
+        );
         lastAttempt = attemptBatch(messages, partialContext, scope);
 
         const result = await lastAttempt.catch(stoppedBy);
@@ -1466,7 +1726,7 @@ export const reactor = <
         retries,
         shouldRetryError: (error) => currentAttempt?.willRetry(error) ?? false,
       },
-      { clock, scheduler },
+      { clock, scheduler, signal: partialContext.signal },
     )
       .catch(() => undefined)
       .finally(() => {
@@ -1495,69 +1755,50 @@ export const reactor = <
             : attemptBatch(messages, partialContext, scope),
       )
       .catch((err): BatchMessageHandlerResult => {
-        isActive = false;
+        if (lifecycle.status === 'active')
+          lifecycle.transition({ status: 'inactive' });
         clearLockRenewTimer();
         return stoppedBy(err);
       });
 
-  return asyncDisposable({
-    // TODO: Consider whether not make it optional or add URN prefix
-    id: processorId,
-    instanceId,
-    type,
-    canHandle,
-    init: async (partialOptions) => {
-      partialOptions ??= {};
-      const options: WithObservabilityScope<
-        PartialHandlerContext<HandlerContext>
-      > = {
-        ...partialOptions,
-        // TODO: Consider adding explicit init scope
-        observabilityScope:
-          ('observabilityScope' in partialOptions
-            ? (partialOptions.observabilityScope ?? noopScope)
-            : noopScope) ?? noopScope,
-      };
+  const beginStart = (
+    partialOptions: PartialHandlerContext<HandlerContext>,
+    callerOptions: WithObservabilityScope<
+      PartialHandlerContext<HandlerContext>
+    >,
+    startAbortController: AbortController,
+    startRun: AsyncAwaiter<CurrentMessageProcessorPosition | undefined>,
+  ): void => {
+    const startSettled = asyncAwaiter<void>();
+    lifecycle.transition({
+      status: 'starting',
+      promise: startRun.wait,
+      settled: startSettled.wait,
+      abortController: startAbortController,
+    });
 
-      await init(options);
-    },
-    start: async (
-      partialOptions?: PartialHandlerContext<HandlerContext>,
-    ): Promise<CurrentMessageProcessorPosition | undefined> => {
-      partialOptions ??= {};
+    const startPromise = collector.lifecycleScope(
+      EmmettSpans.processor.start,
+      { processorId, instanceId, type },
+      async (startScope) => {
+        const throwIfStartAborted = () => {
+          if (startAbortController.signal.aborted) {
+            throw new EmmettError(
+              `Processor '${processorId}' was stopped while starting`,
+            );
+          }
+        };
 
-      const callerOptions: WithObservabilityScope<
-        PartialHandlerContext<HandlerContext>
-      > = {
-        ...partialOptions,
-        observabilityScope: partialOptions.observabilityScope ?? noopScope,
-      };
+        try {
+          throwIfStartAborted();
 
-      return collector.lifecycleScope(
-        EmmettSpans.processor.start,
-        { processorId, instanceId, type },
-        async (startScope) => {
           const startOptions: WithObservabilityScope<
             PartialHandlerContext<HandlerContext>
           > = { ...partialOptions, observabilityScope: startScope };
           const startResult = EmmettAttributes.processor.start.result;
 
-          if (isActive) {
-            startScope.setAttributes(
-              { ...processorIds, [startResult]: 'already_active' },
-              { target: 'currentSpan' },
-            );
-            return;
-          }
-
           await init(startOptions);
-
-          isActive = true;
-          isClosed = false;
-          closing = undefined;
-
-          if (closeSignal) closeSignal();
-          closeSignal = onShutdown(() => close(callerOptions));
+          throwIfStartAborted();
 
           const started = (
             startFrom: 'BEGINNING' | 'END' | 'checkpoint' | 'explicit',
@@ -1567,7 +1808,9 @@ export const reactor = <
               ...processorIds,
               [EmmettAttributes.processor.start.from]: startFrom,
               ...(checkpoint !== null
-                ? { [EmmettAttributes.processor.checkpoint.last]: checkpoint }
+                ? {
+                    [EmmettAttributes.processor.checkpoint.last]: checkpoint,
+                  }
                 : {}),
             };
             startScope.setAttributes(
@@ -1585,8 +1828,11 @@ export const reactor = <
             );
           };
 
-          const { observabilityScope: _ignored, ...renewContext } =
-            partialOptions;
+          const {
+            observabilityScope: _ignored,
+            signal: _ignoredSignal,
+            ...renewContext
+          } = partialOptions;
           lockRenewContext =
             renewContext as PartialHandlerContext<HandlerContext>;
 
@@ -1594,6 +1840,8 @@ export const reactor = <
             lastCheckpoint !== null &&
             (!lockOptions.lock || isLockAcquired)
           ) {
+            throwIfStartAborted();
+            lifecycle.transition({ status: 'active' });
             if (isLockAcquired) scheduleLockRenew();
             started('checkpoint', lastCheckpoint);
             return {
@@ -1613,11 +1861,14 @@ export const reactor = <
                     acquisitionPolicy: lockOptions.acquisitionPolicy,
                     scheduler,
                     processingScope,
+                    signal: startAbortController.signal,
                   },
                   { ...startOptions, observabilityScope: lockScope },
                 ),
             );
           }
+
+          throwIfStartAborted();
 
           const startPosition = await processingScope(async (context) => {
             const { onStart } = hooks;
@@ -1628,6 +1879,8 @@ export const reactor = <
                   onStart({ ...context, observabilityScope: hookScope }),
               );
             }
+
+            throwIfStartAborted();
 
             if (checkpointer) {
               lastStoredCheckpoint = await context.observabilityScope.scope(
@@ -1658,6 +1911,8 @@ export const reactor = <
               );
             }
 
+            throwIfStartAborted();
+
             lastCheckpoint = lastStoredCheckpoint;
             lastHandledCheckpoint = lastStoredCheckpoint;
             lastHandledTimestamp = undefined;
@@ -1683,21 +1938,145 @@ export const reactor = <
             return 'BEGINNING';
           }, startOptions);
 
+          throwIfStartAborted();
+
+          lifecycle.transition({ status: 'active' });
           if (isLockAcquired) scheduleLockRenew();
           return startPosition;
-        },
-        callerOptions.observabilityScope,
-      );
-    },
-    close: async (partialOptions?) => {
+        } finally {
+          if (lifecycle.status === 'starting') {
+            lifecycle.transition({
+              status: isLockAcquired ? 'inactive' : 'stopped',
+            });
+          }
+          startSettled.resolve();
+        }
+      },
+      callerOptions.observabilityScope,
+    );
+
+    startPromise.then(startRun.resolve, startRun.reject);
+  };
+
+  return asyncDisposable({
+    // TODO: Consider whether not make it optional or add URN prefix
+    id: processorId,
+    instanceId,
+    type,
+    canHandle,
+    init: async (partialOptions) => {
       partialOptions ??= {};
-      await close({
+      const options: WithObservabilityScope<
+        PartialHandlerContext<HandlerContext>
+      > = {
+        ...partialOptions,
+        // TODO: Consider adding explicit init scope
+        observabilityScope:
+          ('observabilityScope' in partialOptions
+            ? (partialOptions.observabilityScope ?? noopScope)
+            : noopScope) ?? noopScope,
+      };
+
+      await init(options);
+    },
+    start: (
+      partialOptions?: PartialHandlerContext<HandlerContext>,
+    ): Promise<CurrentMessageProcessorPosition | undefined> => {
+      partialOptions ??= {};
+      const current = lifecycle.state;
+
+      if (current.status === 'closing' || current.status === 'closed') {
+        return Promise.reject(
+          new EmmettError(
+            `Processor '${processorId}' is closed and cannot be started again`,
+          ),
+        );
+      }
+
+      if (current.status === 'starting') {
+        return current.promise;
+      }
+
+      const callerOptions: WithObservabilityScope<
+        PartialHandlerContext<HandlerContext>
+      > = {
+        ...partialOptions,
+        observabilityScope: partialOptions.observabilityScope ?? noopScope,
+      };
+
+      if (current.status === 'active') {
+        return collector.lifecycleScope(
+          EmmettSpans.processor.start,
+          { processorId, instanceId, type },
+          (startScope) => {
+            startScope.setAttributes(
+              {
+                ...processorIds,
+                [EmmettAttributes.processor.start.result]: 'already_active',
+              },
+              { target: 'currentSpan' },
+            );
+            return Promise.resolve(undefined);
+          },
+          callerOptions.observabilityScope,
+        );
+      }
+
+      if (current.status === 'stopping') {
+        if (current.queuedStart) return current.queuedStart.promise;
+
+        const startRun = asyncAwaiter<
+          CurrentMessageProcessorPosition | undefined
+        >();
+        const startAbortController = new AbortController();
+        lifecycle.transition({
+          status: 'stopping',
+          promise: current.promise,
+          queuedStart: {
+            promise: startRun.wait,
+            begin: () =>
+              beginStart(
+                partialOptions,
+                callerOptions,
+                startAbortController,
+                startRun,
+              ),
+            cancel: (error) => {
+              startAbortController.abort();
+              startRun.reject(error);
+            },
+          },
+        });
+        return startRun.wait;
+      }
+
+      const startRun = asyncAwaiter<
+        CurrentMessageProcessorPosition | undefined
+      >();
+      beginStart(
+        partialOptions,
+        callerOptions,
+        new AbortController(),
+        startRun,
+      );
+      return startRun.wait;
+    },
+    stop: (partialOptions?) => {
+      partialOptions ??= {};
+      return stop({
+        ...partialOptions,
+        observabilityScope: partialOptions.observabilityScope ?? noopScope,
+      });
+    },
+    close: (partialOptions?) => {
+      partialOptions ??= {};
+      return close({
         ...partialOptions,
         observabilityScope: partialOptions.observabilityScope ?? noopScope,
       });
     },
     get isActive() {
-      return isActive;
+      return lifecycle.status === 'active';
     },
     get lastHandledCheckpoint() {
       return lastHandledCheckpoint;
@@ -1711,7 +2090,7 @@ export const reactor = <
       messages: RecordedMessage<MessageType, MessageMetadataType>[],
       partialContext: PartialHandlerContext<HandlerContext>,
     ): Promise<BatchMessageHandlerResult> => {
-      if (!isActive) return Promise.resolve();
+      if (lifecycle.status !== 'active') return Promise.resolve();
 
       return handleBatch(messages, partialContext);
     },

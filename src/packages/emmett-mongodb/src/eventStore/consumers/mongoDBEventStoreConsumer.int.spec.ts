@@ -30,6 +30,7 @@ void describe('mongoDB event store consumer', () => {
     instanceId: uuid(),
     init: () => Promise.resolve(),
     start: () => Promise.resolve('BEGINNING'),
+    stop: () => Promise.resolve(),
     [Symbol.asyncDispose]: () => Promise.resolve(),
     close: () => Promise.resolve(),
     handle: () => Promise.resolve(),
@@ -113,18 +114,18 @@ void describe('mongoDB event store consumer', () => {
   });
 
   void it(
-    'closes the processor that failed to initialise',
+    'stops the processor that failed to initialise',
     withDeadline,
     async () => {
-      let closes = 0;
+      let stops = 0;
       const failure = new Error('Init failed');
 
       const failingProcessor: MessageProcessor = {
         ...dummyProcessor,
         id: uuid(),
         init: () => Promise.reject(failure),
-        close: () => {
-          closes++;
+        stop: () => {
+          stops++;
           return Promise.resolve();
         },
       };
@@ -141,7 +142,7 @@ void describe('mongoDB event store consumer', () => {
         (error) => error === failure,
       );
 
-      assertEqual(1, closes);
+      assertEqual(1, stops);
     },
   );
 

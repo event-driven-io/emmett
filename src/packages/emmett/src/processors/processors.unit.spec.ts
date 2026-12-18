@@ -1,11 +1,17 @@
+import { ObservabilitySpec } from '@event-driven-io/almanac';
 import { v7 as uuid } from 'uuid';
-import { beforeEach, describe, it, onTestFinished } from 'vitest';
+import { beforeEach, describe, expectTypeOf, it } from 'vitest';
 import { EmmettError, isTransientError, TransientError } from '../errors';
 import { CommandHandler } from '../commandHandling';
 import {
   ExpectedVersionConflictError,
   getInMemoryEventStore,
 } from '../eventStore';
+import {
+  EmmettAttributes,
+  EmmettSpans,
+  EmmettTelemetryNaming,
+} from '../observability';
 import {
   assertDeepEqual,
   assertEqual,
@@ -20,7 +26,11 @@ import {
 import { heapUsedAfterCollecting } from '../testing/garbageCollection.testHelpers';
 import {
   DefaultMessageHandlerRetryOptions,
+  type AnyMessageHandlerContext,
   type Event,
+  type HandlerContextRoot,
+  type MessageHandlerContext,
+  type PartialHandlerContext,
   type ReadEventMetadata,
   type RecordedMessage,
 } from '../typing';
@@ -32,6 +42,7 @@ import {
   ProcessorCheckpoint,
   type Checkpointer,
 } from './checkpoints';
+import { inMemoryCheckpointer } from './inMemoryProcessors';
 import {
   defaultProcessingMessageProcessingScope,
   MessageProcessor,
@@ -41,6 +52,13 @@ import {
 } from './processors';
 
 type TestEvent = Event<'test', { counter: number }>;
+
+const givenObservability = ObservabilitySpec.for({
+  naming: {
+    ...EmmettTelemetryNaming,
+    externalNames: ['almanac.scope.main'],
+  },
+});
 
 type Metadata = ReadEventMetadata & {
   globalPosition: bigint;
@@ -229,13 +247,18 @@ void describe('Processors', () => {
       assertEqual(1, closeHookCalls);
     });
 
-    void it('runs the close hook again when it is closed after it was started again', async () => {
+    void it('restarts cleanly after stop without running onClose until close', async () => {
       // Given
       let closeHookCalls = 0;
+      let startHookCalls = 0;
       const processor = reactor({
         processorId: uuid(),
         eachMessage: () => Promise.resolve(),
         hooks: {
+          onStart: () => {
+            startHookCalls++;
+            return Promise.resolve();
+          },
           onClose: () => {
             closeHookCalls++;
             return Promise.resolve();
@@ -244,37 +267,536 @@ void describe('Processors', () => {
       });
 
       await processor.start();
+      await processor.stop();
+      assertEqual(false, processor.isActive);
+      assertEqual(0, closeHookCalls);
+
+      // When
+      await processor.start();
+
+      // Then
+      assertEqual(true, processor.isActive);
+      assertEqual(2, startHookCalls);
+      assertEqual(0, closeHookCalls);
+
       await processor.close();
+      assertEqual(false, processor.isActive);
+      assertEqual(1, closeHookCalls);
+    });
+
+    void it('rejects start with EmmettError after close', async () => {
+      // Given
+      const processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+      });
+
+      await processor.start();
+      await processor.close();
+
+      // When / Then
+      await assertRejects(
+        processor.start(),
+        (error: unknown) => error instanceof EmmettError,
+      );
+    });
+
+    void it('rejects start with EmmettError while close is in progress', async () => {
+      // Given
+      const onCloseStarted = asyncAwaiter<void>();
+      const finishOnClose = asyncAwaiter<void>();
+      const processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        hooks: {
+          onClose: async () => {
+            onCloseStarted.resolve();
+            await finishOnClose.wait;
+          },
+        },
+      });
+
       await processor.start();
 
       // When
-      await processor.close();
+      const closing = processor.close();
+      await onCloseStarted.wait;
 
       // Then
-      assertEqual(2, closeHookCalls);
+      await assertRejects(
+        processor.start(),
+        (error: unknown) => error instanceof EmmettError,
+      );
+
+      finishOnClose.resolve();
+      await closing;
+    });
+
+    void it('shares one promise across concurrent stop calls', async () => {
+      // Given
+      const releaseStarted = asyncAwaiter<void>();
+      const finishRelease = asyncAwaiter<void>();
+      let releaseCalls = 0;
+      const processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        lock: {
+          lock: {
+            tryAcquire: () => Promise.resolve(true),
+            release: async () => {
+              releaseCalls++;
+              releaseStarted.resolve();
+              await finishRelease.wait;
+            },
+          },
+        },
+      });
+
+      await processor.start();
+
+      // When
+      const firstStop = processor.stop();
+      await releaseStarted.wait;
+      const secondStop = processor.stop();
+
+      assertEqual(firstStop, secondStop);
+
+      finishRelease.resolve();
+      await Promise.all([firstStop, secondStop]);
+
+      // Then
+      assertEqual(1, releaseCalls);
+      assertEqual(false, processor.isActive);
+    });
+
+    void it.each([
+      'never started',
+      'already stopped',
+      'already closed',
+    ] as const)(
+      'resolves stop at once on a %s processor',
+      async (initialState) => {
+        const processor = reactor({
+          processorId: uuid(),
+          eachMessage: () => Promise.resolve(),
+        });
+
+        if (initialState === 'already stopped') {
+          await processor.start();
+          await processor.stop();
+        } else if (initialState === 'already closed') {
+          await processor.start();
+          await processor.close();
+        }
+
+        await processor.stop();
+
+        assertEqual(false, processor.isActive);
+      },
+    );
+
+    void it('shares one promise across concurrent start calls while start is in progress', async () => {
+      const onStartEntered = asyncAwaiter<void>();
+      const finishOnStart = asyncAwaiter<void>();
+      let acquireCalls = 0;
+      let onStartCalls = 0;
+      await using processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        lock: {
+          lock: {
+            tryAcquire: () => {
+              acquireCalls++;
+              return Promise.resolve(true);
+            },
+            release: () => Promise.resolve(),
+          },
+        },
+        hooks: {
+          onStart: async () => {
+            onStartCalls++;
+            onStartEntered.resolve();
+            await finishOnStart.wait;
+          },
+        },
+      });
+
+      const firstStart = processor.start();
+      await onStartEntered.wait;
+      const secondStart = processor.start();
+
+      assertEqual(firstStart, secondStart);
+
+      finishOnStart.resolve();
+      await Promise.all([firstStart, secondStart]);
+
+      assertEqual(true, processor.isActive);
+      assertEqual(1, acquireCalls);
+      assertEqual(1, onStartCalls);
+    });
+
+    void it('waits for an in-progress stop to finish before starting again', async () => {
+      const releaseEntered = asyncAwaiter<void>();
+      const finishRelease = asyncAwaiter<void>();
+      const order: string[] = [];
+      let releaseCount = 0;
+      await using processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        lock: {
+          lock: {
+            tryAcquire: () => {
+              order.push('acquire');
+              return Promise.resolve(true);
+            },
+            release: async () => {
+              releaseCount++;
+              order.push('release-start');
+              if (releaseCount === 1) {
+                releaseEntered.resolve();
+                await finishRelease.wait;
+              }
+              order.push('release-end');
+            },
+          },
+        },
+      });
+
+      await processor.start();
+
+      const stopping = processor.stop();
+      await releaseEntered.wait;
+      const restarting = processor.start();
+
+      finishRelease.resolve();
+      await stopping;
+      await restarting;
+
+      assertEqual(true, processor.isActive);
+      assertDeepEqual(
+        ['acquire', 'release-start', 'release-end', 'acquire'],
+        order,
+      );
+    });
+
+    void it('shares one promise across concurrent starts queued behind an in-progress stop', async () => {
+      const releaseEntered = asyncAwaiter<void>();
+      const finishRelease = asyncAwaiter<void>();
+      let acquireCalls = 0;
+      await using processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        lock: {
+          lock: {
+            tryAcquire: () => {
+              acquireCalls++;
+              return Promise.resolve(true);
+            },
+            release: async () => {
+              if (acquireCalls === 1) {
+                releaseEntered.resolve();
+                await finishRelease.wait;
+              }
+            },
+          },
+        },
+      });
+
+      await processor.start();
+
+      const stopping = processor.stop();
+      await releaseEntered.wait;
+      const firstRestart = processor.start();
+      const secondRestart = processor.start();
+
+      assertEqual(firstRestart, secondRestart);
+
+      finishRelease.resolve();
+      await stopping;
+      await Promise.all([firstRestart, secondRestart]);
+
+      assertEqual(true, processor.isActive);
+      assertEqual(2, acquireCalls);
+    });
+
+    void it('waits for close stop phase when stop is called while close is releasing the lock', async () => {
+      const releaseEntered = asyncAwaiter<void>();
+      const finishRelease = asyncAwaiter<void>();
+      let releaseCalls = 0;
+      const processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        lock: {
+          lock: {
+            tryAcquire: () => Promise.resolve(true),
+            release: async () => {
+              releaseCalls++;
+              releaseEntered.resolve();
+              await finishRelease.wait;
+            },
+          },
+        },
+      });
+
+      await processor.start();
+
+      const closing = processor.close();
+      await releaseEntered.wait;
+      let stopResolved = false;
+      const stopping = processor.stop().then(() => {
+        stopResolved = true;
+      });
+      await Promise.resolve();
+      assertEqual(false, stopResolved);
+
+      finishRelease.resolve();
+      await Promise.all([closing, stopping]);
+
+      assertEqual(true, stopResolved);
+      assertEqual(1, releaseCalls);
+    });
+
+    void it('rejects a start waiting for an in-progress stop when close is called during that stop', async () => {
+      const releaseEntered = asyncAwaiter<void>();
+      const finishRelease = asyncAwaiter<void>();
+      const processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        lock: {
+          lock: {
+            tryAcquire: () => Promise.resolve(true),
+            release: async () => {
+              releaseEntered.resolve();
+              await finishRelease.wait;
+            },
+          },
+        },
+      });
+
+      await processor.start();
+
+      const stopping = processor.stop();
+      await releaseEntered.wait;
+      const restarting = processor.start();
+      const closing = processor.close();
+
+      finishRelease.resolve();
+
+      await stopping;
+      await closing;
+      await assertRejects(
+        restarting,
+        (error: unknown) => error instanceof EmmettError,
+      );
+    });
+
+    void it('aborts a start queued behind an in-progress stop when another stop is called before the first stop finishes', async () => {
+      const releaseEntered = asyncAwaiter<void>();
+      const finishRelease = asyncAwaiter<void>();
+      let acquireCalls = 0;
+      let lockHeld = false;
+      const processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        lock: {
+          lock: {
+            tryAcquire: () => {
+              acquireCalls++;
+              lockHeld = true;
+              return Promise.resolve(true);
+            },
+            release: async () => {
+              releaseEntered.resolve();
+              await finishRelease.wait;
+              lockHeld = false;
+            },
+          },
+        },
+      });
+
+      await processor.start();
+
+      const firstStop = processor.stop();
+      await releaseEntered.wait;
+      const restarting = processor.start();
+      const secondStop = processor.stop();
+
+      finishRelease.resolve();
+
+      await Promise.all([firstStop, secondStop]);
+      await assertRejects(
+        restarting,
+        (error: unknown) => error instanceof EmmettError,
+      );
+      assertEqual(false, processor.isActive);
+      assertEqual(false, lockHeld);
+      assertEqual(1, acquireCalls);
+    });
+
+    void it.each(['stop', 'close'] as const)(
+      'aborts a start queued behind stop when %s is called right after the first stop resolves',
+      async (followUp) => {
+        const releaseEntered = asyncAwaiter<void>();
+        const finishRelease = asyncAwaiter<void>();
+        let lockHeld = false;
+        let releaseCount = 0;
+        const processor = reactor({
+          processorId: uuid(),
+          eachMessage: () => Promise.resolve(),
+          lock: {
+            lock: {
+              tryAcquire: () => {
+                lockHeld = true;
+                return Promise.resolve(true);
+              },
+              release: async () => {
+                releaseCount++;
+                if (releaseCount === 1) {
+                  releaseEntered.resolve();
+                  await finishRelease.wait;
+                }
+                lockHeld = false;
+              },
+            },
+          },
+        });
+
+        await processor.start();
+
+        const firstStop = processor.stop();
+        await releaseEntered.wait;
+        const restarting = processor.start();
+
+        finishRelease.resolve();
+        await firstStop;
+
+        if (followUp === 'stop') await processor.stop();
+        else await processor.close();
+
+        await assertRejects(
+          restarting,
+          (error: unknown) => error instanceof EmmettError,
+        );
+        assertEqual(false, processor.isActive);
+        assertEqual(false, lockHeld);
+      },
+    );
+
+    void it('aborts an in-progress start waiting on lock retry when stop is called without advancing time', async () => {
+      const scheduler = Scheduler.fixed();
+      let acquireCalls = 0;
+      const processor = reactor({
+        processorId: uuid(),
+        scheduler,
+        eachMessage: () => Promise.resolve(),
+        lock: {
+          lock: {
+            tryAcquire: () => {
+              acquireCalls++;
+              return Promise.resolve(false);
+            },
+            release: () => Promise.resolve(),
+          },
+          acquisitionPolicy: { type: 'retry', retries: 5, minTimeout: 5_000 },
+        },
+      });
+
+      const starting = processor.start();
+      await scheduler.whenPending();
+      assertEqual(1, scheduler.countPending());
+
+      await processor.stop();
+
+      await assertRejects(
+        starting,
+        (error: unknown) => error instanceof EmmettError,
+      );
+      assertEqual(0, scheduler.countPending());
+      assertEqual(1, acquireCalls);
+      assertEqual(false, processor.isActive);
+    });
+
+    void it('aborts an in-progress start on stop and releases the lock once start settles', async () => {
+      const onStartEntered = asyncAwaiter<void>();
+      const finishOnStart = asyncAwaiter<void>();
+      let lockHeld = false;
+      let releaseCalls = 0;
+      const processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        lock: {
+          lock: {
+            tryAcquire: () => {
+              lockHeld = true;
+              return Promise.resolve(true);
+            },
+            release: () => {
+              releaseCalls++;
+              lockHeld = false;
+              return Promise.resolve();
+            },
+          },
+        },
+        hooks: {
+          onStart: async () => {
+            onStartEntered.resolve();
+            await finishOnStart.wait;
+          },
+        },
+      });
+
+      const starting = processor.start();
+      await onStartEntered.wait;
+
+      let stopResolved = false;
+      const stopping = processor.stop().then(() => {
+        stopResolved = true;
+      });
+      await Promise.resolve();
+      assertEqual(false, stopResolved);
+
+      finishOnStart.resolve();
+
+      await assertRejects(
+        starting,
+        (error: unknown) => error instanceof EmmettError,
+      );
+      await stopping;
+      assertEqual(false, processor.isActive);
+      assertEqual(false, lockHeld);
+      assertEqual(1, releaseCalls);
+    });
+
+    void it('registers no shutdown signal listeners on start', async () => {
+      const sigtermBefore = process.listenerCount('SIGTERM');
+      const sigintBefore = process.listenerCount('SIGINT');
+      await using processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+      });
+
+      await processor.start();
+
+      assertEqual(sigtermBefore, process.listenerCount('SIGTERM'));
+      assertEqual(sigintBefore, process.listenerCount('SIGINT'));
     });
 
     void it('should set isActive to false when close is called', async () => {
-      // Given
       const processorId = uuid();
       const processor = reactor({
         processorId,
         eachMessage: () => Promise.resolve(),
       });
 
-      // When
       await processor.start();
       assertEqual(true, processor.isActive);
 
       await processor.close();
 
-      // Then
       assertEqual(false, processor.isActive);
     });
 
-    // TODO: Fix this when active is aligned in close method
-    void it.skip('should be idempotent - calling close multiple times is safe', async () => {
-      // Given
+    void it('should be idempotent - calling close multiple times is safe', async () => {
       const processorId = uuid();
       let closeCount = 0;
 
@@ -291,17 +813,14 @@ void describe('Processors', () => {
 
       await processor.start();
 
-      // When
       await processor.close();
       await processor.close();
       await processor.close();
 
-      // Then
       assertEqual(1, closeCount);
     });
 
     void it('should work even without onClose hook', async () => {
-      // Given
       const processorId = uuid();
       const processor = reactor({
         processorId,
@@ -310,176 +829,460 @@ void describe('Processors', () => {
 
       await processor.start();
 
-      // When/Then - should not throw
       await processor.close();
       assertEqual(false, processor.isActive);
     });
 
-    void it('should automatically close on SIGTERM', async () => {
-      // Given
+    void it('passes context.signal to eachMessage and finishes all remaining messages in the batch storing its checkpoint when aborted', async () => {
+      const controller = new AbortController();
+      const handlerEntered = asyncAwaiter<void>();
+      const finishHandler = asyncAwaiter<void>();
+      const checkpointer = inMemoryCheckpointer<TestEvent, Metadata>();
       const processorId = uuid();
-      let closeCalled = false;
+      const handledCounters: number[] = [];
+      const observedAborted: boolean[] = [];
 
-      const processor = reactor({
+      await using processor = reactor<TestEvent, Metadata>({
         processorId,
-        eachMessage: () => Promise.resolve(),
-        hooks: {
-          onClose: () => {
-            closeCalled = true;
-            return Promise.resolve();
-          },
+        checkpoints: checkpointer,
+        eachMessage: async (msg, context) => {
+          handledCounters.push(msg.data.counter);
+          observedAborted.push(context.signal?.aborted ?? false);
+          if (msg.data.counter === 1) {
+            handlerEntered.resolve();
+            await finishHandler.wait;
+            observedAborted.push(context.signal?.aborted ?? false);
+          }
         },
       });
 
-      await processor.start();
-      assertEqual(true, processor.isActive);
+      await processor.start({});
 
-      // When - emit SIGTERM
-      process.emit('SIGTERM');
+      const handling = processor.handle([message(1), message(2), message(3)], {
+        signal: controller.signal,
+      });
+      await handlerEntered.wait;
+      controller.abort();
+      finishHandler.resolve();
+      const result = await handling;
 
-      await Promise.resolve();
-
-      // Then
-      assertEqual(false, processor.isActive);
-      assertEqual(true, closeCalled);
+      assertEqual(undefined, result);
+      assertDeepEqual([1, 2, 3], handledCounters);
+      assertDeepEqual([false, true, true, true], observedAborted);
+      const stored = await checkpointer.read({ processorId }, {});
+      assertEqual(bigIntProcessorCheckpoint(3n), stored.lastCheckpoint);
     });
 
-    void it('should automatically close on SIGINT', async () => {
-      // Given
+    void it('runs attempt 1 and stores its checkpoint even when context.signal is already aborted before handle', async () => {
+      const scheduler = Scheduler.fixed();
+      const controller = new AbortController();
+      controller.abort();
+      const checkpointer = inMemoryCheckpointer<TestEvent, Metadata>();
       const processorId = uuid();
-      const processor = reactor({
+      const handledCounters: number[] = [];
+      const observedAborted: (boolean | undefined)[] = [];
+
+      await using processor = reactor<TestEvent, Metadata>({
         processorId,
-        eachMessage: () => Promise.resolve(),
+        checkpoints: checkpointer,
+        scheduler,
+        retry: { retries: 3, minTimeout: 100, randomize: false },
+        eachMessage: (msg, context) => {
+          observedAborted.push(context.signal?.aborted);
+          handledCounters.push(msg.data.counter);
+          return Promise.resolve();
+        },
       });
 
-      await processor.start();
-      assertEqual(true, processor.isActive);
+      await processor.start({});
 
-      // When
-      process.emit('SIGINT');
-      await Promise.resolve();
+      const result = await processor.handle([message(1)], {
+        signal: controller.signal,
+      });
 
-      // Then
-      assertEqual(false, processor.isActive);
+      assertEqual(undefined, result);
+      assertDeepEqual([true], observedAborted);
+      assertDeepEqual([1], handledCounters);
+      const stored = await checkpointer.read({ processorId }, {});
+      assertEqual(bigIntProcessorCheckpoint(1n), stored.lastCheckpoint);
     });
 
-    void it('should pass startOptions to onClose hook on SIGTERM', async () => {
-      // Given
+    void it('passes context.signal to eachBatch and finishes the in-flight batch storing its checkpoint when aborted', async () => {
+      const controller = new AbortController();
+      const handlerEntered = asyncAwaiter<void>();
+      const finishHandler = asyncAwaiter<void>();
+      const checkpointer = inMemoryCheckpointer<TestEvent, Metadata>();
       const processorId = uuid();
-      let receivedContext: Record<string, unknown> | undefined;
+      let abortedAfterWait: boolean | undefined;
 
-      const startOptions = {
-        connectionString: 'postgresql://localhost:5432/testdb',
+      await using processor = reactor<TestEvent, Metadata>({
+        processorId,
+        checkpoints: checkpointer,
+        eachBatch: async (_messages, context) => {
+          handlerEntered.resolve();
+          await finishHandler.wait;
+          abortedAfterWait = context.signal?.aborted;
+        },
+      });
+
+      await processor.start({});
+
+      const handling = processor.handle([message(1), message(2)], {
+        signal: controller.signal,
+      });
+      await handlerEntered.wait;
+      controller.abort();
+      finishHandler.resolve();
+      const result = await handling;
+
+      assertEqual(undefined, result);
+      assertEqual(true, abortedAfterWait);
+      const stored = await checkpointer.read({ processorId }, {});
+      assertEqual(bigIntProcessorCheckpoint(2n), stored.lastCheckpoint);
+    });
+
+    void it('aborts a batch retry wait on Scheduler.fixed without advancing time and leaves checkpoint before the batch', async () => {
+      const scheduler = Scheduler.fixed();
+      const controller = new AbortController();
+      const checkpointer = inMemoryCheckpointer<TestEvent, Metadata>();
+      const processorId = uuid();
+      let attempts = 0;
+
+      await using processor = reactor<TestEvent, Metadata>({
+        processorId,
+        checkpoints: checkpointer,
+        scheduler,
+        retry: {
+          retries: 3,
+          minTimeout: 5_000,
+          randomize: false,
+          shouldRetryError: isTransientError,
+        },
+        eachMessage: (msg) => {
+          if (msg.data.counter === 2) {
+            attempts++;
+            return Promise.reject(new TransientError('db temporarily away'));
+          }
+          return Promise.resolve();
+        },
+      });
+
+      await processor.start({});
+      await processor.handle([message(1)], {});
+
+      const handling = processor.handle([message(2)], {
+        signal: controller.signal,
+      });
+      await scheduler.whenPending();
+      assertEqual(1, scheduler.countPending());
+
+      controller.abort();
+      const result = await handling;
+
+      assertEqual(0, scheduler.countPending());
+      assertMatches({ type: 'STOP' }, result);
+      assertEqual(1, attempts);
+      const stored = await checkpointer.read({ processorId }, {});
+      assertEqual(bigIntProcessorCheckpoint(1n), stored.lastCheckpoint);
+    });
+
+    void it('does not schedule a batch retry, reload checkpoint, or log retry when context.signal aborts during attempt 1 before a transient error', async () => {
+      const scheduler = Scheduler.fixed();
+      const controller = new AbortController();
+      const handlerEntered = asyncAwaiter<void>();
+      const finishHandler = asyncAwaiter<void>();
+      const baseCheckpointer = inMemoryCheckpointer<TestEvent, Metadata>();
+      const processorId = uuid();
+      let attempts = 0;
+      let reads = 0;
+      const checkpointer: Checkpointer<TestEvent, Metadata> = {
+        ...baseCheckpointer,
+        read: (opts, ctx) => {
+          reads++;
+          return baseCheckpointer.read(opts, ctx);
+        },
       };
 
-      const processor = reactor({
-        processorId,
-        eachMessage: () => Promise.resolve(),
-        hooks: {
-          onClose: (context) => {
-            receivedContext = context;
-            return Promise.resolve();
+      await givenObservability((config) => ({
+        processor: reactor<TestEvent, Metadata>({
+          processorId,
+          checkpoints: checkpointer,
+          scheduler,
+          observability: config,
+          retry: {
+            retries: 3,
+            minTimeout: 5_000,
+            randomize: false,
+            shouldRetryError: isTransientError,
           },
-        },
-      });
+          eachMessage: async (msg) => {
+            if (msg.data.counter === 2) {
+              attempts++;
+              handlerEntered.resolve();
+              await finishHandler.wait;
+              throw new TransientError('db temporarily away');
+            }
+          },
+        }),
+      }))
+        .when(async ({ processor }) => {
+          await processor.start({});
+          await processor.handle([message(1)], {});
 
-      await processor.start(startOptions);
+          const secondMessage = message(2);
+          const handling = processor.handle([secondMessage], {
+            signal: controller.signal,
+          });
+          await handlerEntered.wait;
+          controller.abort();
+          finishHandler.resolve();
+          const result = await handling;
+          await processor.close({});
+          const stored = await baseCheckpointer.read({ processorId }, {});
+          return {
+            result,
+            stored,
+            secondMessageId: secondMessage.metadata.messageId,
+          };
+        })
+        .then(({ result: { result, stored, secondMessageId }, spans }) => {
+          assertEqual(0, scheduler.countPending());
+          assertMatches({ type: 'STOP' }, result);
+          assertEqual(1, attempts);
+          assertEqual(1, reads);
+          assertEqual(bigIntProcessorCheckpoint(1n), stored.lastCheckpoint);
 
-      // When - emit SIGTERM
-      process.emit('SIGTERM');
-      await Promise.resolve();
+          spans
+            .hasSingleSpanNamed(
+              `${EmmettSpans.processor.handle.operation} ${processorId}`,
+              {
+                attributes: {
+                  [EmmettAttributes.processor.checkpoint.before]:
+                    bigIntProcessorCheckpoint(1n),
+                },
+              },
+            )
+            .hasAttributes({
+              [EmmettAttributes.processor.retry.attempt]: 1,
+              [EmmettAttributes.processor.retry.decision]: 'closed',
+            });
 
-      // Then - onClose should have received the connection context
-      assertOk(receivedContext !== undefined);
-      assertEqual(
-        'postgresql://localhost:5432/testdb',
-        receivedContext!.connectionString,
-      );
+          spans
+            .hasSingleSpanNamed(
+              `${EmmettSpans.processor.message.handle.operation} test`,
+              {
+                attributes: {
+                  [EmmettAttributes.message.id]: secondMessageId,
+                },
+              },
+            )
+            .logged(
+              'error',
+              `${EmmettSpans.processor.message.handle.operation}.exception`,
+            )
+            .loggedCount(1);
+        });
     });
 
-    void it('should cleanup signal handlers when closed manually', async () => {
-      // Given
+    void it('does not reload checkpoint or schedule a batch retry when stop finishes during attempt 1 before a transient error', async () => {
+      const scheduler = Scheduler.fixed();
+      const handlerEntered = asyncAwaiter<void>();
+      const finishHandler = asyncAwaiter<void>();
+      const baseCheckpointer = inMemoryCheckpointer<TestEvent, Metadata>();
       const processorId = uuid();
-      let closeCount = 0;
-
-      const processor = reactor({
-        processorId,
-        eachMessage: () => Promise.resolve(),
-        hooks: {
-          onClose: () => {
-            closeCount++;
-            return Promise.resolve();
-          },
-        },
-      });
-
-      await processor.start();
-
-      // When - close manually
-      await processor.close();
-      assertEqual(1, closeCount);
-      assertEqual(false, processor.isActive);
-
-      // Then - signal should not trigger another close
-      process.emit('SIGTERM');
-      await Promise.resolve();
-      assertEqual(1, closeCount);
-    });
-
-    void it('should release shutdown signal listeners when closed after being restarted from a stop', async () => {
-      // Given
-      const sigtermListeners = process.listeners('SIGTERM');
-      const sigintListeners = process.listeners('SIGINT');
-      onTestFinished(() => {
-        for (const listener of process.listeners('SIGTERM'))
-          if (!sigtermListeners.includes(listener))
-            process.off('SIGTERM', listener);
-        for (const listener of process.listeners('SIGINT'))
-          if (!sigintListeners.includes(listener))
-            process.off('SIGINT', listener);
-      });
-
-      const processor = reactor<TestEvent>({
-        processorId: uuid(),
-        eachMessage: () => ({ type: 'STOP' }),
-      });
-
-      const stoppingEvent: RecordedMessage<
-        TestEvent,
-        ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
-      > = {
-        type: 'test',
-        kind: 'Event',
-        schemaVersion: 1,
-        data: { counter: 1 },
-        metadata: {
-          streamName: 'test-stream',
-          messageId: uuid(),
-          checkpoint: bigIntProcessorCheckpoint(1n),
-          globalPosition: 1n,
-          streamPosition: 1n,
+      let attempts = 0;
+      let reads = 0;
+      const checkpointer: Checkpointer<TestEvent, Metadata> = {
+        ...baseCheckpointer,
+        read: (opts, ctx) => {
+          reads++;
+          return baseCheckpointer.read(opts, ctx);
         },
       };
 
-      // When - stopped by its handler and restarted a few times, then closed
-      for (let i = 0; i < 3; i++) {
-        await processor.start();
-        await processor.handle([stoppingEvent], {});
-        assertEqual(false, processor.isActive);
-      }
-      await processor.close();
+      await givenObservability((config) => ({
+        processor: reactor<TestEvent, Metadata>({
+          processorId,
+          checkpoints: checkpointer,
+          scheduler,
+          observability: config,
+          retry: {
+            retries: 3,
+            minTimeout: 5_000,
+            randomize: false,
+            shouldRetryError: isTransientError,
+          },
+          eachMessage: async (msg) => {
+            if (msg.data.counter === 2) {
+              attempts++;
+              handlerEntered.resolve();
+              await finishHandler.wait;
+              throw new TransientError('db temporarily away');
+            }
+          },
+        }),
+      }))
+        .when(async ({ processor }) => {
+          await processor.start({});
+          await processor.handle([message(1)], {});
 
-      // Then
+          const secondMessage = message(2);
+          const handling = processor.handle([secondMessage], {});
+          await handlerEntered.wait;
+          await processor.stop({});
+          finishHandler.resolve();
+          const result = await handling;
+          await processor.close({});
+          const stored = await baseCheckpointer.read({ processorId }, {});
+          return {
+            result,
+            stored,
+            secondMessageId: secondMessage.metadata.messageId,
+          };
+        })
+        .then(({ result: { result, stored, secondMessageId }, spans }) => {
+          assertEqual(0, scheduler.countPending());
+          assertMatches({ type: 'STOP' }, result);
+          assertEqual(1, attempts);
+          assertEqual(1, reads);
+          assertEqual(bigIntProcessorCheckpoint(1n), stored.lastCheckpoint);
+
+          spans
+            .hasSingleSpanNamed(
+              `${EmmettSpans.processor.handle.operation} ${processorId}`,
+              {
+                attributes: {
+                  [EmmettAttributes.processor.checkpoint.before]:
+                    bigIntProcessorCheckpoint(1n),
+                },
+              },
+            )
+            .hasAttributes({
+              [EmmettAttributes.processor.retry.attempt]: 1,
+              [EmmettAttributes.processor.retry.decision]: 'closed',
+            });
+
+          spans
+            .hasSingleSpanNamed(
+              `${EmmettSpans.processor.message.handle.operation} test`,
+              {
+                attributes: {
+                  [EmmettAttributes.message.id]: secondMessageId,
+                },
+              },
+            )
+            .logged(
+              'error',
+              `${EmmettSpans.processor.message.handle.operation}.exception`,
+            )
+            .loggedCount(1);
+        });
+    });
+
+    void it.each([
+      { action: 'stop' as const, expectedText: 'was stopped' },
+      { action: 'close' as const, expectedText: 'was closed' },
+    ])(
+      'rejects pending whenProcessed waits with "$expectedText" on $action',
+      async ({ action, expectedText }) => {
+        const processor = reactor<TestEvent, Metadata>({
+          processorId: uuid(),
+          checkpoints: inMemoryCheckpointer(),
+          eachMessage: () => Promise.resolve(),
+        });
+        await processor.start({});
+        const pendingWait = processor.whenProcessed(
+          bigIntProcessorCheckpoint(2n),
+        );
+
+        if (action === 'stop') await processor.stop({});
+        else await processor.close({});
+
+        await assertRejects(
+          pendingWait,
+          (error: unknown) =>
+            error instanceof EmmettError &&
+            error.message.includes(expectedText),
+        );
+        if (action === 'stop') await processor.close({});
+      },
+    );
+
+    void it('drops cached checkpoint on stop so the next start reads from the checkpointer', async () => {
+      const checkpointer = inMemoryCheckpointer<TestEvent, Metadata>();
+      const processorId = uuid();
+      let reads = 0;
+      const countingCheckpointer: Checkpointer<TestEvent, Metadata> = {
+        ...checkpointer,
+        read: (opts, ctx) => {
+          reads++;
+          return checkpointer.read(opts, ctx);
+        },
+      };
+
+      await using processor = reactor<TestEvent, Metadata>({
+        processorId,
+        checkpoints: countingCheckpointer,
+        eachMessage: () => Promise.resolve(),
+      });
+
+      await processor.start({});
+      await processor.handle([message(1), message(2)], {});
       assertEqual(
-        sigtermListeners.length,
-        process.listenerCount('SIGTERM'),
-        'SIGTERM listeners leaked',
+        bigIntProcessorCheckpoint(2n),
+        processor.lastHandledCheckpoint,
       );
-      assertEqual(
-        sigintListeners.length,
-        process.listenerCount('SIGINT'),
-        'SIGINT listeners leaked',
+
+      await processor.stop({});
+      assertEqual(null, processor.lastHandledCheckpoint);
+      await checkpointer.reset(
+        { processorId, toPosition: bigIntProcessorCheckpoint(1n) },
+        {},
       );
+      const restarted = await processor.start({});
+
+      assertEqual(2, reads);
+      assertDeepEqual(
+        { lastCheckpoint: bigIntProcessorCheckpoint(1n) },
+        restarted,
+      );
+    });
+
+    void it('enforces stop on MessageProcessor and signal on MessageHandlerContext at compile time', () => {
+      expectTypeOf<MessageProcessor['stop']>().toEqualTypeOf<
+        MessageProcessor['close']
+      >();
+      expectTypeOf<MessageHandlerContext['signal']>().toEqualTypeOf<
+        AbortSignal | undefined
+      >();
+      expectTypeOf<AnyMessageHandlerContext['signal']>().toEqualTypeOf<
+        AbortSignal | undefined
+      >();
+      expectTypeOf<
+        PartialHandlerContext<MessageHandlerContext>['signal']
+      >().toEqualTypeOf<AbortSignal | undefined>();
+      expectTypeOf<HandlerContextRoot['signal']>().toEqualTypeOf<undefined>();
+      const _invalidRoot: HandlerContextRoot = {
+        // @ts-expect-error HandlerContextRoot forbids signal
+        signal: new AbortController().signal,
+      };
+      void _invalidRoot;
+
+      // @ts-expect-error MessageProcessor requires stop
+      const _missingStop: MessageProcessor = {
+        id: 'p1',
+        instanceId: 'p1-1',
+        type: 'reactor',
+        init: () => Promise.resolve(),
+        start: () => Promise.resolve('BEGINNING'),
+        close: () => Promise.resolve(),
+        [Symbol.asyncDispose]: () => Promise.resolve(),
+        isActive: false,
+        lastHandledCheckpoint: null,
+        whenProcessed: () => Promise.resolve(),
+        handle: () => Promise.resolve(),
+      };
+      void _missingStop;
     });
 
     [
@@ -1713,7 +2516,7 @@ void describe('Processors', () => {
       await processor.start({});
       await processor.handle([message(1), message(2)], {});
       const afterHandling = processor.lastHandledCheckpoint;
-      await processor.close({});
+      await processor.stop({});
       await processor.start({});
 
       assertDeepEqual(

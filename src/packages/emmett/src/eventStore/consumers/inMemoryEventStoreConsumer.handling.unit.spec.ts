@@ -270,8 +270,11 @@ void describe('In-memory event store started consumer', () => {
                 },
               });
             spans
+              .hasSingleSpanNamed(EmmettSpans.processor.stop.operation)
+              .hasParentSpanNamed(EmmettSpans.consumer.stop.operation);
+            spans
               .hasSingleSpanNamed(EmmettSpans.processor.close.operation)
-              .hasParentSpanNamed(EmmettSpans.consumer.stop.operation)
+              .hasParentSpanNamed(EmmettSpans.consumer.close.operation)
               .logged('info', 'emmett.processor.close.completed', {
                 attributes: {
                   [EmmettAttributes.processor.id]: processorId,

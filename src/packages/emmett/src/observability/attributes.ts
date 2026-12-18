@@ -257,6 +257,7 @@ export const EmmettSpans = {
       }),
     },
     start: spanDefinition('emmett.processor.start'),
+    stop: spanDefinition('emmett.processor.stop'),
     close: spanDefinition('emmett.processor.close'),
     lock: {
       acquire: spanDefinition('emmett.processor.lock.acquire'),

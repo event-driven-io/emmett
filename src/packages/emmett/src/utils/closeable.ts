@@ -48,3 +48,54 @@ export const closeable = (
 
   return asyncDisposable({ close: closeOnce });
 };
+
+/**
+ * A synchronous or asynchronous step executed by {@link runSteps}.
+ */
+export type OrderedStep = () => void | Promise<void>;
+
+/**
+ * Combines collected errors into one error value: returns `undefined` when no
+ * errors occurred, the single error (wrapped in `Error` if non-Error) when one
+ * occurred, or an `AggregateError` holding every error when several occurred.
+ *
+ * @param errors Collected errors in execution order.
+ * @param message Summary message used when creating an `AggregateError`.
+ * @returns The combined error, or `undefined` when `errors` is empty.
+ */
+export const combineErrors = (
+  errors: readonly unknown[],
+  message: string,
+): Error | undefined => {
+  if (errors.length === 0) return undefined;
+  if (errors.length === 1) {
+    const [error] = errors;
+    return error instanceof Error ? error : new Error(String(error));
+  }
+  return new AggregateError(errors, message);
+};
+
+/**
+ * Runs steps sequentially even when earlier steps throw, then throws the single
+ * error or an `AggregateError` holding every error in order when several failed.
+ *
+ * @param steps Ordered steps to execute.
+ * @param message Summary message used when multiple steps fail.
+ */
+export const runSteps = async (
+  steps: readonly OrderedStep[],
+  message = 'Multiple steps failed',
+): Promise<void> => {
+  const errors: unknown[] = [];
+
+  for (const step of steps) {
+    try {
+      await step();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+
+  const combined = combineErrors(errors, message);
+  if (combined) throw combined;
+};

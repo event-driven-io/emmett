@@ -1064,7 +1064,7 @@ describe('processor close observability', () => {
       });
   });
 
-  it('the lock is released in a release_lock span under the close span, before onClose runs', async () => {
+  it('the lock is released in a release_lock span under the stop span beneath the close span, before onClose runs', async () => {
     const steps: string[] = [];
 
     await given((config) =>
@@ -1096,11 +1096,41 @@ describe('processor close observability', () => {
       .then(({ spans }) => {
         assertDeepEqual(['release', 'onClose'], steps);
         spans
+          .hasSingleSpanNamed(S.stop.operation)
+          .hasParentSpanNamed(S.close.operation);
+        spans
           .hasSingleSpanNamed(S.lock.release.operation)
-          .hasParentSpanNamed(S.close.operation)
+          .hasParentSpanNamed(S.stop.operation)
           .logged('debug', 'test.lock_released')
           .loggedCount(1);
       });
+  });
+
+  it('stopping a started processor opens one emmett.processor.stop span with processor ids', async () => {
+    await given((config) =>
+      reactor({
+        processorId: 'p0',
+        processorInstanceId: 'p0-1',
+        eachMessage: () => Promise.resolve(),
+        observability: config,
+      }),
+    )
+      .when(async (reactor) => {
+        await reactor.start({});
+        await reactor.stop({});
+        await reactor.stop({});
+      })
+      .then(({ spans }) =>
+        spans
+          .hasSingleSpanNamed(S.stop.operation)
+          .hasAttributes({
+            [A.processor.id]: 'p0',
+            [A.processor.instanceId]: 'p0-1',
+            [A.processor.type]: 'reactor',
+            [A.scope.main]: true,
+          })
+          .hasNoAttributeStartingWith('messaging.'),
+      );
   });
 
   it('closing a processor that never acquired a lock creates no release_lock span', async () => {
