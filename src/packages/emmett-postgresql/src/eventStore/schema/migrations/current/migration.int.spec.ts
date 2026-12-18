@@ -21,6 +21,8 @@ import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import {
   migration_1_0_0_processorLockFencing,
   migration_1_0_0_processorLockFencingFor,
+  migration_1_0_0_projectionTimestampsFromClock,
+  migration_1_0_0_projectionTimestampsFromClockFor,
   schemaMigration,
   schemaMigrationFor,
 } from '..';
@@ -118,6 +120,7 @@ void describe('Schema migrations tests', () => {
         ...migrations_0_42_0,
         ...migrations_0_43_0,
         migration_1_0_0_processorLockFencing,
+        migration_1_0_0_projectionTimestampsFromClock,
         schemaMigration,
       ],
       applied,
@@ -158,6 +161,7 @@ void describe('Schema migrations tests', () => {
         migration_0_43_0_addNumericSchemaVersionAppendFor(schemaOptions),
         migration_0_43_0_addMessageTimestampsAppendFor(schemaOptions),
         migration_1_0_0_processorLockFencingFor(schemaOptions),
+        migration_1_0_0_projectionTimestampsFromClockFor(schemaOptions),
         schemaMigrationFor(schemaOptions),
       ],
       applied,
@@ -222,6 +226,7 @@ void describe('Schema migrations tests', () => {
         ...migrations_0_42_0,
         ...migrations_0_43_0,
         migration_1_0_0_processorLockFencing,
+        migration_1_0_0_projectionTimestampsFromClock,
         schemaMigration,
       ],
       applied,
@@ -245,6 +250,7 @@ void describe('Schema migrations tests', () => {
         ...migrations_0_42_0,
         ...migrations_0_43_0,
         migration_1_0_0_processorLockFencing,
+        migration_1_0_0_projectionTimestampsFromClock,
         schemaMigration,
       ],
       applied,
@@ -271,6 +277,7 @@ void describe('Schema migrations tests', () => {
       [
         ...migrations_0_43_0,
         migration_1_0_0_processorLockFencing,
+        migration_1_0_0_projectionTimestampsFromClock,
         schemaMigration,
       ],
       applied,
@@ -295,7 +302,11 @@ void describe('Schema migrations tests', () => {
 
     // Then
     assertDeepEqual(
-      [migration_1_0_0_processorLockFencing, schemaMigration],
+      [
+        migration_1_0_0_processorLockFencing,
+        migration_1_0_0_projectionTimestampsFromClock,
+        schemaMigration,
+      ],
       applied,
     );
     assertDeepEqual(
@@ -386,6 +397,7 @@ void describe('Schema migrations tests', () => {
         ...migrations_0_42_0,
         ...migrations_0_43_0,
         migration_1_0_0_processorLockFencing,
+        migration_1_0_0_projectionTimestampsFromClock,
         schemaMigration,
       ],
       skipped,

@@ -6,6 +6,7 @@ import {
   type SQLExecutor,
 } from '@event-driven-io/dumbo';
 import {
+  Clock,
   hashText,
   type AnyReadEventMetadata,
   type ProjectionDefinition,
@@ -21,6 +22,13 @@ import {
 import { projectionsTable, tableReference } from '../../schema/typing';
 import { toProjectionLockKey } from '../locks/postgreSQLProjectionLock';
 
+/**
+ * Registers a projection in the projections table, or updates the definition of the registered one with the same name, partition and version.
+ *
+ * @param execute SQL executor to run the registration with.
+ * @param options The projection registration, its partition, status and schema. `clock` stamps the registration with its time; without it, the database time is used.
+ * @returns Whether the projection was registered. `false` when another transaction is registering the same projection.
+ */
 export const registerProjection = async <
   ReadEventMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
   HandlerContext extends ProjectionHandlerContext = ProjectionHandlerContext,
@@ -35,6 +43,7 @@ export const registerProjection = async <
       ReadEventMetadataType,
       HandlerContext
     >;
+    clock?: Clock;
   },
 ): Promise<{ registered: boolean }> => {
   const { partition, status, registration } = options;
@@ -66,6 +75,7 @@ export const registerProjection = async <
         kind,
         status,
         definition,
+        now: options.clock ? Clock.nowIso(options.clock) : null,
       }),
     ),
   );
@@ -73,6 +83,13 @@ export const registerProjection = async <
   return { registered };
 };
 
+/**
+ * Marks a registered projection as active.
+ *
+ * @param execute SQL executor to run the update with.
+ * @param options Name, partition, version and schema of the projection. `clock` stamps the update with its time; without it, the database time is used.
+ * @returns Whether the projection was activated. `false` when it does not exist or another transaction is changing it.
+ */
 export const activateProjection = async (
   execute: SQLExecutor,
   options: {
@@ -80,6 +97,7 @@ export const activateProjection = async (
     name: string;
     partition: string;
     version: number;
+    clock?: Clock;
   },
 ): Promise<{ activated: boolean }> => {
   const { name, partition, version } = options;
@@ -101,6 +119,7 @@ export const activateProjection = async (
         name,
         partition,
         version,
+        now: options.clock ? Clock.nowIso(options.clock) : null,
       }),
     ),
   );
@@ -108,6 +127,13 @@ export const activateProjection = async (
   return { activated };
 };
 
+/**
+ * Marks a registered projection as inactive.
+ *
+ * @param execute SQL executor to run the update with.
+ * @param options Name, partition, version and schema of the projection. `clock` stamps the update with its time; without it, the database time is used.
+ * @returns Whether the projection was deactivated. `false` when it does not exist or another transaction is changing it.
+ */
 export const deactivateProjection = async (
   execute: SQLExecutor,
   options: {
@@ -115,6 +141,7 @@ export const deactivateProjection = async (
     name: string;
     partition: string;
     version: number;
+    clock?: Clock;
   },
 ): Promise<{ deactivated: boolean }> => {
   const { name, partition, version } = options;
@@ -136,6 +163,7 @@ export const deactivateProjection = async (
         name,
         partition,
         version,
+        now: options.clock ? Clock.nowIso(options.clock) : null,
       }),
     ),
   );

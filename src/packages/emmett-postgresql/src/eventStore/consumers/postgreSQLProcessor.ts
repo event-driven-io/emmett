@@ -630,6 +630,7 @@ export const postgreSQLProjector = <
                   status: 'active',
                   registrationType: 'async',
                   context,
+                  clock: options.clock,
                 });
               if (options.hooks?.onInit) await options.hooks.onInit(context);
             }

@@ -15,6 +15,7 @@ import type {
   MessageHandlerContext,
 } from '../typing';
 import { arrayUtils } from '../utils';
+import type { Clock } from '../utils/clock';
 
 export type ProjectionHandlingType = 'inline' | 'async';
 
@@ -37,6 +38,15 @@ export type TruncateProjection<
   HandlerContext extends ProjectionHandlerContext = ProjectionHandlerContext,
 > = (context: HandlerContext) => Promise<void>;
 
+/**
+ * Options a projection's `init` receives when its event store or processor starts it.
+ *
+ * @property version Version of the projection being started.
+ * @property status Status to register the projection with.
+ * @property registrationType Whether the projection runs inline or async.
+ * @property context Handler context of the event store or processor.
+ * @property clock Clock of the event store or processor, so the projection can stamp what it stores with the same time.
+ */
 export type ProjectionInitOptions<
   HandlerContext extends ProjectionHandlerContext = ProjectionHandlerContext,
 > = {
@@ -44,6 +54,7 @@ export type ProjectionInitOptions<
   status?: 'active' | 'inactive';
   registrationType: ProjectionHandlingType;
   context: HandlerContext;
+  clock?: Clock;
 };
 
 export type ProjectionDefinition<

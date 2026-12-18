@@ -15,8 +15,11 @@ import {
 } from './processors';
 import {
   activateProjectionSQLFor,
+  activateProjectionV2SQLFor,
   deactivateProjectionSQLFor,
+  deactivateProjectionV2SQLFor,
   registerProjectionSQLFor,
+  registerProjectionV2SQLFor,
   tryAcquireProjectionLockSQLFor,
 } from './projections';
 import {
@@ -64,8 +67,11 @@ export const eventStoreSchemaSQL = (
     releaseProcessorLockV2SQLFor(databaseSchemaName),
     tryAcquireProjectionLockSQLFor(databaseSchemaName),
     registerProjectionSQLFor(databaseSchemaName),
+    registerProjectionV2SQLFor(databaseSchemaName),
     activateProjectionSQLFor(databaseSchemaName),
+    activateProjectionV2SQLFor(databaseSchemaName),
     deactivateProjectionSQLFor(databaseSchemaName),
+    deactivateProjectionV2SQLFor(databaseSchemaName),
   ];
 };
 

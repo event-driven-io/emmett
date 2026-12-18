@@ -146,13 +146,16 @@ BEGIN
             type,
             kind,
             status,
-            definition
+            definition,
+            created_at,
+            last_updated
         )
-        SELECT p_projection_name, p_partition, p_version, p_projection_type, p_projection_kind, 'async_processing', '{}'::jsonb
+        SELECT p_projection_name, p_partition, p_version, p_projection_type, p_projection_kind, 'async_processing', '{}'::jsonb, v_current_time, v_current_time
         WHERE p_projection_name IS NOT NULL
           AND (SELECT last_processed_checkpoint FROM ownership_check) IS NOT NULL
         ON CONFLICT (name, partition, version) DO UPDATE
-        SET status = 'async_processing'
+        SET status = 'async_processing',
+            last_updated = v_current_time
         RETURNING name
     )
     SELECT
