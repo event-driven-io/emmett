@@ -8,6 +8,7 @@ import {
   type MessageSource,
   type RecordedMessage,
   type RecordedMessageMetadataWithGlobalPosition,
+  Scheduler,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
 import { describe, expectTypeOf, it } from 'vitest';
@@ -66,6 +67,7 @@ void describe('PostgreSQL event store consumer', () => {
       const handled: number[] = [];
 
       await using consumer = postgreSQLEventStoreConsumer<Tested>({
+        scheduler: Scheduler.fixed(),
         connectionString,
         source,
         processors: [collectingReactor(handled)],
@@ -95,6 +97,7 @@ void describe('PostgreSQL event store consumer', () => {
       };
 
       await using consumer = postgreSQLEventStoreConsumer<Tested>({
+        scheduler: Scheduler.fixed(),
         connectionString,
         source: trackedSource,
         processors: [collectingReactor([])],

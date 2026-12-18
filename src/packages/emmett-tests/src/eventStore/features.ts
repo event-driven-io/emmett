@@ -1496,7 +1496,9 @@ export function testConsumerSchemaVersion(
       messages: Event[],
       upcast?: (stored: Event) => MessageType,
     ): Promise<RecordedMessage<MessageType>[]> => {
-      const consumer = eventStore.consumer<MessageType>();
+      const consumer = eventStore.consumer<MessageType>({
+        scheduler: Scheduler.fixed(),
+      });
       const received: RecordedMessage<MessageType>[] = [];
 
       consumer.reactor(
@@ -1612,8 +1614,9 @@ export function testConsumerBehaviours(
       streamName: string,
       steps: () => Promise<void>,
       whileCatchingUp?: () => Promise<void>,
+      scheduler: Scheduler = Scheduler.fixed(),
     ): Promise<string[]> => {
-      const consumer = wrapped.consumer<ProductItemAdded>();
+      const consumer = wrapped.consumer<ProductItemAdded>({ scheduler });
       const handled: string[] = [];
 
       consumer.reactor(
@@ -1694,9 +1697,10 @@ export function testConsumerBehaviours(
         async () => {
           lateDelivery.times(1);
           await wrapped.appendToStream(streamName, [productAdded('first')]);
-          await lateDelivery.held;
+          await scheduler.advanceUntil(lateDelivery.held);
         },
         () => scheduler.advanceBy(200),
+        scheduler,
       );
 
       // Then
@@ -1733,7 +1737,7 @@ export function testConsumerBehaviours(
         behaviours: [readFailures],
       });
       const invalidQuery = new ValidationError('The query is invalid');
-      const consumer = wrapped.consumer();
+      const consumer = wrapped.consumer({ scheduler: Scheduler.fixed() });
       consumer.reactor(
         reactor({
           processorId: randomUUID(),

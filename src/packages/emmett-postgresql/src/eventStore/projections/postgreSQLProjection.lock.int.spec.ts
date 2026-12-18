@@ -1,4 +1,4 @@
-import { EmmettTelemetryNaming } from '@event-driven-io/emmett';
+import { EmmettTelemetryNaming, Scheduler } from '@event-driven-io/emmett';
 import {
   ObservabilitySpec,
   ObservabilityScope,
@@ -657,6 +657,7 @@ describe('Inline projection lock handling during appends', () => {
       },
     });
     const consumer = store.consumer<ItemAdded>({
+      scheduler: Scheduler.fixed(),
       includeAsyncProjections: true,
     });
 

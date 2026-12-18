@@ -9,6 +9,7 @@ import {
   DefaultConsumerReadRetryOptions,
   isTransientError,
   type MessageProcessor,
+  Scheduler,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
 import { afterAll, beforeAll, describe, it } from 'vitest';
@@ -111,6 +112,7 @@ void describe('mongoDB event store consumer', () => {
     'closes the processor that failed to initialise',
     withDeadline,
     async () => {
+      const scheduler = Scheduler.fixed();
       let closes = 0;
       const failure = new Error('Init failed');
 
@@ -125,13 +127,14 @@ void describe('mongoDB event store consumer', () => {
       };
 
       await using consumer = mongoDBEventStoreConsumer({
+        scheduler,
         connectionString,
         clientOptions: { directConnection: true },
         processors: [failingProcessor],
       });
 
       await assertThrowsAsync(
-        () => consumer.start(),
+        () => scheduler.advanceUntil(consumer.start()),
         (error) => error === failure,
       );
 
@@ -142,6 +145,7 @@ void describe('mongoDB event store consumer', () => {
   void describe('created consumer', () => {
     void it('subscribes to existing event store', withDeadline, async () => {
       await using consumer = mongoDBEventStoreConsumer({
+        scheduler: Scheduler.fixed(),
         connectionString,
         clientOptions: { directConnection: true },
         processors: [dummyProcessor],
@@ -156,9 +160,11 @@ void describe('mongoDB event store consumer', () => {
       'fails to start after the configured retries if connection string targets not existing mongoDB database',
       { timeout: 60000 },
       async () => {
+        const scheduler = Scheduler.fixed();
         const retried: unknown[] = [];
         const connectionStringToNotExistingDB = 'mongodb://not-existing:2113';
         await using consumerToNotExistingServer = mongoDBEventStoreConsumer({
+          scheduler,
           connectionString: connectionStringToNotExistingDB,
           clientOptions: {
             directConnection: true,
@@ -176,7 +182,7 @@ void describe('mongoDB event store consumer', () => {
           },
         });
         await assertThrowsAsync(
-          () => consumerToNotExistingServer.start(),
+          () => scheduler.advanceUntil(consumerToNotExistingServer.start()),
           isTransientError,
         );
         assertEqual(2, retried.length);
@@ -187,13 +193,15 @@ void describe('mongoDB event store consumer', () => {
       'fails to start if there are no processors',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         await using consumerToNotExistingServer = mongoDBEventStoreConsumer({
+          scheduler,
           connectionString,
           clientOptions: { directConnection: true },
           processors: [],
         });
         await assertThrowsAsync<EmmettError>(
-          () => consumerToNotExistingServer.start(),
+          () => scheduler.advanceUntil(consumerToNotExistingServer.start()),
           (error) => {
             return (
               error.message ===
@@ -209,6 +217,7 @@ void describe('mongoDB event store consumer', () => {
       withDeadline,
       async () => {
         await using startedConsumer = mongoDBEventStoreConsumer({
+          scheduler: Scheduler.fixed(),
           connectionString,
           clientOptions: { directConnection: true },
           processors: [dummyProcessor],
@@ -225,6 +234,7 @@ void describe('mongoDB event store consumer', () => {
       withDeadline,
       async () => {
         await using consumerWithoutProcessors = mongoDBEventStoreConsumer({
+          scheduler: Scheduler.fixed(),
           connectionString,
           clientOptions: { directConnection: true },
           processors: [],

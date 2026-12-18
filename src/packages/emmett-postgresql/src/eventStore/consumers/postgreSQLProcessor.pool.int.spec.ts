@@ -13,6 +13,7 @@ import {
   assertTrue,
   projections,
   type Event,
+  Scheduler,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
 import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
@@ -83,6 +84,7 @@ void describe('PostgreSQL processor pool', () => {
     let seenPool: Dumbo | undefined;
 
     await using consumer = postgreSQLEventStoreConsumer<GuestCheckedIn>({
+      scheduler: Scheduler.fixed(),
       driver: pgEventStoreDriver,
       pool: consumerPool,
       stopWhen: { noMessagesLeft: true },
@@ -188,6 +190,7 @@ void describe('PostgreSQL processor pool', () => {
         await appendedThroughMessageStore({
           consumer: (store) =>
             store.consumer<GuestCheckedIn>({
+              scheduler: Scheduler.fixed(),
               stopWhen: { noMessagesLeft: true },
             }),
           processorConnection: {
@@ -221,6 +224,7 @@ void describe('PostgreSQL processor pool', () => {
         await appendedThroughMessageStore({
           consumer: (messageStore) =>
             postgreSQLEventStoreConsumer<GuestCheckedIn>({
+              scheduler: Scheduler.fixed(),
               driver: pgEventStoreDriver,
               pool: consumerPool,
               messageStore,
@@ -242,6 +246,7 @@ void describe('PostgreSQL processor pool', () => {
         await appendedThroughMessageStore({
           consumer: (messageStore) =>
             postgreSQLEventStoreConsumer<GuestCheckedIn>({
+              scheduler: Scheduler.fixed(),
               driver: pgEventStoreDriver,
               connectionString: consumerDatabase.connectionString,
               messageStore,
@@ -296,6 +301,7 @@ void describe('PostgreSQL processor pool', () => {
           connectionString: pooledDatabase.directConnectionString,
         });
         await using consumer = postgreSQLEventStoreConsumer<GuestCheckedIn>({
+          scheduler: Scheduler.fixed(),
           driver: pgEventStoreDriver,
           connectionString: pooledUrl,
           pool,

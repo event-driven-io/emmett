@@ -10,6 +10,7 @@ import {
   projections,
   WrapEventStore,
   type Event,
+  Scheduler,
 } from '@event-driven-io/emmett';
 import { postgreSQLProjection } from '../projections';
 import { v4 as uuid } from 'uuid';
@@ -72,6 +73,7 @@ void describe.each(postgreSQLConnectionModes)(
       'keeps messages appended through the handler context uncommitted until the processing transaction commits',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const reactionStream = `reaction-${guestId}`;
@@ -84,6 +86,7 @@ void describe.each(postgreSQLConnectionModes)(
 
         // When
         await using consumer = postgreSQLEventStoreConsumer({
+          scheduler,
           connectionString,
         });
         consumer.reactor<GuestStayEvent>({
@@ -104,7 +107,7 @@ void describe.each(postgreSQLConnectionModes)(
           },
         });
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         // Then
         assertEqual(1, visibleToOtherConnectionsDuringHandling.length);
@@ -119,6 +122,7 @@ void describe.each(postgreSQLConnectionModes)(
       'rolls back the whole batch and keeps the checkpoint before it when a handler throws',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const otherGuestId = uuid();
@@ -131,6 +135,7 @@ void describe.each(postgreSQLConnectionModes)(
         ]);
 
         await using consumer = postgreSQLEventStoreConsumer({
+          scheduler,
           connectionString,
         });
         consumer.reactor<GuestStayEvent>({
@@ -150,7 +155,7 @@ void describe.each(postgreSQLConnectionModes)(
 
         // When
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         // Then
         const reactions = await eventStore.readStream(reactionStream);
@@ -172,6 +177,7 @@ void describe.each(postgreSQLConnectionModes)(
       'rolls back the appends of the batch when storing its checkpoint failed',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const reactionStream = `reaction-${guestId}`;
@@ -186,7 +192,7 @@ void describe.each(postgreSQLConnectionModes)(
           { type: 'GuestCheckedIn', data: { guestId } },
         ]);
 
-        const consumer = wrapped.consumer();
+        const consumer = wrapped.consumer({ scheduler });
         consumer.reactor<GuestStayEvent>({
           processorId,
           canHandle: ['GuestCheckedIn'],
@@ -207,7 +213,7 @@ void describe.each(postgreSQLConnectionModes)(
 
         // When
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         // Then
         const reactions = await eventStore.readStream(reactionStream);
@@ -230,6 +236,7 @@ void describe.each(postgreSQLConnectionModes)(
       'retries a reactor whose append in the processing transaction conflicted',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const reactionStream = `reaction-${guestId}`;
@@ -243,7 +250,7 @@ void describe.each(postgreSQLConnectionModes)(
           { type: 'GuestCheckedIn', data: { guestId } },
         ]);
 
-        const consumer = wrapped.consumer();
+        const consumer = wrapped.consumer({ scheduler });
         consumer.reactor<GuestStayEvent>({
           processorId: uuid(),
           canHandle: ['GuestCheckedIn'],
@@ -268,7 +275,7 @@ void describe.each(postgreSQLConnectionModes)(
 
         // When
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         // Then
         const { events } = await eventStore.readStream(reactionStream);
@@ -284,6 +291,7 @@ void describe.each(postgreSQLConnectionModes)(
       'retries a reactor whose command handler conflicted in the processing transaction',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const reactionStream = `reaction-${guestId}`;
@@ -302,7 +310,7 @@ void describe.each(postgreSQLConnectionModes)(
           { type: 'GuestCheckedIn', data: { guestId } },
         ]);
 
-        const consumer = wrapped.consumer();
+        const consumer = wrapped.consumer({ scheduler });
         consumer.reactor<GuestStayEvent>({
           processorId: uuid(),
           canHandle: ['GuestCheckedIn'],
@@ -322,7 +330,7 @@ void describe.each(postgreSQLConnectionModes)(
 
         // When
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         // Then
         const { events } = await eventStore.readStream(reactionStream);
@@ -338,6 +346,7 @@ void describe.each(postgreSQLConnectionModes)(
       'retries a reactor in a new transaction after its handler wrote with SQL and then failed',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const tableName = `guest_attempts_${uuid().replaceAll('-', '_')}`;
@@ -351,6 +360,7 @@ void describe.each(postgreSQLConnectionModes)(
         ]);
 
         await using consumer = postgreSQLEventStoreConsumer({
+          scheduler,
           connectionString,
         });
         consumer.reactor<GuestStayEvent>({
@@ -369,7 +379,7 @@ void describe.each(postgreSQLConnectionModes)(
 
         // When
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         // Then
         const rows = await observerPool.execute.query<{
@@ -385,6 +395,7 @@ void describe.each(postgreSQLConnectionModes)(
       'handles the rolled back batch again when the consumer starts again',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const otherGuestId = uuid();
@@ -397,6 +408,7 @@ void describe.each(postgreSQLConnectionModes)(
         ]);
 
         await using consumer = postgreSQLEventStoreConsumer({
+          scheduler,
           connectionString,
         });
         consumer.reactor<GuestStayEvent>({
@@ -419,8 +431,8 @@ void describe.each(postgreSQLConnectionModes)(
 
         // When
 
-        await consumer.start();
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
+        await scheduler.advanceUntil(consumer.start());
 
         // Then
         const { events } = await eventStore.readStream(reactionStream);
@@ -435,6 +447,7 @@ void describe.each(postgreSQLConnectionModes)(
       'runs the inline projections and the commit hook of the store for appends through the handler context',
       withDeadline,
       async () => {
+        const scheduler = Scheduler.fixed();
         // Given
         const guestId = uuid();
         const reactionStream = `reaction-${guestId}`;
@@ -464,7 +477,7 @@ void describe.each(postgreSQLConnectionModes)(
             },
           },
         });
-        const consumer = store.consumer();
+        const consumer = store.consumer({ scheduler });
         consumer.reactor<GuestStayEvent>({
           processorId: uuid(),
           canHandle: ['GuestCheckedIn'],
@@ -484,7 +497,7 @@ void describe.each(postgreSQLConnectionModes)(
 
         // When
 
-        await consumer.start();
+        await scheduler.advanceUntil(consumer.start());
 
         // Then
         assertEqual(true, handled);

@@ -16,6 +16,7 @@ import {
   isTransientError,
   type MessageProcessor,
   type ReadEvent,
+  Scheduler,
 } from '@event-driven-io/emmett';
 import type { EventStoreDBClient } from '@eventstore/db-client';
 import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
@@ -121,6 +122,7 @@ void describe('EventStoreDB event store consumer', () => {
   void describe('created consumer', () => {
     void it('subscribes to existing event store', async () => {
       await using consumer = eventStoreDBEventStoreConsumer({
+        scheduler: Scheduler.fixed(),
         connectionString,
         processors: [dummyProcessor],
       });
@@ -131,10 +133,12 @@ void describe('EventStoreDB event store consumer', () => {
     });
 
     void it('fails to start after the configured retries if connection string targets not existing EventStoreDB database', async () => {
+      const scheduler = Scheduler.fixed();
       const retried: unknown[] = [];
       const connectionStringToNotExistingDB =
         'esdb://not-existing:2113?tls=false';
       await using consumerToNotExistingServer = eventStoreDBEventStoreConsumer({
+        scheduler,
         connectionString: connectionStringToNotExistingDB,
         processors: [dummyProcessor],
         resilience: {
@@ -148,19 +152,21 @@ void describe('EventStoreDB event store consumer', () => {
         },
       });
       await assertThrowsAsync(
-        () => consumerToNotExistingServer.start(),
+        () => scheduler.advanceUntil(consumerToNotExistingServer.start()),
         isTransientError,
       );
       assertEqual(2, retried.length);
     });
 
     void it('fails to start if there are no processors', async () => {
+      const scheduler = Scheduler.fixed();
       await using consumerToNotExistingServer = eventStoreDBEventStoreConsumer({
+        scheduler,
         connectionString,
         processors: [],
       });
       await assertThrowsAsync<EmmettError>(
-        () => consumerToNotExistingServer.start(),
+        () => scheduler.advanceUntil(consumerToNotExistingServer.start()),
         (error) => {
           return (
             error.message ===
@@ -172,6 +178,7 @@ void describe('EventStoreDB event store consumer', () => {
 
     void it('started resolves after successful start', async () => {
       await using startedConsumer = eventStoreDBEventStoreConsumer({
+        scheduler: Scheduler.fixed(),
         connectionString,
         processors: [dummyProcessor],
       });
@@ -183,6 +190,7 @@ void describe('EventStoreDB event store consumer', () => {
 
     void it('started rejects if there are no processors', async () => {
       await using consumerWithoutProcessors = eventStoreDBEventStoreConsumer({
+        scheduler: Scheduler.fixed(),
         connectionString,
         processors: [],
       });
@@ -259,13 +267,14 @@ void describe('EventStoreDB event store consumer', () => {
     afterAll(() => eventStore.close());
 
     void it('catches up with events appended before it was started', async () => {
+      const scheduler = Scheduler.fixed();
       const streamName = `shopping_cart-${uuid()}`;
       const { lastEventGlobalPosition } = await eventStore.appendToStream(
         streamName,
         summaryEvents,
       );
 
-      await using consumer = eventStore.consumer();
+      await using consumer = eventStore.consumer({ scheduler });
       consumer.projector<ShoppingCartSummaryEvent>({
         processorId: uuid(),
         projection: shoppingCartsSummaryProjection,
@@ -274,7 +283,7 @@ void describe('EventStoreDB event store consumer', () => {
           event.metadata.globalPosition === lastEventGlobalPosition,
       });
 
-      await consumer.start();
+      await scheduler.advanceUntil(consumer.start());
 
       assertMatches(
         {
@@ -299,8 +308,9 @@ void describe('EventStoreDB event store consumer', () => {
     });
 
     void it('returns distinct consumers with separate checkpoints', async () => {
-      const first = eventStore.consumer();
-      const second = eventStore.consumer();
+      const scheduler = Scheduler.fixed();
+      const first = eventStore.consumer({ scheduler });
+      const second = eventStore.consumer({ scheduler: Scheduler.fixed() });
 
       assertNotEqual(first.consumerId, second.consumerId);
 
@@ -333,7 +343,7 @@ void describe('EventStoreDB event store consumer', () => {
         await second.close();
       });
 
-      firstPromise = first.start();
+      firstPromise = scheduler.advanceUntil(first.start());
       void second.start();
       await Promise.all([first.whenStarted(), second.whenStarted()]);
 
