@@ -213,6 +213,109 @@ void describe('Scheduler', () => {
       assertEqual('Failed', (error as Error).message);
     });
 
+    void it('waits for work by moving time to each due task until the work settles', async () => {
+      const clock = Clock.fixed(startedAt);
+      const scheduler = Scheduler.fixed(clock);
+      const done = new Promise<string>((resolve) =>
+        scheduler.schedule(() => resolve('done'), 100),
+      );
+
+      const result = await scheduler.waitFor(done);
+
+      assertEqual('done', result);
+      assertEqual(startedAt + 100, clock.now());
+    });
+
+    void it('waits for work without moving time when time moves only by hand', async () => {
+      const clock = Clock.fixed(startedAt);
+      const scheduler = Scheduler.fixed(clock, { autoAdvance: false });
+      const done = new Promise<void>((resolve) =>
+        scheduler.schedule(resolve, 100),
+      );
+      let settled = false;
+      const waited = scheduler.waitFor(done).then(() => {
+        settled = true;
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assertFalse(settled);
+      assertEqual(startedAt, clock.now());
+
+      await scheduler.advanceBy(100);
+      await waited;
+
+      assertTrue(settled);
+    });
+
+    void it('keeps time still while work is in flight, and moves it once the work ended', async () => {
+      const clock = Clock.fixed(startedAt);
+      const scheduler = Scheduler.fixed(clock);
+      const steps: string[] = [];
+      scheduler.schedule(() => {
+        steps.push(`timer at ${clock.now() - startedAt}`);
+      }, 100);
+      const io = asyncAwaiter<void>();
+      const work = async () => {
+        await scheduler.whileBusy(() => io.wait);
+        steps.push('work ended');
+        await new Promise<void>((resolve) => scheduler.schedule(resolve, 200));
+      };
+
+      const waited = scheduler.waitFor(work());
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assertDeepEqual([], steps);
+      assertEqual(startedAt, clock.now());
+
+      io.resolve();
+      await waited;
+
+      assertDeepEqual(['work ended', 'timer at 100'], steps);
+      assertEqual(startedAt + 200, clock.now());
+    });
+
+    void it('returns the result of the work it ran as busy', async () => {
+      const scheduler = Scheduler.fixed();
+
+      const result = await scheduler.whileBusy(() => Promise.resolve('done'));
+
+      assertEqual('done', result);
+    });
+
+    void it('stops moving time once the inner of two nested waits settled', async () => {
+      const clock = Clock.fixed(startedAt);
+      const scheduler = Scheduler.fixed(clock);
+      let laterRan = false;
+      const done = new Promise<void>((resolve) =>
+        scheduler.schedule(resolve, 100),
+      );
+      scheduler.schedule(() => {
+        laterRan = true;
+      }, 150);
+
+      await scheduler.advanceUntil(scheduler.waitFor(done));
+
+      assertFalse(laterRan);
+      assertEqual(startedAt + 100, clock.now());
+    });
+
+    void it('runs each task once when two waits move time at the same time', async () => {
+      const scheduler = Scheduler.fixed();
+      let runs = 0;
+      scheduler.schedule(() => {
+        runs++;
+      }, 50);
+      const first = new Promise<void>((resolve) =>
+        scheduler.schedule(resolve, 100),
+      );
+      const second = new Promise<void>((resolve) =>
+        scheduler.schedule(resolve, 100),
+      );
+
+      await Promise.all([scheduler.waitFor(first), scheduler.waitFor(second)]);
+
+      assertEqual(1, runs);
+    });
+
     void it('notifies a waiter once code schedules a task', async () => {
       const scheduler = Scheduler.fixed();
       const runs: string[] = [];
@@ -278,6 +381,20 @@ void describe('Scheduler', () => {
       await laterRan.wait;
 
       assertDeepEqual(['later'], runs);
+    });
+
+    void it('waits for work as it is', async () => {
+      const result = await Scheduler.system.waitFor(Promise.resolve('done'));
+
+      assertEqual('done', result);
+    });
+
+    void it('returns the result of the work it ran as busy', async () => {
+      const result = await Scheduler.system.whileBusy(() =>
+        Promise.resolve('done'),
+      );
+
+      assertEqual('done', result);
     });
 
     const timersKeepingProcessAlive = () =>

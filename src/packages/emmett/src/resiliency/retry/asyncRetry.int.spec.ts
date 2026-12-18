@@ -5,8 +5,8 @@ import { retryTimeline } from './retry.testHelpers';
 
 describe('asyncRetry', () => {
   it('return value', async () => {
-    const { context, settle, sleep } = retryTimeline();
-    const val = await settle(
+    const { context, scheduler, sleep } = retryTimeline();
+    const [val] = await Promise.all([
       retry(
         async (_bail, num) => {
           if (num < 2) {
@@ -19,7 +19,8 @@ describe('asyncRetry', () => {
         undefined,
         context,
       ),
-    );
+      scheduler.advanceBy(2_050),
+    ]);
 
     assertDeepEqual('woot 2', val);
   });
@@ -70,11 +71,11 @@ describe('asyncRetry', () => {
   });
 
   it('bail + return', async () => {
-    const { context, settle, sleep } = retryTimeline();
+    const { context, scheduler, sleep } = retryTimeline();
     let error: Error | undefined;
 
     try {
-      await settle(
+      await Promise.all([
         Promise.resolve(
           retry(
             async (bail) => {
@@ -86,7 +87,8 @@ describe('asyncRetry', () => {
             context,
           ),
         ),
-      );
+        scheduler.advanceBy(400),
+      ]);
     } catch (err) {
       error = err as Error;
     }
@@ -95,11 +97,11 @@ describe('asyncRetry', () => {
   });
 
   it('bail error', async () => {
-    const { context, settle, sleep } = retryTimeline();
+    const { context, scheduler, sleep } = retryTimeline();
     let retries = 0;
 
     try {
-      await settle(
+      await Promise.all([
         retry(
           async () => {
             retries += 1;
@@ -110,7 +112,8 @@ describe('asyncRetry', () => {
           { retries: 3 },
           context,
         ),
-      );
+        scheduler.advanceBy(100),
+      ]);
     } catch (err) {
       assertDeepEqual('Wont retry', (err as Error).message);
     }
