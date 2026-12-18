@@ -131,7 +131,7 @@ void describe('SQLite event store started consumer', () => {
           { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
         ] as ShoppingCartSummaryEvent[]);
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         assertDeepEqual(
           {
@@ -176,7 +176,7 @@ void describe('SQLite event store started consumer', () => {
           { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
         ] as ShoppingCartSummaryEvent[]);
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         assertDeepEqual(
           {
@@ -220,7 +220,7 @@ void describe('SQLite event store started consumer', () => {
           { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
         ] as ShoppingCartSummaryEvent[]);
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         // _version is not asserted here because the pre-existing events and
         // the ones appended after start may land in one or two poll batches
@@ -270,7 +270,7 @@ void describe('SQLite event store started consumer', () => {
           { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
         ] as ShoppingCartSummaryEvent[]);
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         assertDeepEqual(
           {
@@ -334,7 +334,7 @@ void describe('SQLite event store started consumer', () => {
           { type: 'ShoppingCartConfirmed', data: { confirmedAt } },
         ] as ShoppingCartSummaryEvent[]);
 
-        await scheduler.advanceUntil(newConsumer.whenCaughtUp());
+        await newConsumer.whenCaughtUp();
 
         assertDeepEqual(
           {
@@ -372,7 +372,7 @@ void describe('SQLite event store started consumer', () => {
 
         void consumer.start();
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         assertMatches(
           {

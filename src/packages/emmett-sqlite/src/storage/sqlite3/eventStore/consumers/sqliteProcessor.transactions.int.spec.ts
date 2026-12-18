@@ -503,7 +503,7 @@ void describe('SQLite processor transaction handling', () => {
       ]);
       const attemptsWhenConcurrentAppendFinished = attempts;
 
-      await scheduler.advanceUntil(consumer.whenCaughtUp());
+      await consumer.whenCaughtUp();
 
       // Then
       assertEqual(1, attemptsWhenConcurrentAppendFinished);

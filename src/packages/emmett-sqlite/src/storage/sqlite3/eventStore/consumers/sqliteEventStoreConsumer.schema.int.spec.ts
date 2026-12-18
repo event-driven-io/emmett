@@ -132,7 +132,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         { type: 'GuestCheckedIn', data: { guestId: uuid() } },
       ]);
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       const { lastProcessedCheckpoint } = await readProcessorCheckpoint(
         pool.execute,
@@ -319,7 +319,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         stopWhen: { noMessagesLeft: true },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertDeepEqual(
         { _id: streamName, _version: 1n, checkedInCount: 1 },
@@ -368,7 +368,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -415,7 +415,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertFalse(
         await tableExists(
@@ -452,7 +452,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -555,7 +555,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         stopWhen: { noMessagesLeft: true },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertFalse(
         await tableExists(
@@ -590,7 +590,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         stopWhen: { noMessagesLeft: true },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -634,7 +634,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         schema: { autoMigration: 'CreateOrUpdate' },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -721,7 +721,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         ],
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -751,7 +751,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         projection: guestStaySummaryProjection(collectionName),
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -931,7 +931,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         { type: 'GuestCheckedIn', data: { guestId: uuid() } },
       ]);
 
-      await scheduler.advanceUntil(consumer.whenCaughtUp());
+      await consumer.whenCaughtUp();
 
       assertEqual(1, await rowsInTable(databaseSchemaName, collectionName));
     },
@@ -959,7 +959,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         eachMessage: () => {},
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -990,7 +990,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         eachMessage: () => {},
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -1032,7 +1032,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         eachMessage: () => {},
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -1073,7 +1073,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         eachMessage: () => {},
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -1112,7 +1112,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         eachMessage: () => {},
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertFalse(
         await tableExists(
@@ -1151,7 +1151,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         eachMessage: () => {},
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -1263,7 +1263,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         schema: { definition: sentEmailsSchema(tableName) },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertTrue(
         await tableExists(
@@ -1311,7 +1311,7 @@ void describe('SQLite event store consumer schema configuration', () => {
         schema: { definition: sentEmailsSchema(tableName) },
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertFalse(
         await tableExists(

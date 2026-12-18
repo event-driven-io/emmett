@@ -122,9 +122,7 @@ void describe('SQLite event store schema changes after the user migrated the sch
         stopWhen: { noMessagesLeft: true },
       });
 
-      const schemaChanges = await schemaChangesDuring(() =>
-        scheduler.advanceUntil(consumer.start()),
-      );
+      const schemaChanges = await schemaChangesDuring(() => consumer.start());
 
       assertDeepEqual([], schemaChanges);
       assertFalse(await collectionExists(collectionName));
@@ -249,13 +247,13 @@ void describe('SQLite event store schema changes after the user migrated the sch
 
     void consumer.start();
 
-    await scheduler.advanceUntil(consumer.whenStarted());
+    await consumer.whenStarted();
 
     await eventStore.appendToStream(`guestStay-${uuid()}`, [
       { type: 'GuestCheckedIn', data: { guestId: uuid() } },
     ]);
 
-    await scheduler.advanceUntil(consumer.whenCaughtUp());
+    await consumer.whenCaughtUp();
   };
 
   const collectionExists = (collectionName: string): Promise<boolean> =>

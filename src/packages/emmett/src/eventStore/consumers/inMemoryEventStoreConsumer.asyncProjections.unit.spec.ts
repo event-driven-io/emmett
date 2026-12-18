@@ -98,7 +98,7 @@ void describe('In-memory event store async projections', () => {
       void consumer.start();
 
       await eventStore.appendToStream(streamName, events);
-      await scheduler.advanceUntil(consumer.whenCaughtUp());
+      await consumer.whenCaughtUp();
 
       const summary = await eventStore.database
         .collection<GuestSummary>('asyncSummaries')
@@ -214,7 +214,7 @@ void describe('In-memory event store async projections', () => {
       void consumer.start();
 
       await eventStore.appendToStream(streamName, events);
-      await scheduler.advanceUntil(consumer.whenCaughtUp());
+      await consumer.whenCaughtUp();
 
       return eventStore;
     };
@@ -277,7 +277,7 @@ void describe('In-memory event store async projections', () => {
         streamName,
         events,
       );
-      await scheduler.advanceUntil(consumer.whenCaughtUp());
+      await consumer.whenCaughtUp();
 
       const processorId = getProjectorId({
         projectionName: 'asyncSummaries',

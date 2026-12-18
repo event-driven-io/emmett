@@ -209,7 +209,8 @@ export type MessageProcessor<
    * Resolves once the processor has stored a checkpoint at or past the given
    * one. Resolves immediately when that point was already reached, so it never
    * races an append that has already been processed. Rejects on
-   * {@link WaitOptions.timeout}.
+   * {@link WaitOptions.timeout}. On `Scheduler.fixed` the wait moves the
+   * scheduler's clock until it settles.
    */
   whenProcessed: (
     checkpoint: ProcessorCheckpoint,

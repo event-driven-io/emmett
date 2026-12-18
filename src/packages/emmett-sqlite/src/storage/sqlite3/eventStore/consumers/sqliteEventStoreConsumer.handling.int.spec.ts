@@ -148,7 +148,7 @@ void describe('SQLite event store started consumer', () => {
         });
 
         void consumer.start();
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         // Then
         const { events: stored } =
@@ -272,7 +272,7 @@ void describe('SQLite event store started consumer', () => {
         ];
         await eventStore.appendToStream(`guestStay-${otherGuestId}`, newEvents);
 
-        await scheduler.advanceUntil(second.whenCaughtUp());
+        await second.whenCaughtUp();
 
         const { events: newStored } =
           await eventStore.readStream<GuestStayEvent>(
@@ -597,7 +597,7 @@ void describe('SQLite event store started consumer', () => {
         })
           .when(async (consumer, { meter }) => {
             void consumer.start();
-            await scheduler.advanceUntil(consumer.whenProcessed(handledUpTo));
+            await consumer.whenProcessed(handledUpTo);
             await appendGuests(2);
             await scheduler.advanceUntil(handling.reached);
             await meter.collect();
@@ -674,7 +674,7 @@ void describe('SQLite event store started consumer', () => {
         })
           .when(async (consumer, { meter }) => {
             void consumer.start();
-            await scheduler.advanceUntil(consumer.whenProcessed(handledUpTo));
+            await consumer.whenProcessed(handledUpTo);
             await appendGuests(2);
             await scheduler.advanceUntil(handling.reached);
             await meter.collect();
@@ -719,7 +719,7 @@ void describe('SQLite event store started consumer', () => {
         })
           .when(async (consumer, { meter }) => {
             void consumer.start();
-            await scheduler.advanceUntil(consumer.whenProcessed(handledUpTo));
+            await consumer.whenProcessed(handledUpTo);
             await appendGuestAt(appendedAt);
             await scheduler.advanceUntil(inheritedHandling.reached);
             await meter.collect();
@@ -751,9 +751,7 @@ void describe('SQLite event store started consumer', () => {
         })
           .when(async (consumer, { meter }) => {
             void consumer.start();
-            await scheduler.advanceUntil(
-              consumer.whenProcessed(bigIntProcessorCheckpoint(2n)),
-            );
+            await consumer.whenProcessed(bigIntProcessorCheckpoint(2n));
             await appendGuestAt(appendedAt);
             await scheduler.advanceUntil(overrideHandling.reached);
             await meter.collect();
@@ -801,7 +799,7 @@ void describe('SQLite event store started consumer', () => {
 
         void consumer.start();
 
-        await scheduler.advanceUntil(consumer.whenProcessed(triggerPosition));
+        await consumer.whenProcessed(triggerPosition);
 
         const { events } = await eventStore.readStream(outputStream);
         assertDeepEqual(
@@ -888,7 +886,7 @@ void describe('SQLite event store started consumer', () => {
 
         await eventStore.appendToStream(streamName, events);
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -941,7 +939,7 @@ void describe('SQLite event store started consumer', () => {
 
         await eventStore.appendToStream(streamName, events);
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -992,7 +990,7 @@ void describe('SQLite event store started consumer', () => {
 
         await eventStore.appendToStream(streamName, events);
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1051,7 +1049,7 @@ void describe('SQLite event store started consumer', () => {
 
           await eventStore.appendToStream(streamName, newEvents);
 
-          await scheduler.advanceUntil(consumer.whenCaughtUp());
+          await consumer.whenCaughtUp();
 
           // Then the BEGINNING processor sees the whole history,
           // while the END processor sees only messages appended after start
@@ -1117,7 +1115,7 @@ void describe('SQLite event store started consumer', () => {
 
           await eventStore.appendToStream(streamName, newEvents);
 
-          await scheduler.advanceUntil(consumer.whenCaughtUp());
+          await consumer.whenCaughtUp();
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1176,7 +1174,7 @@ void describe('SQLite event store started consumer', () => {
 
           await eventStore.appendToStream(streamName, newEvents);
 
-          await scheduler.advanceUntil(consumer.whenCaughtUp());
+          await consumer.whenCaughtUp();
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1228,7 +1226,7 @@ void describe('SQLite event store started consumer', () => {
         await eventStore.appendToStream(streamName, firstAppend);
         await eventStore.appendToStream(streamName, secondAppend);
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1286,7 +1284,7 @@ void describe('SQLite event store started consumer', () => {
           void firstConsumer.start();
           await firstConsumer.whenStarted();
           await eventStore.appendToStream(streamName, firstNewEvents);
-          await scheduler.advanceUntil(firstConsumer.whenCaughtUp());
+          await firstConsumer.whenCaughtUp();
 
           await firstConsumer.close();
 
@@ -1307,7 +1305,7 @@ void describe('SQLite event store started consumer', () => {
           void secondConsumer.start();
           await secondConsumer.whenStarted();
           await eventStore.appendToStream(streamName, secondNewEvents);
-          await scheduler.advanceUntil(secondConsumer.whenCaughtUp());
+          await secondConsumer.whenCaughtUp();
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1369,7 +1367,7 @@ void describe('SQLite event store started consumer', () => {
           void firstConsumer.start();
           await firstConsumer.whenStarted();
           await eventStore.appendToStream(streamName, firstNewEvents);
-          await scheduler.advanceUntil(firstConsumer.whenCaughtUp());
+          await firstConsumer.whenCaughtUp();
 
           await firstConsumer.close();
 
@@ -1388,7 +1386,7 @@ void describe('SQLite event store started consumer', () => {
           void secondConsumer.start();
           await secondConsumer.whenStarted();
           await eventStore.appendToStream(streamName, secondNewEvents);
-          await scheduler.advanceUntil(secondConsumer.whenCaughtUp());
+          await secondConsumer.whenCaughtUp();
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1455,7 +1453,7 @@ void describe('SQLite event store started consumer', () => {
 
         await eventStore.appendToStream(streamName, events);
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1527,7 +1525,7 @@ void describe('SQLite event store started consumer', () => {
 
         await eventStore.appendToStream(streamName, events);
 
-        await scheduler.advanceUntil(newConsumer.whenCaughtUp());
+        await newConsumer.whenCaughtUp();
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1577,7 +1575,7 @@ void describe('SQLite event store started consumer', () => {
 
         await eventStore.appendToStream(streamName, events);
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1620,7 +1618,7 @@ void describe('SQLite event store started consumer', () => {
 
         await eventStore.appendToStream(streamName, events);
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1670,7 +1668,7 @@ void describe('SQLite event store started consumer', () => {
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, firstBatch);
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
         await consumer.stop();
 
         // Run 2: restart and process second batch only
@@ -1686,7 +1684,7 @@ void describe('SQLite event store started consumer', () => {
 
         await eventStore.appendToStream(streamName, secondBatch);
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1739,7 +1737,7 @@ void describe('SQLite event store started consumer', () => {
         await consumer.whenStarted();
 
         await eventStore.appendToStream(streamName, firstBatch);
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
         const { events: storedAfterFirstRun } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
@@ -1761,7 +1759,7 @@ void describe('SQLite event store started consumer', () => {
         void consumer.start();
         await consumer.whenStarted();
 
-        await scheduler.advanceUntil(consumer.whenCaughtUp());
+        await consumer.whenCaughtUp();
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);
@@ -1822,7 +1820,7 @@ void describe('SQLite event store started consumer', () => {
         await firstConsumer.whenStarted();
 
         await eventStore.appendToStream(streamName, firstBatch);
-        await scheduler.advanceUntil(firstConsumer.whenCaughtUp());
+        await firstConsumer.whenCaughtUp();
         const { events: storedAfterFirstRun } =
           await eventStore.readStream<GuestStayEvent>(streamName);
         assertDeepEqual(
@@ -1858,7 +1856,7 @@ void describe('SQLite event store started consumer', () => {
         await secondConsumer.whenStarted();
 
         await eventStore.appendToStream(streamName, liveBatch);
-        await scheduler.advanceUntil(secondConsumer.whenCaughtUp());
+        await secondConsumer.whenCaughtUp();
 
         const { events: stored } =
           await eventStore.readStream<GuestStayEvent>(streamName);

@@ -859,7 +859,7 @@ void describe('SQLiteEventStore with a database schema configured by the user', 
       eachMessage: () => {},
     });
 
-    await scheduler.advanceUntil(consumer.start());
+    await consumer.start();
 
     const pool = cloudflareDurableObjectSQLitePool({ storage });
 

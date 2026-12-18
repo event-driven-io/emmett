@@ -109,7 +109,7 @@ void describe('SQLite processor pool', () => {
       { type: 'GuestCheckedIn', data: { guestId: uuid() } },
     ]);
 
-    await scheduler.advanceUntil(consumer.start());
+    await consumer.start();
 
     return { consumerPool, seenPool, handled };
   };
@@ -296,7 +296,7 @@ void describe('SQLite processor pool', () => {
           { type: 'GuestCheckedIn', data: { guestId } },
         ]);
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       assertEqual(guestIds.length, handled.length);
     },

@@ -104,7 +104,7 @@ void describe('SQLite event store consumer with injected message source', () => 
     });
 
     void consumer.start();
-    await scheduler.advanceUntil(consumer.whenCaughtUp());
+    await consumer.whenCaughtUp();
 
     assertDeepEqual(messages, result);
   });
@@ -129,7 +129,7 @@ void describe('SQLite event store consumer with injected message source', () => 
     });
 
     void consumer.start();
-    await scheduler.advanceUntil(consumer.whenCaughtUp());
+    await consumer.whenCaughtUp();
     await consumer.close();
 
     assertEqual(0, closes());

@@ -114,7 +114,7 @@ void describe('Rebuilding SQLite projections', () => {
       projection: shoppingCartsSummaryProjectionNew,
     });
 
-    await scheduler.advanceUntil(consumer.start());
+    await consumer.start();
 
     // Then
     assertDeepEqual(
@@ -153,7 +153,7 @@ void describe('Rebuilding SQLite projections', () => {
       ],
     });
 
-    await scheduler.advanceUntil(consumer.start());
+    await consumer.start();
 
     // Then
     for (const collection of [summaries, otherSummaries]) {
@@ -193,7 +193,7 @@ void describe('Rebuilding SQLite projections', () => {
         projection: shoppingCartsSummaryProjectionNew,
       });
 
-      await scheduler.advanceUntil(consumer.start());
+      await consumer.start();
 
       // Then
       const documents = await summaries.find({});

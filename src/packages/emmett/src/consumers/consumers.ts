@@ -111,16 +111,27 @@ export type MessageConsumer<
   consumerId: string;
   isRunning: boolean;
   init: () => Promise<void>;
+  /**
+   * Starts consuming messages. Resolves when the consumer stops. With
+   * `until` set to stop when no messages are left or when caught up, the
+   * consumer stops on its own, and on `Scheduler.fixed` the wait moves the
+   * scheduler's clock until it does.
+   */
   start: () => Promise<void>;
   stop: () => Promise<void>;
   close: () => Promise<void>;
+  /**
+   * Resolves once the consumer started. On `Scheduler.fixed` the wait moves
+   * the scheduler's clock until it does.
+   */
   whenStarted: () => Promise<void>;
   /**
    * Resolves once every processor has processed up to the given position,
    * typically an append result's `lastEventGlobalPosition`. Resolves
    * immediately when that point was already processed, so a test can append
    * and then wait without racing the poller. Rejects on
-   * {@link WaitOptions.timeout}.
+   * {@link WaitOptions.timeout}. On `Scheduler.fixed` the wait moves the
+   * scheduler's clock until it settles.
    */
   whenProcessed: (
     position: ProcessorCheckpoint,
@@ -129,7 +140,8 @@ export type MessageConsumer<
   /**
    * Resolves once every processor has processed up to the store's last
    * committed checkpoint as of the call. The everyday test wait: start, append,
-   * `whenCaughtUp`, assert. Rejects on {@link WaitOptions.timeout}.
+   * `whenCaughtUp`, assert. Rejects on {@link WaitOptions.timeout}. On
+   * `Scheduler.fixed` the wait moves the scheduler's clock until it settles.
    */
   whenCaughtUp: (options?: WaitOptions) => Promise<void>;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -488,6 +500,16 @@ export const consumer = <
     ));
   };
 
+  const whenCaughtUp = async (waitOptions?: WaitOptions): Promise<void> => {
+    const lastCheckpoint = await source.readLastMessageCheckpoint();
+
+    if (lastCheckpoint === null) return;
+
+    await Promise.all(
+      processors.map((p) => p.whenProcessed(lastCheckpoint, waitOptions)),
+    );
+  };
+
   return asyncDisposable({
     consumerId,
     get isRunning() {
@@ -496,18 +518,13 @@ export const consumer = <
     processors,
     whenStarted: (): Promise<void> => scheduler.waitFor(startedAwaiter.wait),
     whenProcessed: (position, waitOptions): Promise<void> =>
-      Promise.all(
-        processors.map((p) => p.whenProcessed(position, waitOptions)),
-      ).then(() => undefined),
-    whenCaughtUp: async (waitOptions): Promise<void> => {
-      const lastCheckpoint = await source.readLastMessageCheckpoint();
-
-      if (lastCheckpoint === null) return;
-
-      await Promise.all(
-        processors.map((p) => p.whenProcessed(lastCheckpoint, waitOptions)),
-      );
-    },
+      scheduler.waitFor(
+        Promise.all(
+          processors.map((p) => p.whenProcessed(position, waitOptions)),
+        ).then(() => undefined),
+      ),
+    whenCaughtUp: (waitOptions): Promise<void> =>
+      scheduler.waitFor(whenCaughtUp(waitOptions)),
     init: () => init(),
     reactor: withMessageProcessorFactory(
       register,
