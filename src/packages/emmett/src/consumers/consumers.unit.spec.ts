@@ -781,6 +781,65 @@ void describe('consumer', () => {
     await messageConsumer.stop();
   });
 
+  void it('does not pass the batch deadline while the next read is in flight', async () => {
+    const scheduler = Scheduler.fixed();
+    const secondReadStarted = asyncAwaiter<void>();
+    const secondReadEnds = asyncAwaiter<void>();
+    let reads = 0;
+    const source = pollingMessageSource({
+      readBatch: async () => {
+        reads++;
+        if (reads === 1)
+          return {
+            messages: [messageAt('1')],
+            currentCheckpoint: null,
+            areMessagesLeft: true,
+          };
+        if (reads > 2)
+          return {
+            messages: [],
+            currentCheckpoint: null,
+            areMessagesLeft: false,
+          };
+        secondReadStarted.resolve();
+        await secondReadEnds.wait;
+        return {
+          messages: [messageAt('2')],
+          currentCheckpoint: null,
+          areMessagesLeft: false,
+        };
+      },
+      readLastMessageCheckpoint: () => null,
+      pullingFrequencyInMs: 1,
+      scheduler,
+    });
+    const { processor, state } = testProcessor('a', {
+      onHandle: (messages) =>
+        messages.some((m) => m.metadata.checkpoint === ProcessorCheckpoint('2'))
+          ? { type: 'STOP' }
+          : undefined,
+    });
+    const messageConsumer = testConsumer({
+      source,
+      processors: [processor],
+      batchSize: 100,
+      batchDeadlineInMs: 50,
+      scheduler,
+    });
+
+    const run = scheduler.advanceUntil(messageConsumer.start());
+    await secondReadStarted.wait;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    secondReadEnds.resolve();
+    await run;
+
+    assertDeepEqual(
+      [[ProcessorCheckpoint('1'), ProcessorCheckpoint('2')]],
+      state.handled.map((batch) => batch.map((m) => m.metadata.checkpoint)),
+    );
+  });
+
   void it('reports started as soon as messages appended from now on will be picked up', async () => {
     let releaseSource!: () => void;
     const sourceReleased = new Promise<void>((resolve) => {
