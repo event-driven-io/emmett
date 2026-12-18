@@ -1,6 +1,5 @@
 import { operation, type WrapOptions } from './retry';
 import type { RetryOperationContext } from './retryOperation';
-import { Scheduler } from '../../utils/scheduler';
 
 export interface AsyncRetryOptions<TErr = unknown> extends Omit<
   WrapOptions,
@@ -157,12 +156,10 @@ export const asyncRetry = <TRet, TErr = unknown>(
       reject(err || new Error('Aborted'));
     };
 
-    const scheduler = context?.scheduler ?? Scheduler.system;
-
     const runAttempts = async () => {
       for (let num = 1; ; num++) {
         try {
-          resolve(await scheduler.whileBusy(() => fn(bail, num)));
+          resolve(await fn(bail, num));
           return;
         } catch (err) {
           if ((err as { bail?: unknown }).bail) {

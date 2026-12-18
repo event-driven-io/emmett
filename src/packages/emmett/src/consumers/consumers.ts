@@ -713,7 +713,7 @@ export const consumer = <
                     processorCount: () =>
                       processors.filter((p) => p.isActive).length,
                   },
-                  () => scheduler.whileBusy(fetch),
+                  fetch,
                 ),
               onReadStarted: ({ from }) => {
                 readTrace = collector.traceRead(lifecycleContext(), {

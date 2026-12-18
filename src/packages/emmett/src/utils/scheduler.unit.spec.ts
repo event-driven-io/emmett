@@ -246,41 +246,6 @@ void describe('Scheduler', () => {
       assertTrue(settled);
     });
 
-    void it('keeps time still while work is in flight, and moves it once the work ended', async () => {
-      const clock = Clock.fixed(startedAt);
-      const scheduler = Scheduler.fixed(clock);
-      const steps: string[] = [];
-      scheduler.schedule(() => {
-        steps.push(`timer at ${clock.now() - startedAt}`);
-      }, 100);
-      const io = asyncAwaiter<void>();
-      const work = async () => {
-        await scheduler.whileBusy(() => io.wait);
-        steps.push('work ended');
-        await new Promise<void>((resolve) => scheduler.schedule(resolve, 200));
-      };
-
-      const waited = scheduler.waitFor(work());
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      assertDeepEqual([], steps);
-      assertEqual(startedAt, clock.now());
-
-      io.resolve();
-      await waited;
-
-      assertDeepEqual(['work ended', 'timer at 100'], steps);
-      assertEqual(startedAt + 200, clock.now());
-    });
-
-    void it('returns the result of the work it ran as busy', async () => {
-      const scheduler = Scheduler.fixed();
-
-      const result = await scheduler.whileBusy(() => Promise.resolve('done'));
-
-      assertEqual('done', result);
-    });
-
     void it('stops moving time once the inner of two nested waits settled', async () => {
       const clock = Clock.fixed(startedAt);
       const scheduler = Scheduler.fixed(clock);
@@ -385,14 +350,6 @@ void describe('Scheduler', () => {
 
     void it('waits for work as it is', async () => {
       const result = await Scheduler.system.waitFor(Promise.resolve('done'));
-
-      assertEqual('done', result);
-    });
-
-    void it('returns the result of the work it ran as busy', async () => {
-      const result = await Scheduler.system.whileBusy(() =>
-        Promise.resolve('done'),
-      );
 
       assertEqual('done', result);
     });
