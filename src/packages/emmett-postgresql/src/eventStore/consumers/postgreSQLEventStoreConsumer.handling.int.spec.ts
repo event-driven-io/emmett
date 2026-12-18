@@ -2278,7 +2278,7 @@ void describe.each(postgreSQLConnectionModes)(
               acquisitionPolicy: {
                 type: 'retry',
                 retries: 10,
-                minTimeout: 1000,
+                minTimeout: 200,
                 maxTimeout: 1000,
               },
             },
@@ -2287,12 +2287,7 @@ void describe.each(postgreSQLConnectionModes)(
             },
           });
 
-          const started = consumer.start();
-          await scheduler.whenPending();
-          await scheduler.advanceBy(1000);
-          await scheduler.whenPending();
-          await scheduler.advanceBy(1000);
-          await scheduler.advanceUntil(started);
+          await scheduler.advanceUntil(consumer.start());
 
           const { events: stored } =
             await eventStore.readStream<GuestStayEvent>(streamName);
