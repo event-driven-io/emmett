@@ -248,6 +248,7 @@ export const postgreSQLProjection = <
         // TODO: pass partition from options
         partition: defaultTag,
         status: 'active',
+        clock: options.clock,
         registration: {
           type: 'async',
           // TODO: fix this

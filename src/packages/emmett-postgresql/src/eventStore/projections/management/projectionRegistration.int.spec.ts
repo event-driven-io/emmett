@@ -9,7 +9,11 @@ import {
   assertMatches,
   assertTrue,
   asyncAwaiter,
+  Clock,
   defaultTag,
+  projections,
+  Scheduler,
+  type Event,
   type ProjectionRegistration,
 } from '@event-driven-io/emmett';
 import { v4 as uuid } from 'uuid';
@@ -19,7 +23,12 @@ import {
   sharedPostgreSQLDatabase,
   type PostgreSQLTestDatabase,
 } from '../../../testing/postgreSQLTestDatabase';
-import type { PostgresReadEventMetadata } from '../../postgreSQLEventStore';
+import { pgEventStoreDriver } from '../../../pg';
+import {
+  getPostgreSQLEventStore,
+  type PostgresReadEventMetadata,
+} from '../../postgreSQLEventStore';
+import { postgreSQLProjection } from '../postgreSQLProjection';
 import { createEventStoreSchema } from '../../schema';
 import {
   activateProjection,
@@ -115,6 +124,35 @@ void describe('projectionRegistration', () => {
         });
       }
     }
+
+    void it('stamps the registered projection with the time of the given clock', async () => {
+      const clock = Clock.fixed('2030-01-01T10:00:00.000Z');
+      const projectionName = `test_clock_${uuid()}`;
+
+      await registerProjection(pool.execute, {
+        partition: defaultTag,
+        status: 'active',
+        registration: {
+          type: 'async',
+          projection: {
+            name: projectionName,
+            canHandle: ['TestEvent'],
+            handle: async () => {},
+          },
+        },
+        clock,
+      });
+
+      const info = await readProjectionInfo(pool.execute, {
+        name: projectionName,
+        partition: defaultTag,
+        version: 1,
+      });
+
+      assertIsNotNull(info);
+      assertEqual(clock.nowIso(), new Date(info.createdAt).toISOString());
+      assertEqual(clock.nowIso(), new Date(info.lastUpdated).toISOString());
+    });
 
     void it('updates existing projection with the same version', async () => {
       // Given
@@ -377,6 +415,26 @@ void describe('projectionRegistration', () => {
       assertEqual('inactive', infoV1.status);
       assertIsNotNull(infoV2);
       assertEqual('active', infoV2.status);
+    });
+    void it('stamps the activated projection with the time of the given clock', async () => {
+      const clock = Clock.fixed('2030-01-01T10:00:00.000Z');
+
+      await activateProjection(pool.execute, {
+        name: projectionName,
+        partition: defaultTag,
+        version: 1,
+        clock,
+      });
+
+      const info = await readProjectionInfo(pool.execute, {
+        name: projectionName,
+        partition: defaultTag,
+        version: 1,
+      });
+
+      assertIsNotNull(info);
+      assertEqual('active', info.status);
+      assertEqual(clock.nowIso(), new Date(info.lastUpdated).toISOString());
     });
   });
 
@@ -653,6 +711,26 @@ void describe('projectionRegistration', () => {
       assertIsNotNull(infoV2);
       assertEqual('inactive', infoV2.status);
     });
+    void it('stamps the deactivated projection with the time of the given clock', async () => {
+      const clock = Clock.fixed('2030-01-01T10:00:00.000Z');
+
+      await deactivateProjection(pool.execute, {
+        name: projectionName,
+        partition: defaultTag,
+        version: 1,
+        clock,
+      });
+
+      const info = await readProjectionInfo(pool.execute, {
+        name: projectionName,
+        partition: defaultTag,
+        version: 1,
+      });
+
+      assertIsNotNull(info);
+      assertEqual('inactive', info.status);
+      assertEqual(clock.nowIso(), new Date(info.lastUpdated).toISOString());
+    });
   });
 
   void describe('deactivateProjection locking', () => {
@@ -820,6 +898,75 @@ void describe('projectionRegistration', () => {
       // Then
       assertTrue(result1.deactivated);
       assertTrue(result2.deactivated);
+    });
+  });
+
+  void describe('registration from projection init', () => {
+    type TestEvent = Event<'TestEvent', Record<string, never>>;
+
+    void it('stamps an inline projection with the time of the event store clock', async () => {
+      const clock = Clock.fixed('2030-01-01T10:00:00.000Z');
+      const projectionName = `test_init_inline_${uuid()}`;
+
+      await using eventStore = getPostgreSQLEventStore({
+        driver: pgEventStoreDriver,
+        connectionString: database.connectionString,
+        clock,
+        projections: projections.inline([
+          postgreSQLProjection<TestEvent>({
+            name: projectionName,
+            canHandle: ['TestEvent'],
+            handle: () => {},
+          }),
+        ]),
+      });
+
+      await eventStore.schema.migrate();
+
+      const info = await readProjectionInfo(pool.execute, {
+        name: projectionName,
+        partition: defaultTag,
+        version: 1,
+      });
+
+      assertIsNotNull(info);
+      assertEqual(clock.nowIso(), new Date(info.createdAt).toISOString());
+    });
+
+    void it('stamps an async projection with the time of the processor clock', async () => {
+      const clock = Clock.fixed('2030-01-01T10:00:00.000Z');
+      const registeredAt = clock.nowIso();
+      const projectionName = `test_init_async_${uuid()}`;
+
+      await using eventStore = getPostgreSQLEventStore({
+        driver: pgEventStoreDriver,
+        connectionString: database.connectionString,
+        clock,
+      });
+
+      const consumer = eventStore.consumer<TestEvent>({
+        scheduler: Scheduler.fixed(clock),
+        stopWhen: { noMessagesLeft: true },
+      });
+      consumer.projector({
+        processorId: `processor_${projectionName}`,
+        projection: postgreSQLProjection<TestEvent>({
+          name: projectionName,
+          canHandle: ['TestEvent'],
+          handle: () => {},
+        }),
+      });
+
+      await consumer.start();
+
+      const info = await readProjectionInfo(pool.execute, {
+        name: projectionName,
+        partition: defaultTag,
+        version: 1,
+      });
+
+      assertIsNotNull(info);
+      assertEqual(registeredAt, new Date(info.createdAt).toISOString());
     });
   });
 

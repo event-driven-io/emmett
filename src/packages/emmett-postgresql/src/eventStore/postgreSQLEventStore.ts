@@ -534,6 +534,7 @@ export function getPostgreSQLEventStore(
                   version: projection.version ?? 1,
                   status: 'active',
                   registrationType: 'inline',
+                  clock: options.clock,
                   context: {
                     ...context,
                     migrationOptions: schemaMigrationOptions,

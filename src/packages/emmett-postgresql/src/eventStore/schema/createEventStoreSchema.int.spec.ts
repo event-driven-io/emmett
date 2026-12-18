@@ -32,6 +32,7 @@ import { createEventStoreSchema } from '../schema';
 import type { EventStoreDatabaseSchemaOptions } from './eventStoreDatabaseSchema';
 import {
   migration_1_0_0_processorLockFencingFor,
+  migration_1_0_0_projectionTimestampsFromClockFor,
   schemaMigrationFor,
 } from './migrations';
 import {
@@ -135,6 +136,17 @@ void describe('createEventStoreSchema', () => {
       assertTrue(storeV2);
       assertTrue(acquireV2);
       assertTrue(releaseV2);
+    });
+
+    void it('creates the v2 projection registration functions', async () => {
+      assertDeepEqual(
+        [true, true, true],
+        [
+          await functionExists(pool.execute, 'emt_register_projection_v2'),
+          await functionExists(pool.execute, 'emt_activate_projection_v2'),
+          await functionExists(pool.execute, 'emt_deactivate_projection_v2'),
+        ],
+      );
     });
 
     void it('does not create the add_module function', async () => {
@@ -375,6 +387,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
           migration_0_43_0_addNumericSchemaVersionAppendFor(schemaOptions),
           migration_0_43_0_addMessageTimestampsAppendFor(schemaOptions),
           migration_1_0_0_processorLockFencingFor(schemaOptions),
+          migration_1_0_0_projectionTimestampsFromClockFor(schemaOptions),
           schemaMigrationFor(schemaOptions),
         ],
         dryRunResult.applied,
@@ -397,6 +410,7 @@ void describe('createEventStoreSchema with configured database schemas', () => {
           migration_0_43_0_addNumericSchemaVersionAppendFor(schemaOptions),
           migration_0_43_0_addMessageTimestampsAppendFor(schemaOptions),
           migration_1_0_0_processorLockFencingFor(schemaOptions),
+          migration_1_0_0_projectionTimestampsFromClockFor(schemaOptions),
           schemaMigrationFor(schemaOptions),
         ],
         actualMigration.applied,

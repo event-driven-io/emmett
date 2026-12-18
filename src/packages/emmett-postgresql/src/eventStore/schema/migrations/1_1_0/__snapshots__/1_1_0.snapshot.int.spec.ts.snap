@@ -1493,13 +1493,16 @@ BEGIN
             type,
             kind,
             status,
-            definition
+            definition,
+            created_at,
+            last_updated
         )
-        SELECT p_projection_name, p_partition, p_version, p_projection_type, p_projection_kind, 'async_processing', '{}'::jsonb
+        SELECT p_projection_name, p_partition, p_version, p_projection_type, p_projection_kind, 'async_processing', '{}'::jsonb, v_current_time, v_current_time
         WHERE p_projection_name IS NOT NULL
           AND (SELECT last_processed_checkpoint FROM ownership_check) IS NOT NULL
         ON CONFLICT (name, partition, version) DO UPDATE
-        SET status = 'async_processing'
+        SET status = 'async_processing',
+            last_updated = v_current_time
         RETURNING name
     )
     SELECT
@@ -1892,6 +1895,83 @@ IF NOT EXISTS (
         "current_schema()",
         "
     AND p.proname = '",
+        "emt_register_projection_v2",
+        "'
+) THEN
+  ",
+        "
+CREATE OR REPLACE FUNCTION ",
+        "emt_register_projection_v2",
+        "(
+    p_lock_key      BIGINT,
+    p_name          TEXT,
+    p_partition     TEXT,
+    p_version       INT,
+    p_type          VARCHAR(1),
+    p_kind          TEXT,
+    p_status        TEXT,
+    p_definition    JSONB,
+    p_now           TIMESTAMPTZ DEFAULT NULL
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+AS $emt_register_projection_v2$
+DECLARE
+    v_result BOOLEAN;
+    v_current_time TIMESTAMPTZ := COALESCE(p_now, now());
+BEGIN
+    WITH lock_check AS (
+        SELECT pg_try_advisory_xact_lock(p_lock_key) AS lock_acquired
+    ),
+    upsert_result AS (
+        INSERT INTO ",
+        "__P__",
+        " (
+            name, partition, version, type, kind, status, definition, created_at, last_updated
+        )
+        SELECT p_name, p_partition, p_version, p_type, p_kind, p_status, p_definition, v_current_time, v_current_time
+        WHERE (SELECT lock_acquired FROM lock_check) = true
+        ON CONFLICT (name, partition, version) DO UPDATE
+        SET definition = EXCLUDED.definition,
+            last_updated = v_current_time
+        RETURNING name
+    )
+    SELECT COUNT(*) > 0 INTO v_result FROM upsert_result;
+
+    RETURN v_result;
+END;
+$emt_register_projection_v2$;
+",
+        "
+END IF;
+END $$;
+",
+      ],
+      "sqlTokens": [
+        {
+          "SQL_TABLE_REFERENCE": true,
+          "databaseSchemaName": "dmb_default_schema",
+          "sqlTokenType": "SQL_TABLE_REFERENCE",
+          "tableName": "emt_projections",
+          Symbol(@event-driven-io/typeId): "dumbo:SQLToken",
+        },
+      ],
+      Symbol(@event-driven-io/typeId): "dumbo:TokenizedSQL",
+    },
+    {
+      "__brand": "tokenized-sql",
+      "sqlChunks": [
+        "
+DO $$
+BEGIN
+IF NOT EXISTS (
+  SELECT 1
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = ",
+        "current_schema()",
+        "
+    AND p.proname = '",
         "emt_activate_projection",
         "'
 ) THEN
@@ -1962,6 +2042,77 @@ IF NOT EXISTS (
         "current_schema()",
         "
     AND p.proname = '",
+        "emt_activate_projection_v2",
+        "'
+) THEN
+  ",
+        "
+CREATE OR REPLACE FUNCTION ",
+        "emt_activate_projection_v2",
+        "(
+    p_lock_key   BIGINT,
+    p_name       TEXT,
+    p_partition  TEXT,
+    p_version    INT,
+    p_now        TIMESTAMPTZ DEFAULT NULL
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+AS $emt_activate_projection_v2$
+DECLARE
+    v_result BOOLEAN;
+BEGIN
+    WITH lock_check AS (
+        SELECT pg_try_advisory_xact_lock(p_lock_key) AS lock_acquired
+    ),
+    update_result AS (
+        UPDATE ",
+        "__P__",
+        "
+        SET status = 'active',
+            last_updated = COALESCE(p_now, now())
+        WHERE name = p_name
+          AND partition = p_partition
+          AND version = p_version
+          AND (SELECT lock_acquired FROM lock_check) = true
+        RETURNING name
+    )
+    SELECT COUNT(*) > 0 INTO v_result FROM update_result;
+
+    RETURN v_result;
+END;
+$emt_activate_projection_v2$;
+",
+        "
+END IF;
+END $$;
+",
+      ],
+      "sqlTokens": [
+        {
+          "SQL_TABLE_REFERENCE": true,
+          "databaseSchemaName": "dmb_default_schema",
+          "sqlTokenType": "SQL_TABLE_REFERENCE",
+          "tableName": "emt_projections",
+          Symbol(@event-driven-io/typeId): "dumbo:SQLToken",
+        },
+      ],
+      Symbol(@event-driven-io/typeId): "dumbo:TokenizedSQL",
+    },
+    {
+      "__brand": "tokenized-sql",
+      "sqlChunks": [
+        "
+DO $$
+BEGIN
+IF NOT EXISTS (
+  SELECT 1
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = ",
+        "current_schema()",
+        "
+    AND p.proname = '",
         "emt_deactivate_projection",
         "'
 ) THEN
@@ -2001,6 +2152,77 @@ BEGIN
     RETURN v_result;
 END;
 $emt_deactivate_projection$;
+",
+        "
+END IF;
+END $$;
+",
+      ],
+      "sqlTokens": [
+        {
+          "SQL_TABLE_REFERENCE": true,
+          "databaseSchemaName": "dmb_default_schema",
+          "sqlTokenType": "SQL_TABLE_REFERENCE",
+          "tableName": "emt_projections",
+          Symbol(@event-driven-io/typeId): "dumbo:SQLToken",
+        },
+      ],
+      Symbol(@event-driven-io/typeId): "dumbo:TokenizedSQL",
+    },
+    {
+      "__brand": "tokenized-sql",
+      "sqlChunks": [
+        "
+DO $$
+BEGIN
+IF NOT EXISTS (
+  SELECT 1
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = ",
+        "current_schema()",
+        "
+    AND p.proname = '",
+        "emt_deactivate_projection_v2",
+        "'
+) THEN
+  ",
+        "
+CREATE OR REPLACE FUNCTION ",
+        "emt_deactivate_projection_v2",
+        "(
+    p_lock_key   BIGINT,
+    p_name       TEXT,
+    p_partition  TEXT,
+    p_version    INT,
+    p_now        TIMESTAMPTZ DEFAULT NULL
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+AS $emt_deactivate_projection_v2$
+DECLARE
+    v_result BOOLEAN;
+BEGIN
+    WITH lock_check AS (
+        SELECT pg_try_advisory_xact_lock(p_lock_key) AS lock_acquired
+    ),
+    update_result AS (
+        UPDATE ",
+        "__P__",
+        "
+        SET status = 'inactive',
+            last_updated = COALESCE(p_now, now())
+        WHERE name = p_name
+          AND partition = p_partition
+          AND version = p_version
+          AND (SELECT lock_acquired FROM lock_check) = true
+        RETURNING name
+    )
+    SELECT COUNT(*) > 0 INTO v_result FROM update_result;
+
+    RETURN v_result;
+END;
+$emt_deactivate_projection_v2$;
 ",
         "
 END IF;

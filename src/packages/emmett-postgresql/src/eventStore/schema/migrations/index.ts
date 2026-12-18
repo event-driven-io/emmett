@@ -15,6 +15,8 @@ import {
 import {
   migration_1_0_0_processorLockFencing,
   migration_1_0_0_processorLockFencingFor,
+  migration_1_0_0_projectionTimestampsFromClock,
+  migration_1_0_0_projectionTimestampsFromClockFor,
   migrations_1_0_0,
 } from './1_0_0';
 
@@ -23,6 +25,8 @@ export * from './0_43_0/migrateSchemaToNumericMessageSchemaVersion';
 export {
   migration_1_0_0_processorLockFencing,
   migration_1_0_0_processorLockFencingFor,
+  migration_1_0_0_projectionTimestampsFromClock,
+  migration_1_0_0_projectionTimestampsFromClockFor,
   migrations_1_0_0,
 };
 
@@ -63,6 +67,7 @@ export const eventStoreSchemaMigrationsFor = (
         migration_0_43_0_addNumericSchemaVersionAppendFor(options),
         migration_0_43_0_addMessageTimestampsAppendFor(options),
         migration_1_0_0_processorLockFencingFor(options),
+        migration_1_0_0_projectionTimestampsFromClockFor(options),
         schemaMigrationFor(options),
       ];
 };

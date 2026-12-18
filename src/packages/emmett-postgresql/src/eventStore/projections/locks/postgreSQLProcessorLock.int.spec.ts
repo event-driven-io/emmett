@@ -49,6 +49,7 @@ import {
 import {
   activateProjection,
   deactivateProjection,
+  readProjectionInfo,
   registerProjection,
 } from '../management';
 import { pgEventStoreDriver } from '../../../pg';
@@ -507,6 +508,107 @@ void describe.each(postgreSQLConnectionModes)(
           'async_processing',
           statusAfter?.status,
           'Expected new projection to be created with async_processing status',
+        );
+      });
+
+      void it('stamps a projection it creates with the time of the lock clock', async () => {
+        const clock = Clock.fixed('2030-01-01T10:00:00.000Z');
+        const processorId = 'processor_projection_create_clock';
+        const projectionName = 'new_projection_create_clock';
+
+        const lock = postgreSQLProcessorLock({
+          ...defaultPartitionAndVersion1,
+          lockKey: 'test_projection_create_clock',
+          processorId,
+          projection: {
+            name: projectionName,
+            handlingType: 'async' as const,
+            kind: 'async',
+            version: 1,
+          },
+          processorInstanceId: getProcessorInstanceId(processorId),
+          clock,
+        });
+
+        await pool.withConnection(async (connection) => {
+          const result = await lock.tryAcquire({ execute: connection.execute });
+
+          assertTrue(result, 'Expected to acquire lock');
+        });
+
+        const info = await readProjectionInfo(pool.execute, {
+          name: projectionName,
+          ...defaultPartitionAndVersion1,
+        });
+
+        assertDeepEqual(
+          {
+            createdAt: clock.nowIso(),
+            lastUpdated: clock.nowIso(),
+          },
+          {
+            createdAt: info && new Date(info.createdAt).toISOString(),
+            lastUpdated: info && new Date(info.lastUpdated).toISOString(),
+          },
+        );
+      });
+
+      void it('stamps an existing projection it takes with the time of the lock clock', async () => {
+        const clock = Clock.fixed('2030-01-01T10:00:00.000Z');
+        const processorId = 'processor_projection_take_clock';
+        const projectionName = 'projection_take_clock';
+
+        await registerProjection(pool.execute, {
+          ...defaultPartitionAndVersion1,
+          status: 'active',
+          registration: {
+            type: 'async',
+            projection: {
+              name: projectionName,
+              canHandle: ['OrderPlaced'],
+              handle: async () => {},
+            },
+          },
+          clock,
+        });
+
+        clock.advanceBy(60_000);
+
+        const lock = postgreSQLProcessorLock({
+          ...defaultPartitionAndVersion1,
+          lockKey: 'test_projection_take_clock',
+          processorId,
+          projection: {
+            name: projectionName,
+            handlingType: 'async' as const,
+            kind: 'async',
+            version: 1,
+          },
+          processorInstanceId: getProcessorInstanceId(processorId),
+          clock,
+        });
+
+        await pool.withConnection(async (connection) => {
+          const result = await lock.tryAcquire({ execute: connection.execute });
+
+          assertTrue(result, 'Expected to acquire lock');
+        });
+
+        const status = await getProjectionStatus(pool.execute, {
+          name: projectionName,
+          ...defaultPartitionAndVersion1,
+        });
+        const info = await readProjectionInfo(pool.execute, {
+          name: projectionName,
+          ...defaultPartitionAndVersion1,
+        });
+
+        assertDeepEqual(
+          { status: 'async_processing', lastUpdated: clock.nowIso() },
+          {
+            status: status?.status,
+            lastUpdated: info && new Date(info.lastUpdated).toISOString(),
+          },
         );
       });
 

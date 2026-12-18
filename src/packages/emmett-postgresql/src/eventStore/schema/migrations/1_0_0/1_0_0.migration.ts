@@ -304,3 +304,240 @@ export const migration_1_0_0_processorLockFencingFor = (
 
 export const migration_1_0_0_processorLockFencing: SQLMigration =
   migration_1_0_0_processorLockFencingFor();
+
+const migration_1_0_0_clockTime_tryAcquireProcessorLockV2SQLFor = (
+  databaseSchemaName?: string,
+) => SQL`
+CREATE OR REPLACE FUNCTION ${postgreSQLFunctionName(databaseSchemaName, 'emt_try_acquire_processor_lock_v2')}(
+    p_lock_key               BIGINT,
+    p_processor_id           TEXT,
+    p_version                INT,
+    p_partition              TEXT        DEFAULT '${SQL.plain(defaultTag)}',
+    p_processor_instance_id  TEXT        DEFAULT '${SQL.plain(unknownTag)}',
+    p_projection_name        TEXT        DEFAULT NULL,
+    p_projection_type        VARCHAR(1)  DEFAULT NULL,
+    p_projection_kind        TEXT        DEFAULT NULL,
+    p_lock_timeout_seconds   INT         DEFAULT 300,
+    p_now                    TIMESTAMPTZ DEFAULT NULL
+)
+RETURNS TABLE (acquired BOOLEAN, checkpoint TEXT)
+LANGUAGE plpgsql
+AS $emt_try_acquire_processor_lock_v2$
+DECLARE
+  v_current_time TIMESTAMPTZ := COALESCE(p_now, clock_timestamp());
+BEGIN
+    RETURN QUERY
+    WITH lock_check AS (
+        SELECT pg_try_advisory_xact_lock(p_lock_key) AS lock_acquired
+    ),
+    ownership_check AS (
+        INSERT INTO ${tableReference(databaseSchemaName, processorsTable.name)} (
+            processor_id,
+            partition,
+            version,
+            processor_instance_id,
+            status,
+            last_processed_checkpoint,
+            last_processed_transaction_id,
+            created_at,
+            last_updated
+        )
+        SELECT p_processor_id, p_partition, p_version, p_processor_instance_id, 'running', '${SQL.plain(bigInt.toNormalizedString(0n))}', '0'::xid8, v_current_time, v_current_time
+        WHERE (SELECT lock_acquired FROM lock_check) = true
+        ON CONFLICT (processor_id, partition, version) DO UPDATE
+        SET processor_instance_id = p_processor_instance_id,
+            status = 'running',
+            last_updated = v_current_time
+        WHERE ${SQL.identifier(processorsTable.name)}.processor_instance_id = p_processor_instance_id
+           OR ${SQL.identifier(processorsTable.name)}.processor_instance_id = '${SQL.plain(unknownTag)}'
+           OR ${SQL.identifier(processorsTable.name)}.status = 'stopped'
+           OR ${SQL.identifier(processorsTable.name)}.last_updated < v_current_time - (p_lock_timeout_seconds || ' seconds')::interval
+        RETURNING last_processed_checkpoint
+    ),
+    projection_status AS (
+        INSERT INTO ${tableReference(databaseSchemaName, projectionsTable.name)} (
+            name,
+            partition,
+            version,
+            type,
+            kind,
+            status,
+            definition,
+            created_at,
+            last_updated
+        )
+        SELECT p_projection_name, p_partition, p_version, p_projection_type, p_projection_kind, 'async_processing', '{}'::jsonb, v_current_time, v_current_time
+        WHERE p_projection_name IS NOT NULL
+          AND (SELECT last_processed_checkpoint FROM ownership_check) IS NOT NULL
+        ON CONFLICT (name, partition, version) DO UPDATE
+        SET status = 'async_processing',
+            last_updated = v_current_time
+        RETURNING name
+    )
+    SELECT
+        (SELECT COUNT(*) > 0 FROM ownership_check),
+        (SELECT oc.last_processed_checkpoint FROM ownership_check oc);
+END;
+$emt_try_acquire_processor_lock_v2$;
+`;
+
+const migration_1_0_0_clockTime_registerProjectionV2SQLFor = (
+  databaseSchemaName?: string,
+) => SQL`
+CREATE OR REPLACE FUNCTION ${postgreSQLFunctionName(databaseSchemaName, 'emt_register_projection_v2')}(
+    p_lock_key      BIGINT,
+    p_name          TEXT,
+    p_partition     TEXT,
+    p_version       INT,
+    p_type          VARCHAR(1),
+    p_kind          TEXT,
+    p_status        TEXT,
+    p_definition    JSONB,
+    p_now           TIMESTAMPTZ DEFAULT NULL
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+AS $emt_register_projection_v2$
+DECLARE
+    v_result BOOLEAN;
+    v_current_time TIMESTAMPTZ := COALESCE(p_now, now());
+BEGIN
+    WITH lock_check AS (
+        SELECT pg_try_advisory_xact_lock(p_lock_key) AS lock_acquired
+    ),
+    upsert_result AS (
+        INSERT INTO ${tableReference(databaseSchemaName, projectionsTable.name)} (
+            name, partition, version, type, kind, status, definition, created_at, last_updated
+        )
+        SELECT p_name, p_partition, p_version, p_type, p_kind, p_status, p_definition, v_current_time, v_current_time
+        WHERE (SELECT lock_acquired FROM lock_check) = true
+        ON CONFLICT (name, partition, version) DO UPDATE
+        SET definition = EXCLUDED.definition,
+            last_updated = v_current_time
+        RETURNING name
+    )
+    SELECT COUNT(*) > 0 INTO v_result FROM upsert_result;
+
+    RETURN v_result;
+END;
+$emt_register_projection_v2$;
+`;
+
+const migration_1_0_0_clockTime_activateProjectionV2SQLFor = (
+  databaseSchemaName?: string,
+) => SQL`
+CREATE OR REPLACE FUNCTION ${postgreSQLFunctionName(databaseSchemaName, 'emt_activate_projection_v2')}(
+    p_lock_key   BIGINT,
+    p_name       TEXT,
+    p_partition  TEXT,
+    p_version    INT,
+    p_now        TIMESTAMPTZ DEFAULT NULL
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+AS $emt_activate_projection_v2$
+DECLARE
+    v_result BOOLEAN;
+BEGIN
+    WITH lock_check AS (
+        SELECT pg_try_advisory_xact_lock(p_lock_key) AS lock_acquired
+    ),
+    update_result AS (
+        UPDATE ${tableReference(databaseSchemaName, projectionsTable.name)}
+        SET status = 'active',
+            last_updated = COALESCE(p_now, now())
+        WHERE name = p_name
+          AND partition = p_partition
+          AND version = p_version
+          AND (SELECT lock_acquired FROM lock_check) = true
+        RETURNING name
+    )
+    SELECT COUNT(*) > 0 INTO v_result FROM update_result;
+
+    RETURN v_result;
+END;
+$emt_activate_projection_v2$;
+`;
+
+const migration_1_0_0_clockTime_deactivateProjectionV2SQLFor = (
+  databaseSchemaName?: string,
+) => SQL`
+CREATE OR REPLACE FUNCTION ${postgreSQLFunctionName(databaseSchemaName, 'emt_deactivate_projection_v2')}(
+    p_lock_key   BIGINT,
+    p_name       TEXT,
+    p_partition  TEXT,
+    p_version    INT,
+    p_now        TIMESTAMPTZ DEFAULT NULL
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+AS $emt_deactivate_projection_v2$
+DECLARE
+    v_result BOOLEAN;
+BEGIN
+    WITH lock_check AS (
+        SELECT pg_try_advisory_xact_lock(p_lock_key) AS lock_acquired
+    ),
+    update_result AS (
+        UPDATE ${tableReference(databaseSchemaName, projectionsTable.name)}
+        SET status = 'inactive',
+            last_updated = COALESCE(p_now, now())
+        WHERE name = p_name
+          AND partition = p_partition
+          AND version = p_version
+          AND (SELECT lock_acquired FROM lock_check) = true
+        RETURNING name
+    )
+    SELECT COUNT(*) > 0 INTO v_result FROM update_result;
+
+    RETURN v_result;
+END;
+$emt_deactivate_projection_v2$;
+`;
+
+/**
+ * Migration that lets PostgreSQL stamp projections with the caller's time. It adds `emt_register_projection_v2`, `emt_activate_projection_v2` and `emt_deactivate_projection_v2`, which take `p_now`, and makes `emt_try_acquire_processor_lock_v2` stamp the projection row it creates or takes with the same time as the lock.
+ *
+ * @param options Schema of the event store.
+ * @returns The migration.
+ */
+export const migration_1_0_0_projectionTimestampsFromClockFor = (
+  options?: EventStoreDatabaseSchemaOptions,
+): SQLMigration =>
+  sqlMigration(
+    'emt:postgresql:eventstore:1.0.0:projection-timestamps-from-clock',
+    [
+      createFunctionIfParentExistsSQL(
+        'emt_try_acquire_processor_lock',
+        migration_1_0_0_clockTime_tryAcquireProcessorLockV2SQLFor(
+          options?.databaseSchemaName,
+        ),
+        options?.databaseSchemaName,
+      ),
+      createFunctionIfParentExistsSQL(
+        'emt_register_projection',
+        migration_1_0_0_clockTime_registerProjectionV2SQLFor(
+          options?.databaseSchemaName,
+        ),
+        options?.databaseSchemaName,
+      ),
+      createFunctionIfParentExistsSQL(
+        'emt_activate_projection',
+        migration_1_0_0_clockTime_activateProjectionV2SQLFor(
+          options?.databaseSchemaName,
+        ),
+        options?.databaseSchemaName,
+      ),
+      createFunctionIfParentExistsSQL(
+        'emt_deactivate_projection',
+        migration_1_0_0_clockTime_deactivateProjectionV2SQLFor(
+          options?.databaseSchemaName,
+        ),
+        options?.databaseSchemaName,
+      ),
+    ],
+  );
+
+/** The projection timestamps migration for the current schema. */
+export const migration_1_0_0_projectionTimestampsFromClock: SQLMigration =
+  migration_1_0_0_projectionTimestampsFromClockFor();
