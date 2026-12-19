@@ -4,10 +4,10 @@ import {
   assertEqual,
   assertRejects,
   assertTrue,
-} from '../testing';
+} from '../../testing';
+import { asyncAwaiter } from '../promises';
 import { closeable, combineErrors, runSteps } from './closeable';
-import { onShutdown } from './lifecycle';
-import { asyncAwaiter } from './promises';
+import { onShutdown } from './gracefulShutdown';
 
 void describe('closeable', () => {
   void it('closes once when it is closed twice at the same time', async () => {
