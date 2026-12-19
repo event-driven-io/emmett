@@ -53,7 +53,7 @@ export type RunnableOptions<StartArgs, StartResult, StopArgs, CloseArgs> = {
   hasWorkToStop?: () => boolean;
   /** Error returned when `start()` is called during `'closing'` or `'closed'`. */
   closedError: () => Error;
-  /** Error returned when a queued `start()` is cancelled by `stop()`. */
+  /** Error returned when a waiting `start()` is cancelled by `stop()`. */
   stoppedWhileStartingError: () => Error;
 };
 
@@ -61,28 +61,15 @@ export type RunnableOptions<StartArgs, StartResult, StopArgs, CloseArgs> = {
  * Reusable start/stop/close lifecycle controller built on {@link stateMachine}.
  */
 export type Runnable<StartArgs, StartResult, StopArgs, CloseArgs> = {
-  /** Current lifecycle status. */
   readonly status: RunnableStatus;
-  /** `true` while status is `'starting'`, `'running'`, or `'stopping'`. */
   readonly isRunning: boolean;
-  /** Async generator yielding each status transition in order, finishing on `'closed'`. */
   readonly transitions: () => AsyncGenerator<RunnableStatus, void, undefined>;
-  /** Resolves once the status matches `statusOrPredicate`, or rejects if `'closed'` is reached first. */
   readonly when: (
     statusOrPredicate: RunnableStatus | ((status: RunnableStatus) => boolean),
   ) => Promise<RunnableStatus>;
-  /** Starts a run, joining an in-flight start or queuing behind a running stop. */
   readonly start: (args: StartArgs) => Promise<StartResult>;
-  /** Stops the current run (aborting an in-flight start or cancelling a queued start). */
   readonly stop: (args: StopArgs) => Promise<void>;
-  /** Stops if needed and disposes the resource once. */
   readonly close: (args: CloseArgs) => Promise<void>;
-};
-
-type QueuedStart<StartResult> = {
-  readonly promise: Promise<StartResult>;
-  readonly begin: () => void;
-  readonly cancel: (error: Error) => void;
 };
 
 type InternalState<StartResult> =
@@ -90,15 +77,10 @@ type InternalState<StartResult> =
   | {
       readonly status: 'starting';
       readonly promise: Promise<StartResult>;
-      readonly settled: Promise<void>;
       readonly abortController: AbortController;
     }
   | { readonly status: 'running' }
-  | {
-      readonly status: 'stopping';
-      readonly promise: Promise<void>;
-      readonly queuedStart?: QueuedStart<StartResult>;
-    }
+  | { readonly status: 'stopping'; readonly promise: Promise<void> }
   | {
       readonly status: 'closing';
       readonly promise: Promise<void>;
@@ -106,12 +88,15 @@ type InternalState<StartResult> =
     }
   | { readonly status: 'closed'; readonly promise: Promise<void> };
 
+const settle = (promise: Promise<unknown>): Promise<void> =>
+  promise.then(
+    () => undefined,
+    () => undefined,
+  );
+
 /**
  * Creates a reusable {@link Runnable} lifecycle controller coordinating
  * overlapping `start()`, `stop()`, and `close()` calls on top of {@link stateMachine}.
- *
- * @param options Domain callbacks and error factories.
- * @returns A {@link Runnable} controller.
  */
 export const runnable = <
   StartArgs = void,
@@ -127,43 +112,53 @@ export const runnable = <
       stopped: ['starting', 'stopping', 'closing'],
       starting: ['running', 'stopped', 'stopping', 'closing'],
       running: ['starting', 'stopping', 'closing'],
-      stopping: ['stopping', 'stopped', 'starting', 'closing'],
+      stopping: ['stopped', 'closing'],
       closing: ['closed'],
       closed: [],
     },
   });
 
-  const beginStart = (
-    args: StartArgs,
-    abortController: AbortController,
-    startRun: ReturnType<typeof asyncAwaiter<StartResult>>,
-  ): void => {
-    const startSettled = asyncAwaiter<void>();
+  let waitingStart:
+    | {
+        readonly promise: Promise<StartResult>;
+        readonly cancel: (error: Error) => void;
+      }
+    | undefined;
+
+  const cancelWaitingStart = (error: Error) => {
+    if (!waitingStart) return;
+    const pending = waitingStart;
+    waitingStart = undefined;
+    pending.cancel(error);
+  };
+
+  const runStart = (args: StartArgs): Promise<StartResult> => {
+    const startRun = asyncAwaiter<StartResult>();
+    const abortController = new AbortController();
 
     machine.transition({
       status: 'starting',
       promise: startRun.wait,
-      settled: startSettled.wait,
       abortController,
     });
 
-    const run = (async () => {
-      try {
-        const result = await options.onStart(args, abortController.signal);
+    options.onStart(args, abortController.signal).then(
+      (result) => {
         if (machine.status === 'starting') {
           machine.transition({ status: 'running' });
           options.onStarted?.(result);
         }
-        return result;
-      } finally {
+        startRun.resolve(result);
+      },
+      (error: unknown) => {
         if (machine.status === 'starting') {
           machine.transition({ status: 'stopped' });
         }
-        startSettled.resolve();
-      }
-    })();
+        startRun.reject(error);
+      },
+    );
 
-    run.then(startRun.resolve, startRun.reject);
+    return startRun.wait;
   };
 
   const start = (args: StartArgs): Promise<StartResult> => {
@@ -173,9 +168,7 @@ export const runnable = <
       return Promise.reject(options.closedError());
     }
 
-    if (current.status === 'starting') {
-      return current.promise;
-    }
+    if (current.status === 'starting') return current.promise;
 
     if (current.status === 'running' && !options.canRestart?.()) {
       return options.onAlreadyRunning
@@ -184,97 +177,75 @@ export const runnable = <
     }
 
     if (current.status === 'stopping') {
-      if (current.queuedStart) return current.queuedStart.promise;
+      if (waitingStart) return waitingStart.promise;
 
-      const startRun = asyncAwaiter<StartResult>();
-      const abortController = new AbortController();
+      let cancelledWith: Error | undefined;
+      const promise = machine
+        .when((state) => state.status !== 'stopping')
+        .catch(() => machine.state)
+        .then((next) => {
+          if (waitingStart?.promise === promise) waitingStart = undefined;
+          if (cancelledWith) throw cancelledWith;
+          if (next.status === 'closing' || next.status === 'closed') {
+            throw options.closedError();
+          }
+          return runStart(args);
+        });
 
-      machine.transition({
-        status: 'stopping',
-        promise: current.promise,
-        queuedStart: {
-          promise: startRun.wait,
-          begin: () => beginStart(args, abortController, startRun),
-          cancel: (error) => {
-            abortController.abort();
-            startRun.reject(error);
-          },
+      waitingStart = {
+        promise,
+        cancel: (error) => {
+          cancelledWith = error;
         },
-      });
-      return startRun.wait;
+      };
+      return promise;
     }
 
-    const startRun = asyncAwaiter<StartResult>();
-    beginStart(args, new AbortController(), startRun);
-    return startRun.wait;
+    return runStart(args);
   };
 
   const stop = (args: StopArgs): Promise<void> => {
+    cancelWaitingStart(options.stoppedWhileStartingError());
+
     const current = machine.state;
-
     if (current.status === 'closed') return Promise.resolve();
-
     if (current.status === 'stopped' && !options.hasWorkToStop?.()) {
       return Promise.resolve();
     }
-
-    if (current.status === 'closing') {
-      return current.stopPromise;
-    }
-
-    if (current.status === 'stopping') {
-      if (current.queuedStart) {
-        current.queuedStart.cancel(options.stoppedWhileStartingError());
-        machine.transition({
-          status: 'stopping',
-          promise: current.promise,
-        });
-      }
-      return current.promise;
-    }
+    if (current.status === 'closing') return current.stopPromise;
+    if (current.status === 'stopping') return current.promise;
 
     const inFlightStart = current.status === 'starting' ? current : undefined;
-    if (inFlightStart) inFlightStart.abortController.abort();
+    inFlightStart?.abortController.abort();
 
     const stopRun = asyncAwaiter<void>();
-    machine.transition({
-      status: 'stopping',
-      promise: stopRun.wait,
-    });
+    machine.transition({ status: 'stopping', promise: stopRun.wait });
 
     const awaitStart = () =>
-      inFlightStart ? inFlightStart.settled : Promise.resolve();
+      inFlightStart ? settle(inFlightStart.promise) : Promise.resolve();
 
-    const run = options
+    options
       .onStop(args, { action: 'stopped', awaitStart })
       .finally(() => {
-        const latest = machine.state;
-        if (latest.status === 'stopping') {
-          if (latest.queuedStart) {
-            latest.queuedStart.begin();
-          } else {
-            machine.transition({ status: 'stopped' });
-          }
+        if (machine.status === 'stopping') {
+          machine.transition({ status: 'stopped' });
         }
-      });
+      })
+      .then(stopRun.resolve, stopRun.reject);
 
-    run.then(stopRun.resolve, stopRun.reject);
     return stopRun.wait;
   };
 
   const close = (args: CloseArgs): Promise<void> => {
-    const previous = machine.state;
+    cancelWaitingStart(options.closedError());
 
+    const previous = machine.state;
     if (previous.status === 'closing' || previous.status === 'closed') {
       return previous.promise;
     }
 
-    if (previous.status === 'stopping' && previous.queuedStart) {
-      previous.queuedStart.cancel(options.closedError());
-    }
-
     const inFlightStart = previous.status === 'starting' ? previous : undefined;
-    if (inFlightStart) inFlightStart.abortController.abort();
+    inFlightStart?.abortController.abort();
 
     const needsStop =
       previous.status !== 'stopping' &&
@@ -285,9 +256,7 @@ export const runnable = <
     const stopPromise =
       previous.status === 'stopping'
         ? previous.promise
-        : stopPhase
-          ? stopPhase.wait
-          : Promise.resolve();
+        : (stopPhase?.wait ?? Promise.resolve());
 
     machine.transition({
       status: 'closing',
@@ -296,7 +265,7 @@ export const runnable = <
     });
 
     const awaitStart = () =>
-      inFlightStart ? inFlightStart.settled : Promise.resolve();
+      inFlightStart ? settle(inFlightStart.promise) : Promise.resolve();
 
     const runStop: ((stopArgs?: StopArgs) => Promise<void>) | undefined =
       previous.status === 'stopping'
@@ -318,11 +287,11 @@ export const runnable = <
       }
     };
 
-    const run = options
+    options
       .onClose(args, { runStop, markClosed })
-      .finally(markClosed);
+      .finally(markClosed)
+      .then(closeRun.resolve, closeRun.reject);
 
-    run.then(closeRun.resolve, closeRun.reject);
     return closeRun.wait;
   };
 
@@ -339,13 +308,11 @@ export const runnable = <
   const when = async (
     statusOrPredicate: RunnableStatus | ((status: RunnableStatus) => boolean),
   ): Promise<RunnableStatus> => {
-    const predicate =
+    const reached = await machine.when(
       typeof statusOrPredicate === 'function'
-        ? (state: InternalState<StartResult>) => statusOrPredicate(state.status)
-        : (state: InternalState<StartResult>) =>
-            state.status === statusOrPredicate;
-
-    const reached = await machine.when(predicate);
+        ? (state) => statusOrPredicate(state.status)
+        : (state) => state.status === statusOrPredicate,
+    );
     return reached.status;
   };
 
@@ -354,9 +321,10 @@ export const runnable = <
       return machine.status;
     },
     get isRunning() {
-      const { status } = machine;
       return (
-        status === 'starting' || status === 'running' || status === 'stopping'
+        machine.status === 'starting' ||
+        machine.status === 'running' ||
+        machine.status === 'stopping'
       );
     },
     transitions,

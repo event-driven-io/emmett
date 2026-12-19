@@ -205,7 +205,7 @@ export const reactor = <
       EmmettSpans.processor.start,
       { processorId, instanceId, type },
       async (startScope) => {
-        const throwIfStartAborted = () => {
+        const ensureNotAborted = () => {
           if (signal.aborted) {
             throw new EmmettError(
               `Processor '${processorId}' was stopped while starting`,
@@ -213,15 +213,12 @@ export const reactor = <
           }
         };
 
-        throwIfStartAborted();
-
-        const startOptions: ScopedOptions = {
-          ...partialOptions,
-          observabilityScope: startScope,
+        const runStep = async <T>(step: () => Promise<T>): Promise<T> => {
+          ensureNotAborted();
+          const value = await step();
+          ensureNotAborted();
+          return value;
         };
-
-        await init(startOptions);
-        throwIfStartAborted();
 
         const recordStarted = (
           startFromKind: 'BEGINNING' | 'END' | 'checkpoint' | 'explicit',
@@ -252,6 +249,13 @@ export const reactor = <
           );
         };
 
+        const startOptions: ScopedOptions = {
+          ...partialOptions,
+          observabilityScope: startScope,
+        };
+
+        await runStep(() => init(startOptions));
+
         const {
           observabilityScope: _ignored,
           signal: _ignoredSignal,
@@ -265,39 +269,45 @@ export const reactor = <
           checkpoints.current !== null &&
           (!lockOptions.lock || lockLease.isAcquired)
         ) {
-          throwIfStartAborted();
           recordStarted('checkpoint', checkpoints.current);
           return { lastCheckpoint: checkpoints.current };
         }
 
-        await lockLease.acquire(
-          startScope,
-          startOptions,
-          renewHandlerContext,
-          signal,
-        );
-        throwIfStartAborted();
-
-        const resolved = await processingScope(async (context) => {
-          if (hooks.onStart) {
-            await context.observabilityScope.scope(
-              EmmettSpans.processor.hooks.onStart,
-              (hookScope) =>
-                hooks.onStart!({ ...context, observabilityScope: hookScope }),
-            );
-          }
-
-          throwIfStartAborted();
-
-          return checkpoints.readAndResolveStart(
-            startFrom,
-            context,
+        await runStep(() =>
+          lockLease.acquire(
+            startScope,
             startOptions,
-            throwIfStartAborted,
-          );
-        }, startOptions);
+            renewHandlerContext,
+            signal,
+          ),
+        );
 
-        throwIfStartAborted();
+        const resolved = await runStep(() =>
+          Promise.resolve(
+            processingScope(async (context) => {
+              if (hooks.onStart) {
+                await runStep(() =>
+                  context.observabilityScope.scope(
+                    EmmettSpans.processor.hooks.onStart,
+                    (hookScope) =>
+                      hooks.onStart!({
+                        ...context,
+                        observabilityScope: hookScope,
+                      }),
+                  ),
+                );
+              }
+
+              return checkpoints.readAndResolveStart(
+                startFrom,
+                context,
+                startOptions,
+                ensureNotAborted,
+              );
+            }, startOptions),
+          ),
+        );
+
         recordStarted(resolved.startFromKind, resolved.checkpoint);
         return resolved.position;
       },
