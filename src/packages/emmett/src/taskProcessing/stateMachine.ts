@@ -1,5 +1,6 @@
 import { EmmettError } from '../errors';
 import { combineErrors } from '../utils/lifecycle/closeable';
+import { Abort, type AbortScope } from './abort';
 import { guardExclusiveAccess } from './executionGuards';
 
 /**
@@ -28,7 +29,7 @@ export type StateDefinition<
   /** Optional synchronous side effect executed immediately after entering this state. */
   readonly onEnter?: () => void;
   /** Async or sync work executed upon entering this state. */
-  readonly run?: (payload: Payload) => unknown;
+  readonly run?: (payload: Payload, signal: AbortSignal) => unknown;
   /** Target status entered when `run` succeeds. */
   readonly then?: Status;
   /** Target status entered when `run` throws. */
@@ -105,14 +106,72 @@ export const stateMachine = <
   options: StateMachineOptions<Status, Event, Payload>,
 ): StateMachine<Status, Event, Payload> => {
   type Listener = (next: Status, terminal: boolean) => void;
+  type PendingEntry = {
+    readonly event: Event;
+    readonly abort: AbortScope;
+    promise: Promise<unknown>;
+    active: boolean;
+  };
 
   let current: Status = options.initial;
   const listeners = new Set<Listener>();
   const guard = guardExclusiveAccess();
-  let lastInFlight: { event: Event; promise: Promise<unknown> } | undefined;
+  const pending: PendingEntry[] = [];
 
   const transitionTarget = (entry: StateTransition<Status, Payload>): Status =>
     typeof entry === 'string' ? entry : entry.to;
+
+  const settledStatus = (status: Status): Status => {
+    let next = status;
+    const visited = new Set<Status>();
+    while (!visited.has(next)) {
+      visited.add(next);
+      const def = options.states[next];
+      if (!def.run || def.then === undefined) break;
+      next = def.then;
+    }
+    return next;
+  };
+
+  const interruptMatching = (event: Event): Status => {
+    let predicted: Status = current;
+    let index = 0;
+
+    while (index < pending.length) {
+      const item = pending[index]!;
+      if (item.active) {
+        if (options.states[current].on?.[event] !== undefined) {
+          item.abort.abort(
+            new EmmettError(`State '${current}' was interrupted by '${event}'`),
+          );
+          pending.splice(index, 1);
+          continue;
+        }
+        predicted = settledStatus(current);
+        index++;
+        continue;
+      }
+
+      const nextEntry = options.states[predicted].on?.[item.event];
+      const target =
+        nextEntry !== undefined ? transitionTarget(nextEntry) : undefined;
+      if (
+        target !== undefined &&
+        options.states[target].on?.[event] !== undefined
+      ) {
+        item.abort.abort(
+          new EmmettError(`State '${target}' was interrupted by '${event}'`),
+        );
+        pending.splice(index, 1);
+        continue;
+      }
+
+      if (target !== undefined) predicted = settledStatus(target);
+      index++;
+    }
+
+    return predicted;
+  };
 
   const isTerminal = (status: Status): boolean => {
     const def = options.states[status];
@@ -156,7 +215,10 @@ export const stateMachine = <
   const runEvent = async <Result>(
     event: Event,
     payload: Payload,
+    taskAbort: Abort,
   ): Promise<Result> => {
+    if (taskAbort.signal.aborted) throw Abort.reason(taskAbort);
+
     const entry = options.states[current].on?.[event];
     if (entry === undefined) {
       throw new EmmettError(`Invalid event '${event}' in state '${current}'`);
@@ -183,11 +245,13 @@ export const stateMachine = <
       if (!def.run) break;
 
       try {
-        const value = await def.run(payload);
+        const value = await def.run(payload, taskAbort.signal);
+        if (taskAbort.signal.aborted) throw Abort.reason(taskAbort);
         if (errors.length === 0) result = value;
         if (!def.then) break;
         state = def.then;
       } catch (error) {
+        if (taskAbort.signal.aborted) throw Abort.reason(taskAbort);
         errors.push(error);
         if (!def.catch) break;
         state = def.catch;
@@ -209,28 +273,43 @@ export const stateMachine = <
       ? [payload?: Payload]
       : [payload: Payload]
   ): Promise<Result> => {
-    if (lastInFlight?.event === event) {
-      return lastInFlight.promise as Promise<Result>;
+    const predicted = interruptMatching(event);
+
+    const tail = pending[pending.length - 1];
+    if (tail?.event === event) {
+      return tail.promise as Promise<Result>;
     }
 
-    if (!canEventuallyHandle(current, event)) {
+    if (!canEventuallyHandle(predicted, event)) {
       return Promise.reject(
         new EmmettError(`Invalid event '${event}' in state '${current}'`),
       );
     }
 
     const payload = args[0] as Payload;
-    const entry = {
+    const abort = Abort.scope();
+    const entry: PendingEntry = {
       event,
+      abort,
       promise: undefined as unknown as Promise<Result>,
+      active: false,
     };
+    pending.push(entry);
+
     const promise = guard
-      .execute(() => runEvent<Result>(event, payload))
+      .execute(
+        ({ abort: taskAbort }) => {
+          entry.active = true;
+          return runEvent<Result>(event, payload, taskAbort);
+        },
+        { abort },
+      )
       .finally(() => {
-        if (lastInFlight === entry) lastInFlight = undefined;
+        const idx = pending.indexOf(entry);
+        if (idx !== -1) pending.splice(idx, 1);
+        abort.dispose();
       });
     entry.promise = promise;
-    lastInFlight = entry;
 
     return promise;
   };

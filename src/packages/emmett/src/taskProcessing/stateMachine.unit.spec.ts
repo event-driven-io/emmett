@@ -10,7 +10,9 @@ type LifecycleStatus =
 type LifecycleEvent = 'start' | 'stop' | 'close';
 
 const lifecycleMachine = (handlers: {
-  start?: () => Promise<string | undefined> | string | undefined;
+  start?: (
+    signal: AbortSignal,
+  ) => Promise<string | undefined> | string | undefined;
   stop?: () => Promise<void> | void;
   close?: () => Promise<void> | void;
   onAlreadyRunning?: () => void;
@@ -26,9 +28,12 @@ const lifecycleMachine = (handlers: {
         },
       },
       starting: {
-        run: () => handlers.start?.(),
+        run: (_payload, signal) => handlers.start?.(signal),
         then: 'running',
         catch: 'stopping',
+        on: {
+          stop: 'stopping',
+        },
       },
       running: {
         on: {
@@ -287,17 +292,30 @@ void describe('stateMachine', () => {
     const finishFirstStart = asyncAwaiter<void>();
     let startRuns = 0;
     let stopRuns = 0;
-    const machine = lifecycleMachine({
-      start: async () => {
-        startRuns++;
-        if (startRuns === 1) {
-          startEntered.resolve();
-          await finishFirstStart.wait;
-        }
-        return `run-${startRuns}`;
-      },
-      stop: () => {
-        stopRuns++;
+    const machine = stateMachine<LifecycleStatus, LifecycleEvent>({
+      initial: 'stopped',
+      states: {
+        stopped: { on: { start: 'starting', stop: 'stopped' } },
+        starting: {
+          run: async () => {
+            startRuns++;
+            if (startRuns === 1) {
+              startEntered.resolve();
+              await finishFirstStart.wait;
+            }
+            return `run-${startRuns}`;
+          },
+          then: 'running',
+        },
+        running: { on: { stop: 'stopping' } },
+        stopping: {
+          run: () => {
+            stopRuns++;
+          },
+          then: 'stopped',
+        },
+        closing: { then: 'closed' },
+        closed: {},
       },
     });
 
@@ -405,5 +423,139 @@ void describe('stateMachine', () => {
     }
 
     assertDeepEqual([], observed);
+  });
+
+  void it('aborts an active run when the active state allows the incoming event, waits for it to settle, and transitions cleanly', async () => {
+    const startEntered = asyncAwaiter<void>();
+    const finishStart = asyncAwaiter<void>();
+    let observedSignalAborted = false;
+    let stopRuns = 0;
+
+    const machine = lifecycleMachine({
+      start: async (signal) => {
+        startEntered.resolve();
+        await finishStart.wait;
+        observedSignalAborted = signal.aborted;
+        return 'BEGINNING';
+      },
+      stop: () => {
+        stopRuns++;
+      },
+    });
+
+    const observed: LifecycleStatus[] = [];
+    const collecting = (async () => {
+      for await (const status of machine.transitions()) {
+        observed.push(status);
+        if (status === 'stopped') break;
+      }
+    })();
+
+    const starting = machine.send<string | undefined>('start');
+    await startEntered.wait;
+
+    let stopResolved = false;
+    const stopping = machine.send('stop').then(() => {
+      stopResolved = true;
+    });
+    await Promise.resolve();
+    assertEqual(false, stopResolved);
+
+    finishStart.resolve();
+    await assertRejects(
+      starting,
+      (error: unknown) => error instanceof EmmettError,
+    );
+    await stopping;
+    await collecting;
+
+    assertEqual(true, observedSignalAborted);
+    assertEqual(1, stopRuns);
+    assertEqual('stopped', machine.status);
+    assertDeepEqual(['starting', 'stopping', 'stopped'], observed);
+  });
+
+  void it('aborts a queued start when stop arrives while an earlier stop is still running', async () => {
+    const stopEntered = asyncAwaiter<void>();
+    const finishStop = asyncAwaiter<void>();
+    let startRuns = 0;
+    let stopRuns = 0;
+
+    const machine = lifecycleMachine({
+      start: () => {
+        startRuns++;
+        return 'BEGINNING';
+      },
+      stop: async () => {
+        stopRuns++;
+        stopEntered.resolve();
+        await finishStop.wait;
+      },
+    });
+
+    await machine.send('start');
+
+    const firstStop = machine.send('stop');
+    await stopEntered.wait;
+
+    const queuedStart = machine.send('start');
+    const secondStop = machine.send('stop');
+
+    assertEqual(firstStop, secondStop);
+
+    finishStop.resolve();
+    await Promise.all([firstStop, secondStop]);
+    await assertRejects(
+      queuedStart,
+      (error: unknown) => error instanceof EmmettError,
+    );
+
+    assertEqual(1, startRuns);
+    assertEqual(1, stopRuns);
+    assertEqual('stopped', machine.status);
+  });
+
+  void it('does not abort stopping when start arrives because stopping declares no on handler', async () => {
+    const stopEntered = asyncAwaiter<void>();
+    const finishStop = asyncAwaiter<void>();
+    let stopSignalAborted = false;
+    let startRuns = 0;
+
+    const machine = stateMachine<LifecycleStatus, LifecycleEvent>({
+      initial: 'stopped',
+      states: {
+        stopped: { on: { start: 'starting', stop: 'stopped' } },
+        starting: {
+          run: () => {
+            startRuns++;
+          },
+          then: 'running',
+          on: { stop: 'stopping' },
+        },
+        running: { on: { stop: 'stopping' } },
+        stopping: {
+          run: async (_payload, signal) => {
+            stopEntered.resolve();
+            await finishStop.wait;
+            stopSignalAborted = signal.aborted;
+          },
+          then: 'stopped',
+        },
+        closing: { then: 'closed' },
+        closed: {},
+      },
+    });
+
+    await machine.send('start');
+    const stopping = machine.send('stop');
+    await stopEntered.wait;
+
+    const restarting = machine.send('start');
+    finishStop.resolve();
+    await Promise.all([stopping, restarting]);
+
+    assertEqual(false, stopSignalAborted);
+    assertEqual(2, startRuns);
+    assertEqual('running', machine.status);
   });
 });
