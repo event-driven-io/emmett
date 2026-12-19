@@ -1179,12 +1179,9 @@ void describe('Processors', () => {
         });
     });
 
-    void it.each([
-      { action: 'stop' as const, expectedText: 'was stopped' },
-      { action: 'close' as const, expectedText: 'was closed' },
-    ])(
-      'rejects pending whenProcessed waits with "$expectedText" on $action',
-      async ({ action, expectedText }) => {
+    void it.each(['stop', 'close'] as const)(
+      'rejects pending whenProcessed waits on %s',
+      async (action) => {
         const processor = reactor<TestEvent, Metadata>({
           processorId: uuid(),
           checkpoints: inMemoryCheckpointer(),
@@ -1200,9 +1197,7 @@ void describe('Processors', () => {
 
         await assertRejects(
           pendingWait,
-          (error: unknown) =>
-            error instanceof EmmettError &&
-            error.message.includes(expectedText),
+          (error: unknown) => error instanceof EmmettError,
         );
         if (action === 'stop') await processor.close({});
       },

@@ -106,7 +106,7 @@ export const processorCheckpoints = <
   let lastHandled: ProcessorCheckpoint | null = null;
   let lastHandledAt: Date | undefined = undefined;
   let progressGate = asyncAwaiter<'progress'>();
-  let stopGate = asyncAwaiter<'stopped' | 'closed'>();
+  let resetGate = asyncAwaiter<'reset'>();
 
   const hasProcessed = (target: ProcessorCheckpoint): boolean =>
     current !== null && ProcessorCheckpoint.compare(current, target) >= 0;
@@ -184,10 +184,14 @@ export const processorCheckpoints = <
     gate.resolve('progress');
   };
 
-  const notifyStopped = (action: 'stopped' | 'closed') => {
-    const gate = stopGate;
-    stopGate = asyncAwaiter<'stopped' | 'closed'>();
-    gate.resolve(action);
+  const reset = () => {
+    const gate = resetGate;
+    resetGate = asyncAwaiter<'reset'>();
+    gate.resolve('reset');
+    current = null;
+    stored = null;
+    lastHandled = null;
+    lastHandledAt = undefined;
   };
 
   const store = async (
@@ -256,7 +260,7 @@ export const processorCheckpoints = <
         }
 
         const outcome = await orAborted(
-          Promise.race([progressGate.wait, stopGate.wait]),
+          Promise.race([progressGate.wait, resetGate.wait]),
           timeoutController?.signal,
         );
 
@@ -266,8 +270,8 @@ export const processorCheckpoints = <
           );
         }
 
-        if (outcome === 'stopped' || outcome === 'closed') {
-          throw stoppedError(target, outcome, lastKnown);
+        if (outcome === 'reset') {
+          throw stoppedError(target, 'stopped', lastKnown);
         }
       }
     } finally {
@@ -293,15 +297,9 @@ export const processorCheckpoints = <
     reload,
     store,
     notifyProgress,
-    notifyStopped,
+    reset,
     invalidate: () => {
       current = null;
-    },
-    reset: () => {
-      current = null;
-      stored = null;
-      lastHandled = null;
-      lastHandledAt = undefined;
     },
     whenProcessed,
   };
