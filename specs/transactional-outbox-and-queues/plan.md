@@ -310,7 +310,7 @@ Context
 Spec reference: `spec.md` r34 Solution §5 (Stopping, closing, and restarting consumers), Implementation Decisions §1 Behavioral rules (Consumer lifecycle (`#485`)), §4 Telemetry & Observability (`emmett.consumer.hooks.on_stop`, `'cancelled'` on `emmett.consumer.start.result`). Research: `stop-and-close-step-failures/findings.md`, `reentrant-lifecycle-calls/findings.md`. Q&A: Q58–Q62, Q68–Q70, Q90–Q101.
 
 Rules:
-- Design `consumers.ts` around `stateMachine` from `src/packages/emmett/src/utils/stateMachine.ts` (holding the 6-state `ConsumerStatus`, with `whenStarted` and waiting `start()`/`stop()` calls driven by `transitions()` / `when()`), a single `Run` record, and the pure ordered step runner from `src/packages/emmett/src/utils/lifecycle/closeable.ts` shared by `stop()`, self-ending runs, failed starts, and `close()`. Avoid scattered mutable flags and ad-hoc nested try/catch blocks.
+- Design `consumers.ts` around `stateMachine` from `src/packages/emmett/src/taskProcessing/stateMachine.ts` (holding the 6-state `ConsumerStatus`, with `whenStarted` and waiting `start()`/`stop()` calls driven by `runTransition` / `transitions()` / `when()`), a single `Run` record, and the pure ordered step runner from `src/packages/emmett/src/utils/lifecycle/closeable.ts` shared by `stop()`, self-ending runs, failed starts, and `close()`. Avoid scattered mutable flags and ad-hoc nested try/catch blocks.
 - Keep `consumerReadRetry.ts` clean: aborting the run's signal ends a read retry wait immediately without logging an unhandled read error.
 - Guard `process` as `gracefulShutdown.ts` does so browser and Cloudflare bundles keep working; no `WeakMap`, no monkey-patching.
 - Everything waits on the injected `scheduler` and `clock`; unit tests use `Scheduler.fixed` with explicit `advanceBy`/`advanceToNext` and `asyncAwaiter`, zero sleeps.
@@ -328,7 +328,7 @@ Existing tests to update:
 - `src/packages/emmett/src/consumers/consumers.unit.spec.ts`: verify any remaining stop/close lifecycle expectations once the full pipeline replaces the minimal Step 3a wiring.
 
 Similar code
-- `src/packages/emmett/src/utils/stateMachine.ts`, `src/packages/emmett/src/utils/lifecycle/closeable.ts`, and `src/packages/emmett/src/utils/lifecycle/gracefulShutdown.ts`
+- `src/packages/emmett/src/taskProcessing/stateMachine.ts`, `src/packages/emmett/src/utils/lifecycle/closeable.ts`, and `src/packages/emmett/src/utils/lifecycle/gracefulShutdown.ts`
 - Dumbo `createSQLiteConnectionContext` and `sqlite3SingletonPool` (`options.connectionContext ?? createSQLiteConnectionContext()`) in `@event-driven-io/dumbo/sqlite3`
 - `src/packages/emmett/src/consumers/consumers.unit.spec.ts`
 
