@@ -68,15 +68,9 @@ export { defaultProcessingMessageProcessingScope } from './sessionScope';
 const defaultProcessorRetries = 10;
 
 type ProcessorStatus =
-  | 'stopped'
-  | 'starting'
-  | 'running'
-  | 'inactive'
-  | 'stopping'
-  | 'closing'
-  | 'closed';
+  'stopped' | 'starting' | 'running' | 'stopping' | 'closing' | 'closed';
 
-type ProcessorEvent = 'start' | 'stop' | 'close' | 'deactivate';
+type ProcessorEvent = 'start' | 'stop' | 'close';
 
 type RetryDecision =
   'retry' | 'closed' | 'not_retryable' | 'attempts_exhausted';
@@ -204,7 +198,7 @@ export const reactor = <
     onLockLost: () => {
       checkpoints.invalidate();
       if (lifecycle.status === 'running') {
-        void lifecycle.send('deactivate').catch(() => {});
+        void lifecycle.send('stop').catch(() => {});
       }
     },
   });
@@ -389,16 +383,6 @@ export const reactor = <
           start: 'running',
           stop: 'stopping',
           close: ['stopping', 'closing'],
-          deactivate: 'inactive',
-        },
-      },
-      inactive: {
-        onEnter: () => lockLease.clearRenewal(),
-        on: {
-          start: 'starting',
-          stop: 'stopping',
-          close: ['stopping', 'closing'],
-          deactivate: 'inactive',
         },
       },
       stopping: {
@@ -787,12 +771,12 @@ export const reactor = <
         );
 
         if (result?.type === 'STOP') {
-          await lifecycle.send('deactivate').catch(() => {});
+          await sendLifecycle('stop', partialContext).catch(() => {});
         }
 
         return result;
       } catch (err) {
-        await lifecycle.send('deactivate').catch(() => {});
+        await sendLifecycle('stop', partialContext).catch(() => {});
         return {
           type: 'STOP',
           error: err as EmmettError,
