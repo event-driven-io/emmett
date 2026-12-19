@@ -140,7 +140,10 @@ export const stateMachine = <
     while (index < pending.length) {
       const item = pending[index]!;
       if (item.active) {
-        if (options.states[current].on?.[event] !== undefined) {
+        if (
+          options.states[current].run !== undefined &&
+          options.states[current].on?.[event] !== undefined
+        ) {
           item.abort.abort(
             new EmmettError(`State '${current}' was interrupted by '${event}'`),
           );
@@ -157,6 +160,7 @@ export const stateMachine = <
         nextEntry !== undefined ? transitionTarget(nextEntry) : undefined;
       if (
         target !== undefined &&
+        options.states[target].run !== undefined &&
         options.states[target].on?.[event] !== undefined
       ) {
         item.abort.abort(

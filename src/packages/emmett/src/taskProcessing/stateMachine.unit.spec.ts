@@ -558,4 +558,47 @@ void describe('stateMachine', () => {
     assertEqual(2, startRuns);
     assertEqual('running', machine.status);
   });
+
+  void it('does not interrupt a non-running self-edge event when close is queued immediately after stop', async () => {
+    let closeRuns = 0;
+    const machine = lifecycleMachine({
+      close: () => {
+        closeRuns++;
+      },
+    });
+
+    const stopping = machine.send('stop');
+    const closing = machine.send('close');
+
+    await Promise.all([stopping, closing]);
+
+    assertEqual(1, closeRuns);
+    assertEqual('closed', machine.status);
+  });
+
+  void it('rejects start immediately once stop and close are queued together', async () => {
+    const stopEntered = asyncAwaiter<void>();
+    const finishStop = asyncAwaiter<void>();
+    const machine = lifecycleMachine({
+      stop: async () => {
+        stopEntered.resolve();
+        await finishStop.wait;
+      },
+    });
+
+    await machine.send('start');
+
+    const stopping = machine.send('stop');
+    const closing = machine.send('close');
+    await stopEntered.wait;
+
+    await assertRejects(
+      machine.send('start'),
+      (error: unknown) => error instanceof EmmettError,
+    );
+
+    finishStop.resolve();
+    await Promise.all([stopping, closing]);
+    assertEqual('closed', machine.status);
+  });
 });

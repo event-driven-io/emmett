@@ -1,43 +1,11 @@
-import {
-  LogEvent,
-  type ObservabilityScope,
-  type TelemetryName,
-} from '@event-driven-io/almanac';
-import { EmmettAttributes, EmmettSpans } from '../../observability';
+import { LogEvent, type TelemetryName } from '@event-driven-io/almanac';
+import { EmmettAttributes } from '../../observability';
 import type {
   AnyReadEventMetadata,
   Message,
   RecordedMessage,
 } from '../../typing';
 import { getCheckpoint, type ProcessorCheckpoint } from '../checkpoints';
-
-export const logProcessorStarted = (
-  scope: ObservabilityScope,
-  processorIds: Record<string, string>,
-  kind: 'BEGINNING' | 'END' | 'checkpoint' | 'explicit',
-  checkpoint: ProcessorCheckpoint | null,
-) => {
-  const attributes = {
-    ...processorIds,
-    [EmmettAttributes.processor.start.from]: kind,
-    ...(checkpoint !== null
-      ? { [EmmettAttributes.processor.checkpoint.last]: checkpoint }
-      : {}),
-  };
-  scope.setAttributes(
-    {
-      ...attributes,
-      [EmmettAttributes.processor.start.result]: 'started',
-    },
-    { target: 'currentSpan' },
-  );
-  scope.log(
-    LogEvent.info(`${EmmettSpans.processor.start.operation}.completed`, {
-      body: 'Processor started',
-      attributes: { ...attributes },
-    }),
-  );
-};
 
 export const processorFailureLog = (
   operation: TelemetryName,

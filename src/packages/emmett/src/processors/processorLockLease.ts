@@ -104,13 +104,9 @@ export type ProcessorLockLease<
 > = {
   readonly isAcquired: boolean;
   readonly processorInstanceId: string | undefined;
-  readonly setRenewContext: (
-    renewContext: PartialHandlerContext<HandlerContext>,
-  ) => void;
   readonly acquire: (
     startScope: ObservabilityScope,
     startOptions: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
-    renewContext: PartialHandlerContext<HandlerContext>,
     signal?: AbortSignal,
   ) => Promise<void>;
   readonly scheduleRenewal: () => void;
@@ -299,13 +295,18 @@ export const processorLockLease = <
   const acquire = async (
     startScope: ObservabilityScope,
     startOptions: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
-    renewContext: PartialHandlerContext<HandlerContext>,
     signal?: AbortSignal,
   ): Promise<void> => {
     const { lock } = lockOptions;
     if (!lock) return;
 
-    lockRenewContext = renewContext;
+    const {
+      observabilityScope: _ignoredScope,
+      signal: _ignoredSignal,
+      ...renewContext
+    } = startOptions;
+    lockRenewContext = renewContext as PartialHandlerContext<HandlerContext>;
+
     isLockAcquired = await startScope.scope(
       EmmettSpans.processor.lock.acquire,
       (lockScope) =>
@@ -327,6 +328,7 @@ export const processorLockLease = <
     stopScope: ObservabilityScope,
     stopOptions: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
   ): Promise<void> => {
+    clearRenewal();
     const { lock } = lockOptions;
     if (!isLockAcquired || !lock) return;
 
@@ -366,9 +368,6 @@ export const processorLockLease = <
     },
     get processorInstanceId() {
       return isLockAcquired ? lockOptions.lock?.processorInstanceId : undefined;
-    },
-    setRenewContext: (renewContext) => {
-      lockRenewContext = renewContext;
     },
     acquire,
     scheduleRenewal,
