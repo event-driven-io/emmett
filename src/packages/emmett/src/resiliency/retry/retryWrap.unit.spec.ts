@@ -106,4 +106,23 @@ describe('retry.wrap', () => {
     });
     assertOk(!callbackCalled);
   });
+
+  it('types wrap', () => {
+    const operationOptions: retry.OperationOptions = {
+      retries: 2,
+      factor: 1.5,
+      minTimeout: 2000,
+      maxTimeout: 4000,
+      randomize: false,
+      forever: false,
+      unref: false,
+      maxRetryTime: 4000,
+    };
+    const target = { bar: () => {}, baz: () => {} };
+
+    retry.wrap(target);
+    retry.wrap(target, ['bar']);
+    retry.wrap(target, operationOptions, ['bar']);
+    retry.wrap(target, operationOptions);
+  });
 });
