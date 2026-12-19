@@ -295,8 +295,8 @@ export const processorLockLease = <
   const acquire = async (
     startScope: ObservabilityScope,
     startOptions: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
-    signal?: AbortSignal,
   ): Promise<void> => {
+    startOptions.signal?.throwIfAborted();
     const { lock } = lockOptions;
     if (!lock) return;
 
@@ -317,7 +317,7 @@ export const processorLockLease = <
             acquisitionPolicy: lockOptions.acquisitionPolicy,
             scheduler,
             processingScope,
-            signal,
+            signal: startOptions.signal,
           },
           { ...startOptions, observabilityScope: lockScope },
         ),

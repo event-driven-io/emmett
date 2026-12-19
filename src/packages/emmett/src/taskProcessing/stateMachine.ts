@@ -4,17 +4,10 @@ import { Abort, type AbortScope } from './abort';
 import { guardExclusiveAccess } from './executionGuards';
 
 /**
- * Target of an event in a state's `on` map: either a target status name or an
- * object pairing a target status with an optional handler.
+ * Target of an event in a state's `on` map: a single target status or an
+ * ordered sequence of target statuses executed in turn.
  */
-export type StateTransition<Status extends string, Payload = undefined> =
-  | Status
-  | {
-      /** Target status to enter. */
-      readonly to: Status;
-      /** Optional handler executed when this transition is triggered. */
-      readonly run?: (payload: Payload) => unknown;
-    };
+export type StateTransition<Status extends string> = Status | readonly Status[];
 
 /**
  * Definition of a single state in a {@link StateMachine}.
@@ -25,7 +18,7 @@ export type StateDefinition<
   Payload = undefined,
 > = {
   /** Event-to-target-state transitions allowed from this state. */
-  readonly on?: Partial<Record<Event, StateTransition<Status, Payload>>>;
+  readonly on?: Partial<Record<Event, StateTransition<Status>>>;
   /** Optional synchronous side effect executed immediately after entering this state. */
   readonly onEnter?: () => void;
   /** Async or sync work executed upon entering this state. */
@@ -111,6 +104,7 @@ export const stateMachine = <
     readonly abort: AbortScope;
     promise: Promise<unknown>;
     active: boolean;
+    settled?: Status;
   };
 
   let current: Status = options.initial;
@@ -118,8 +112,9 @@ export const stateMachine = <
   const guard = guardExclusiveAccess();
   const pending: PendingEntry[] = [];
 
-  const transitionTarget = (entry: StateTransition<Status, Payload>): Status =>
-    typeof entry === 'string' ? entry : entry.to;
+  const transitionTargets = (
+    entry: StateTransition<Status>,
+  ): readonly Status[] => (typeof entry === 'string' ? [entry] : entry);
 
   const settledStatus = (status: Status): Status => {
     let next = status;
@@ -131,6 +126,11 @@ export const stateMachine = <
       next = def.then;
     }
     return next;
+  };
+
+  const settledTransition = (entry: StateTransition<Status>): Status => {
+    const targets = transitionTargets(entry);
+    return settledStatus(targets[targets.length - 1]!);
   };
 
   const interruptMatching = (event: Event): Status => {
@@ -150,27 +150,29 @@ export const stateMachine = <
           pending.splice(index, 1);
           continue;
         }
-        predicted = settledStatus(current);
+        predicted = item.settled ?? settledStatus(current);
         index++;
         continue;
       }
 
       const nextEntry = options.states[predicted].on?.[item.event];
-      const target =
-        nextEntry !== undefined ? transitionTarget(nextEntry) : undefined;
+      const firstTarget =
+        nextEntry !== undefined ? transitionTargets(nextEntry)[0] : undefined;
       if (
-        target !== undefined &&
-        options.states[target].run !== undefined &&
-        options.states[target].on?.[event] !== undefined
+        firstTarget !== undefined &&
+        options.states[firstTarget].run !== undefined &&
+        options.states[firstTarget].on?.[event] !== undefined
       ) {
         item.abort.abort(
-          new EmmettError(`State '${target}' was interrupted by '${event}'`),
+          new EmmettError(
+            `State '${firstTarget}' was interrupted by '${event}'`,
+          ),
         );
         pending.splice(index, 1);
         continue;
       }
 
-      if (target !== undefined) predicted = settledStatus(target);
+      if (nextEntry !== undefined) predicted = settledTransition(nextEntry);
       index++;
     }
 
@@ -184,7 +186,9 @@ export const stateMachine = <
     return Object.values(def.on).every(
       (entry) =>
         entry === undefined ||
-        transitionTarget(entry as StateTransition<Status, Payload>) === status,
+        transitionTargets(entry as StateTransition<Status>).every(
+          (target) => target === status,
+        ),
     );
   };
 
@@ -216,55 +220,82 @@ export const stateMachine = <
     if (terminal) listeners.clear();
   };
 
+  const runStep = async (
+    state: Status,
+    payload: Payload,
+    taskAbort: Abort,
+  ): Promise<
+    | { ok: true; value: unknown; next: Status | undefined }
+    | { ok: false; error: unknown; next: Status | undefined }
+  > => {
+    const def = options.states[state];
+    try {
+      const value = await def.run!(payload, taskAbort.signal);
+      Abort.throwIfAborted({ abort: taskAbort });
+      return { ok: true, value, next: def.then };
+    } catch (error) {
+      Abort.throwIfAborted({ abort: taskAbort });
+      return { ok: false, error, next: def.catch };
+    }
+  };
+
+  const runFrom = async (
+    initial: Status,
+    payload: Payload,
+    taskAbort: Abort,
+    errors: unknown[],
+  ): Promise<unknown> => {
+    let state: Status | undefined = initial;
+    let result: unknown = undefined;
+
+    while (state !== undefined) {
+      setStatus(state);
+      if (!options.states[state].run) break;
+
+      const outcome = await runStep(state, payload, taskAbort);
+      if (outcome.ok) {
+        if (errors.length === 0) result = outcome.value;
+      } else {
+        errors.push(outcome.error);
+      }
+      state = outcome.next;
+    }
+
+    return result;
+  };
+
   const runEvent = async <Result>(
-    event: Event,
+    entry: PendingEntry,
     payload: Payload,
     taskAbort: Abort,
   ): Promise<Result> => {
-    if (taskAbort.signal.aborted) throw Abort.reason(taskAbort);
+    Abort.throwIfAborted({ abort: taskAbort });
 
-    const entry = options.states[current].on?.[event];
-    if (entry === undefined) {
-      throw new EmmettError(`Invalid event '${event}' in state '${current}'`);
+    const transition = options.states[current].on?.[entry.event];
+    if (transition === undefined) {
+      throw new EmmettError(
+        `Invalid event '${entry.event}' in state '${current}'`,
+      );
     }
 
-    const target = transitionTarget(entry);
-    const transitionRun = typeof entry === 'string' ? undefined : entry.run;
-
-    if (target === current) {
-      return (await transitionRun?.(payload)) as Result;
+    const targets = transitionTargets(transition);
+    if (targets.length === 1 && targets[0] === current) {
+      return undefined as Result;
     }
 
-    if (transitionRun) {
-      await transitionRun(payload);
-    }
+    entry.settled = settledTransition(transition);
 
-    let state: Status = target;
     let result: unknown = undefined;
     const errors: unknown[] = [];
 
-    for (;;) {
-      setStatus(state);
-      const def = options.states[state];
-      if (!def.run) break;
-
-      try {
-        const value = await def.run(payload, taskAbort.signal);
-        if (taskAbort.signal.aborted) throw Abort.reason(taskAbort);
-        if (errors.length === 0) result = value;
-        if (!def.then) break;
-        state = def.then;
-      } catch (error) {
-        if (taskAbort.signal.aborted) throw Abort.reason(taskAbort);
-        errors.push(error);
-        if (!def.catch) break;
-        state = def.catch;
-      }
+    for (const target of targets) {
+      const value = await runFrom(target, payload, taskAbort, errors);
+      if (errors.length === 0) result = value;
     }
 
     const combined = combineErrors(
       errors,
-      `Transition '${event}' failed with ${errors.length} errors`,
+      `Transition '${entry.event}' failed with ${errors.length} errors`,
     );
     if (combined) throw combined;
 
@@ -304,7 +335,7 @@ export const stateMachine = <
       .execute(
         ({ abort: taskAbort }) => {
           entry.active = true;
-          return runEvent<Result>(event, payload, taskAbort);
+          return runEvent<Result>(entry, payload, taskAbort);
         },
         { abort },
       )

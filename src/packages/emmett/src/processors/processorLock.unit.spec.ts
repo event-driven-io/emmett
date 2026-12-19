@@ -1618,8 +1618,9 @@ void describe('Processor lock', () => {
               error: releaseError,
             });
           spans
-            .hasSingleSpanNamed(EmmettSpans.processor.close.operation)
+            .hasSingleSpanNamed(EmmettSpans.processor.stop.operation)
             .hasError(releaseError);
+          spans.hasSingleSpanNamed(EmmettSpans.processor.close.operation);
         });
     });
 
@@ -1690,8 +1691,11 @@ void describe('Processor lock', () => {
               error: releaseError,
             });
           spans
+            .hasSingleSpanNamed(EmmettSpans.processor.stop.operation)
+            .hasError(releaseError);
+          spans
             .hasSingleSpanNamed(EmmettSpans.processor.close.operation)
-            .hasError(error)
+            .hasError(onCloseError)
             .logged('error', 'emmett.processor.close.exception', {
               attributes: {
                 [EmmettAttributes.processor.id]: processorId,
