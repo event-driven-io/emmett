@@ -253,13 +253,18 @@ void describe('In-memory event store started consumer', () => {
           const consumer = eventStore.consumer({ scheduler, observability });
           consumer.reactor<GuestStayEvent>({
             processorId,
-            stopAfter: (event) =>
-              event.metadata.globalPosition === lastEventGlobalPosition,
             eachMessage: () => {},
           });
           return consumer;
         })
-          .when((consumer) => scheduler.advanceUntil(consumer.start()))
+          .when(async (consumer) => {
+            const run = consumer.start();
+            await scheduler.advanceUntil(
+              consumer.whenProcessed(lastEventGlobalPosition),
+            );
+            await consumer.stop();
+            await run;
+          })
           .then(({ spans }) => {
             spans
               .hasSingleSpanNamed(EmmettSpans.processor.start.operation)
@@ -280,6 +285,37 @@ void describe('In-memory event store started consumer', () => {
                   [EmmettAttributes.processor.id]: processorId,
                 },
               });
+          });
+      },
+    );
+
+    void it(
+      'a processor that stops itself via stopAfter records its stop span immediately and still closes under consumer.close',
+      withDeadline,
+      async () => {
+        const scheduler = Scheduler.fixed();
+        const processorId = uuid();
+        const { lastEventGlobalPosition } = await appendGuestCheckedIn();
+
+        await given((observability) => {
+          const consumer = eventStore.consumer({ scheduler, observability });
+          consumer.reactor<GuestStayEvent>({
+            processorId,
+            stopAfter: (event) =>
+              event.metadata.globalPosition === lastEventGlobalPosition,
+            eachMessage: () => {},
+          });
+          return consumer;
+        })
+          .when((consumer) => scheduler.advanceUntil(consumer.start()))
+          .then(({ spans }) => {
+            spans
+              .hasSingleSpanNamed(EmmettSpans.processor.start.operation)
+              .hasParentSpanNamed(EmmettSpans.consumer.start.operation);
+            spans.hasSingleSpanNamed(EmmettSpans.processor.stop.operation);
+            spans
+              .hasSingleSpanNamed(EmmettSpans.processor.close.operation)
+              .hasParentSpanNamed(EmmettSpans.consumer.close.operation);
           });
       },
     );
