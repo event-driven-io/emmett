@@ -834,7 +834,7 @@ describe('processor start observability', () => {
       );
   });
 
-  it('a second start while active is recorded on its start span and opens no new processing', async () => {
+  it('a second start while active is a no-op and opens no second start span', async () => {
     await given((config) =>
       reactor({
         processorId: 'orders',
@@ -849,16 +849,11 @@ describe('processor start observability', () => {
       })
       .then(({ result: position, spans }) => {
         assertDeepEqual(undefined, position);
-        spans.haveSpansNamed(S.start.operation).hasCount(2);
         spans
-          .hasSingleSpanNamed(S.start.operation, {
-            attributes: { [A.processor.start.result]: 'already_active' },
-          })
-          .hasAttributes(processorIds)
-          .noLogs();
-        spans
-          .hasSingleSpanNamed(S.start.operation, {
-            attributes: { [A.processor.start.result]: 'started' },
+          .hasSingleSpanNamed(S.start.operation)
+          .hasAttributes({
+            ...processorIds,
+            [A.processor.start.result]: 'started',
           })
           .logged('info', 'emmett.processor.start.completed');
       });
@@ -1064,7 +1059,7 @@ describe('processor close observability', () => {
       });
   });
 
-  it('the lock is released in a release_lock span under the stop span beneath the close span, before onClose runs', async () => {
+  it('the lock is released in a release_lock span under the stop span before close and onClose run', async () => {
     const steps: string[] = [];
 
     await given((config) =>
@@ -1095,9 +1090,8 @@ describe('processor close observability', () => {
       .when((reactor) => reactor.start({}))
       .then(({ spans }) => {
         assertDeepEqual(['release', 'onClose'], steps);
-        spans
-          .hasSingleSpanNamed(S.stop.operation)
-          .hasParentSpanNamed(S.close.operation);
+        spans.hasSingleSpanNamed(S.stop.operation);
+        spans.hasSingleSpanNamed(S.close.operation);
         spans
           .hasSingleSpanNamed(S.lock.release.operation)
           .hasParentSpanNamed(S.stop.operation)

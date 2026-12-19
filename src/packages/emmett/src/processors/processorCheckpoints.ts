@@ -151,6 +151,7 @@ export const processorCheckpoints = <
     context: HandlerContext,
     partialContext: PartialHandlerContext<HandlerContext>,
   ): Promise<LoadedStartPosition> => {
+    partialContext.signal?.throwIfAborted();
     const persisted = await read(scope, context, partialContext, true);
     const initial = initialPosition(persisted, startFrom);
     stored = persisted;

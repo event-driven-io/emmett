@@ -15,7 +15,6 @@ const lifecycleMachine = (handlers: {
   ) => Promise<string | undefined> | string | undefined;
   stop?: () => Promise<void> | void;
   close?: () => Promise<void> | void;
-  onAlreadyRunning?: () => void;
 }) =>
   stateMachine<LifecycleStatus, LifecycleEvent>({
     initial: 'stopped',
@@ -33,14 +32,14 @@ const lifecycleMachine = (handlers: {
         catch: 'stopping',
         on: {
           stop: 'stopping',
+          close: ['stopping', 'closing'],
         },
       },
       running: {
         on: {
-          start: handlers.onAlreadyRunning
-            ? { to: 'running', run: () => handlers.onAlreadyRunning!() }
-            : 'running',
+          start: 'running',
           stop: 'stopping',
+          close: ['stopping', 'closing'],
         },
       },
       stopping: {
@@ -166,10 +165,9 @@ void describe('stateMachine', () => {
     assertEqual('closed', machine.status);
   });
 
-  void it('treats same-state edges as no-ops and runs optional self-edge handlers', async () => {
+  void it('treats same-state edges as no-ops', async () => {
     let startRuns = 0;
     let stopRuns = 0;
-    let alreadyRunningCalls = 0;
     const machine = lifecycleMachine({
       start: () => {
         startRuns++;
@@ -177,9 +175,6 @@ void describe('stateMachine', () => {
       },
       stop: () => {
         stopRuns++;
-      },
-      onAlreadyRunning: () => {
-        alreadyRunningCalls++;
       },
     });
 
@@ -191,7 +186,6 @@ void describe('stateMachine', () => {
 
     assertEqual(undefined, second);
     assertEqual(1, startRuns);
-    assertEqual(1, alreadyRunningCalls);
 
     await machine.send('stop');
     await machine.send('close');
@@ -599,6 +593,64 @@ void describe('stateMachine', () => {
 
     finishStop.resolve();
     await Promise.all([stopping, closing]);
+    assertEqual('closed', machine.status);
+  });
+
+  void it('steps through chained transition targets in order and combines errors across steps', async () => {
+    const stopError = new Error('stop failed');
+    const closeError = new Error('close failed');
+    const machine = lifecycleMachine({
+      stop: () => Promise.reject(stopError),
+      close: () => Promise.reject(closeError),
+    });
+
+    const observed: LifecycleStatus[] = [];
+    const collecting = (async () => {
+      for await (const status of machine.transitions()) {
+        observed.push(status);
+      }
+    })();
+
+    await machine.send('start');
+    await assertRejects(
+      machine.send('close'),
+      (error: unknown) =>
+        error instanceof AggregateError &&
+        error.errors.length === 2 &&
+        error.errors[0] === stopError &&
+        error.errors[1] === closeError,
+    );
+    await collecting;
+
+    assertDeepEqual(
+      ['starting', 'running', 'stopping', 'stopped', 'closing', 'closed'],
+      observed,
+    );
+    assertEqual('closed', machine.status);
+  });
+
+  void it('rejects start immediately during the stopping phase of a chained close', async () => {
+    const stopEntered = asyncAwaiter<void>();
+    const finishStop = asyncAwaiter<void>();
+    const machine = lifecycleMachine({
+      stop: async () => {
+        stopEntered.resolve();
+        await finishStop.wait;
+      },
+    });
+
+    await machine.send('start');
+
+    const closing = machine.send('close');
+    await stopEntered.wait;
+
+    await assertRejects(
+      machine.send('start'),
+      (error: unknown) => error instanceof EmmettError,
+    );
+
+    finishStop.resolve();
+    await closing;
     assertEqual('closed', machine.status);
   });
 });
