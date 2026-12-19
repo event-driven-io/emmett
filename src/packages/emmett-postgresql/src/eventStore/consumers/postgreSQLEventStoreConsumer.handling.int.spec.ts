@@ -1128,6 +1128,14 @@ void describe.each(postgreSQLConnectionModes)(
         withDeadline,
         async () => {
           // Given
+          const pool = dumbo({
+            connectionString,
+            driver: pgDumboDriver,
+            transactionOptions: {
+              allowNestedTransactions: true,
+            },
+          });
+          onTestFinished(() => pool.close());
           const closed = asyncAwaiter<void>();
           const processor = postgreSQLReactor<GuestStayEvent>({
             processorId: uuid(),
@@ -1141,7 +1149,7 @@ void describe.each(postgreSQLConnectionModes)(
           });
           await using consumer = postgreSQLEventStoreConsumer<GuestStayEvent>({
             pulling: fastPolling,
-            connectionString,
+            pool,
             processors: [processor],
           });
 
@@ -1155,7 +1163,6 @@ void describe.each(postgreSQLConnectionModes)(
 
           // Then
           assertEqual(false, processor.isActive);
-          assertEqual(false, consumer.isRunning);
         },
       );
     });

@@ -21,6 +21,7 @@ import {
   type AnyRecordedMessageMetadata,
   type BatchMessageHandlerResult,
   type CanHandle,
+  type DefaultRecord,
   type Event,
   type Message,
   type PartialHandlerContext,
@@ -35,6 +36,7 @@ import {
   getCheckpoint,
   ProcessorCheckpoint,
   wasMessageHandled,
+  type Checkpointer,
   type StoreProcessorCheckpointResult,
 } from './checkpoints';
 import { inMemoryCheckpointer } from './inMemoryProcessors';
@@ -132,18 +134,27 @@ export const reactor = <
   const retries = retryOptions.retries ?? defaultProcessorRetries;
   const upcast = options.messageOptions?.schema?.versioning?.upcast;
 
+  const explicitStartCheckpoint =
+    startFrom !== undefined && typeof startFrom !== 'string'
+      ? startFrom.lastCheckpoint
+      : null;
+
   const checkpointer =
     checkpointsOption === undefined
       ? undefined
-      : withCheckpointBehaviours(
-          checkpointsOption === 'DISABLED'
-            ? inMemoryCheckpointer<
-                MessageType,
-                MessageMetadataType,
-                HandlerContext
-              >()
-            : checkpointsOption,
-          behaviours,
+      : cachedCheckpointer(
+          tracedCheckpointer(
+            withCheckpointBehaviours(
+              checkpointsOption === 'DISABLED'
+                ? inMemoryCheckpointer<
+                    MessageType,
+                    MessageMetadataType,
+                    HandlerContext
+                  >()
+                : checkpointsOption,
+              behaviours,
+            ),
+          ),
         );
 
   const collector = processorCollector(processorObservability(options));
@@ -155,8 +166,6 @@ export const reactor = <
 
   let isInitiated = false;
   let currentCheckpoint: ProcessorCheckpoint | null = null;
-  let storedCheckpoint: ProcessorCheckpoint | null = null;
-  let needsCheckpointSync = false;
   let lastHandledCheckpoint: ProcessorCheckpoint | null = null;
   let lastHandledAt: Date | undefined = undefined;
 
@@ -184,9 +193,8 @@ export const reactor = <
 
   const resetCheckpoints = () => {
     progress.reset();
+    checkpointer?.invalidate();
     currentCheckpoint = null;
-    storedCheckpoint = null;
-    needsCheckpointSync = false;
     lastHandledCheckpoint = null;
     lastHandledAt = undefined;
   };
@@ -202,59 +210,14 @@ export const reactor = <
     scope: ObservabilityScope,
     context: HandlerContext,
     partialContext: PartialHandlerContext<HandlerContext>,
-    recordLastAttribute: boolean,
   ): Promise<ProcessorCheckpoint | null> => {
-    if (!checkpointer) return storedCheckpoint;
+    if (!checkpointer) return null;
 
-    return scope.scope(
-      EmmettSpans.processor.checkpoint.read,
-      async (readScope) => {
-        const { lastCheckpoint } = await checkpointer.read(
-          { processorId, partition, version },
-          { ...partialContext, ...context, observabilityScope: readScope },
-        );
-        if (recordLastAttribute && lastCheckpoint !== null) {
-          readScope.setAttributes(
-            { [EmmettAttributes.processor.checkpoint.last]: lastCheckpoint },
-            { target: 'currentSpan' },
-          );
-        }
-        return lastCheckpoint;
-      },
+    const { lastCheckpoint } = await checkpointer.read(
+      { processorId, partition, version },
+      { ...partialContext, ...context, observabilityScope: scope },
     );
-  };
-
-  const loadStartPosition = async (
-    scope: ObservabilityScope,
-    context: HandlerContext,
-    partialContext: PartialHandlerContext<HandlerContext>,
-  ) => {
-    partialContext.signal?.throwIfAborted();
-    const persisted = await readCheckpoint(
-      scope,
-      context,
-      partialContext,
-      true,
-    );
-    const initial = initialStartPosition(persisted, startFrom);
-    storedCheckpoint = persisted;
-    currentCheckpoint = initial.checkpoint;
-    needsCheckpointSync = false;
-    lastHandledCheckpoint = initial.checkpoint;
-    lastHandledAt = undefined;
-    return initial;
-  };
-
-  const syncCheckpoint = async (
-    scope: ObservabilityScope,
-    context: HandlerContext,
-    partialContext: PartialHandlerContext<HandlerContext>,
-  ): Promise<void> => {
-    if (!needsCheckpointSync || !checkpointer) return;
-    const latest = await readCheckpoint(scope, context, partialContext, false);
-    currentCheckpoint = latest;
-    storedCheckpoint = latest;
-    needsCheckpointSync = false;
+    return lastCheckpoint;
   };
 
   const lockLease = processorLockLease({
@@ -273,6 +236,7 @@ export const reactor = <
     scheduler,
     isActive,
     onLockLost: () => {
+      checkpointer?.invalidate();
       currentCheckpoint = null;
       if (lifecycle.status === 'running') {
         void lifecycle.send('stop').catch(() => {});
@@ -335,11 +299,17 @@ export const reactor = <
               );
             }
 
-            return loadStartPosition(
+            startSignal.throwIfAborted();
+            const persisted = await readCheckpoint(
               context.observabilityScope,
               context,
               startOptions,
             );
+            const initial = initialStartPosition(persisted, startFrom);
+            currentCheckpoint = initial.checkpoint;
+            lastHandledCheckpoint = initial.checkpoint;
+            lastHandledAt = undefined;
+            return initial;
           }, startOptions);
 
           startSignal.throwIfAborted();
@@ -619,96 +589,45 @@ export const reactor = <
       ? handleBatch(options.eachBatch)
       : handleEachMessage(options.eachMessage);
 
-  const commitCheckpoint = async (
-    result: BatchMessageHandlerResult,
-    aboveCheckpoint: RecordedMessage<MessageType, MessageMetadataType>[],
+  const storeCheckpoint = async (
+    message: RecordedMessage<MessageType, MessageMetadataType>,
+    stored: ProcessorCheckpoint | null,
     context: HandlerContext,
     scope: ObservabilityScope,
     attempt?: AttemptContext,
-  ): Promise<BatchMessageHandlerResult> => {
-    const checkpointMessage = (
-      result?.type === 'STOP'
-        ? result.lastSuccessfulMessage
-        : aboveCheckpoint[aboveCheckpoint.length - 1]
-    ) as RecordedMessage<MessageType, MessageMetadataType> | undefined;
-
-    if (checkpointMessage) {
-      if (!checkpointer) {
-        recordHandled(checkpointMessage);
-      } else {
-        let storeResult: StoreProcessorCheckpointResult;
-        try {
-          storeResult = await checkpointer.store(
-            {
-              processorId,
-              version,
-              message: checkpointMessage,
-              lastCheckpoint: storedCheckpoint,
-              partition,
-              processorInstanceId: lockOptions.lock?.processorInstanceId,
-            },
-            context,
-          );
-        } catch (err) {
-          needsCheckpointSync = true;
-          scope.log(
-            processorFailureLog(
-              EmmettSpans.processor.handle.operation,
-              'checkpoint storing failed',
-              err,
-              {
-                ...processorIds,
-                ...(currentCheckpoint !== null
-                  ? {
-                      [EmmettAttributes.processor.checkpoint.before]:
-                        currentCheckpoint,
-                    }
-                  : {}),
-              },
-              attempt?.willRetry(err) ? attempt.number : undefined,
-            ),
-          );
-          throw err;
-        }
-
-        if (storeResult.success) {
-          currentCheckpoint = storeResult.newCheckpoint;
-          storedCheckpoint = storeResult.newCheckpoint;
-          recordHandled(checkpointMessage);
-          if (lockLease.isAcquired) lockLease.scheduleRenewal();
-          scope.setAttributes({
-            [EmmettAttributes.processor.checkpoint.after]:
-              storeResult.newCheckpoint ?? undefined,
-          });
-        } else if (
-          storeResult.reason === 'TAKEN_OVER' ||
-          storeResult.reason === 'MISMATCH'
-        ) {
-          currentCheckpoint = null;
-          storedCheckpoint = null;
-          if (storeResult.reason === 'TAKEN_OVER') lockLease.markLost();
-          else lockLease.clearRenewal();
-          scope.setAttributes({ [EmmettAttributes.processor.result]: 'stop' });
-          return {
-            type: 'STOP',
-            reason: storeResult.reason,
-            error: new EmmettError(
-              storeResult.reason === 'TAKEN_OVER'
-                ? `Processor '${processorId}' lock was taken over by another instance`
-                : `Processor '${processorId}' checkpoint did not match stored checkpoint`,
-            ),
-          };
-        } else {
-          recordHandled(checkpointMessage);
-        }
-      }
+  ): Promise<StoreProcessorCheckpointResult> => {
+    try {
+      return await checkpointer!.store(
+        {
+          processorId,
+          version,
+          message,
+          lastCheckpoint: stored,
+          partition,
+          processorInstanceId: lockOptions.lock?.processorInstanceId,
+        },
+        context,
+      );
+    } catch (err) {
+      scope.log(
+        processorFailureLog(
+          EmmettSpans.processor.handle.operation,
+          'checkpoint storing failed',
+          err,
+          {
+            ...processorIds,
+            ...(currentCheckpoint !== null
+              ? {
+                  [EmmettAttributes.processor.checkpoint.before]:
+                    currentCheckpoint,
+                }
+              : {}),
+          },
+          attempt?.willRetry(err) ? attempt.number : undefined,
+        ),
+      );
+      throw err;
     }
-
-    scope.setAttributes({
-      [EmmettAttributes.processor.result]: result?.type.toLowerCase() ?? 'ack',
-    });
-
-    return result?.type === 'STOP' ? result : undefined;
   };
 
   const runAttempt = async (
@@ -719,7 +638,8 @@ export const reactor = <
   ): Promise<BatchMessageHandlerResult> => {
     const result = await processingScope(
       async (context): Promise<BatchMessageHandlerResult> => {
-        await syncCheckpoint(scope, context, partialContext);
+        const stored = await readCheckpoint(scope, context, partialContext);
+        currentCheckpoint = stored ?? explicitStartCheckpoint;
 
         const { aboveCheckpoint, unhandled } = filterMessages(messages, {
           checkpoint: currentCheckpoint,
@@ -741,13 +661,61 @@ export const reactor = <
           attempt,
         );
 
-        return commitCheckpoint(
-          batchResult,
-          aboveCheckpoint,
-          context,
-          scope,
-          attempt,
-        );
+        const checkpointMessage = (
+          batchResult?.type === 'STOP'
+            ? batchResult.lastSuccessfulMessage
+            : aboveCheckpoint[aboveCheckpoint.length - 1]
+        ) as RecordedMessage<MessageType, MessageMetadataType> | undefined;
+
+        if (checkpointMessage && checkpointer) {
+          const storeResult = await storeCheckpoint(
+            checkpointMessage,
+            stored,
+            context,
+            scope,
+            attempt,
+          );
+
+          if (
+            !storeResult.success &&
+            (storeResult.reason === 'TAKEN_OVER' ||
+              storeResult.reason === 'MISMATCH')
+          ) {
+            currentCheckpoint = null;
+            if (storeResult.reason === 'TAKEN_OVER') lockLease.markLost();
+            else lockLease.clearRenewal();
+            scope.setAttributes({
+              [EmmettAttributes.processor.result]: 'stop',
+            });
+            return {
+              type: 'STOP',
+              reason: storeResult.reason,
+              error: new EmmettError(
+                storeResult.reason === 'TAKEN_OVER'
+                  ? `Processor '${processorId}' lock was taken over by another instance`
+                  : `Processor '${processorId}' checkpoint did not match stored checkpoint`,
+              ),
+            };
+          }
+
+          if (storeResult.success) {
+            currentCheckpoint = storeResult.newCheckpoint;
+            if (lockLease.isAcquired) lockLease.scheduleRenewal();
+            scope.setAttributes({
+              [EmmettAttributes.processor.checkpoint.after]:
+                storeResult.newCheckpoint ?? undefined,
+            });
+          }
+        }
+
+        if (checkpointMessage) recordHandled(checkpointMessage);
+
+        scope.setAttributes({
+          [EmmettAttributes.processor.result]:
+            batchResult?.type.toLowerCase() ?? 'ack',
+        });
+
+        return batchResult?.type === 'STOP' ? batchResult : undefined;
       },
       { ...partialContext, observabilityScope: scope },
     );
@@ -765,7 +733,7 @@ export const reactor = <
 
     if (MessageProcessor.result.isError(result)) {
       currentCheckpoint = null;
-      needsCheckpointSync = checkpointer !== undefined;
+      checkpointer?.invalidate();
     }
 
     progress.notify();
@@ -964,6 +932,82 @@ export const projector = <
         },
       ),
   });
+};
+
+const tracedCheckpointer = <
+  MessageType extends Message,
+  MessageMetadataType extends AnyReadEventMetadata,
+  HandlerContext extends DefaultRecord,
+>(
+  inner: Checkpointer<MessageType, MessageMetadataType, HandlerContext>,
+): Checkpointer<MessageType, MessageMetadataType, HandlerContext> => ({
+  ...inner,
+  read: (options, context) => {
+    const scope = (context as { observabilityScope?: ObservabilityScope })
+      .observabilityScope;
+    if (!scope) return inner.read(options, context);
+
+    return scope.scope(
+      EmmettSpans.processor.checkpoint.read,
+      async (readScope) => {
+        const result = await inner.read(options, {
+          ...context,
+          observabilityScope: readScope,
+        });
+        if (result.lastCheckpoint !== null) {
+          readScope.setAttributes(
+            {
+              [EmmettAttributes.processor.checkpoint.last]:
+                result.lastCheckpoint,
+            },
+            { target: 'currentSpan' },
+          );
+        }
+        return result;
+      },
+    );
+  },
+});
+
+const cachedCheckpointer = <
+  MessageType extends Message,
+  MessageMetadataType extends AnyReadEventMetadata,
+  HandlerContext extends DefaultRecord,
+>(
+  inner: Checkpointer<MessageType, MessageMetadataType, HandlerContext>,
+): Checkpointer<MessageType, MessageMetadataType, HandlerContext> & {
+  invalidate: () => void;
+} => {
+  let cached: ProcessorCheckpoint | null | undefined = undefined;
+
+  return {
+    invalidate: () => {
+      cached = undefined;
+    },
+    read: async (options, context) => {
+      if (cached !== undefined) return { lastCheckpoint: cached };
+
+      const result = await inner.read(options, context);
+      cached = result.lastCheckpoint;
+      return result;
+    },
+    store: async (options, context) => {
+      try {
+        const result = await inner.store(options, context);
+        if (result.success) cached = result.newCheckpoint;
+        else if (result.reason === 'TAKEN_OVER' || result.reason === 'MISMATCH')
+          cached = undefined;
+        return result;
+      } catch (err) {
+        cached = undefined;
+        throw err;
+      }
+    },
+    reset: async (options, context) => {
+      cached = undefined;
+      return inner.reset(options, context);
+    },
+  };
 };
 
 const filterMessages = <
