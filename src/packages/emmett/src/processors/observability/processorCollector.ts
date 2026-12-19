@@ -91,6 +91,7 @@ export type ProcessorCollectorContext = {
   type: string;
   checkpoint: ProcessorCheckpoint | null;
   messageSource?: Pick<MessageSource, 'name' | 'partition'> | undefined;
+  retryAttempt?: number | undefined;
 };
 
 export type ProcessorLifecycleContext = {
@@ -247,6 +248,9 @@ export const processorCollector = (
             [A.processor.id]: context.processorId,
             [A.processor.type]: context.type,
             [A.message.type]: message.type,
+            ...(context.retryAttempt !== undefined
+              ? { [A.processor.retry.attempt]: context.retryAttempt }
+              : {}),
             ...(meta?.messageId !== undefined
               ? {
                   [A.message.id]: meta.messageId as string,
