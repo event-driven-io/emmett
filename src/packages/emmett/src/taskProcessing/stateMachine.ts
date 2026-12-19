@@ -302,6 +302,13 @@ export const stateMachine = <
     return result as Result;
   };
 
+  const isSelfTransition = (status: Status, event: Event): boolean => {
+    const transition = options.states[status].on?.[event];
+    if (transition === undefined) return false;
+    const targets = transitionTargets(transition);
+    return targets.length === 1 && targets[0] === status;
+  };
+
   const send = <Result = void>(
     event: Event,
     ...args: undefined extends Payload
@@ -313,6 +320,10 @@ export const stateMachine = <
     const tail = pending[pending.length - 1];
     if (tail?.event === event) {
       return tail.promise as Promise<Result>;
+    }
+
+    if (pending.length === 0 && isSelfTransition(current, event)) {
+      return Promise.resolve(undefined as Result);
     }
 
     if (!canEventuallyHandle(predicted, event)) {

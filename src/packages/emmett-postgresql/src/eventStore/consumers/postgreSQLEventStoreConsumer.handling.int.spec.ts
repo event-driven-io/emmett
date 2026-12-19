@@ -1128,13 +1128,6 @@ void describe.each(postgreSQLConnectionModes)(
         withDeadline,
         async () => {
           // Given
-          const pool = dumbo({
-            connectionString,
-            driver: pgDumboDriver,
-            transactionOptions: {
-              allowNestedTransactions: true,
-            },
-          });
           const closed = asyncAwaiter<void>();
           const processor = postgreSQLReactor<GuestStayEvent>({
             processorId: uuid(),
@@ -1146,20 +1139,23 @@ void describe.each(postgreSQLConnectionModes)(
               },
             },
           });
-
-          await processor.start({
-            execute: pool.execute,
-            session: { connectionOptions: { connectionString }, pool },
+          await using consumer = postgreSQLEventStoreConsumer<GuestStayEvent>({
+            pulling: fastPolling,
+            connectionString,
+            processors: [processor],
           });
+
+          const running = consumer.start();
+          await consumer.whenStarted();
 
           // When
           process.emit('SIGTERM');
           await closed.wait;
+          await running;
 
           // Then
           assertEqual(false, processor.isActive);
-
-          await pool?.close();
+          assertEqual(false, consumer.isRunning);
         },
       );
     });
@@ -1207,7 +1203,7 @@ void describe.each(postgreSQLConnectionModes)(
                 });
               spans
                 .hasSingleSpanNamed(EmmettSpans.processor.close.operation)
-                .hasParentSpanNamed(EmmettSpans.consumer.stop.operation)
+                .hasParentSpanNamed(EmmettSpans.consumer.close.operation)
                 .logged('info', 'emmett.processor.close.completed', {
                   attributes: {
                     [EmmettAttributes.processor.id]: processorId,
