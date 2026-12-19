@@ -362,8 +362,9 @@ void describe('EventStoreDB event store started consumer', () => {
           },
         ];
 
+        const processorId = uuid();
         const inMemoryProcessor = inMemoryProjector<ShoppingCartSummaryEvent>({
-          processorId: uuid(),
+          processorId,
           projection: shoppingCartsSummaryProjection,
           connectionOptions: { database },
           startFrom: 'CURRENT',
@@ -382,10 +383,18 @@ void describe('EventStoreDB event store started consumer', () => {
 
         await consumer.close();
 
+        const newInMemoryProcessor =
+          inMemoryProjector<ShoppingCartSummaryEvent>({
+            processorId,
+            projection: shoppingCartsSummaryProjection,
+            connectionOptions: { database },
+            startFrom: 'CURRENT',
+          });
+
         await using newConsumer = eventStoreDBEventStoreConsumer({
           pulling: fastPolling,
           connectionString,
-          processors: [inMemoryProcessor],
+          processors: [newInMemoryProcessor],
         });
 
         void newConsumer.start();
