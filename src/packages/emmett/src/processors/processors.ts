@@ -2,7 +2,6 @@ import {
   LogEvent,
   noopScope,
   type ObservabilityScope,
-  type TelemetryName,
 } from '@event-driven-io/almanac';
 import { EmmettError } from '../errors';
 import { upcastRecordedMessage } from '../eventStore';
@@ -78,13 +77,6 @@ type ProcessorStatus =
   'stopped' | 'starting' | 'running' | 'stopping' | 'closing' | 'closed';
 
 type ProcessorEvent = 'start' | 'stop' | 'close';
-
-type RecordedFailure = {
-  scope: ObservabilityScope;
-  operation: TelemetryName;
-  failure: string;
-  attributes: Record<string, unknown>;
-};
 
 /**
  * Builds a processor that calls `eachMessage` or `eachBatch` for the messages
@@ -169,6 +161,18 @@ export const reactor = <
   let currentCheckpoint: ProcessorCheckpoint | null = null;
   let lastHandledCheckpoint: ProcessorCheckpoint | null = null;
   let lastHandledAt: Date | undefined = undefined;
+  let failedStep:
+    | {
+        kind: 'message';
+        message: RecordedMessage<MessageType, MessageMetadataType>;
+        scope: ObservabilityScope;
+      }
+    | {
+        kind: 'batch';
+        messages: RecordedMessage<MessageType, MessageMetadataType>[];
+      }
+    | { kind: 'checkpoint' }
+    | undefined;
 
   const isActive = (): boolean => lifecycle.status === 'running';
 
@@ -464,7 +468,6 @@ export const reactor = <
     async (
       messages: RecordedMessage<MessageType, MessageMetadataType>[],
       context: HandlerContext,
-      { onFailure }: { onFailure: (failure: RecordedFailure) => void },
     ): Promise<BatchMessageHandlerResult> => {
       const stopIndex = stopAfter ? messages.findIndex(stopAfter) : -1;
       const toHandle =
@@ -481,16 +484,7 @@ export const reactor = <
             }
           : result;
       } catch (err) {
-        onFailure({
-          scope: context.observabilityScope,
-          operation: EmmettSpans.processor.handle.operation,
-          failure: 'batch handling failed',
-          attributes: batchFailureAttributes(
-            processorIds,
-            currentCheckpoint,
-            toHandle,
-          ),
-        });
+        failedStep = { kind: 'batch', messages: toHandle };
         throw err;
       }
     };
@@ -502,10 +496,7 @@ export const reactor = <
     ) => SingleMessageHandlerResult | Promise<SingleMessageHandlerResult>,
     message: RecordedMessage<MessageType, MessageMetadataType>,
     context: HandlerContext,
-    {
-      attempt,
-      onFailure,
-    }: { attempt: number; onFailure: (failure: RecordedFailure) => void },
+    attempt: number,
   ): Promise<SingleMessageHandlerResult> =>
     collector
       .startMessageScope(
@@ -514,16 +505,11 @@ export const reactor = <
           type,
           checkpoint: currentCheckpoint,
           messageSource: context.messageSource,
+          retryAttempt: retries > 0 ? attempt : undefined,
         },
         message,
         context.observabilityScope,
         async (messageScope) => {
-          if (retries > 0) {
-            messageScope.setAttributes(
-              { [EmmettAttributes.processor.retry.attempt]: attempt },
-              { target: 'currentSpan' },
-            );
-          }
           try {
             return await eachMessage(
               message,
@@ -533,16 +519,7 @@ export const reactor = <
               ),
             );
           } catch (err) {
-            onFailure({
-              scope: messageScope,
-              operation: EmmettSpans.processor.message.handle.operation,
-              failure: 'message handling failed',
-              attributes: messageFailureAttributes(
-                processorIds,
-                currentCheckpoint,
-                message,
-              ),
-            });
+            failedStep = { kind: 'message', message, scope: messageScope };
             throw err;
           }
         },
@@ -564,10 +541,7 @@ export const reactor = <
     async (
       messages: RecordedMessage<MessageType, MessageMetadataType>[],
       context: HandlerContext,
-      attemptOptions: {
-        attempt: number;
-        onFailure: (failure: RecordedFailure) => void;
-      },
+      attempt: number,
     ): Promise<BatchMessageHandlerResult> => {
       let result: BatchMessageHandlerResult = undefined;
 
@@ -577,7 +551,7 @@ export const reactor = <
           eachMessage,
           message,
           context,
-          attemptOptions,
+          attempt,
         );
 
         if (outcome?.type === 'STOP') {
@@ -612,10 +586,7 @@ export const reactor = <
     messages: RecordedMessage<MessageType, MessageMetadataType>[],
     partialContext: PartialHandlerContext<HandlerContext>,
     scope: ObservabilityScope,
-    attemptOptions: {
-      attempt: number;
-      onFailure: (failure: RecordedFailure) => void;
-    },
+    attempt: number,
   ): Promise<BatchMessageHandlerResult> => {
     const result = await processingScope(
       async (context): Promise<BatchMessageHandlerResult> => {
@@ -639,7 +610,7 @@ export const reactor = <
             ...(partialContext.signal ? { signal: partialContext.signal } : {}),
             observabilityScope: scope,
           },
-          attemptOptions,
+          attempt,
         );
 
         const checkpointMessage = (
@@ -663,20 +634,7 @@ export const reactor = <
               context,
             );
           } catch (err) {
-            attemptOptions.onFailure({
-              scope,
-              operation: EmmettSpans.processor.handle.operation,
-              failure: 'checkpoint storing failed',
-              attributes: {
-                ...processorIds,
-                ...(currentCheckpoint !== null
-                  ? {
-                      [EmmettAttributes.processor.checkpoint.before]:
-                        currentCheckpoint,
-                    }
-                  : {}),
-              },
-            });
+            failedStep = { kind: 'checkpoint' };
             throw err;
           }
 
@@ -744,17 +702,60 @@ export const reactor = <
     partialContext: PartialHandlerContext<HandlerContext>,
     scope: ObservabilityScope,
   ): Promise<BatchMessageHandlerResult> => {
-    let lastFailure: RecordedFailure | undefined;
+    let checkpointBeforeFailure: ProcessorCheckpoint | null = null;
     let stoppedResult: BatchMessageHandlerResult = undefined;
 
     const logFailure = (error: unknown, retryAttempt?: number) => {
-      if (!lastFailure) return;
-      lastFailure.scope.log(
+      if (!failedStep) return;
+
+      if (failedStep.kind === 'message') {
+        failedStep.scope.log(
+          processorFailureLog(
+            EmmettSpans.processor.message.handle.operation,
+            'message handling failed',
+            error,
+            messageFailureAttributes(
+              processorIds,
+              checkpointBeforeFailure,
+              failedStep.message,
+            ),
+            retryAttempt,
+          ),
+        );
+        return;
+      }
+
+      if (failedStep.kind === 'batch') {
+        scope.log(
+          processorFailureLog(
+            EmmettSpans.processor.handle.operation,
+            'batch handling failed',
+            error,
+            batchFailureAttributes(
+              processorIds,
+              checkpointBeforeFailure,
+              failedStep.messages,
+            ),
+            retryAttempt,
+          ),
+        );
+        return;
+      }
+
+      scope.log(
         processorFailureLog(
-          lastFailure.operation,
-          lastFailure.failure,
+          EmmettSpans.processor.handle.operation,
+          'checkpoint storing failed',
           error,
-          lastFailure.attributes,
+          {
+            ...processorIds,
+            ...(checkpointBeforeFailure !== null
+              ? {
+                  [EmmettAttributes.processor.checkpoint.before]:
+                    checkpointBeforeFailure,
+                }
+              : {}),
+          },
           retryAttempt,
         ),
       );
@@ -765,16 +766,17 @@ export const reactor = <
         async (attempt) => {
           if (!isActive()) return undefined;
 
-          lastFailure = undefined;
+          failedStep = undefined;
+          checkpointBeforeFailure = null;
           stoppedResult = undefined;
 
           try {
-            const result = await runAttempt(messages, partialContext, scope, {
+            const result = await runAttempt(
+              messages,
+              partialContext,
+              scope,
               attempt,
-              onFailure: (failure) => {
-                lastFailure = failure;
-              },
-            });
+            );
 
             if (MessageProcessor.result.isError(result)) {
               stoppedResult = result;
@@ -783,6 +785,7 @@ export const reactor = <
 
             return result;
           } catch (error) {
+            checkpointBeforeFailure = currentCheckpoint;
             currentCheckpoint = null;
             checkpointer?.invalidate();
             throw error;
