@@ -5,12 +5,14 @@ import {
   assertDeepEqual,
   assertEqual,
   assertFalse,
+  assertRejects,
   assertTrue,
 } from '../testing';
 import type { Event, ReadEventMetadata, RecordedMessage } from '../typing';
 import { asyncAwaiter } from '../utils';
 import {
   bigIntProcessorCheckpoint,
+  cachedCheckpointer,
   ProcessorCheckpoint,
   type Checkpointer,
 } from './checkpoints';
@@ -414,5 +416,129 @@ void describe('Checkpointer.reset', () => {
     );
 
     await restartedProcessor.close({});
+  });
+});
+
+void describe('cachedCheckpointer', () => {
+  void it('serves subsequent reads from cache and updates the cache on successful store', async () => {
+    const inner = inMemoryCheckpointer<TestEvent, TestMetadata>({
+      database: getInMemoryDatabase(),
+    });
+    let reads = 0;
+    const wrapped = cachedCheckpointer<TestEvent, TestMetadata>({
+      ...inner,
+      read: (options, context) => {
+        reads++;
+        return inner.read(options, context);
+      },
+    });
+    const processorId = uuid();
+    const m1 = recordedEvent(1);
+
+    assertDeepEqual(
+      { lastCheckpoint: null },
+      await wrapped.read({ processorId }, {}),
+    );
+    assertDeepEqual(
+      { lastCheckpoint: null },
+      await wrapped.read({ processorId }, {}),
+    );
+    assertEqual(1, reads);
+
+    await wrapped.store(
+      { processorId, version: 1, message: m1, lastCheckpoint: null },
+      {},
+    );
+
+    assertDeepEqual(
+      { lastCheckpoint: m1.metadata.checkpoint },
+      await wrapped.read({ processorId }, {}),
+    );
+    assertEqual(1, reads);
+  });
+
+  void it('reads from the underlying checkpointer again after invalidate or reset', async () => {
+    const inner = inMemoryCheckpointer<TestEvent, TestMetadata>({
+      database: getInMemoryDatabase(),
+    });
+    let reads = 0;
+    const wrapped = cachedCheckpointer<TestEvent, TestMetadata>({
+      ...inner,
+      read: (options, context) => {
+        reads++;
+        return inner.read(options, context);
+      },
+    });
+    const processorId = uuid();
+
+    await wrapped.read({ processorId }, {});
+    wrapped.invalidate();
+    await wrapped.read({ processorId }, {});
+    assertEqual(2, reads);
+
+    await wrapped.reset({ processorId }, {});
+    await wrapped.read({ processorId }, {});
+    assertEqual(3, reads);
+  });
+
+  void it.each(['TAKEN_OVER', 'MISMATCH'] as const)(
+    'invalidates the cache when store fails with %s',
+    async (reason) => {
+      let reads = 0;
+      const wrapped = cachedCheckpointer<TestEvent, TestMetadata>({
+        read: () => {
+          reads++;
+          return Promise.resolve({ lastCheckpoint: null });
+        },
+        store: () => Promise.resolve({ success: false, reason }),
+        reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
+      });
+      const processorId = uuid();
+
+      await wrapped.read({ processorId }, {});
+      await wrapped.store(
+        {
+          processorId,
+          version: 1,
+          message: recordedEvent(1),
+          lastCheckpoint: null,
+        },
+        {},
+      );
+      await wrapped.read({ processorId }, {});
+
+      assertEqual(2, reads);
+    },
+  );
+
+  void it('invalidates the cache when store throws', async () => {
+    let reads = 0;
+    const wrapped = cachedCheckpointer<TestEvent, TestMetadata>({
+      read: () => {
+        reads++;
+        return Promise.resolve({ lastCheckpoint: null });
+      },
+      store: () => Promise.reject(new Error('db failed')),
+      reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
+    });
+    const processorId = uuid();
+
+    await wrapped.read({ processorId }, {});
+    await assertRejects(
+      wrapped.store(
+        {
+          processorId,
+          version: 1,
+          message: recordedEvent(1),
+          lastCheckpoint: null,
+        },
+        {},
+      ),
+      (error: unknown) =>
+        error instanceof Error && error.message === 'db failed',
+    );
+    await wrapped.read({ processorId }, {});
+
+    assertEqual(2, reads);
   });
 });
