@@ -46,7 +46,7 @@ export const wasMessageHandled = <
 };
 
 const skippingHandledMessages = <
-  MessageType extends AnyMessage,
+  MessageType extends Message,
   MessageMetadataType extends AnyReadEventMetadata,
 >(
   messages: RecordedMessage<MessageType, MessageMetadataType>[],
@@ -92,46 +92,6 @@ export type StoreCheckpointOutcome =
   | { status: 'unchanged' }
   | { status: 'stopped'; reason: 'TAKEN_OVER' | 'MISMATCH' };
 
-export type ProcessorCheckpoints<
-  MessageType extends Message,
-  MessageMetadataType extends AnyReadEventMetadata,
-  HandlerContext extends AnyMessageHandlerContext,
-> = {
-  readonly current: ProcessorCheckpoint | null;
-  readonly lastHandled: ProcessorCheckpoint | null;
-  readonly lastHandledAge: (nowMs: number) => number | undefined;
-  readonly filterUnhandled: (
-    messages: RecordedMessage<MessageType, MessageMetadataType>[],
-  ) => RecordedMessage<MessageType, MessageMetadataType>[];
-  readonly readAndResolveStart: (
-    startFrom: MessageProcessorStartFrom | undefined,
-    context: HandlerContext,
-    startOptions: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
-    checkAborted: () => void,
-  ) => Promise<ResolvedStartPosition>;
-  readonly reload: (
-    partialContext: PartialHandlerContext<HandlerContext>,
-    scope: ObservabilityScope,
-  ) => Promise<void>;
-  readonly recordAndStore: (
-    checkpointMessage:
-      RecordedMessage<MessageType, MessageMetadataType> | undefined,
-    context: HandlerContext,
-    processorInstanceId: string | undefined,
-    scope: ObservabilityScope,
-  ) => Promise<StoreCheckpointOutcome>;
-  readonly invalidate: () => void;
-  readonly invalidateStored: () => void;
-  readonly reset: () => void;
-  readonly notifyWaiters: () => void;
-  readonly rejectWaiters: (action: 'stopped' | 'closed') => void;
-  readonly whenProcessed: (
-    target: ProcessorCheckpoint,
-    isClosed: boolean,
-    timeout?: number,
-  ) => Promise<void>;
-};
-
 export const processorCheckpoints = <
   MessageType extends Message,
   MessageMetadataType extends AnyReadEventMetadata,
@@ -145,7 +105,7 @@ export const processorCheckpoints = <
     Checkpointer<MessageType, MessageMetadataType, HandlerContext> | undefined;
   processingScope: MessageProcessingScope<HandlerContext>;
   scheduler: Scheduler;
-}): ProcessorCheckpoints<MessageType, MessageMetadataType, HandlerContext> => {
+}) => {
   const {
     processorId,
     instanceId,
@@ -178,6 +138,32 @@ export const processorCheckpoints = <
       `Processor ${processorId} with instance id ${instanceId} was ${action} before reaching checkpoint ${checkpoint} (last processed checkpoint: ${current ?? 'none'})`,
     );
 
+  const readStored = async (
+    scope: ObservabilityScope,
+    context: HandlerContext,
+    partialContext: PartialHandlerContext<HandlerContext>,
+    recordLastAttribute: boolean,
+  ): Promise<ProcessorCheckpoint | null> => {
+    if (!checkpointer) return stored;
+
+    return scope.scope(
+      EmmettSpans.processor.checkpoint.read,
+      async (readScope) => {
+        const { lastCheckpoint } = await checkpointer.read(
+          { processorId, partition, version },
+          { ...partialContext, ...context, observabilityScope: readScope },
+        );
+        if (recordLastAttribute && lastCheckpoint !== null) {
+          readScope.setAttributes(
+            { [EmmettAttributes.processor.checkpoint.last]: lastCheckpoint },
+            { target: 'currentSpan' },
+          );
+        }
+        return lastCheckpoint;
+      },
+    );
+  };
+
   return {
     get current() {
       return current;
@@ -185,45 +171,30 @@ export const processorCheckpoints = <
     get lastHandled() {
       return lastHandled;
     },
-    lastHandledAge: (nowMs) =>
+    lastHandledAge: (nowMs: number): number | undefined =>
       lastHandledTimestamp !== undefined
         ? (nowMs - lastHandledTimestamp.getTime()) / 1000
         : undefined,
-    filterUnhandled: (messages) =>
+    filterUnhandled: (
+      messages: RecordedMessage<MessageType, MessageMetadataType>[],
+    ) =>
       checkpointer
         ? skippingHandledMessages(messages, current)
         : messages.filter((message) => !wasMessageHandled(message, current)),
     readAndResolveStart: async (
-      startFrom,
-      context,
-      startOptions,
-      checkAborted,
-    ) => {
-      if (checkpointer) {
-        stored = await context.observabilityScope.scope(
-          EmmettSpans.processor.checkpoint.read,
-          async (readScope) => {
-            const { lastCheckpoint } = await checkpointer.read(
-              { processorId, partition, version },
-              {
-                ...startOptions,
-                ...context,
-                observabilityScope: readScope,
-              },
-            );
-            if (lastCheckpoint !== null) {
-              readScope.setAttributes(
-                {
-                  [EmmettAttributes.processor.checkpoint.last]: lastCheckpoint,
-                },
-                { target: 'currentSpan' },
-              );
-            }
-            return lastCheckpoint;
-          },
-        );
-      }
-
+      startFrom: MessageProcessorStartFrom | undefined,
+      context: HandlerContext,
+      startOptions: WithObservabilityScope<
+        PartialHandlerContext<HandlerContext>
+      >,
+      checkAborted: () => void,
+    ): Promise<ResolvedStartPosition> => {
+      stored = await readStored(
+        context.observabilityScope,
+        context,
+        startOptions,
+        true,
+      );
       checkAborted();
 
       current = stored;
@@ -248,58 +219,47 @@ export const processorCheckpoints = <
         };
       }
 
-      if (startFrom === 'BEGINNING' || startFrom === 'END') {
-        return {
-          position: startFrom,
-          startFromKind: startFrom,
-          checkpoint: null,
-        };
-      }
-
-      return {
-        position: 'BEGINNING',
-        startFromKind: 'BEGINNING',
-        checkpoint: null,
-      };
+      const resolved = startFrom === 'END' ? 'END' : 'BEGINNING';
+      return { position: resolved, startFromKind: resolved, checkpoint: null };
     },
-    reload: async (partialContext, scope) => {
+    reload: async (
+      partialContext: PartialHandlerContext<HandlerContext>,
+      scope: ObservabilityScope,
+    ): Promise<void> => {
       if (!checkpointer) return;
 
       await processingScope(
         async (context) => {
-          const { lastCheckpoint } = await scope.scope(
-            EmmettSpans.processor.checkpoint.read,
-            (readScope) =>
-              checkpointer.read(
-                { processorId, partition, version },
-                {
-                  ...partialContext,
-                  ...context,
-                  observabilityScope: readScope,
-                },
-              ),
+          const latest = await readStored(
+            scope,
+            context,
+            partialContext,
+            false,
           );
-          current = lastCheckpoint;
-          stored = lastCheckpoint;
+          current = latest;
+          stored = latest;
         },
         { ...partialContext, observabilityScope: scope },
       );
     },
     recordAndStore: async (
-      checkpointMessage,
-      context,
-      processorInstanceId,
-      scope,
-    ) => {
+      checkpointMessage:
+        RecordedMessage<MessageType, MessageMetadataType> | undefined,
+      context: HandlerContext,
+      processorInstanceId: string | undefined,
+      scope: ObservabilityScope,
+    ): Promise<StoreCheckpointOutcome> => {
       if (!checkpointMessage) return { status: 'unchanged' };
 
-      const previousHandled = lastHandled;
-      const previousTimestamp = lastHandledTimestamp;
+      const recordHandled = () => {
+        lastHandled = getCheckpoint(checkpointMessage) ?? lastHandled;
+        lastHandledTimestamp = checkpointMessage.metadata.timestamp;
+      };
 
-      lastHandled = getCheckpoint(checkpointMessage) ?? lastHandled;
-      lastHandledTimestamp = checkpointMessage.metadata.timestamp;
-
-      if (!checkpointer) return { status: 'unchanged' };
+      if (!checkpointer) {
+        recordHandled();
+        return { status: 'unchanged' };
+      }
 
       const storeResult: StoreProcessorCheckpointResult =
         await checkpointer.store(
@@ -317,6 +277,7 @@ export const processorCheckpoints = <
       if (storeResult.success) {
         current = storeResult.newCheckpoint;
         stored = storeResult.newCheckpoint;
+        recordHandled();
         scope.setAttributes({
           [EmmettAttributes.processor.checkpoint.after]:
             storeResult.newCheckpoint ?? undefined,
@@ -328,19 +289,16 @@ export const processorCheckpoints = <
         storeResult.reason === 'TAKEN_OVER' ||
         storeResult.reason === 'MISMATCH'
       ) {
-        lastHandled = previousHandled;
-        lastHandledTimestamp = previousTimestamp;
+        current = null;
+        stored = null;
         return { status: 'stopped', reason: storeResult.reason };
       }
 
+      recordHandled();
       return { status: 'unchanged' };
     },
     invalidate: () => {
       current = null;
-    },
-    invalidateStored: () => {
-      current = null;
-      stored = null;
     },
     reset: () => {
       current = null;
@@ -356,13 +314,17 @@ export const processorCheckpoints = <
         }
       }
     },
-    rejectWaiters: (action) => {
+    rejectWaiters: (action: 'stopped' | 'closed') => {
       for (const waiter of waiters) {
         waiters.delete(waiter);
         waiter.reject(stoppedError(waiter.target, action));
       }
     },
-    whenProcessed: (target, isClosed, timeout) => {
+    whenProcessed: (
+      target: ProcessorCheckpoint,
+      isClosed: boolean,
+      timeout?: number,
+    ): Promise<void> => {
       if (hasProcessed(target)) return Promise.resolve();
 
       if (isClosed) {
@@ -387,3 +349,11 @@ export const processorCheckpoints = <
     },
   };
 };
+
+export type ProcessorCheckpoints<
+  MessageType extends Message,
+  MessageMetadataType extends AnyReadEventMetadata,
+  HandlerContext extends AnyMessageHandlerContext,
+> = ReturnType<
+  typeof processorCheckpoints<MessageType, MessageMetadataType, HandlerContext>
+>;

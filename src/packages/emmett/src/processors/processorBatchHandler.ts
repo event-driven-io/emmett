@@ -37,9 +37,6 @@ import {
 
 const defaultProcessorRetries = 10;
 
-const retriesOf = (retryOptions: AsyncRetryOptions): number =>
-  retryOptions.retries ?? defaultProcessorRetries;
-
 type RetryDecision =
   'retry' | 'closed' | 'not_retryable' | 'attempts_exhausted';
 
@@ -123,7 +120,7 @@ export const processorBatchHandler = <
     onDeactivate,
   } = options;
 
-  const retries = retriesOf(retryOptions);
+  const retries = retryOptions.retries ?? defaultProcessorRetries;
   const isCustomBatch = 'eachBatch' in handler && !!handler.eachBatch;
   let currentAttempt: BatchAttempt | undefined;
 
@@ -288,30 +285,25 @@ export const processorBatchHandler = <
               reason: 'Error during message processing',
             }));
 
-          if (messageResult && messageResult.type === 'STOP') {
-            result = {
+          if (messageResult?.type === 'STOP') {
+            return {
               ...messageResult,
               lastSuccessfulMessage: messageResult.error
                 ? messages[i - 1]
                 : message,
             };
-            break;
           }
 
-          if (stopAfter && stopAfter(message)) {
-            result = {
+          if (stopAfter?.(message)) {
+            return {
               type: 'STOP',
               reason: 'Stop condition reached',
               lastSuccessfulMessage: message,
             };
-            break;
           }
 
-          if (messageResult && messageResult.type === 'SKIP') {
-            result = {
-              ...messageResult,
-              lastSuccessfulMessage: message,
-            };
+          if (messageResult?.type === 'SKIP') {
+            result = { ...messageResult, lastSuccessfulMessage: message };
           }
         }
 
@@ -334,19 +326,104 @@ export const processorBatchHandler = <
       )
       .filter((upcasted) => !canHandle || canHandle.includes(upcasted.type));
 
-    const stopMessageIndex =
+    const stopIndex =
       isCustomBatch && stopAfter ? upcastedMessages.findIndex(stopAfter) : -1;
-
-    const unhandledMessages =
-      stopMessageIndex !== -1
-        ? upcastedMessages.slice(0, stopMessageIndex + 1)
-        : upcastedMessages;
 
     return {
       messagesAboveCheckpoint,
-      unhandledMessages,
-      stopMessageIndex,
+      unhandledMessages:
+        stopIndex !== -1
+          ? upcastedMessages.slice(0, stopIndex + 1)
+          : upcastedMessages,
+      stopIndex,
     };
+  };
+
+  const handleInScope = async (
+    messages: RecordedMessage<MessageType, MessageMetadataType>[],
+    context: HandlerContext,
+    partialContext: PartialHandlerContext<HandlerContext>,
+    scope: ObservabilityScope,
+    onBatchError: (
+      batch: RecordedMessage<MessageType, MessageMetadataType>[],
+    ) => void,
+  ): Promise<BatchMessageHandlerResult> => {
+    const { messagesAboveCheckpoint, unhandledMessages, stopIndex } =
+      prepareMessages(messages);
+
+    let batchResult: BatchMessageHandlerResult;
+    try {
+      batchResult = await eachBatch(unhandledMessages, {
+        ...withSessionStoreBehaviours(context, behaviours),
+        ...(partialContext.messageSource
+          ? { messageSource: partialContext.messageSource }
+          : {}),
+        ...(partialContext.signal ? { signal: partialContext.signal } : {}),
+        observabilityScope: scope,
+      });
+    } catch (err) {
+      if (isCustomBatch) onBatchError(unhandledMessages);
+      throw err;
+    }
+
+    const processingResult: BatchMessageHandlerResult =
+      batchResult?.type === 'STOP'
+        ? batchResult
+        : stopIndex !== -1
+          ? {
+              type: 'STOP',
+              reason: 'Stop condition reached',
+              lastSuccessfulMessage: unhandledMessages[stopIndex],
+            }
+          : batchResult;
+
+    const isStop = processingResult?.type === 'STOP';
+    const checkpointMessage = (
+      isStop
+        ? processingResult.lastSuccessfulMessage
+        : messagesAboveCheckpoint[messagesAboveCheckpoint.length - 1]
+    ) as RecordedMessage<MessageType, MessageMetadataType> | undefined;
+
+    const storeOutcome = await checkpoints.recordAndStore(
+      checkpointMessage,
+      context,
+      lockOwnerInstanceId,
+      scope,
+    );
+
+    if (storeOutcome.status === 'stored' && lockLease.isAcquired) {
+      lockLease.scheduleRenewal();
+    }
+
+    if (storeOutcome.status === 'stopped') {
+      onDeactivate();
+      if (storeOutcome.reason === 'TAKEN_OVER') lockLease.markLost();
+      else lockLease.clearRenewal();
+
+      scope.setAttributes({ [EmmettAttributes.processor.result]: 'stop' });
+      return {
+        type: 'STOP',
+        reason: storeOutcome.reason,
+        error: new EmmettError(
+          storeOutcome.reason === 'TAKEN_OVER'
+            ? `Processor '${processorId}' lock was taken over by another instance`
+            : `Processor '${processorId}' checkpoint did not match stored checkpoint`,
+        ),
+      };
+    }
+
+    scope.setAttributes({
+      [EmmettAttributes.processor.result]:
+        processingResult?.type.toLowerCase() ?? 'ack',
+    });
+
+    if (isStop) {
+      onDeactivate();
+      lockLease.clearRenewal();
+      return processingResult;
+    }
+
+    return undefined;
   };
 
   const attemptBatch = async (
@@ -356,107 +433,25 @@ export const processorBatchHandler = <
   ): Promise<BatchMessageHandlerResult> => {
     let failedBatch:
       RecordedMessage<MessageType, MessageMetadataType>[] | undefined;
-    let checkpointStopReason: 'TAKEN_OVER' | 'MISMATCH' | null = null;
 
     try {
       const result = await processingScope(
-        async (context) => {
-          const {
-            messagesAboveCheckpoint,
-            unhandledMessages,
-            stopMessageIndex,
-          } = prepareMessages(messages);
-
-          let batchResult: BatchMessageHandlerResult;
-          try {
-            batchResult = await eachBatch(unhandledMessages, {
-              ...withSessionStoreBehaviours(context, behaviours),
-              ...(partialContext.messageSource
-                ? { messageSource: partialContext.messageSource }
-                : {}),
-              ...(partialContext.signal
-                ? { signal: partialContext.signal }
-                : {}),
-              observabilityScope: scope,
-            });
-          } catch (err) {
-            if (isCustomBatch) failedBatch = unhandledMessages;
-            throw err;
-          }
-
-          const messageProcessingResult: BatchMessageHandlerResult =
-            batchResult?.type === 'STOP'
-              ? batchResult
-              : stopMessageIndex !== -1
-                ? {
-                    type: 'STOP',
-                    reason: 'Stop condition reached',
-                    lastSuccessfulMessage: unhandledMessages[stopMessageIndex],
-                  }
-                : batchResult;
-
-          const isStop = messageProcessingResult?.type === 'STOP';
-          const checkpointMessage = (
-            isStop
-              ? messageProcessingResult.lastSuccessfulMessage
-              : messagesAboveCheckpoint[messagesAboveCheckpoint.length - 1]
-          ) as RecordedMessage<MessageType, MessageMetadataType> | undefined;
-
-          const storeOutcome = await checkpoints.recordAndStore(
-            checkpointMessage,
-            context,
-            lockOwnerInstanceId,
-            scope,
-          );
-
-          if (storeOutcome.status === 'stored' && lockLease.isAcquired) {
-            lockLease.scheduleRenewal();
-          }
-
-          if (storeOutcome.status === 'stopped') {
-            checkpointStopReason = storeOutcome.reason;
-            onDeactivate();
-            if (storeOutcome.reason === 'TAKEN_OVER') {
-              lockLease.markLost();
-            } else {
-              lockLease.clearRenewal();
-            }
-            scope.setAttributes({
-              [EmmettAttributes.processor.result]: 'stop',
-            });
-            return {
-              type: 'STOP' as const,
-              reason: storeOutcome.reason,
-              error: new EmmettError(
-                storeOutcome.reason === 'TAKEN_OVER'
-                  ? `Processor '${processorId}' lock was taken over by another instance`
-                  : `Processor '${processorId}' checkpoint did not match stored checkpoint`,
-              ),
-            };
-          }
-
-          scope.setAttributes({
-            [EmmettAttributes.processor.result]:
-              messageProcessingResult?.type.toLowerCase() ?? 'ack',
-          });
-
-          if (isStop) {
-            onDeactivate();
-            lockLease.clearRenewal();
-            return messageProcessingResult;
-          }
-
-          return undefined;
-        },
+        (context) =>
+          handleInScope(messages, context, partialContext, scope, (batch) => {
+            failedBatch = batch;
+          }),
         { ...partialContext, observabilityScope: scope },
       );
 
-      if (checkpointStopReason !== null) {
-        checkpoints.invalidateStored();
-        if (checkpointStopReason === 'TAKEN_OVER') {
+      if (
+        result?.type === 'STOP' &&
+        result.error !== undefined &&
+        (result.reason === 'TAKEN_OVER' || result.reason === 'MISMATCH')
+      ) {
+        if (result.reason === 'TAKEN_OVER') {
           await lockLease.notifyTakenOver(scope);
         }
-        return { type: 'STOP', reason: checkpointStopReason };
+        return { type: 'STOP', reason: result.reason };
       }
 
       if (MessageProcessor.result.isError(result)) {
