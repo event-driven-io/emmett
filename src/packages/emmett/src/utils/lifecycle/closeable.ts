@@ -1,4 +1,4 @@
-import { onShutdown, type ShutdownOptions } from './lifecycle';
+import { onShutdown, type ShutdownOptions } from './gracefulShutdown';
 
 /**
  * A resource that releases what it holds when it is closed.

@@ -31,7 +31,7 @@ import {
   type ReadEventMetadataWithGlobalPosition,
 } from '../typing';
 import { systemClock, type Clock } from '../utils/clock';
-import { asyncDisposable, type Closeable } from '../utils/closeable';
+import { asyncDisposable, type Closeable } from '../utils/lifecycle/closeable';
 import { tryPublishMessagesAfterCommit } from './afterCommit';
 import {
   inMemoryEventStoreConsumer,

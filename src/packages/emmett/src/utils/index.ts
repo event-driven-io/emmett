@@ -7,7 +7,7 @@ export {
   type FixedScheduler,
   type ScheduledTask,
 } from './scheduler';
-export * from './closeable';
+export * from './lifecycle/closeable';
 export * from './collections';
 export * from './deepEquals';
 export * from './isPlainObject';
