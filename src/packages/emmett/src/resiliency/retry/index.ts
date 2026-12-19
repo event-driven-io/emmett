@@ -1,7 +1,10 @@
 export {
   asyncRetry,
   NoRetries,
+  retryPolicy,
   type AsyncRetryContext,
   type AsyncRetryOptions,
-} from './retry';
-export { retryPolicy, type RetryPolicy } from './asyncRetry';
+  type AsyncRetryStopInfo,
+  type AsyncRetryStopReason,
+  type RetryPolicy,
+} from './asyncRetry';

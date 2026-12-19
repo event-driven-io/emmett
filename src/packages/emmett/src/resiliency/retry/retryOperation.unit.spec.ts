@@ -1,4 +1,4 @@
-import { describe, it } from 'vitest';
+import { describe, expectTypeOf, it } from 'vitest';
 import {
   assertDeepEqual,
   assertEqual,
@@ -352,5 +352,34 @@ void describe('retry operation reset', () => {
 
     assertDeepEqual([], operation.errors());
     assertEqual(null, operation.mainError());
+  });
+
+  void it('types the operation', () => {
+    const operationOptions: retry.OperationOptions = {
+      retries: 2,
+      factor: 1.5,
+      minTimeout: 2000,
+      maxTimeout: 4000,
+      randomize: false,
+      forever: false,
+      unref: false,
+      maxRetryTime: 4000,
+    };
+    const operation = retry.operation(operationOptions);
+
+    expectTypeOf(operation.errors()).toEqualTypeOf<Error[]>();
+    expectTypeOf(operation.mainError()).toEqualTypeOf<Error | null>();
+    operation.attempt((current) => {
+      expectTypeOf(current).toEqualTypeOf<number>();
+    });
+    operation.attempt((_current) => {}, { timeout: 10 });
+    operation.attempt((_current) => {}, { callback: () => {} });
+    expectTypeOf(operation.retry()).toEqualTypeOf<boolean>();
+    expectTypeOf(operation.retry(new Error())).toEqualTypeOf<boolean>();
+    operation.stop();
+    operation.reset();
+    expectTypeOf(operation.attempts()).toEqualTypeOf<number>();
+
+    retry.operation([2000, 3000, 4000]);
   });
 });

@@ -64,6 +64,11 @@ export interface RetryOperation {
   retry(err?: Error): boolean;
 
   /**
+   * Schedules the next attempt without recording an error, returning `false` when the retries or `maxRetryTime` have been reached.
+   */
+  scheduleNext(): boolean;
+
+  /**
    * Defines the function that is to be retried and executes it for the first time right away.
    *
    * @param fn The function that is to be retried. `currentAttempt` represents the number of attempts
@@ -126,6 +131,49 @@ export const retryOperation = (
     unref: boolean | undefined,
   ): ScheduledTask => scheduler.schedule(task, delayInMs, { unref });
 
+  const scheduleNext = (): boolean => {
+    if (operation._timeout) {
+      operation._timeout.cancel();
+    }
+
+    const currentTime = clock.now();
+    operation._operationStart ??= currentTime;
+    if (currentTime - operation._operationStart >= operation._maxRetryTime) {
+      return false;
+    }
+
+    let timeout = operation._timeouts.shift();
+    if (timeout === undefined) {
+      if (operation._cachedTimeouts) {
+        timeout = operation._cachedTimeouts.slice(-1)[0];
+      } else {
+        return false;
+      }
+    }
+
+    operation._timer = schedule(
+      () => {
+        operation._attempts++;
+
+        if (operation._operationTimeoutCb) {
+          operation._timeout = schedule(
+            () => {
+              operation._operationTimeoutCb!(operation._attempts);
+            },
+            operation._operationTimeout!,
+            operation._options.unref,
+          );
+        }
+
+        operation._fn!(operation._attempts);
+      },
+      timeout!,
+      operation._options.unref,
+    );
+
+    return true;
+  };
+
   const operation: RetryOperation = {
     _originalTimeouts: JSON.parse(JSON.stringify(timeouts)) as number[],
     _timeouts: timeouts,
@@ -159,6 +207,8 @@ export const retryOperation = (
       operation._cachedTimeouts = null;
     },
 
+    scheduleNext,
+
     retry: (err) => {
       if (operation._timeout) {
         operation._timeout.cancel();
@@ -169,10 +219,7 @@ export const retryOperation = (
       }
       const currentTime = clock.now();
       operation._operationStart ??= currentTime;
-      if (
-        err &&
-        currentTime - operation._operationStart >= operation._maxRetryTime
-      ) {
+      if (currentTime - operation._operationStart >= operation._maxRetryTime) {
         operation._errors.push(err);
         operation._errors.unshift(new Error('RetryOperation timeout occurred'));
         return false;
@@ -180,38 +227,11 @@ export const retryOperation = (
 
       operation._errors.push(err);
 
-      let timeout = operation._timeouts.shift();
-      if (timeout === undefined) {
-        if (operation._cachedTimeouts) {
-          // retry forever, only keep last error
-          operation._errors.splice(0, operation._errors.length - 1);
-          timeout = operation._cachedTimeouts.slice(-1)[0];
-        } else {
-          return false;
-        }
+      if (operation._timeouts.length === 0 && operation._cachedTimeouts) {
+        operation._errors.splice(0, operation._errors.length - 1);
       }
 
-      operation._timer = schedule(
-        () => {
-          operation._attempts++;
-
-          if (operation._operationTimeoutCb) {
-            operation._timeout = schedule(
-              () => {
-                operation._operationTimeoutCb!(operation._attempts);
-              },
-              operation._operationTimeout!,
-              operation._options.unref,
-            );
-          }
-
-          operation._fn!(operation._attempts);
-        },
-        timeout!,
-        operation._options.unref,
-      );
-
-      return true;
+      return scheduleNext();
     },
 
     attempt: (fn, timeoutOps) => {

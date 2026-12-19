@@ -1,8 +1,7 @@
 import { TransientError } from '../../errors';
 import { Clock } from '../../utils/clock';
 import { Scheduler } from '../../utils/scheduler';
-import { retryPolicy } from './asyncRetry';
-import type { AsyncRetryOptions } from './retry';
+import { retryPolicy, type AsyncRetryOptions } from './index';
 
 export const retryTimeline = () => {
   const clock = Clock.fixed(0);

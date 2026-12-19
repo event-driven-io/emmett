@@ -1,4 +1,4 @@
-import { describe, it } from 'vitest';
+import { describe, expectTypeOf, it } from 'vitest';
 import {
   assertDeepEqual,
   assertEqual,
@@ -72,5 +72,30 @@ describe('retry.timeouts', () => {
   it('testRetries', () => {
     const timeouts = retry.timeouts({ retries: 2 });
     assertEqual(timeouts.length, 2);
+  });
+
+  it('types the timeouts', () => {
+    const timeoutsOptions: retry.TimeoutsOptions = {
+      retries: 2,
+      factor: 1.5,
+      minTimeout: 2000,
+      maxTimeout: 4000,
+      randomize: false,
+    };
+    const createTimeoutOptions: retry.CreateTimeoutOptions = {
+      factor: 1.5,
+      minTimeout: 2000,
+      maxTimeout: 4000,
+      randomize: false,
+    };
+
+    expectTypeOf(retry.createTimeout).toBeCallableWith(4);
+    expectTypeOf(retry.createTimeout).returns.toEqualTypeOf<number>();
+    expectTypeOf(
+      retry.createTimeout(4, createTimeoutOptions),
+    ).toEqualTypeOf<number>();
+
+    expectTypeOf(retry.timeouts()).toEqualTypeOf<number[]>();
+    expectTypeOf(retry.timeouts(timeoutsOptions)).toEqualTypeOf<number[]>();
   });
 });
