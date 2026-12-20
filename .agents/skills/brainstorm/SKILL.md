@@ -18,6 +18,7 @@ Make every question self-contained so the user can answer it without re-reading 
 - Use a short, realistic code or runtime example when helpful; keep it straightforward and engineering-grounded, never cheesy or story-like.
 - Ask about one focused topic per message — do not bundle unrelated sub-questions into one numbered list.
 - Focus on real design choices and tradeoffs — do not over-scrutinize minor technical defaults when existing conventions already point to one clear answer.
+- Stay on observable behavior and public or persisted contracts — do not design internal helper mechanisms during Q&A. When handling rare misuse would add disproportionate complexity, offer documenting it as unsupported as an explicit option.
 - Never assume context from review IDs or internal labels (such as `Quality-6` or `Step 4`).
 
 Example of a bad question (no context, no "why", unexplained terms):

@@ -76,7 +76,7 @@ A list of implementation decisions and public API contracts that were made so a 
 - Modules and existing operations being extended or changed, and how existing invariants and backward/rolling-upgrade compatibility are preserved
 - Technical clarifications, architectural decisions, and specific interactions from research and discussions
 
-Include the agreed public API contracts (types, function signatures, message shapes, schemas, or key query patterns) and short usage snippets where they clarify how the API is called. Mention file paths only when they clarify context without swamping the text or overspecifying implementation layout. Do not include full implementation code.
+Include the agreed public API contracts (types, function signatures, message shapes, schemas, or key query patterns) and short usage snippets where they clarify how the API is called. Mention file paths only when they clarify context without swamping the text or overspecifying implementation layout. Do not prescribe internal implementation mechanisms that are neither public API nor persisted contracts, and do not include full implementation code.
 
 Example contract format:
 

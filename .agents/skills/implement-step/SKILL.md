@@ -19,6 +19,7 @@ You decide how the code is written. The spec decides behaviour, public API, stor
    - the step adds work each time an existing operation runs, such as an extra database query, and the spec does not allow it;
    - the step prescribes a branch that no test in this step can reach;
    - the step prescribes a hack, monkey-patching, a bolted-on layer violation, or duplicating an existing operation in a way that drops its invariants;
+   - implementing the step cleanly is not possible without fighting an existing abstraction, building parallel state around a primitive, duplicating an existing helper instead of extending it, or adding complexity out of proportion to the requirement;
    - the step breaks backward or rolling-upgrade compatibility without explicit approval in the spec;
    - the step contradicts the spec or the code.
 
@@ -27,7 +28,7 @@ You decide how the code is written. The spec decides behaviour, public API, stor
 ## While you implement
 
 - Work test-first: write the failing test, run it, see it fail for the expected reason, make it pass, then refactor.
-- Reuse existing concepts, operations, and layer boundaries instead of duplicating write paths or bolting logic onto the wrong layer. Stick to the spec's agreed public API contracts instead of adding undocumented internal flags or options to public factories to work around wiring across layers. Avoid monkey-patching, useless abstractions, overengineering, and oversimplification that drops guarantees (such as concurrency checks or backward/rolling-upgrade compatibility).
+- Reuse existing concepts, operations, and layer boundaries instead of duplicating write paths, copying helpers instead of extending them, or bolting parallel state and wrappers onto an existing abstraction. Stick to the spec's agreed public API contracts instead of adding undocumented internal flags or options to public factories to work around wiring across layers. Avoid monkey-patching, useless abstractions, overengineering, and oversimplification that drops guarantees (such as concurrency checks or backward/rolling-upgrade compatibility). If an agreed requirement forces disproportionate complexity while you implement, stop with `planNeedsChange` instead of piling on workarounds.
 - Keep tests focused on one behavior or cohesive scenario with separate Given, When, and Then sections (do not invoke operations under test inside assertion calls). Split unrelated scenarios into separate tests without duplicating identical setups just to separate tightly related assertions, and use parameterized cases (`it.each`) for parameter variants. Prefer adding tests to existing test suites unless they are too long or unfitting, and follow `AGENTS.md` testing rules and sibling test style.
 - Prefer deterministic test setups (injected clocks, signals/awaiters) over real timeouts or sleeps; use a short real timeout only when wall-clock scheduling itself cannot be avoided. Never use fake timers against real databases or external I/O, and do not use mocks, spies, or wrappers that assert internal calls instead of observable behavior.
 - A step is a full red-green cycle. Tests are green when it ends.
@@ -49,6 +50,7 @@ End with the outcome in this format:
 Outcome: done | doneWithDeviation | notDone | blocker | planNeedsChange
 Review: clean | findingsLeft | blocked | notRun
 Summary: <one or two sentences>
+Diff: <short git diff --stat summary of non-test files>
 Details: <required for every outcome except done>
 Checks: <each command you ran and whether it passed>
 ```

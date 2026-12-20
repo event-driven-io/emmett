@@ -42,15 +42,15 @@ Start each with a fresh context. Give it the file paths, the step number, the di
 
 - every place the diff breaks a rule in `AGENTS.md`;
 - every place it differs from local conventions and sibling tests in structure, error handling, or test design (monolithic multi-behavior tests, duplicated setups splitting tightly related assertions, invoking operations under test inside assertion calls instead of separating Given/When/Then, chaining parameter variants in one test instead of parameterized cases, unnecessary new test files when an existing suite fits, fake timers on I/O tests, unnecessary real timeouts, or mocks/spies);
-- bolted-on solutions that do not fit the existing design or layer boundaries;
-- not reusing existing concepts or primitives when possible;
-- useless abstractions and overengineering;
+- bolted-on solutions that do not fit the existing design or layer boundaries, including parallel state or wrappers built around an existing abstraction instead of expressing the behavior through it;
+- not reusing or extending existing concepts, helpers, or primitives when possible (flagging copied logic that belongs in a small extension to the existing module);
+- useless abstractions, overengineering, and disproportionate net line growth in existing modules relative to the behavior added (check `git diff --stat` of non-test files as a whole, not only line-by-line);
 - oversimplification that drops guarantees (such as concurrency checks or backward/rolling-upgrade compatibility across persisted formats, keys, migrations, and exports);
 - monkey-patching of globals, prototypes, or third-party modules.
 
 ### 3. Save the review
 
-Write both reports to `reviews/<timestamp>_step<n>_review.md`, with the timestamp as `YYYYMMDDTHHMMSS`, using the template below. Keep the two reports apart, without merging or reranking them. Tag each finding with where it belongs: `implementation` if the step and the spec are clear and the code does not follow them; `plan`, `spec` or `qa` if the code follows the step but the step is wrong, naming where the choice should have been made. Before tagging a finding `plan`, `spec` or `qa`, search `spec.md` and `qa.md` for the case. If either decides it, tag the finding `implementation` and quote that decision.
+Write both reports to `reviews/<timestamp>_step<n>_review.md`, with the timestamp as `YYYYMMDDTHHMMSS`, using the template below. Keep the two reports apart, without merging or reranking them. Tag each finding with where it belongs: `implementation` if the step and the spec are clear and the code does not follow them; `plan`, `spec` or `qa` if the code follows the step but the step is wrong, naming where the choice should have been made. Before tagging a finding `plan`, `spec` or `qa`, search `spec.md` and `qa.md` for the case. If either decides it, tag the finding `implementation` and quote that decision — unless the overengineering, parallel state, or awkwardness is caused by a requirement or internal mechanism prescribed in `spec.md` or `qa.md`, in which case tag the finding `spec` or `qa` (blocking the step) and explain the complexity cost so the user can simplify it instead of asking the implementer to pile on more workarounds.
 
 ### 4. Act on the findings
 
