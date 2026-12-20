@@ -200,8 +200,6 @@ export const reactor = <
     progress.reset();
     checkpointer?.invalidate();
     currentCheckpoint = null;
-    lastHandledCheckpoint = null;
-    lastHandledAt = undefined;
   };
 
   const recordHandled = (

@@ -1229,7 +1229,10 @@ void describe('Processors', () => {
       );
 
       await processor.stop({});
-      assertEqual(null, processor.lastHandledCheckpoint);
+      assertEqual(
+        bigIntProcessorCheckpoint(2n),
+        processor.lastHandledCheckpoint,
+      );
       await checkpointer.reset(
         { processorId, toPosition: bigIntProcessorCheckpoint(1n) },
         {},
@@ -1240,6 +1243,10 @@ void describe('Processors', () => {
       assertDeepEqual(
         { lastCheckpoint: bigIntProcessorCheckpoint(1n) },
         restarted,
+      );
+      assertEqual(
+        bigIntProcessorCheckpoint(1n),
+        processor.lastHandledCheckpoint,
       );
     });
 
@@ -2522,6 +2529,44 @@ void describe('Processors', () => {
         },
       );
       await processor.close({});
+    });
+
+    void it('keeps last handled checkpoint and message age after stopping on a failed batch', async () => {
+      const handledAt = new Date('2026-01-01T00:00:00.000Z');
+      const clock = Clock.fixed(handledAt.getTime() + 30_000);
+      await using processor = reactor<TestEvent, Metadata>({
+        processorId: uuid(),
+        clock,
+        retry: NoRetries,
+        eachMessage: (event) => {
+          if (event.metadata.globalPosition === 3n) {
+            throw new EmmettError('boom');
+          }
+        },
+      });
+
+      await processor.start({});
+      await processor.handle(
+        [
+          {
+            ...message(1),
+            metadata: { ...message(1).metadata, timestamp: handledAt },
+          },
+          {
+            ...message(2),
+            metadata: { ...message(2).metadata, timestamp: handledAt },
+          },
+        ],
+        {},
+      );
+      await processor.handle([message(3)], {});
+
+      assertEqual(false, processor.isActive);
+      assertEqual(
+        bigIntProcessorCheckpoint(2n),
+        processor.lastHandledCheckpoint,
+      );
+      assertEqual(30, processor.lastHandledMessageAge?.());
     });
   });
 
