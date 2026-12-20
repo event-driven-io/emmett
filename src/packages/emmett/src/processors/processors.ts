@@ -74,9 +74,16 @@ export { defaultProcessingMessageProcessingScope } from './sessionScope';
 const defaultProcessorRetries = 10;
 
 type ProcessorStatus =
-  'stopped' | 'starting' | 'running' | 'stopping' | 'closing' | 'closed';
+  | 'uninitialized'
+  | 'initializing'
+  | 'stopped'
+  | 'starting'
+  | 'running'
+  | 'stopping'
+  | 'closing'
+  | 'closed';
 
-type ProcessorEvent = 'start' | 'stop' | 'close';
+type ProcessorEvent = 'init' | 'start' | 'stop' | 'close';
 
 /**
  * Builds a processor that calls `eachMessage` or `eachBatch` for the messages
@@ -157,7 +164,6 @@ export const reactor = <
     [EmmettAttributes.processor.type]: type,
   };
 
-  let isInitiated = false;
   let currentCheckpoint: ProcessorCheckpoint | null = null;
   let lastHandledCheckpoint: ProcessorCheckpoint | null = null;
   let lastHandledAt: Date | undefined = undefined;
@@ -239,30 +245,17 @@ export const reactor = <
     scheduler,
     isActive,
     onLockLost: () => {
-      checkpointer?.invalidate();
-      currentCheckpoint = null;
-      if (lifecycle.status === 'running') {
-        void lifecycle.send('stop').catch(() => {});
-      }
+      void lifecycle.send('stop').catch(() => {});
     },
   });
 
-  const init = async (initOptions: ScopedOptions): Promise<void> => {
-    initOptions.signal?.throwIfAborted();
-    if (isInitiated) return;
-
-    if (hooks.onInit === undefined) {
-      isInitiated = true;
-      return;
+  const initProcessor = async (payload?: ScopedOptions): Promise<void> => {
+    if (hooks.onInit) {
+      await processingScope(
+        (context) => hooks.onInit!(context),
+        payload ?? scoped(),
+      );
     }
-
-    await processingScope(async (context) => {
-      await hooks.onInit!({
-        ...context,
-        ...(initOptions.signal ? { signal: initOptions.signal } : {}),
-      });
-      isInitiated = true;
-    }, initOptions);
   };
 
   const startProcessor = (
@@ -270,9 +263,6 @@ export const reactor = <
     signal: AbortSignal,
   ): Promise<CurrentMessageProcessorPosition | undefined> => {
     const callerOptions = payload ?? scoped();
-    const startSignal = callerOptions.signal
-      ? AbortSignal.any([callerOptions.signal, signal])
-      : signal;
 
     return collector.lifecycleScope(
       EmmettSpans.processor.start,
@@ -280,74 +270,65 @@ export const reactor = <
       async (startScope) => {
         const startOptions: ScopedOptions = {
           ...callerOptions,
-          signal: startSignal,
+          signal,
           observabilityScope: startScope,
         };
 
-        try {
-          await init(startOptions);
-          await lockLease.acquire(startScope, startOptions);
-          startSignal.throwIfAborted();
+        await lockLease.acquire(startScope, startOptions);
+        signal.throwIfAborted();
 
-          const initial = await processingScope(async (context) => {
-            if (hooks.onStart) {
-              await context.observabilityScope.scope(
-                EmmettSpans.processor.hooks.onStart,
-                (hookScope) =>
-                  hooks.onStart!({
-                    ...context,
-                    signal: startSignal,
-                    observabilityScope: hookScope,
-                  }),
-              );
-            }
-
-            startSignal.throwIfAborted();
-            const persisted = await readCheckpoint(
-              context.observabilityScope,
-              context,
-              startOptions,
+        const initial = await processingScope(async (context) => {
+          if (hooks.onStart) {
+            await context.observabilityScope.scope(
+              EmmettSpans.processor.hooks.onStart,
+              (hookScope) =>
+                hooks.onStart!({
+                  ...context,
+                  signal,
+                  observabilityScope: hookScope,
+                }),
             );
-            const initial = initialStartPosition(persisted, startFrom);
-            currentCheckpoint = initial.checkpoint;
-            lastHandledCheckpoint = initial.checkpoint;
-            lastHandledAt = undefined;
-            return initial;
-          }, startOptions);
+          }
 
-          startSignal.throwIfAborted();
+          signal.throwIfAborted();
+          const persisted = await readCheckpoint(
+            context.observabilityScope,
+            context,
+            startOptions,
+          );
+          const initial = initialStartPosition(persisted, startFrom);
+          currentCheckpoint = initial.checkpoint;
+          lastHandledCheckpoint = initial.checkpoint;
+          lastHandledAt = undefined;
+          return initial;
+        }, startOptions);
 
-          const startedAttributes = {
-            ...processorIds,
-            [EmmettAttributes.processor.start.from]: initial.kind,
-            ...(initial.checkpoint !== null
-              ? {
-                  [EmmettAttributes.processor.checkpoint.last]:
-                    initial.checkpoint,
-                }
-              : {}),
-          };
-          startScope.setAttributes(
-            {
-              ...startedAttributes,
-              [EmmettAttributes.processor.start.result]: 'started',
-            },
-            { target: 'currentSpan' },
-          );
-          startScope.log(
-            LogEvent.info(
-              `${EmmettSpans.processor.start.operation}.completed`,
-              {
-                body: 'Processor started',
-                attributes: { ...startedAttributes },
-              },
-            ),
-          );
-          return initial.position;
-        } catch (error) {
-          if (signal.aborted) return undefined;
-          throw error;
-        }
+        signal.throwIfAborted();
+
+        const startedAttributes = {
+          ...processorIds,
+          [EmmettAttributes.processor.start.from]: initial.kind,
+          ...(initial.checkpoint !== null
+            ? {
+                [EmmettAttributes.processor.checkpoint.last]:
+                  initial.checkpoint,
+              }
+            : {}),
+        };
+        startScope.setAttributes(
+          {
+            ...startedAttributes,
+            [EmmettAttributes.processor.start.result]: 'started',
+          },
+          { target: 'currentSpan' },
+        );
+        startScope.log(
+          LogEvent.info(`${EmmettSpans.processor.start.operation}.completed`, {
+            body: 'Processor started',
+            attributes: { ...startedAttributes },
+          }),
+        );
+        return initial.position;
       },
       callerOptions.observabilityScope,
     );
@@ -416,10 +397,28 @@ export const reactor = <
     ProcessorEvent,
     ScopedOptions | undefined
   >({
-    initial: 'stopped',
+    initial: 'uninitialized',
     states: {
+      uninitialized: {
+        on: {
+          init: 'initializing',
+          start: ['initializing', 'starting'],
+          stop: 'uninitialized',
+          close: 'closing',
+        },
+      },
+      initializing: {
+        run: initProcessor,
+        then: 'stopped',
+        catch: 'uninitialized',
+      },
       stopped: {
-        on: { start: 'starting', stop: 'stopped', close: 'closing' },
+        on: {
+          init: 'stopped',
+          start: 'starting',
+          stop: 'stopped',
+          close: 'closing',
+        },
       },
       starting: {
         run: startProcessor,
@@ -430,6 +429,7 @@ export const reactor = <
       running: {
         onEnter: () => lockLease.scheduleRenewal(),
         on: {
+          init: 'running',
           start: 'running',
           stop: 'stopping',
           close: ['stopping', 'closing'],
@@ -454,7 +454,13 @@ export const reactor = <
   const sendLifecycle = <Result = void>(
     event: ProcessorEvent,
     partialOptions?: PartialHandlerContext<HandlerContext>,
-  ): Promise<Result> => lifecycle.send<Result>(event, scoped(partialOptions));
+    signal?: AbortSignal,
+  ): Promise<Result> =>
+    lifecycle.send<Result>(
+      event,
+      scoped(partialOptions),
+      signal ? { abort: { signal } } : undefined,
+    );
 
   const handleBatch =
     (
@@ -825,11 +831,12 @@ export const reactor = <
     instanceId,
     type,
     canHandle,
-    init: (partialOptions) => init(scoped(partialOptions)),
+    init: (partialOptions) => sendLifecycle('init', partialOptions),
     start: (partialOptions) =>
       sendLifecycle<CurrentMessageProcessorPosition | undefined>(
         'start',
         partialOptions,
+        partialOptions?.signal,
       ),
     stop: (partialOptions) => sendLifecycle('stop', partialOptions),
     close: (partialOptions?: PartialHandlerContext<HandlerContext>) =>

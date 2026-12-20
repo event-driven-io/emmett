@@ -653,4 +653,149 @@ void describe('stateMachine', () => {
     await closing;
     assertEqual('closed', machine.status);
   });
+
+  void it('stops a chained transition when an earlier step catches into a different state than its then target', async () => {
+    const initError = new Error('init failed');
+    let startRuns = 0;
+    const machine = stateMachine<
+      'uninitialized' | 'initializing' | 'stopped' | 'starting' | 'running',
+      'init' | 'start'
+    >({
+      initial: 'uninitialized',
+      states: {
+        uninitialized: {
+          on: {
+            init: 'initializing',
+            start: ['initializing', 'starting'],
+          },
+        },
+        initializing: {
+          run: () => Promise.reject(initError),
+          then: 'stopped',
+          catch: 'uninitialized',
+        },
+        stopped: {
+          on: { start: 'starting' },
+        },
+        starting: {
+          run: () => {
+            startRuns++;
+          },
+          then: 'running',
+        },
+        running: {},
+      },
+    });
+
+    await assertRejects(
+      machine.send('start'),
+      (error: unknown) => error === initError,
+    );
+
+    assertEqual('uninitialized', machine.status);
+    assertEqual(0, startRuns);
+  });
+
+  void it('rejects immediately when send is called with an already aborted signal', async () => {
+    let startRuns = 0;
+    const machine = lifecycleMachine({
+      start: () => {
+        startRuns++;
+        return 'BEGINNING';
+      },
+    });
+    const controller = new AbortController();
+    controller.abort(new EmmettError('caller aborted'));
+
+    await assertRejects(
+      machine.send('start', undefined, {
+        abort: { signal: controller.signal },
+      }),
+      (error: unknown) =>
+        error instanceof EmmettError && error.message === 'caller aborted',
+    );
+
+    assertEqual('stopped', machine.status);
+    assertEqual(0, startRuns);
+  });
+
+  void it('cancels a queued event when its caller signal aborts before it starts', async () => {
+    const stopEntered = asyncAwaiter<void>();
+    const finishStop = asyncAwaiter<void>();
+    let startRuns = 0;
+    const machine = lifecycleMachine({
+      start: () => {
+        startRuns++;
+        return 'BEGINNING';
+      },
+      stop: async () => {
+        stopEntered.resolve();
+        await finishStop.wait;
+      },
+    });
+
+    await machine.send('start');
+
+    const stopping = machine.send('stop');
+    await stopEntered.wait;
+
+    const controller = new AbortController();
+    const restarting = machine.send('start', undefined, {
+      abort: { signal: controller.signal },
+    });
+
+    controller.abort(new EmmettError('cancelled while queued'));
+
+    await assertRejects(
+      restarting,
+      (error: unknown) =>
+        error instanceof EmmettError &&
+        error.message === 'cancelled while queued',
+    );
+
+    finishStop.resolve();
+    await stopping;
+
+    assertEqual('stopped', machine.status);
+    assertEqual(1, startRuns);
+  });
+
+  void it('aborts an active run when its caller signal aborts and runs catch cleanup before rejecting', async () => {
+    const startEntered = asyncAwaiter<void>();
+    const finishStart = asyncAwaiter<void>();
+    let observedAborted = false;
+    let stopRuns = 0;
+    const machine = lifecycleMachine({
+      start: async (signal) => {
+        startEntered.resolve();
+        await finishStart.wait;
+        observedAborted = signal.aborted;
+        signal.throwIfAborted();
+        return 'BEGINNING';
+      },
+      stop: () => {
+        stopRuns++;
+      },
+    });
+
+    const controller = new AbortController();
+    const starting = machine.send('start', undefined, {
+      abort: { signal: controller.signal },
+    });
+    await startEntered.wait;
+
+    controller.abort(new EmmettError('caller cancelled start'));
+    finishStart.resolve();
+
+    await assertRejects(
+      starting,
+      (error: unknown) =>
+        error instanceof EmmettError &&
+        error.message === 'caller cancelled start',
+    );
+
+    assertEqual(true, observedAborted);
+    assertEqual(1, stopRuns);
+    assertEqual('stopped', machine.status);
+  });
 });

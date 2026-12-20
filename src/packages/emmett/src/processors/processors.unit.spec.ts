@@ -767,6 +767,307 @@ void describe('Processors', () => {
       assertEqual(1, releaseCalls);
     });
 
+    void it('runs onInit once across repeated init calls and subsequent start', async () => {
+      let initCalls = 0;
+      let startCalls = 0;
+      await using processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        hooks: {
+          onInit: () => {
+            initCalls++;
+            return Promise.resolve();
+          },
+          onStart: () => {
+            startCalls++;
+            return Promise.resolve();
+          },
+        },
+      });
+
+      await processor.init();
+      await processor.init();
+      await processor.start();
+      await processor.init();
+
+      assertEqual(1, initCalls);
+      assertEqual(1, startCalls);
+      assertEqual(true, processor.isActive);
+    });
+
+    void it('shares one promise across concurrent init calls and runs onInit once', async () => {
+      const initEntered = asyncAwaiter<void>();
+      const finishInit = asyncAwaiter<void>();
+      let initCalls = 0;
+      await using processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        hooks: {
+          onInit: async () => {
+            initCalls++;
+            initEntered.resolve();
+            await finishInit.wait;
+          },
+        },
+      });
+
+      const firstInit = processor.init();
+      await initEntered.wait;
+      const secondInit = processor.init();
+
+      assertEqual(firstInit, secondInit);
+
+      finishInit.resolve();
+      await Promise.all([firstInit, secondInit]);
+
+      assertEqual(1, initCalls);
+    });
+
+    void it('queues start behind an in-progress init without running onInit again', async () => {
+      const initEntered = asyncAwaiter<void>();
+      const finishInit = asyncAwaiter<void>();
+      const order: string[] = [];
+      await using processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        hooks: {
+          onInit: async () => {
+            order.push('init-start');
+            initEntered.resolve();
+            await finishInit.wait;
+            order.push('init-end');
+          },
+          onStart: () => {
+            order.push('start');
+            return Promise.resolve();
+          },
+        },
+      });
+
+      const initializing = processor.init();
+      await initEntered.wait;
+      const starting = processor.start();
+
+      finishInit.resolve();
+      await Promise.all([initializing, starting]);
+
+      assertEqual(true, processor.isActive);
+      assertDeepEqual(['init-start', 'init-end', 'start'], order);
+    });
+
+    void it('does not acquire lock or run onStart when onInit fails during start and retries onInit next time', async () => {
+      const initError = new EmmettError('init failed');
+      let initCalls = 0;
+      let acquireCalls = 0;
+      let releaseCalls = 0;
+      let startCalls = 0;
+      await using processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        lock: {
+          lock: {
+            tryAcquire: () => {
+              acquireCalls++;
+              return Promise.resolve(true);
+            },
+            release: () => {
+              releaseCalls++;
+              return Promise.resolve();
+            },
+          },
+        },
+        hooks: {
+          onInit: () => {
+            initCalls++;
+            return initCalls === 1
+              ? Promise.reject(initError)
+              : Promise.resolve();
+          },
+          onStart: () => {
+            startCalls++;
+            return Promise.resolve();
+          },
+        },
+      });
+
+      await assertRejects(
+        processor.start(),
+        (error: unknown) => error === initError,
+      );
+
+      assertEqual(1, initCalls);
+      assertEqual(0, acquireCalls);
+      assertEqual(0, releaseCalls);
+      assertEqual(0, startCalls);
+      assertEqual(false, processor.isActive);
+
+      await processor.start();
+
+      assertEqual(2, initCalls);
+      assertEqual(1, acquireCalls);
+      assertEqual(1, startCalls);
+      assertEqual(true, processor.isActive);
+    });
+
+    void it('does not re-run onInit when a later start retries after onStart failed', async () => {
+      const startError = new EmmettError('start failed');
+      let initCalls = 0;
+      let startCalls = 0;
+      await using processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        hooks: {
+          onInit: () => {
+            initCalls++;
+            return Promise.resolve();
+          },
+          onStart: () => {
+            startCalls++;
+            return startCalls === 1
+              ? Promise.reject(startError)
+              : Promise.resolve();
+          },
+        },
+      });
+
+      await assertRejects(
+        processor.start(),
+        (error: unknown) => error === startError,
+      );
+      await processor.start();
+
+      assertEqual(1, initCalls);
+      assertEqual(2, startCalls);
+      assertEqual(true, processor.isActive);
+    });
+
+    void it('waits for an in-progress init to finish before stop resolves without re-running onInit on next start', async () => {
+      const initEntered = asyncAwaiter<void>();
+      const finishInit = asyncAwaiter<void>();
+      let initCalls = 0;
+      let startCalls = 0;
+      await using processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        hooks: {
+          onInit: async () => {
+            initCalls++;
+            initEntered.resolve();
+            await finishInit.wait;
+          },
+          onStart: () => {
+            startCalls++;
+            return Promise.resolve();
+          },
+        },
+      });
+
+      const initializing = processor.init();
+      await initEntered.wait;
+
+      let stopResolved = false;
+      const stopping = processor.stop().then(() => {
+        stopResolved = true;
+      });
+      await Promise.resolve();
+      assertEqual(false, stopResolved);
+
+      finishInit.resolve();
+      await Promise.all([initializing, stopping]);
+
+      assertEqual(true, stopResolved);
+      assertEqual(false, processor.isActive);
+
+      await processor.start();
+
+      assertEqual(1, initCalls);
+      assertEqual(1, startCalls);
+      assertEqual(true, processor.isActive);
+    });
+
+    void it('waits for an in-progress init to finish before closing, runs onClose, and rejects subsequent init with EmmettError', async () => {
+      const initEntered = asyncAwaiter<void>();
+      const finishInit = asyncAwaiter<void>();
+      const order: string[] = [];
+      const processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        hooks: {
+          onInit: async () => {
+            order.push('init-start');
+            initEntered.resolve();
+            await finishInit.wait;
+            order.push('init-end');
+          },
+          onClose: () => {
+            order.push('close');
+            return Promise.resolve();
+          },
+        },
+      });
+
+      const initializing = processor.init();
+      await initEntered.wait;
+
+      const closing = processor.close();
+      finishInit.resolve();
+      await Promise.all([initializing, closing]);
+
+      assertDeepEqual(['init-start', 'init-end', 'close'], order);
+      await assertRejects(
+        processor.init(),
+        (error: unknown) => error instanceof EmmettError,
+      );
+    });
+
+    void it('aborts start and releases the lock when the caller signal aborts during start', async () => {
+      const onStartEntered = asyncAwaiter<void>();
+      const finishOnStart = asyncAwaiter<void>();
+      let lockHeld = false;
+      let releaseCalls = 0;
+      await using processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        lock: {
+          lock: {
+            tryAcquire: () => {
+              lockHeld = true;
+              return Promise.resolve(true);
+            },
+            release: () => {
+              releaseCalls++;
+              lockHeld = false;
+              return Promise.resolve();
+            },
+          },
+        },
+        hooks: {
+          onStart: async () => {
+            onStartEntered.resolve();
+            await finishOnStart.wait;
+          },
+        },
+      });
+
+      const controller = new AbortController();
+      const starting = processor.start({ signal: controller.signal });
+      await onStartEntered.wait;
+
+      controller.abort(new EmmettError('caller aborted start'));
+      finishOnStart.resolve();
+
+      await assertRejects(
+        starting,
+        (error: unknown) =>
+          error instanceof EmmettError &&
+          error.message === 'caller aborted start',
+      );
+
+      assertEqual(false, processor.isActive);
+      assertEqual(false, lockHeld);
+      assertEqual(1, releaseCalls);
+    });
+
     void it('registers no shutdown signal listeners on start', async () => {
       const sigtermBefore = process.listenerCount('SIGTERM');
       const sigintBefore = process.listenerCount('SIGINT');

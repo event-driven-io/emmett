@@ -1,6 +1,6 @@
 import { EmmettError } from '../errors';
 import { combineErrors } from '../utils/lifecycle/closeable';
-import { Abort, type AbortScope } from './abort';
+import { Abort, type AbortOptions, type AbortScope } from './abort';
 import { guardExclusiveAccess } from './executionGuards';
 
 /**
@@ -63,8 +63,8 @@ export type StateMachine<
   send: <Result = void>(
     event: Event,
     ...args: undefined extends Payload
-      ? [payload?: Payload]
-      : [payload: Payload]
+      ? [payload?: Payload, options?: AbortOptions]
+      : [payload: Payload, options?: AbortOptions]
   ) => Promise<Result>;
   /**
    * Returns a buffered async generator that yields every subsequent status
@@ -102,6 +102,8 @@ export const stateMachine = <
   type PendingEntry = {
     readonly event: Event;
     readonly abort: AbortScope;
+    readonly callerAbort?: Abort;
+    interrupted: boolean;
     promise: Promise<unknown>;
     active: boolean;
     settled?: Status;
@@ -144,6 +146,7 @@ export const stateMachine = <
           options.states[current].run !== undefined &&
           options.states[current].on?.[event] !== undefined
         ) {
+          item.interrupted = true;
           item.abort.abort(
             new EmmettError(`State '${current}' was interrupted by '${event}'`),
           );
@@ -163,6 +166,7 @@ export const stateMachine = <
         options.states[firstTarget].run !== undefined &&
         options.states[firstTarget].on?.[event] !== undefined
       ) {
+        item.interrupted = true;
         item.abort.abort(
           new EmmettError(
             `State '${firstTarget}' was interrupted by '${event}'`,
@@ -223,25 +227,38 @@ export const stateMachine = <
   const runStep = async (
     state: Status,
     payload: Payload,
+    entry: PendingEntry,
     taskAbort: Abort,
+    useCallerAbort: boolean,
   ): Promise<
     | { ok: true; value: unknown; next: Status | undefined }
     | { ok: false; error: unknown; next: Status | undefined }
   > => {
     const def = options.states[state];
+    const stepAbort =
+      useCallerAbort && entry.callerAbort ? Abort.scope(taskAbort) : undefined;
+    const disposeCaller = stepAbort
+      ? Abort.onAbort(entry.callerAbort, (reason) => stepAbort.abort(reason))
+      : undefined;
+    const signal = stepAbort?.signal ?? taskAbort.signal;
+
     try {
-      const value = await def.run!(payload, taskAbort.signal);
-      Abort.throwIfAborted({ abort: taskAbort });
+      const value = await def.run!(payload, signal);
+      if (entry.interrupted) Abort.throwIfAborted({ abort: taskAbort });
       return { ok: true, value, next: def.then };
     } catch (error) {
-      Abort.throwIfAborted({ abort: taskAbort });
+      if (entry.interrupted) Abort.throwIfAborted({ abort: taskAbort });
       return { ok: false, error, next: def.catch };
+    } finally {
+      disposeCaller?.();
+      stepAbort?.dispose();
     }
   };
 
   const runFrom = async (
     initial: Status,
     payload: Payload,
+    entry: PendingEntry,
     taskAbort: Abort,
     errors: unknown[],
   ): Promise<unknown> => {
@@ -252,7 +269,13 @@ export const stateMachine = <
       setStatus(state);
       if (!options.states[state].run) break;
 
-      const outcome = await runStep(state, payload, taskAbort);
+      const outcome = await runStep(
+        state,
+        payload,
+        entry,
+        taskAbort,
+        errors.length === 0,
+      );
       if (outcome.ok) {
         if (errors.length === 0) result = outcome.value;
       } else {
@@ -289,8 +312,9 @@ export const stateMachine = <
     const errors: unknown[] = [];
 
     for (const target of targets) {
-      const value = await runFrom(target, payload, taskAbort, errors);
+      const value = await runFrom(target, payload, entry, taskAbort, errors);
       if (errors.length === 0) result = value;
+      if (current !== settledStatus(target)) break;
     }
 
     const combined = combineErrors(
@@ -312,9 +336,13 @@ export const stateMachine = <
   const send = <Result = void>(
     event: Event,
     ...args: undefined extends Payload
-      ? [payload?: Payload]
-      : [payload: Payload]
+      ? [payload?: Payload, options?: AbortOptions]
+      : [payload: Payload, options?: AbortOptions]
   ): Promise<Result> => {
+    const [payload, sendOptions] = args as [Payload, AbortOptions | undefined];
+    const aborted = Abort.rejectIfAborted(sendOptions);
+    if (aborted) return aborted;
+
     const predicted = interruptMatching(event);
 
     const tail = pending[pending.length - 1];
@@ -332,14 +360,23 @@ export const stateMachine = <
       );
     }
 
-    const payload = args[0] as Payload;
+    const callerAbort = sendOptions?.abort;
     const abort = Abort.scope();
     const entry: PendingEntry = {
       event,
       abort,
+      callerAbort,
+      interrupted: false,
       promise: undefined as unknown as Promise<Result>,
       active: false,
     };
+    const disposeCallerAbort = Abort.onAbort(callerAbort, (reason) => {
+      if (!entry.active) {
+        const idx = pending.indexOf(entry);
+        if (idx !== -1) pending.splice(idx, 1);
+        abort.abort(reason);
+      }
+    });
     pending.push(entry);
 
     const promise = guard
@@ -351,6 +388,7 @@ export const stateMachine = <
         { abort },
       )
       .finally(() => {
+        disposeCallerAbort();
         const idx = pending.indexOf(entry);
         if (idx !== -1) pending.splice(idx, 1);
         abort.dispose();
