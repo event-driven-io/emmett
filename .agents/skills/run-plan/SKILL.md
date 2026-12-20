@@ -21,7 +21,7 @@ You coordinate. You do not implement steps yourself, and you never pick a step o
    - If findings were fixed and no review ran after the fixes, whoever ran it, run `review-implementation` once more in a fresh subagent as a re-review. A `findingsLeft` or `clean` line counts only when it comes from that last review.
    - If the review is `blocked`, handle it as `planNeedsChange`. If it is `findingsLeft`, go on: the open findings wait for the end of the run.
    - Run the build and lint check that `AGENTS.md` names. If it fails, do not tick the step, stop and show the failure.
-   - Otherwise tick the step in `todo.md`, record the review outcome, checks, and completion in `progress.md`, show the summary and any deviation, and go on with the next step.
+   - Otherwise tick the step in `todo.md`, record the review outcome, checks, and completion in `progress.md`, and show the summary, non-test `git diff --stat`, and any deviation. If the step restructured a core abstraction or produced a large non-test diff, pause and wait for the user to review the diff before starting the next step; otherwise go on with the next step.
 
 ## Rules
 
