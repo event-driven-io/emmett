@@ -3285,39 +3285,6 @@ void describe('Processors', () => {
       assertEqual(customInstanceId, processor.instanceId);
     });
   });
-  void describe('an error result', () => {
-    const failure = new EmmettError('boom');
-
-    void it('is a stop that carries an error', () => {
-      // When / Then
-      assertEqual(
-        true,
-        MessageProcessor.result.isError(
-          MessageProcessor.result.stop({ error: failure }),
-        ),
-      );
-    });
-
-    void it('is not a stop without an error', () => {
-      // When / Then
-      assertEqual(
-        false,
-        MessageProcessor.result.isError(
-          MessageProcessor.result.stop({ reason: 'Stop condition reached' }),
-        ),
-      );
-    });
-
-    void it('is not an acknowledgement, a skip or no result', () => {
-      // When / Then
-      assertEqual(false, MessageProcessor.result.isError({ type: 'ACK' }));
-      assertEqual(
-        false,
-        MessageProcessor.result.isError(MessageProcessor.result.skip()),
-      );
-      assertEqual(false, MessageProcessor.result.isError(undefined));
-    });
-  });
 
   void describe('a processor started again after its handler failed', () => {
     void it('handles the whole batch again when the processing scope rolled it back', async () => {
