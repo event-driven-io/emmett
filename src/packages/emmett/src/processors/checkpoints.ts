@@ -166,6 +166,8 @@ export type CachedCheckpointer<
   MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
   HandlerContext extends DefaultRecord = DefaultRecord,
 > = Checkpointer<MessageType, MessageMetadataType, HandlerContext> & {
+  /** Last cached checkpoint, or `null` when none is cached or stored. */
+  readonly current: ProcessorCheckpoint | null;
   /** Clears the cached checkpoint so the next `read` queries the underlying checkpointer. */
   invalidate: () => void;
 };
@@ -176,7 +178,7 @@ export type CachedCheckpointer<
  * a fencing failure (`TAKEN_OVER` / `MISMATCH`), or a failed `store` clears it.
  *
  * @param inner The underlying checkpointer to wrap.
- * @returns A `CachedCheckpointer` with the same `Checkpointer` methods plus `invalidate`.
+ * @returns A `CachedCheckpointer` with the same `Checkpointer` methods plus `current` and `invalidate`.
  */
 export const cachedCheckpointer = <
   MessageType extends AnyMessage = AnyMessage,
@@ -188,6 +190,9 @@ export const cachedCheckpointer = <
   let cached: ProcessorCheckpoint | null | undefined = undefined;
 
   return {
+    get current() {
+      return cached ?? null;
+    },
     invalidate: () => {
       cached = undefined;
     },
@@ -216,3 +221,18 @@ export const cachedCheckpointer = <
     },
   };
 };
+
+/**
+ * Returns a `Checkpointer` that does not persist or track checkpoints.
+ *
+ * @returns A `Checkpointer` whose `read`, `store`, and `reset` resolve with `null` checkpoints.
+ */
+export const noopCheckpointer = <
+  MessageType extends AnyMessage = AnyMessage,
+  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  HandlerContext extends DefaultRecord = DefaultRecord,
+>(): Checkpointer<MessageType, MessageMetadataType, HandlerContext> => ({
+  read: () => Promise.resolve({ lastCheckpoint: null }),
+  store: () => Promise.resolve({ success: true, newCheckpoint: null }),
+  reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
+});
