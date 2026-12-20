@@ -586,6 +586,93 @@ export const reactor = <
       ? handleBatch(options.eachBatch)
       : handleEachMessage(options.eachMessage);
 
+  const storeCheckpoint = async (
+    message: RecordedMessage<MessageType, MessageMetadataType>,
+    stored: ProcessorCheckpoint | null,
+    context: HandlerContext,
+    scope: ObservabilityScope,
+  ): Promise<BatchMessageHandlerResult> => {
+    if (!checkpointer) return undefined;
+
+    let storeResult: StoreProcessorCheckpointResult;
+    try {
+      storeResult = await checkpointer.store(
+        {
+          processorId,
+          version,
+          message,
+          lastCheckpoint: stored,
+          partition,
+          processorInstanceId: lockOptions.lock?.processorInstanceId,
+        },
+        context,
+      );
+    } catch (err) {
+      failedStep = { kind: 'checkpoint' };
+      throw err;
+    }
+
+    if (storeResult.success) {
+      currentCheckpoint = storeResult.newCheckpoint;
+      if (lockLease.isAcquired) lockLease.scheduleRenewal();
+      scope.setAttributes({
+        [EmmettAttributes.processor.checkpoint.after]:
+          storeResult.newCheckpoint ?? undefined,
+      });
+      return undefined;
+    }
+
+    if (!isCheckpointConflictReason(storeResult.reason)) return undefined;
+
+    currentCheckpoint = null;
+    if (storeResult.reason === 'TAKEN_OVER') lockLease.markLost();
+    else lockLease.clearRenewal();
+    scope.setAttributes({ [EmmettAttributes.processor.result]: 'stop' });
+
+    return {
+      type: 'STOP',
+      reason: storeResult.reason,
+      error: new EmmettError(
+        storeResult.reason === 'TAKEN_OVER'
+          ? `Processor '${processorId}' lock was taken over by another instance`
+          : `Processor '${processorId}' checkpoint did not match stored checkpoint`,
+      ),
+    };
+  };
+
+  const commitBatchResult = async (
+    batchResult: BatchMessageHandlerResult,
+    aboveCheckpoint: RecordedMessage<MessageType, MessageMetadataType>[],
+    stored: ProcessorCheckpoint | null,
+    context: HandlerContext,
+    scope: ObservabilityScope,
+  ): Promise<BatchMessageHandlerResult> => {
+    const checkpointMessage = (
+      batchResult?.type === 'STOP'
+        ? batchResult.lastSuccessfulMessage
+        : aboveCheckpoint[aboveCheckpoint.length - 1]
+    ) as RecordedMessage<MessageType, MessageMetadataType> | undefined;
+
+    if (checkpointMessage) {
+      const conflict = await storeCheckpoint(
+        checkpointMessage,
+        stored,
+        context,
+        scope,
+      );
+      if (conflict) return conflict;
+
+      recordHandled(checkpointMessage);
+    }
+
+    scope.setAttributes({
+      [EmmettAttributes.processor.result]:
+        batchResult?.type.toLowerCase() ?? 'ack',
+    });
+
+    return batchResult?.type === 'STOP' ? batchResult : undefined;
+  };
+
   const runAttempt = async (
     messages: RecordedMessage<MessageType, MessageMetadataType>[],
     partialContext: PartialHandlerContext<HandlerContext>,
@@ -593,7 +680,7 @@ export const reactor = <
     attempt: number,
   ): Promise<BatchMessageHandlerResult> => {
     const result = await processingScope(
-      async (context): Promise<BatchMessageHandlerResult> => {
+      async (context) => {
         const stored = await readCheckpoint(scope, context, partialContext);
         currentCheckpoint = stored ?? explicitStartCheckpoint;
 
@@ -617,80 +704,18 @@ export const reactor = <
           attempt,
         );
 
-        const checkpointMessage = (
-          batchResult?.type === 'STOP'
-            ? batchResult.lastSuccessfulMessage
-            : aboveCheckpoint[aboveCheckpoint.length - 1]
-        ) as RecordedMessage<MessageType, MessageMetadataType> | undefined;
-
-        if (checkpointMessage && checkpointer) {
-          let storeResult: StoreProcessorCheckpointResult;
-          try {
-            storeResult = await checkpointer.store(
-              {
-                processorId,
-                version,
-                message: checkpointMessage,
-                lastCheckpoint: stored,
-                partition,
-                processorInstanceId: lockOptions.lock?.processorInstanceId,
-              },
-              context,
-            );
-          } catch (err) {
-            failedStep = { kind: 'checkpoint' };
-            throw err;
-          }
-
-          if (
-            !storeResult.success &&
-            (storeResult.reason === 'TAKEN_OVER' ||
-              storeResult.reason === 'MISMATCH')
-          ) {
-            currentCheckpoint = null;
-            if (storeResult.reason === 'TAKEN_OVER') lockLease.markLost();
-            else lockLease.clearRenewal();
-            scope.setAttributes({
-              [EmmettAttributes.processor.result]: 'stop',
-            });
-            return {
-              type: 'STOP',
-              reason: storeResult.reason,
-              error: new EmmettError(
-                storeResult.reason === 'TAKEN_OVER'
-                  ? `Processor '${processorId}' lock was taken over by another instance`
-                  : `Processor '${processorId}' checkpoint did not match stored checkpoint`,
-              ),
-            };
-          }
-
-          if (storeResult.success) {
-            currentCheckpoint = storeResult.newCheckpoint;
-            if (lockLease.isAcquired) lockLease.scheduleRenewal();
-            scope.setAttributes({
-              [EmmettAttributes.processor.checkpoint.after]:
-                storeResult.newCheckpoint ?? undefined,
-            });
-          }
-        }
-
-        if (checkpointMessage) recordHandled(checkpointMessage);
-
-        scope.setAttributes({
-          [EmmettAttributes.processor.result]:
-            batchResult?.type.toLowerCase() ?? 'ack',
-        });
-
-        return batchResult?.type === 'STOP' ? batchResult : undefined;
+        return commitBatchResult(
+          batchResult,
+          aboveCheckpoint,
+          stored,
+          context,
+          scope,
+        );
       },
       { ...partialContext, observabilityScope: scope },
     );
 
-    if (
-      result?.type === 'STOP' &&
-      result.error !== undefined &&
-      (result.reason === 'TAKEN_OVER' || result.reason === 'MISMATCH')
-    ) {
+    if (isCheckpointConflict(result)) {
       if (result.reason === 'TAKEN_OVER') {
         await lockLease.notifyTakenOver(scope);
       }
@@ -1036,6 +1061,24 @@ const filterMessages = <
 
   return { aboveCheckpoint, unhandled };
 };
+
+type CheckpointConflictReason = 'TAKEN_OVER' | 'MISMATCH';
+
+const isCheckpointConflictReason = (
+  reason: unknown,
+): reason is CheckpointConflictReason =>
+  reason === 'TAKEN_OVER' || reason === 'MISMATCH';
+
+const isCheckpointConflict = (
+  result: BatchMessageHandlerResult,
+): result is {
+  type: 'STOP';
+  reason: CheckpointConflictReason;
+  error: EmmettError;
+} =>
+  result?.type === 'STOP' &&
+  result.error !== undefined &&
+  isCheckpointConflictReason(result.reason);
 
 const initialStartPosition = (
   stored: ProcessorCheckpoint | null,
