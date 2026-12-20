@@ -325,12 +325,17 @@ void describe('Checkpointer.reset', () => {
       processorId,
       checkpoints: checkpointer,
       processingScope: async (handler, partialContext) => {
-        const result = await defaultProcessingMessageProcessingScope(
-          handler,
-          partialContext,
-        );
-        rolledBack = MessageProcessor.result.isError(result);
-        return result;
+        try {
+          const result = await defaultProcessingMessageProcessingScope(
+            handler,
+            partialContext,
+          );
+          rolledBack = MessageProcessor.result.isError(result);
+          return result;
+        } catch (error) {
+          rolledBack = true;
+          throw error;
+        }
       },
       retry: { retries: 3, minTimeout: 0 },
       eachMessage: async (message) => {
@@ -435,10 +440,12 @@ void describe('cachedCheckpointer', () => {
     const processorId = uuid();
     const m1 = recordedEvent(1);
 
+    assertEqual(null, wrapped.current);
     assertDeepEqual(
       { lastCheckpoint: null },
       await wrapped.read({ processorId }, {}),
     );
+    assertEqual(null, wrapped.current);
     assertDeepEqual(
       { lastCheckpoint: null },
       await wrapped.read({ processorId }, {}),
@@ -450,11 +457,15 @@ void describe('cachedCheckpointer', () => {
       {},
     );
 
+    assertEqual(m1.metadata.checkpoint, wrapped.current);
     assertDeepEqual(
       { lastCheckpoint: m1.metadata.checkpoint },
       await wrapped.read({ processorId }, {}),
     );
     assertEqual(1, reads);
+
+    wrapped.invalidate();
+    assertEqual(null, wrapped.current);
   });
 
   void it('reads from the underlying checkpointer again after invalidate or reset', async () => {
