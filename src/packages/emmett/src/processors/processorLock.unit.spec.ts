@@ -1016,17 +1016,12 @@ void describe('Processor lock', () => {
           reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
         },
         processingScope: async (handler, partialContext) => {
-          try {
-            const result = await defaultProcessingMessageProcessingScope(
-              handler,
-              partialContext,
-            );
-            rolledBack = MessageProcessor.result.isError(result);
-            return result;
-          } catch (error) {
-            rolledBack = true;
-            throw error;
-          }
+          const result = await defaultProcessingMessageProcessingScope(
+            handler,
+            partialContext,
+          );
+          rolledBack = !MessageProcessor.result.isSuccess(result);
+          return result;
         },
         retry: { retries: 3, minTimeout: 0 },
         eachMessage: () => {

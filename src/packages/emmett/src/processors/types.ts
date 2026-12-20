@@ -266,6 +266,18 @@ export const MessageProcessor = {
       result.type === 'STOP' &&
       'error' in result &&
       result.error !== undefined,
+    isConflict: (
+      result: unknown,
+    ): result is { type: 'STOP'; reason: 'TAKEN_OVER' | 'MISMATCH' } =>
+      typeof result === 'object' &&
+      result !== null &&
+      'type' in result &&
+      result.type === 'STOP' &&
+      'reason' in result &&
+      (result.reason === 'TAKEN_OVER' || result.reason === 'MISMATCH'),
+    isSuccess: (result: unknown): boolean =>
+      !MessageProcessor.result.isError(result) &&
+      !MessageProcessor.result.isConflict(result),
   },
 };
 

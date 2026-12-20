@@ -451,7 +451,7 @@ const postgreSQLProcessingScope = <
             }),
           );
 
-      return { success: !MessageProcessor.result.isError(result), result };
+      return { success: MessageProcessor.result.isSuccess(result), result };
     });
   };
 
