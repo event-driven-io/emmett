@@ -1,4 +1,4 @@
-import { startTimer, type Scheduler } from './scheduler';
+import { Scheduler, startTimer } from './scheduler';
 
 export type MaybePromise<T> = T | PromiseLike<T>;
 
@@ -39,6 +39,30 @@ export const delayOrAbort = (
   });
 
 export const Aborted = Symbol('Aborted');
+
+export const TimedOut = Symbol('TimedOut');
+
+/**
+ * Races one promise against a timeout scheduled on the given scheduler.
+ * Cancels the timer as soon as the promise settles.
+ *
+ * @param promise Promise to wait for.
+ * @param ms Timeout in milliseconds. When `undefined`, awaits `promise` with no timeout.
+ * @param scheduler Scheduler for the timeout timer. Defaults to `Scheduler.system`.
+ * @returns The resolved value of `promise`, or {@link TimedOut} when the timeout elapses first.
+ */
+export const orTimeout = <T>(
+  promise: Promise<T>,
+  ms: number | undefined,
+  scheduler: Scheduler = Scheduler.system,
+): Promise<T | typeof TimedOut> => {
+  if (ms === undefined) return promise;
+
+  return new Promise((resolve, reject) => {
+    const timer = scheduler.schedule(() => resolve(TimedOut), ms);
+    promise.finally(() => timer.cancel()).then(resolve, reject);
+  });
+};
 
 /**
  * Races one promise against the signal. The abort listener is dropped once the

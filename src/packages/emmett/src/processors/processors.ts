@@ -30,8 +30,8 @@ import {
 } from '../typing';
 import { systemClock } from '../utils/clock';
 import { asyncDisposable } from '../utils/lifecycle/closeable';
-import { Aborted, asyncAwaiter, orAborted } from '../utils/promises';
-import { Scheduler, type ScheduledTask } from '../utils/scheduler';
+import { asyncAwaiter, orTimeout, TimedOut } from '../utils/promises';
+import { Scheduler } from '../utils/scheduler';
 import {
   cachedCheckpointer,
   getCheckpoint,
@@ -224,10 +224,9 @@ export const reactor = <
     stored: ProcessorCheckpoint | null,
     context: HandlerContext,
     scope: ObservabilityScope,
-  ): Promise<BatchMessageHandlerResult> => {
-    let storeResult: StoreProcessorCheckpointResult;
+  ): Promise<StoreProcessorCheckpointResult> => {
     try {
-      storeResult = await checkpointer.store(
+      return await checkpointer.store(
         {
           processorId,
           version,
@@ -245,22 +244,6 @@ export const reactor = <
       };
       throw err;
     }
-
-    if (storeResult.success) {
-      if (lockLease.isAcquired) lockLease.scheduleRenewal();
-      return undefined;
-    }
-
-    const conflict = MessageProcessor.result.stop({
-      reason: storeResult.reason,
-    });
-    if (!MessageProcessor.result.isConflict(conflict)) return undefined;
-
-    if (conflict.reason === 'TAKEN_OVER') lockLease.markLost();
-    else lockLease.clearRenewal();
-    scope.setAttributes({ [EmmettAttributes.processor.result]: 'stop' });
-
-    return conflict;
   };
 
   const lockLease = processorLockLease({
@@ -557,14 +540,17 @@ export const reactor = <
       ? handleBatch(options.eachBatch)
       : handleEachMessage(options.eachMessage);
 
-  const runAttempt = async (
+  const processBatch = async (
     messages: RecordedMessage<MessageType, MessageMetadataType>[],
     partialContext: PartialHandlerContext<HandlerContext>,
     scope: ObservabilityScope,
     attempt: number,
   ): Promise<BatchMessageHandlerResult> => {
+    let checkpointStored = false;
+    let spanResult = 'ack';
+
     const result = await processingScope(
-      async (context) => {
+      async (context): Promise<BatchMessageHandlerResult> => {
         const stored = await readCheckpoint(scope, context, partialContext);
         const checkpoint = stored ?? explicitStartCheckpoint;
 
@@ -595,32 +581,49 @@ export const reactor = <
         ) as RecordedMessage<MessageType, MessageMetadataType> | undefined;
 
         if (checkpointMessage) {
-          const conflict = await storeCheckpoint(
+          const storeResult = await storeCheckpoint(
             checkpointMessage,
             stored,
             context,
             scope,
           );
-          if (conflict) return conflict;
 
+          if (
+            !storeResult.success &&
+            (storeResult.reason === 'TAKEN_OVER' ||
+              storeResult.reason === 'MISMATCH')
+          ) {
+            spanResult = 'stop';
+            return { type: 'STOP', reason: storeResult.reason };
+          }
+
+          checkpointStored = storeResult.success;
           recordHandled(checkpointMessage);
         }
 
-        scope.setAttributes({
-          [EmmettAttributes.processor.result]:
-            batchResult?.type.toLowerCase() ?? 'ack',
-        });
-
+        spanResult = batchResult?.type.toLowerCase() ?? 'ack';
         return batchResult?.type === 'STOP' ? batchResult : undefined;
       },
       { ...partialContext, observabilityScope: scope },
     );
 
-    if (result?.type === 'STOP' && result.reason === 'TAKEN_OVER') {
-      await lockLease.notifyTakenOver(scope);
+    scope.setAttributes({ [EmmettAttributes.processor.result]: spanResult });
+
+    if (MessageProcessor.result.isConflict(result)) {
+      if (result.reason === 'TAKEN_OVER') {
+        lockLease.markLost();
+        await lockLease.notifyTakenOver(scope);
+      } else {
+        lockLease.clearRenewal();
+      }
+      return result;
     }
 
-    if (MessageProcessor.result.isSuccess(result)) progress.notify();
+    if (MessageProcessor.result.isSuccess(result)) {
+      if (checkpointStored && lockLease.isAcquired) lockLease.scheduleRenewal();
+      progress.notify();
+    }
+
     return result;
   };
 
@@ -696,7 +699,7 @@ export const reactor = <
           stoppedResult = undefined;
 
           try {
-            const result = await runAttempt(
+            const result = await processBatch(
               messages,
               partialContext,
               scope,
@@ -1149,32 +1152,27 @@ const checkpointProgress = (options: {
       target: ProcessorCheckpoint,
       waitOptions?: WaitOptions,
     ): Promise<void> => {
-      const timeout = waitOptions?.timeout;
-      const timeoutController =
-        timeout !== undefined ? new AbortController() : undefined;
-      const timer: ScheduledTask | undefined = timeoutController
-        ? scheduler.schedule(() => timeoutController.abort(), timeout!)
-        : undefined;
-
-      try {
-        while (!hasProcessed(target)) {
+      let done = false;
+      const wait = async (): Promise<void> => {
+        while (!done && !hasProcessed(target)) {
           const lastKnown = current();
           if (isClosed()) throw stoppedError(target, 'closed', lastKnown);
 
-          const outcome = await orAborted(gate.wait, timeoutController?.signal);
-
-          if (outcome === Aborted) {
-            throw new EmmettError(
-              `Processor ${processorId} with instance id ${instanceId} did not process checkpoint ${target} within ${timeout}ms (last processed checkpoint: ${lastKnown ?? 'none'})`,
-            );
-          }
-
+          const outcome = await gate.wait;
+          if (done) return;
           if (outcome === 'reset') {
             throw stoppedError(target, 'stopped', lastKnown);
           }
         }
-      } finally {
-        timer?.cancel();
+      };
+
+      const outcome = await orTimeout(wait(), waitOptions?.timeout, scheduler);
+      done = true;
+
+      if (outcome === TimedOut) {
+        throw new EmmettError(
+          `Processor ${processorId} with instance id ${instanceId} did not process checkpoint ${target} within ${waitOptions?.timeout}ms (last processed checkpoint: ${current() ?? 'none'})`,
+        );
       }
     },
   };
