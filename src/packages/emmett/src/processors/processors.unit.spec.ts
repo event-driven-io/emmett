@@ -584,10 +584,7 @@ void describe('Processors', () => {
 
       await stopping;
       await closing;
-      await assertRejects(
-        restarting,
-        (error: unknown) => error instanceof EmmettError,
-      );
+      assertEqual(undefined, await restarting);
     });
 
     void it('aborts a start queued behind an in-progress stop when another stop is called before the first stop finishes', async () => {
@@ -624,10 +621,7 @@ void describe('Processors', () => {
       finishRelease.resolve();
 
       await Promise.all([firstStop, secondStop]);
-      await assertRejects(
-        restarting,
-        (error: unknown) => error instanceof EmmettError,
-      );
+      assertEqual(undefined, await restarting);
       assertEqual(false, processor.isActive);
       assertEqual(false, lockHeld);
       assertEqual(1, acquireCalls);
@@ -673,10 +667,7 @@ void describe('Processors', () => {
         if (followUp === 'stop') await processor.stop();
         else await processor.close();
 
-        await assertRejects(
-          restarting,
-          (error: unknown) => error instanceof EmmettError,
-        );
+        assertEqual(undefined, await restarting);
         assertEqual(false, processor.isActive);
         assertEqual(false, lockHeld);
       },
@@ -707,10 +698,7 @@ void describe('Processors', () => {
 
       await processor.stop();
 
-      await assertRejects(
-        starting,
-        (error: unknown) => error instanceof EmmettError,
-      );
+      assertEqual(undefined, await starting);
       assertEqual(0, scheduler.countPending());
       assertEqual(1, acquireCalls);
       assertEqual(false, processor.isActive);
@@ -757,10 +745,7 @@ void describe('Processors', () => {
 
       finishOnStart.resolve();
 
-      await assertRejects(
-        starting,
-        (error: unknown) => error instanceof EmmettError,
-      );
+      assertEqual(undefined, await starting);
       await stopping;
       assertEqual(false, processor.isActive);
       assertEqual(false, lockHeld);
@@ -1056,16 +1041,26 @@ void describe('Processors', () => {
       controller.abort(new EmmettError('caller aborted start'));
       finishOnStart.resolve();
 
-      await assertRejects(
-        starting,
-        (error: unknown) =>
-          error instanceof EmmettError &&
-          error.message === 'caller aborted start',
-      );
-
+      assertEqual(undefined, await starting);
       assertEqual(false, processor.isActive);
       assertEqual(false, lockHeld);
       assertEqual(1, releaseCalls);
+    });
+
+    void it('still rejects start after close even when caller signal is already aborted', async () => {
+      const processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+      });
+      await processor.close();
+
+      const controller = new AbortController();
+      controller.abort();
+
+      await assertRejects(
+        processor.start({ signal: controller.signal }),
+        (error: unknown) => error instanceof EmmettError,
+      );
     });
 
     void it('registers no shutdown signal listeners on start', async () => {

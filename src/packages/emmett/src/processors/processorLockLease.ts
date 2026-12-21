@@ -344,6 +344,8 @@ export const processorLockLease = <
           { ...startOptions, observabilityScope: lockScope },
         ),
     );
+
+    startOptions.signal?.throwIfAborted();
   };
 
   const release = async (
@@ -354,12 +356,17 @@ export const processorLockLease = <
     const { lock } = lockOptions;
     if (!isLockAcquired || !lock) return;
 
+    const { signal: _ignoredSignal, ...releaseContext } = stopOptions;
+
     try {
       await collector.lock.release(stopScope, async (lockScope) => {
         await processingScope(
           (context) =>
             lock.release({ ...context, observabilityScope: lockScope }),
-          { ...stopOptions, observabilityScope: lockScope },
+          {
+            ...(releaseContext as PartialHandlerContext<HandlerContext>),
+            observabilityScope: lockScope,
+          },
         );
       });
     } finally {
