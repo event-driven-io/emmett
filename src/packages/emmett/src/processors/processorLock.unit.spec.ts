@@ -1485,6 +1485,97 @@ void describe('Processor lock', () => {
 
       assertDeepEqual([undefined], storedInstanceIds);
     });
+
+    void it('cancels a pending lock renewal retry wait immediately on stop without advancing time', async () => {
+      const scheduler = Scheduler.fixed();
+      const renewStarted = asyncAwaiter<void>();
+      let renewCalls = 0;
+
+      await using processor = reactor<TestEvent, TestMetadata>({
+        processorId: uuid(),
+        scheduler,
+        eachMessage: () => {},
+        lock: {
+          lock: {
+            renewIntervalInMs: 1_000,
+            tryAcquire: () => Promise.resolve(true),
+            release: () => Promise.resolve(),
+            renew: () => {
+              renewCalls++;
+              renewStarted.resolve();
+              return Promise.reject(new TransientError('db temporarily away'));
+            },
+          },
+          renewRetry: {
+            retries: 3,
+            minTimeout: 5_000,
+            randomize: false,
+          },
+        },
+      });
+
+      await processor.start();
+      await scheduler.advanceBy(1_000);
+      await renewStarted.wait;
+      await scheduler.whenPending();
+      assertEqual(1, scheduler.countPending());
+
+      await processor.stop();
+
+      assertEqual(0, scheduler.countPending());
+      assertEqual(1, renewCalls);
+    });
+
+    void it('ignores a stale in-flight renewal takeover from an earlier run after the processor restarts', async () => {
+      const scheduler = Scheduler.fixed();
+      const renewEntered = asyncAwaiter<void>();
+      const finishRenew = asyncAwaiter<void>();
+      let renewCalls = 0;
+      let takenOverCalls = 0;
+
+      await using processor = reactor<TestEvent, TestMetadata>({
+        processorId: uuid(),
+        scheduler,
+        eachMessage: () => {},
+        hooks: {
+          onLockTakenOver: () => {
+            takenOverCalls++;
+            return Promise.resolve();
+          },
+        },
+        lock: {
+          lock: {
+            renewIntervalInMs: 1_000,
+            tryAcquire: () => Promise.resolve(true),
+            release: () => Promise.resolve(),
+            renew: async () => {
+              renewCalls++;
+              if (renewCalls === 1) {
+                renewEntered.resolve();
+                await finishRenew.wait;
+                return false;
+              }
+              return true;
+            },
+          },
+        },
+      });
+
+      await processor.start();
+      await scheduler.advanceBy(1_000);
+      await renewEntered.wait;
+
+      await processor.stop();
+      await processor.start();
+      assertTrue(processor.isActive);
+
+      finishRenew.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      assertTrue(processor.isActive);
+      assertEqual(0, takenOverCalls);
+    });
   });
 
   void describe('failed lock release during stop and close', () => {

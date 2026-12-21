@@ -1,7 +1,8 @@
 import type { ObservabilityScope } from '@event-driven-io/almanac';
 import { EmmettError, isTransientError } from '../errors';
 import type { WithObservabilityScope } from '../observability';
-import { asyncRetry } from '../resiliency';
+import { asyncRetry, asyncRetryResult } from '../resiliency';
+import { Abort, type AbortScope } from '../taskProcessing/abort';
 import type {
   AnyMessageHandlerContext,
   PartialHandlerContext,
@@ -78,7 +79,6 @@ export type ProcessorLockLeaseOptions<
   processingScope: MessageProcessingScope<HandlerContext>;
   clock: Clock;
   scheduler: Scheduler;
-  isActive: () => boolean;
   onLockLost: () => void;
 };
 
@@ -91,6 +91,7 @@ export type ProcessorLockLease<
     startScope: ObservabilityScope,
     startOptions: PartialHandlerContext<HandlerContext>,
   ) => Promise<void>;
+  readonly startRenewal: (signal: AbortSignal) => () => void;
   readonly scheduleRenewal: () => void;
   readonly clearRenewal: () => void;
   readonly markLost: () => void;
@@ -115,13 +116,13 @@ export const processorLockLease = <
     processingScope,
     clock,
     scheduler,
-    isActive,
     onLockLost,
   } = options;
 
   let isLockAcquired = false;
   let lockRenewTimer: ScheduledTask | null = null;
   let lockRenewContext: PartialHandlerContext<HandlerContext> = {};
+  let leaseAbort: AbortScope | null = null;
 
   const lockOwner: ProcessorLockOwner = {
     processorId,
@@ -135,13 +136,23 @@ export const processorLockLease = <
     }
   };
 
+  const endLease = () => {
+    clearRenewal();
+    const currentLease = leaseAbort;
+    leaseAbort = null;
+    if (currentLease) {
+      currentLease.abort();
+      currentLease.dispose();
+    }
+  };
+
   const lockRenewIntervalMs = (): number =>
     lockOptions.lock?.renewIntervalInMs ??
     DefaultProcessorLockRenewIntervalInMs;
 
   const stopHoldingLock = () => {
     isLockAcquired = false;
-    clearRenewal();
+    endLease();
     onLockLost();
   };
 
@@ -161,7 +172,14 @@ export const processorLockLease = <
 
   const scheduleRenewal = () => {
     clearRenewal();
-    if (!isActive() || !isLockAcquired || !lockOptions.lock?.renew) return;
+    const lease = leaseAbort;
+    if (
+      !lease ||
+      lease.signal.aborted ||
+      !isLockAcquired ||
+      !lockOptions.lock?.renew
+    )
+      return;
 
     const intervalMs = lockRenewIntervalMs();
     if (intervalMs <= 0) return;
@@ -169,16 +187,26 @@ export const processorLockLease = <
     lockRenewTimer = scheduler.schedule(
       () => {
         lockRenewTimer = null;
-        return runLockRenew();
+        return runLockRenew(lease);
       },
       intervalMs,
       { unref: true },
     );
   };
 
-  const runLockRenew = async (): Promise<void> => {
+  const startRenewal = (signal: AbortSignal): (() => void) => {
+    endLease();
+    const lease = Abort.scope({ signal }, clearRenewal);
+    leaseAbort = lease;
+    scheduleRenewal();
+    return () => {
+      if (leaseAbort === lease) endLease();
+    };
+  };
+
+  const runLockRenew = async (lease: AbortScope): Promise<void> => {
     const lock = lockOptions.lock;
-    if (!isActive() || !isLockAcquired || !lock?.renew) return;
+    if (lease.signal.aborted || !lock?.renew) return;
 
     const renewRetry =
       lockOptions.renewRetry ?? DefaultProcessorLockRenewRetryOptions;
@@ -186,10 +214,9 @@ export const processorLockLease = <
 
     try {
       await collector.lock.renew(async ({ scope: renewScope, logRetry }) => {
-        const renewed = await asyncRetry(
-          async () => {
-            if (!isActive() || !isLockAcquired) return false;
-            return await processingScope<boolean>(
+        const outcome = await asyncRetryResult(
+          () =>
+            processingScope<boolean>(
               (context) =>
                 lock.renew!({
                   ...context,
@@ -199,23 +226,22 @@ export const processorLockLease = <
                 ...lockRenewContext,
                 observabilityScope: renewScope,
               },
-            );
-          },
+            ),
           {
             ...renewRetry,
-            shouldRetryError: (error) =>
-              isActive() && isLockAcquired && shouldRetry(error),
+            shouldRetryError: (error) => shouldRetry(error),
             onRetry: (error, attempt) => {
               logRetry(error, attempt);
               renewRetry.onRetry?.(error, attempt);
             },
           },
-          { clock, scheduler },
+          { clock, scheduler, signal: lease.signal },
         );
 
-        if (!isActive() || !isLockAcquired) return;
+        if (lease.signal.aborted) return;
+        if (!outcome.ok) throw outcome.error;
 
-        if (renewed) {
+        if (outcome.result) {
           await notifyLockHook(renewScope, 'onLockRenewed');
           return;
         }
@@ -224,11 +250,9 @@ export const processorLockLease = <
         await notifyLockHook(renewScope, 'onLockTakenOver');
       });
 
-      if (!isActive() || !isLockAcquired) return;
-
-      scheduleRenewal();
+      if (!lease.signal.aborted) scheduleRenewal();
     } catch (err) {
-      if (!isActive() || !isLockAcquired) return;
+      if (lease.signal.aborted) return;
 
       if (!shouldRetry(err)) {
         stopHoldingLock();
@@ -243,7 +267,6 @@ export const processorLockLease = <
     startScope: ObservabilityScope,
     startOptions: PartialHandlerContext<HandlerContext>,
   ): Promise<void> => {
-    startOptions.signal?.throwIfAborted();
     const { lock } = lockOptions;
     if (!lock) return;
 
@@ -273,7 +296,7 @@ export const processorLockLease = <
     stopScope: ObservabilityScope,
     stopOptions: PartialHandlerContext<HandlerContext>,
   ): Promise<void> => {
-    clearRenewal();
+    endLease();
     const { lock } = lockOptions;
     if (!isLockAcquired || !lock) return;
 
@@ -298,11 +321,12 @@ export const processorLockLease = <
       return isLockAcquired ? lockOptions.lock?.processorInstanceId : undefined;
     },
     acquire,
+    startRenewal,
     scheduleRenewal,
     clearRenewal,
     markLost: () => {
       isLockAcquired = false;
-      clearRenewal();
+      endLease();
     },
     notifyTakenOver: (scope) => notifyLockHook(scope, 'onLockTakenOver'),
     release,

@@ -798,4 +798,171 @@ void describe('stateMachine', () => {
     assertEqual(1, stopRuns);
     assertEqual('stopped', machine.status);
   });
+
+  void it('routes caller abort to catch cleanup even when the run handler resolves without throwing', async () => {
+    const startEntered = asyncAwaiter<void>();
+    const finishStart = asyncAwaiter<void>();
+    let stopRuns = 0;
+    const machine = lifecycleMachine({
+      start: async () => {
+        startEntered.resolve();
+        await finishStart.wait;
+        return 'BEGINNING';
+      },
+      stop: () => {
+        stopRuns++;
+      },
+    });
+
+    const controller = new AbortController();
+    const starting = machine.send('start', undefined, {
+      signal: controller.signal,
+    });
+    await startEntered.wait;
+
+    controller.abort(new EmmettError('caller cancelled without handler throw'));
+    finishStart.resolve();
+
+    await assertRejects(
+      starting,
+      (error: unknown) =>
+        error instanceof EmmettError &&
+        error.message === 'caller cancelled without handler throw',
+    );
+
+    assertEqual(1, stopRuns);
+    assertEqual('stopped', machine.status);
+  });
+
+  void it('skips later chained steps when caller signal aborts before they run', async () => {
+    const initEntered = asyncAwaiter<void>();
+    const finishInit = asyncAwaiter<void>();
+    let startRuns = 0;
+    const machine = stateMachine<
+      'uninitialized' | 'initializing' | 'stopped' | 'starting' | 'running',
+      'start'
+    >({
+      initial: 'uninitialized',
+      states: {
+        uninitialized: { on: { start: ['initializing', 'starting'] } },
+        initializing: {
+          run: async () => {
+            initEntered.resolve();
+            await finishInit.wait;
+          },
+          then: 'stopped',
+          catch: 'uninitialized',
+        },
+        stopped: { on: { start: 'starting' } },
+        starting: {
+          run: () => {
+            startRuns++;
+          },
+          then: 'running',
+          catch: 'stopped',
+        },
+        running: {},
+      },
+    });
+
+    const controller = new AbortController();
+    const starting = machine.send('start', undefined, {
+      signal: controller.signal,
+    });
+    await initEntered.wait;
+
+    controller.abort(new EmmettError('aborted during init'));
+    finishInit.resolve();
+
+    await assertRejects(
+      starting,
+      (error: unknown) =>
+        error instanceof EmmettError && error.message === 'aborted during init',
+    );
+
+    assertEqual(0, startRuns);
+    assertEqual('uninitialized', machine.status);
+  });
+
+  void it('gives onEnter a per-visit signal that aborts on state exit and runs its cleanup function', async () => {
+    const signals: AbortSignal[] = [];
+    const events: string[] = [];
+
+    const machine = stateMachine<LifecycleStatus, LifecycleEvent>({
+      initial: 'stopped',
+      states: {
+        stopped: { on: { start: 'starting' } },
+        starting: {
+          run: () => Promise.resolve(),
+          then: 'running',
+        },
+        running: {
+          onEnter: (signal) => {
+            const visit = signals.length + 1;
+            signals.push(signal);
+            events.push(`enter-${visit}`);
+            signal.addEventListener('abort', () => {
+              events.push(`abort-${visit}:${machine.status}`);
+            });
+            return () => {
+              events.push(`cleanup-${visit}:${machine.status}`);
+            };
+          },
+          on: { stop: 'stopping' },
+        },
+        stopping: { run: () => Promise.resolve(), then: 'stopped' },
+        closing: { run: () => Promise.resolve(), then: 'closed' },
+        closed: {},
+      },
+    });
+
+    await machine.send('start');
+    assertEqual(1, signals.length);
+    assertEqual(false, signals[0]!.aborted);
+
+    await machine.send('stop');
+    assertEqual(true, signals[0]!.aborted);
+
+    await machine.send('start');
+    assertEqual(2, signals.length);
+    assertEqual(true, signals[0]!.aborted);
+    assertEqual(false, signals[1]!.aborted);
+    assertDeepEqual(
+      ['enter-1', 'abort-1:stopping', 'cleanup-1:stopping', 'enter-2'],
+      events,
+    );
+  });
+
+  void it('runs inState only when in the matching state with that visit signal', async () => {
+    const machine = lifecycleMachine({});
+
+    const skipped = machine.inState('running', () => 'ran');
+    assertEqual(undefined, skipped);
+
+    await machine.send('start');
+    let firstSignal: AbortSignal | undefined;
+    const ran = machine.inState('running', (signal) => {
+      firstSignal = signal;
+      return 'first-run';
+    });
+
+    assertEqual('first-run', ran);
+    assertEqual(false, firstSignal?.aborted);
+
+    await machine.send('stop');
+    assertEqual(true, firstSignal?.aborted);
+    assertEqual(
+      undefined,
+      machine.inState('running', () => 'should-not-run'),
+    );
+
+    await machine.send('start');
+    let secondSignal: AbortSignal | undefined;
+    machine.inState('running', (signal) => {
+      secondSignal = signal;
+    });
+
+    assertEqual(true, firstSignal?.aborted);
+    assertEqual(false, secondSignal?.aborted);
+  });
 });
