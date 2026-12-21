@@ -1480,6 +1480,88 @@ void describe('Processors', () => {
         });
     });
 
+    void it('aborts a batch retry wait on stop without advancing time even without a caller signal', async () => {
+      const scheduler = Scheduler.fixed();
+      const checkpointer = inMemoryCheckpointer<TestEvent, Metadata>();
+      const processorId = uuid();
+      let attempts = 0;
+
+      await using processor = reactor<TestEvent, Metadata>({
+        processorId,
+        checkpoints: checkpointer,
+        scheduler,
+        retry: {
+          retries: 3,
+          minTimeout: 5_000,
+          randomize: false,
+          shouldRetryError: isTransientError,
+        },
+        eachMessage: (msg) => {
+          if (msg.data.counter === 2) {
+            attempts++;
+            return Promise.reject(new TransientError('db temporarily away'));
+          }
+          return Promise.resolve();
+        },
+      });
+
+      await processor.start({});
+      await processor.handle([message(1)], {});
+
+      const handling = processor.handle([message(2)], {});
+      await scheduler.whenPending();
+      assertEqual(1, scheduler.countPending());
+
+      await processor.stop({});
+      const result = await handling;
+
+      assertEqual(0, scheduler.countPending());
+      assertMatches({ type: 'STOP' }, result);
+      assertEqual(1, attempts);
+      const stored = await checkpointer.read({ processorId }, {});
+      assertEqual(bigIntProcessorCheckpoint(1n), stored.lastCheckpoint);
+    });
+
+    void it('does not retry a stale batch or stop a restarted run when an earlier run fails after restart', async () => {
+      const scheduler = Scheduler.fixed();
+      const handlerEntered = asyncAwaiter<void>();
+      const finishHandler = asyncAwaiter<void>();
+      let attempts = 0;
+
+      await using processor = reactor<TestEvent, Metadata>({
+        processorId: uuid(),
+        scheduler,
+        retry: {
+          retries: 3,
+          minTimeout: 5_000,
+          randomize: false,
+          shouldRetryError: isTransientError,
+        },
+        eachMessage: async () => {
+          attempts++;
+          handlerEntered.resolve();
+          await finishHandler.wait;
+          throw new TransientError('stale run failed');
+        },
+      });
+
+      await processor.start({});
+      const staleHandling = processor.handle([message(1)], {});
+      await handlerEntered.wait;
+
+      await processor.stop({});
+      await processor.start({});
+      assertEqual(true, processor.isActive);
+
+      finishHandler.resolve();
+      const result = await staleHandling;
+
+      assertMatches({ type: 'STOP' }, result);
+      assertEqual(1, attempts);
+      assertEqual(0, scheduler.countPending());
+      assertEqual(true, processor.isActive);
+    });
+
     void it.each(['stop', 'close'] as const)(
       'rejects pending whenProcessed waits on %s',
       async (action) => {

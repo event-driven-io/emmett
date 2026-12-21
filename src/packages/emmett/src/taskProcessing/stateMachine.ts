@@ -10,6 +10,12 @@ import { guardExclusiveAccess } from './executionGuards';
 export type StateTransition<Status extends string> = Status | readonly Status[];
 
 /**
+ * Options passed to {@link StateMachine.send} to support caller cancellation.
+ */
+export type StateMachineSendOptions =
+  AbortOptions | { signal?: AbortSignal | undefined };
+
+/**
  * Definition of a single state in a {@link StateMachine}.
  */
 export type StateDefinition<
@@ -19,8 +25,8 @@ export type StateDefinition<
 > = {
   /** Event-to-target-state transitions allowed from this state. */
   readonly on?: Partial<Record<Event, StateTransition<Status>>>;
-  /** Optional synchronous side effect executed immediately after entering this state. */
-  readonly onEnter?: () => void;
+  /** Optional synchronous side effect executed immediately after entering this state, receiving a signal aborted when leaving it. Optionally returns a cleanup function run on exit. */
+  readonly onEnter?: (signal: AbortSignal) => void | (() => void);
   /** Async or sync work executed upon entering this state. */
   readonly run?: (payload: Payload, signal: AbortSignal) => unknown;
   /** Target status entered when `run` succeeds. */
@@ -63,9 +69,18 @@ export type StateMachine<
   send: <Result = void>(
     event: Event,
     ...args: undefined extends Payload
-      ? [payload?: Payload, options?: AbortOptions]
-      : [payload: Payload, options?: AbortOptions]
+      ? [payload?: Payload, options?: StateMachineSendOptions]
+      : [payload: Payload, options?: StateMachineSendOptions]
   ) => Promise<Result>;
+  /**
+   * Runs `operation` immediately with the current state's cancellation signal
+   * when the machine is in `status`, or returns `undefined` otherwise. Does not
+   * serialize behind pending state transitions.
+   */
+  inState: <Result>(
+    status: Status,
+    operation: (signal: AbortSignal) => Result,
+  ) => Result | undefined;
   /**
    * Returns a buffered async generator that yields every subsequent status
    * transition in order and finishes once a terminal status is yielded (or
@@ -110,9 +125,22 @@ export const stateMachine = <
   };
 
   let current: Status = options.initial;
+  let stateAbort: AbortScope = Abort.scope();
+  let stateCleanup: (() => void) | undefined;
   const listeners = new Set<Listener>();
   const guard = guardExclusiveAccess();
   const pending: PendingEntry[] = [];
+
+  const resolveCallerAbort = (
+    sendOptions?: StateMachineSendOptions,
+  ): Abort | undefined => {
+    if (!sendOptions) return undefined;
+    if ('abort' in sendOptions && sendOptions.abort) return sendOptions.abort;
+    if ('signal' in sendOptions && sendOptions.signal) {
+      return { signal: sendOptions.signal };
+    }
+    return undefined;
+  };
 
   const transitionTargets = (
     entry: StateTransition<Status>,
@@ -215,8 +243,20 @@ export const stateMachine = <
   };
 
   const setStatus = (next: Status) => {
+    const previousStatus = current;
+    const previousAbort = stateAbort;
+    const previousCleanup = stateCleanup;
+    stateAbort = Abort.scope();
+    stateCleanup = undefined;
+
     current = next;
-    options.states[next].onEnter?.();
+    previousAbort.abort(new EmmettError(`Exited state '${previousStatus}'`));
+    previousAbort.dispose();
+    previousCleanup?.();
+
+    const cleanup = options.states[next].onEnter?.(stateAbort.signal);
+    if (typeof cleanup === 'function') stateCleanup = cleanup;
+
     const terminal = isTerminal(next);
     for (const listener of listeners) {
       listener(next, terminal);
@@ -243,8 +283,16 @@ export const stateMachine = <
     const signal = stepAbort?.signal ?? taskAbort.signal;
 
     try {
+      if (entry.interrupted) Abort.throwIfAborted({ abort: taskAbort });
+      if (signal.aborted) {
+        return { ok: false, error: Abort.reason(signal), next: def.catch };
+      }
+
       const value = await def.run!(payload, signal);
       if (entry.interrupted) Abort.throwIfAborted({ abort: taskAbort });
+      if (signal.aborted) {
+        return { ok: false, error: Abort.reason(signal), next: def.catch };
+      }
       return { ok: true, value, next: def.then };
     } catch (error) {
       if (entry.interrupted) Abort.throwIfAborted({ abort: taskAbort });
@@ -336,11 +384,17 @@ export const stateMachine = <
   const send = <Result = void>(
     event: Event,
     ...args: undefined extends Payload
-      ? [payload?: Payload, options?: AbortOptions]
-      : [payload: Payload, options?: AbortOptions]
+      ? [payload?: Payload, options?: StateMachineSendOptions]
+      : [payload: Payload, options?: StateMachineSendOptions]
   ): Promise<Result> => {
-    const [payload, sendOptions] = args as [Payload, AbortOptions | undefined];
-    const aborted = Abort.rejectIfAborted(sendOptions);
+    const [payload, sendOptions] = args as [
+      Payload,
+      StateMachineSendOptions | undefined,
+    ];
+    const callerAbort = resolveCallerAbort(sendOptions);
+    const aborted = Abort.rejectIfAborted(
+      callerAbort ? { abort: callerAbort } : undefined,
+    );
     if (aborted) return aborted;
 
     const predicted = interruptMatching(event);
@@ -360,7 +414,6 @@ export const stateMachine = <
       );
     }
 
-    const callerAbort = sendOptions?.abort;
     const abort = Abort.scope();
     const entry: PendingEntry = {
       event,
@@ -456,11 +509,18 @@ export const stateMachine = <
     );
   };
 
+  const inState = <Result>(
+    status: Status,
+    operation: (signal: AbortSignal) => Result,
+  ): Result | undefined =>
+    current === status ? operation(stateAbort.signal) : undefined;
+
   return {
     get status() {
       return current;
     },
     send,
+    inState,
     transitions,
     when: when,
   };

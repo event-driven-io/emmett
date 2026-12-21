@@ -143,7 +143,8 @@ export const reactor = <
 
   const currentCheckpoint = (): ProcessorCheckpoint | null =>
     checkpointer.current ??
-    (lifecycle.isActive() ? explicitStartCheckpoint : null);
+    lifecycle.inRunning(() => explicitStartCheckpoint) ??
+    null;
 
   const progress = checkpointProgress({
     processorId,
@@ -207,7 +208,6 @@ export const reactor = <
     processingScope,
     clock,
     scheduler,
-    isActive: () => lifecycle.isActive(),
     onLockLost: () => {
       void lifecycle.stop().catch(() => {});
     },
@@ -296,7 +296,7 @@ export const reactor = <
     start: startProcessor,
     stop: stopProcessor,
     close: closeProcessor,
-    onRunning: () => lockLease.scheduleRenewal(),
+    onRunning: (signal) => lockLease.startRenewal(signal),
   });
 
   const handleBatch = async (
@@ -527,22 +527,21 @@ export const reactor = <
     messages: RecordedMessage<MessageType, MessageMetadataType>[],
     partialContext: PartialHandlerContext<HandlerContext>,
     batch: ProcessorBatchScope,
+    runSignal: AbortSignal,
   ): Promise<BatchMessageHandlerResult> => {
+    const retrySignal = partialContext.signal
+      ? AbortSignal.any([runSignal, partialContext.signal])
+      : runSignal;
+
     const outcome = await asyncRetryResult(
-      (attempt) =>
-        lifecycle.isActive()
-          ? processBatch(messages, partialContext, batch, attempt)
-          : { result: undefined },
+      (attempt) => processBatch(messages, partialContext, batch, attempt),
       {
         ...retryOptions,
         retries,
         shouldRetryResult: ({ result }) => {
           if (!MessageProcessor.result.isError(result)) return false;
           checkpointer.invalidate();
-          return (
-            lifecycle.isActive() &&
-            (retryOptions.shouldRetryError?.(result.error) ?? true)
-          );
+          return retryOptions.shouldRetryError?.(result.error) ?? true;
         },
         onRetry: (_error, attempt, attemptOutcome) => {
           const error = MessageProcessor.result.isError(attemptOutcome?.result)
@@ -553,7 +552,7 @@ export const reactor = <
           retryOptions.onRetry?.(error, attempt);
         },
       },
-      { clock, scheduler, signal: partialContext.signal },
+      { clock, scheduler, signal: retrySignal },
     );
 
     if (!outcome.ok) {
@@ -570,9 +569,7 @@ export const reactor = <
       if (retries > 0) {
         batch.recordRetryStop({
           attempt: outcome.attempts,
-          reason: !lifecycle.isActive()
-            ? 'closed'
-            : (outcome.stopReason ?? 'not_retryable'),
+          reason: outcome.stopReason ?? 'not_retryable',
         });
       }
     }
@@ -603,24 +600,24 @@ export const reactor = <
     handle: async (
       messages: RecordedMessage<MessageType, MessageMetadataType>[],
       partialContext: PartialHandlerContext<HandlerContext>,
-    ): Promise<BatchMessageHandlerResult> => {
-      if (!lifecycle.isActive()) return Promise.resolve();
+    ): Promise<BatchMessageHandlerResult> =>
+      await lifecycle.inRunning(async (runSignal) => {
+        const result = await collector.handleBatch(
+          {
+            checkpoint: currentCheckpoint(),
+            messageSource: partialContext.messageSource,
+          },
+          messages,
+          (batch) =>
+            handleBatchWithRetries(messages, partialContext, batch, runSignal),
+        );
 
-      const result = await collector.handleBatch(
-        {
-          checkpoint: currentCheckpoint(),
-          messageSource: partialContext.messageSource,
-        },
-        messages,
-        (batch) => handleBatchWithRetries(messages, partialContext, batch),
-      );
+        if (result?.type === 'STOP' && !runSignal.aborted) {
+          await lifecycle.stop(partialContext).catch(() => {});
+        }
 
-      if (result?.type === 'STOP') {
-        await lifecycle.stop(partialContext).catch(() => {});
-      }
-
-      return result;
-    },
+        return result;
+      }),
   });
 };
 
@@ -719,7 +716,7 @@ const processorLifecycle = <
   ) => Promise<CurrentMessageProcessorPosition | undefined>;
   stop: (payload: PartialHandlerContext<HandlerContext>) => Promise<void>;
   close: (payload: PartialHandlerContext<HandlerContext>) => Promise<void>;
-  onRunning: () => void;
+  onRunning: (signal: AbortSignal) => void | (() => void);
 }) => {
   const machine = stateMachine<
     ProcessorStatus,
@@ -780,33 +777,25 @@ const processorLifecycle = <
     },
   });
 
-  const send = <Result = void>(
-    event: ProcessorEvent,
-    partialOptions?: PartialHandlerContext<HandlerContext>,
-    signal?: AbortSignal,
-  ): Promise<Result> =>
-    machine.send<Result>(
-      event,
-      partialOptions ?? {},
-      signal ? { abort: { signal } } : undefined,
-    );
-
   return {
     isActive: (): boolean => machine.status === 'running',
     isClosed: (): boolean =>
       machine.status === 'closing' || machine.status === 'closed',
+    inRunning: <Result>(
+      operation: (signal: AbortSignal) => Result,
+    ): Result | undefined => machine.inState('running', operation),
     init: (partialOptions?: PartialHandlerContext<HandlerContext>) =>
-      send('init', partialOptions),
+      machine.send('init', partialOptions ?? {}),
     start: (partialOptions?: PartialHandlerContext<HandlerContext>) =>
-      send<CurrentMessageProcessorPosition | undefined>(
+      machine.send<CurrentMessageProcessorPosition | undefined>(
         'start',
+        partialOptions ?? {},
         partialOptions,
-        partialOptions?.signal,
       ),
     stop: (partialOptions?: PartialHandlerContext<HandlerContext>) =>
-      send('stop', partialOptions),
+      machine.send('stop', partialOptions ?? {}),
     close: (partialOptions?: PartialHandlerContext<HandlerContext>) =>
-      send('close', partialOptions),
+      machine.send('close', partialOptions ?? {}),
   };
 };
 
