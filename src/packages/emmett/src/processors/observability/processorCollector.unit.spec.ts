@@ -52,16 +52,21 @@ const given = ObservabilitySpec.for({
 });
 
 describe('processorCollector', () => {
+  const defaultIdentity = {
+    processorId: 'p1',
+    instanceId: 'p1-1',
+    type: 'reactor',
+  };
+
   it('creates processor.handle span with emmett.scope.type=processor and emmett.scope.main=true', async () => {
     await given((config) =>
-      processorCollector(processorObservability({ observability: config })),
+      processorCollector(
+        processorObservability({ observability: config }),
+        defaultIdentity,
+      ),
     )
       .when((collector) =>
-        collector.startScope(
-          { processorId: 'p1', type: 'reactor', checkpoint: null },
-          [],
-          () => Promise.resolve(),
-        ),
+        collector.traceBatch({ checkpoint: null }, [], () => Promise.resolve()),
       )
       .then(({ spans }) =>
         spans.hasSingleSpanNamed('emmett.processor.handle p1').hasAttributes({
@@ -73,13 +78,15 @@ describe('processorCollector', () => {
   it('sets emmett.processor.id, emmett.processor.type, emmett.processor.batch.message.count', async () => {
     const messages = [makeMessage('OrderPlaced'), makeMessage('ItemAdded')];
     await given((config) =>
-      processorCollector(processorObservability({ observability: config })),
+      processorCollector(processorObservability({ observability: config }), {
+        processorId: 'my-processor',
+        instanceId: 'my-processor-1',
+        type: 'projector',
+      }),
     )
       .when((collector) =>
-        collector.startScope(
-          { processorId: 'my-processor', type: 'projector', checkpoint: null },
-          messages,
-          () => Promise.resolve(),
+        collector.traceBatch({ checkpoint: null }, messages, () =>
+          Promise.resolve(),
         ),
       )
       .then(({ spans }) =>
@@ -96,13 +103,14 @@ describe('processorCollector', () => {
   it('sets messaging.system.name and messaging.batch.message_count', async () => {
     const messages = [makeMessage('OrderPlaced')];
     await given((config) =>
-      processorCollector(processorObservability({ observability: config })),
+      processorCollector(
+        processorObservability({ observability: config }),
+        defaultIdentity,
+      ),
     )
       .when((collector) =>
-        collector.startScope(
-          { processorId: 'p1', type: 'reactor', checkpoint: null },
-          messages,
-          () => Promise.resolve(),
+        collector.traceBatch({ checkpoint: null }, messages, () =>
+          Promise.resolve(),
         ),
       )
       .then(({ spans }) =>
@@ -119,13 +127,14 @@ describe('processorCollector', () => {
       makeMessage('ItemAdded'),
     ];
     await given((config) =>
-      processorCollector(processorObservability({ observability: config })),
+      processorCollector(
+        processorObservability({ observability: config }),
+        defaultIdentity,
+      ),
     )
       .when((collector) =>
-        collector.startScope(
-          { processorId: 'p1', type: 'reactor', checkpoint: null },
-          messages,
-          () => Promise.resolve(),
+        collector.traceBatch({ checkpoint: null }, messages, () =>
+          Promise.resolve(),
         ),
       )
       .then(({ spans }) =>
@@ -145,16 +154,17 @@ describe('processorCollector', () => {
     ];
     await given(
       (config) =>
-        processorCollector(processorObservability({ observability: config })),
+        processorCollector(
+          processorObservability({ observability: config }),
+          defaultIdentity,
+        ),
       {
         propagation: 'links',
       },
     )
       .when((collector) =>
-        collector.startScope(
-          { processorId: 'p1', type: 'reactor', checkpoint: null },
-          messages,
-          () => Promise.resolve(),
+        collector.traceBatch({ checkpoint: null }, messages, () =>
+          Promise.resolve(),
         ),
       )
       .then(({ spans }) =>
@@ -175,16 +185,17 @@ describe('processorCollector', () => {
     ];
     await given(
       (config) =>
-        processorCollector(processorObservability({ observability: config })),
+        processorCollector(
+          processorObservability({ observability: config }),
+          defaultIdentity,
+        ),
       {
         propagation: 'links',
       },
     )
       .when((collector) =>
-        collector.startScope(
-          { processorId: 'p1', type: 'reactor', checkpoint: null },
-          messages,
-          () => Promise.resolve(),
+        collector.traceBatch({ checkpoint: null }, messages, () =>
+          Promise.resolve(),
         ),
       )
       .then(({ spans }) =>
@@ -197,7 +208,7 @@ describe('processorCollector', () => {
       );
   });
 
-  it('startMessageScope records the message span as a root, linking the batch span and its creation context', async () => {
+  it('traceMessage records the message span as a root, linking the batch span and its creation context', async () => {
     const message = makeMessage('OrderPlaced', {
       messageId: 'msg-42',
       traceId: 'trace-A',
@@ -205,23 +216,14 @@ describe('processorCollector', () => {
     });
 
     await given((config) =>
-      processorCollector(processorObservability({ observability: config })),
+      processorCollector(
+        processorObservability({ observability: config }),
+        defaultIdentity,
+      ),
     )
       .when(async (collector, config) => {
-        await collector.startScope(
-          { processorId: 'p1', type: 'reactor', checkpoint: null },
-          [message],
-          (scope) =>
-            collector.startMessageScope(
-              {
-                processorId: 'p1',
-                type: 'reactor',
-                checkpoint: null,
-              },
-              message,
-              scope,
-              () => Promise.resolve(),
-            ),
+        await collector.traceBatch({ checkpoint: null }, [message], (batch) =>
+          batch.traceMessage(message, () => Promise.resolve()),
         );
         return config.tracer.spans.find(
           (span) => span.name === 'emmett.processor.handle p1',
@@ -251,28 +253,23 @@ describe('processorCollector', () => {
       });
   });
 
-  it("startMessageScope records the message span under its creation context, linking the batch span, when propagation is 'propagate'", async () => {
+  it("traceMessage records the message span under its creation context, linking the batch span, when propagation is 'propagate'", async () => {
     const creation = { traceId: 'trace-A', spanId: 'span-x' };
     const message = makeMessage('OrderPlaced', creation);
 
     await given(
       (config) =>
-        processorCollector(processorObservability({ observability: config })),
+        processorCollector(
+          processorObservability({ observability: config }),
+          defaultIdentity,
+        ),
       {
         propagation: 'propagate',
       },
     )
       .when(async (collector, config) => {
-        await collector.startScope(
-          { processorId: 'p1', type: 'reactor', checkpoint: null },
-          [message],
-          (scope) =>
-            collector.startMessageScope(
-              { processorId: 'p1', type: 'reactor', checkpoint: null },
-              message,
-              scope,
-              () => Promise.resolve(),
-            ),
+        await collector.traceBatch({ checkpoint: null }, [message], (batch) =>
+          batch.traceMessage(message, () => Promise.resolve()),
         );
         return config.tracer.spans.find(
           (span) => span.name === 'emmett.processor.handle p1',
@@ -305,15 +302,11 @@ describe('processorCollector', () => {
       attributeTarget: 'both' as const,
       includeMessagePayloads: false,
     };
-    const collector = processorCollector(obs);
-    await collector.startScope(
-      { processorId: 'p1', type: 'reactor', checkpoint: null },
-      [],
-      () => {
-        now += 1500;
-        return Promise.resolve();
-      },
-    );
+    const collector = processorCollector(obs, defaultIdentity);
+    await collector.traceBatch({ checkpoint: null }, [], () => {
+      now += 1500;
+      return Promise.resolve();
+    });
     assertThatMetrics(meter)
       .haveHistogramNamed(EmmettMetrics.processor.handle.duration.name)
       .recordedTimes(1)
@@ -324,7 +317,11 @@ describe('processorCollector', () => {
 
   it("writes Emmett id names on a lifecycle span under a caller's scope with the default prefix", async () => {
     await ObservabilitySpec.for()((config) =>
-      processorCollector(processorObservability({ observability: config })),
+      processorCollector(processorObservability({ observability: config }), {
+        processorId: 'p1',
+        instanceId: 'i1',
+        type: 'reactor',
+      }),
     )
       .when((collector, config) =>
         ObservabilityScope(config).startScope(
@@ -332,7 +329,6 @@ describe('processorCollector', () => {
           (request) =>
             collector.lifecycleScope(
               EmmettSpans.processor.close,
-              { processorId: 'p1', instanceId: 'i1', type: 'reactor' },
               () => Promise.resolve(),
               request,
             ),
@@ -349,11 +345,9 @@ describe('processorCollector', () => {
 
   it('works with noop observability', async () => {
     const o11y = processorObservability(undefined);
-    const collector = processorCollector(o11y);
-    await collector.startScope(
-      { processorId: 'p1', type: 'reactor', checkpoint: null },
-      [],
-      () => Promise.resolve(),
+    const collector = processorCollector(o11y, defaultIdentity);
+    await collector.traceBatch({ checkpoint: null }, [], () =>
+      Promise.resolve(),
     );
   });
 
@@ -377,6 +371,7 @@ describe('processorCollector', () => {
           },
         },
       }),
+      defaultIdentity,
     );
     const message = {
       kind: 'Event' as const,
@@ -394,16 +389,11 @@ describe('processorCollector', () => {
       },
     };
 
-    await collector.startScope(
-      { processorId: 'p1', type: 'reactor', checkpoint: null },
+    await collector.traceBatch(
+      { checkpoint: null },
       [message],
-      async (batchScope) => {
-        await collector.startMessageScope(
-          { processorId: 'p1', type: 'reactor', checkpoint: null },
-          message,
-          batchScope,
-          () => Promise.resolve(),
-        );
+      async (batch) => {
+        await batch.traceMessage(message, () => Promise.resolve());
       },
     );
 
@@ -416,21 +406,21 @@ describe('processorObservability', () => {
   it('uses default observability when handling a batch', async () => {
     await given((observability) => {
       setDefaultObservability(observability);
-      return processorCollector(processorObservability(undefined));
+      return processorCollector(processorObservability(undefined), {
+        processorId: 'p1',
+        instanceId: 'p1-1',
+        type: 'reactor',
+      });
     })
       .when((collector) =>
-        collector.startScope(
-          { processorId: 'p1', type: 'reactor', checkpoint: null },
-          [],
-          (scope) => {
-            scope.log(
-              LogEvent.info('test.using_global_observability', {
-                body: 'using global observability',
-              }),
-            );
-            return Promise.resolve();
-          },
-        ),
+        collector.traceBatch({ checkpoint: null }, [], (batch) => {
+          batch.scope.log(
+            LogEvent.info('test.using_global_observability', {
+              body: 'using global observability',
+            }),
+          );
+          return Promise.resolve();
+        }),
       )
       .then(({ spans, metrics }) => {
         spans

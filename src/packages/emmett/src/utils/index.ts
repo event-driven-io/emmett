@@ -14,5 +14,11 @@ export * from './isPlainObject';
 export * from './iterators';
 export * from './locking';
 export * from './numbers';
-export * from './promises';
+export {
+  asyncAwaiter,
+  delay,
+  delayOrAbort,
+  type AsyncAwaiter,
+  type MaybePromise,
+} from './promises';
 export * from './strings';

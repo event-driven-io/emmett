@@ -85,7 +85,6 @@ export type ProcessorLockLeaseOptions<
   processorId: string;
   instanceId: string;
   type: string;
-  processorIds: Record<string, string>;
   lockOptions: ProcessorLockOptions<HandlerContext>;
   hooks: {
     onLockRenewed?: OnReactorLockRenewedHook;
@@ -128,7 +127,6 @@ export const processorLockLease = <
     processorId,
     instanceId,
     type,
-    processorIds,
     lockOptions,
     hooks,
     collector,
@@ -138,6 +136,12 @@ export const processorLockLease = <
     isActive,
     onLockLost,
   } = options;
+
+  const processorIds = {
+    [EmmettAttributes.processor.id]: processorId,
+    [EmmettAttributes.processor.instanceId]: instanceId,
+    [EmmettAttributes.processor.type]: type,
+  };
 
   let isLockAcquired = false;
   let lockRenewTimer: ScheduledTask | null = null;
@@ -207,7 +211,6 @@ export const processorLockLease = <
     try {
       await collector.lifecycleScope(
         EmmettSpans.processor.lock.renew,
-        { processorId, instanceId, type },
         async (renewScope) => {
           let renewed: boolean;
           try {
