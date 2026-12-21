@@ -8,6 +8,7 @@ import {
 } from '../../testing';
 import {
   asyncRetry,
+  asyncRetryResult,
   retryPolicy,
   type AsyncRetryOptions,
   type AsyncRetryStopInfo,
@@ -419,6 +420,109 @@ void describe('asyncRetry', () => {
     assertDeepEqual(
       [{ attempt: 3, reason: 'attempts_exhausted', error: failure }],
       stops,
+    );
+  });
+});
+
+void describe('asyncRetryResult', () => {
+  void it('returns ok outcome with attempt count when the first attempt succeeds', async () => {
+    const { context } = retryTimeline();
+
+    const outcome = await asyncRetryResult(
+      () => Promise.resolve('done'),
+      { retries: 2 },
+      context,
+    );
+
+    assertDeepEqual({ ok: true, result: 'done', attempts: 1 }, outcome);
+  });
+
+  void it('passes the rejected result to onRetry and returns attempts_exhausted when retries run out', async () => {
+    const { context, settle } = retryTimeline();
+    const retried: Array<{ attempt: number; result: unknown }> = [];
+
+    const outcome = await settle(
+      asyncRetryResult(
+        (attempt) => Promise.resolve({ attempt, ok: false }),
+        {
+          retries: 2,
+          minTimeout: 10,
+          randomize: false,
+          shouldRetryResult: (value) => !value.ok,
+          onRetry: (_error, attempt, result) =>
+            retried.push({ attempt, result }),
+        },
+        context,
+      ),
+    );
+
+    assertDeepEqual(
+      {
+        ok: true,
+        result: { attempt: 3, ok: false },
+        attempts: 3,
+        stopReason: 'attempts_exhausted',
+      },
+      outcome,
+    );
+    assertDeepEqual(
+      [
+        { attempt: 1, result: { attempt: 1, ok: false } },
+        { attempt: 2, result: { attempt: 2, ok: false } },
+      ],
+      retried,
+    );
+  });
+
+  void it('returns aborted outcome without throwing when signal aborts during result retry wait', async () => {
+    const { scheduler, context } = retryTimeline();
+    const controller = new AbortController();
+
+    const pending = asyncRetryResult(
+      (attempt) => Promise.resolve({ attempt }),
+      {
+        retries: 3,
+        minTimeout: 100,
+        randomize: false,
+        shouldRetryResult: () => true,
+      },
+      { ...context, signal: controller.signal },
+    );
+
+    await Promise.resolve();
+    controller.abort();
+    const outcome = await pending;
+
+    assertEqual(0, scheduler.countPending());
+    assertDeepEqual(
+      {
+        ok: true,
+        result: { attempt: 1 },
+        attempts: 1,
+        stopReason: 'aborted',
+      },
+      outcome,
+    );
+  });
+
+  void it('returns ok: false outcome without throwing when a non-retryable error is thrown', async () => {
+    const { context } = retryTimeline();
+    const failure = new Error('permanent');
+
+    const outcome = await asyncRetryResult(
+      () => Promise.reject(failure),
+      { retries: 3, shouldRetryError: isTransientError },
+      context,
+    );
+
+    assertDeepEqual(
+      {
+        ok: false,
+        error: failure,
+        attempts: 1,
+        stopReason: 'not_retryable',
+      },
+      outcome,
     );
   });
 });

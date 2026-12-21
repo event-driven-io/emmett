@@ -13,6 +13,7 @@ import { asyncAwaiter } from '../utils';
 import {
   bigIntProcessorCheckpoint,
   cachedCheckpointer,
+  isCheckpointConflict,
   ProcessorCheckpoint,
   type Checkpointer,
 } from './checkpoints';
@@ -60,6 +61,31 @@ void describe('ProcessorCheckpoint.compare', () => {
 
   void it('returns 0 when the checkpoints are equal', () => {
     assertEqual(0, ProcessorCheckpoint.compare(a, ProcessorCheckpoint('1')));
+  });
+});
+
+void describe('isCheckpointConflict', () => {
+  void it.each(['TAKEN_OVER', 'MISMATCH'] as const)(
+    'returns true for %s',
+    (reason) => {
+      assertTrue(isCheckpointConflict({ success: false, reason }));
+    },
+  );
+
+  void it.each(['IGNORED', 'CURRENT_AHEAD'] as const)(
+    'returns false for %s',
+    (reason) => {
+      assertFalse(isCheckpointConflict({ success: false, reason }));
+    },
+  );
+
+  void it('returns false for successful results', () => {
+    assertFalse(
+      isCheckpointConflict({
+        success: true,
+        newCheckpoint: ProcessorCheckpoint('1'),
+      }),
+    );
   });
 });
 
