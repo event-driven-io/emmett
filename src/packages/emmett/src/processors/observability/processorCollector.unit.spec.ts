@@ -17,7 +17,6 @@ import { setDefaultObservability } from '../../observability';
 import {
   EmmettAttributes,
   EmmettMetrics,
-  EmmettSpans,
 } from '../../observability/attributes';
 import { ProcessorCheckpoint } from '..';
 import type { AnyRecordedMessageMetadata } from '../../typing';
@@ -66,7 +65,9 @@ describe('processorCollector', () => {
       ),
     )
       .when((collector) =>
-        collector.traceBatch({ checkpoint: null }, [], () => Promise.resolve()),
+        collector.handleBatch({ checkpoint: null }, [], () =>
+          Promise.resolve(),
+        ),
       )
       .then(({ spans }) =>
         spans.hasSingleSpanNamed('emmett.processor.handle p1').hasAttributes({
@@ -85,7 +86,7 @@ describe('processorCollector', () => {
       }),
     )
       .when((collector) =>
-        collector.traceBatch({ checkpoint: null }, messages, () =>
+        collector.handleBatch({ checkpoint: null }, messages, () =>
           Promise.resolve(),
         ),
       )
@@ -109,7 +110,7 @@ describe('processorCollector', () => {
       ),
     )
       .when((collector) =>
-        collector.traceBatch({ checkpoint: null }, messages, () =>
+        collector.handleBatch({ checkpoint: null }, messages, () =>
           Promise.resolve(),
         ),
       )
@@ -133,7 +134,7 @@ describe('processorCollector', () => {
       ),
     )
       .when((collector) =>
-        collector.traceBatch({ checkpoint: null }, messages, () =>
+        collector.handleBatch({ checkpoint: null }, messages, () =>
           Promise.resolve(),
         ),
       )
@@ -163,7 +164,7 @@ describe('processorCollector', () => {
       },
     )
       .when((collector) =>
-        collector.traceBatch({ checkpoint: null }, messages, () =>
+        collector.handleBatch({ checkpoint: null }, messages, () =>
           Promise.resolve(),
         ),
       )
@@ -194,7 +195,7 @@ describe('processorCollector', () => {
       },
     )
       .when((collector) =>
-        collector.traceBatch({ checkpoint: null }, messages, () =>
+        collector.handleBatch({ checkpoint: null }, messages, () =>
           Promise.resolve(),
         ),
       )
@@ -208,7 +209,7 @@ describe('processorCollector', () => {
       );
   });
 
-  it('traceMessage records the message span as a root, linking the batch span and its creation context', async () => {
+  it('handleMessage records the message span as a root, linking the batch span and its creation context', async () => {
     const message = makeMessage('OrderPlaced', {
       messageId: 'msg-42',
       traceId: 'trace-A',
@@ -222,8 +223,8 @@ describe('processorCollector', () => {
       ),
     )
       .when(async (collector, config) => {
-        await collector.traceBatch({ checkpoint: null }, [message], (batch) =>
-          batch.traceMessage(message, () => Promise.resolve()),
+        await collector.handleBatch({ checkpoint: null }, [message], (batch) =>
+          batch.handleMessage(message, () => Promise.resolve()),
         );
         return config.tracer.spans.find(
           (span) => span.name === 'emmett.processor.handle p1',
@@ -253,7 +254,7 @@ describe('processorCollector', () => {
       });
   });
 
-  it("traceMessage records the message span under its creation context, linking the batch span, when propagation is 'propagate'", async () => {
+  it("handleMessage records the message span under its creation context, linking the batch span, when propagation is 'propagate'", async () => {
     const creation = { traceId: 'trace-A', spanId: 'span-x' };
     const message = makeMessage('OrderPlaced', creation);
 
@@ -268,8 +269,8 @@ describe('processorCollector', () => {
       },
     )
       .when(async (collector, config) => {
-        await collector.traceBatch({ checkpoint: null }, [message], (batch) =>
-          batch.traceMessage(message, () => Promise.resolve()),
+        await collector.handleBatch({ checkpoint: null }, [message], (batch) =>
+          batch.handleMessage(message, () => Promise.resolve()),
         );
         return config.tracer.spans.find(
           (span) => span.name === 'emmett.processor.handle p1',
@@ -303,7 +304,7 @@ describe('processorCollector', () => {
       includeMessagePayloads: false,
     };
     const collector = processorCollector(obs, defaultIdentity);
-    await collector.traceBatch({ checkpoint: null }, [], () => {
+    await collector.handleBatch({ checkpoint: null }, [], () => {
       now += 1500;
       return Promise.resolve();
     });
@@ -327,11 +328,7 @@ describe('processorCollector', () => {
         ObservabilityScope(config).startScope(
           spanDefinition('test.request'),
           (request) =>
-            collector.lifecycleScope(
-              EmmettSpans.processor.close,
-              () => Promise.resolve(),
-              request,
-            ),
+            collector.lifecycle.close(() => Promise.resolve(), request),
           { context: { correlationId: 'corr-1' } },
         ),
       )
@@ -346,7 +343,7 @@ describe('processorCollector', () => {
   it('works with noop observability', async () => {
     const o11y = processorObservability(undefined);
     const collector = processorCollector(o11y, defaultIdentity);
-    await collector.traceBatch({ checkpoint: null }, [], () =>
+    await collector.handleBatch({ checkpoint: null }, [], () =>
       Promise.resolve(),
     );
   });
@@ -389,11 +386,11 @@ describe('processorCollector', () => {
       },
     };
 
-    await collector.traceBatch(
+    await collector.handleBatch(
       { checkpoint: null },
       [message],
       async (batch) => {
-        await batch.traceMessage(message, () => Promise.resolve());
+        await batch.handleMessage(message, () => Promise.resolve());
       },
     );
 
@@ -413,7 +410,7 @@ describe('processorObservability', () => {
       });
     })
       .when((collector) =>
-        collector.traceBatch({ checkpoint: null }, [], (batch) => {
+        collector.handleBatch({ checkpoint: null }, [], (batch) => {
           batch.scope.log(
             LogEvent.info('test.using_global_observability', {
               body: 'using global observability',

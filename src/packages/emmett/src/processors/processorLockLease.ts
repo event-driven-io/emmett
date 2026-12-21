@@ -1,14 +1,6 @@
-import {
-  LogEvent,
-  type ObservabilityScope,
-  type TelemetryName,
-} from '@event-driven-io/almanac';
+import type { ObservabilityScope } from '@event-driven-io/almanac';
 import { EmmettError, isTransientError } from '../errors';
-import {
-  EmmettAttributes,
-  EmmettSpans,
-  type WithObservabilityScope,
-} from '../observability';
+import type { WithObservabilityScope } from '../observability';
 import { asyncRetry } from '../resiliency';
 import type {
   AnyMessageHandlerContext,
@@ -16,7 +8,7 @@ import type {
 } from '../typing';
 import type { Clock } from '../utils/clock';
 import type { ScheduledTask, Scheduler } from '../utils/scheduler';
-import type { processorCollector } from './observability';
+import type { processorCollector, ProcessorHookName } from './observability';
 import {
   DefaultProcessorLockPolicy,
   DefaultProcessorLockRenewIntervalInMs,
@@ -84,7 +76,6 @@ export type ProcessorLockLeaseOptions<
 > = {
   processorId: string;
   instanceId: string;
-  type: string;
   lockOptions: ProcessorLockOptions<HandlerContext>;
   hooks: {
     onLockRenewed?: OnReactorLockRenewedHook;
@@ -106,7 +97,6 @@ export type ProcessorLockLease<
   readonly acquire: (
     startScope: ObservabilityScope,
     startOptions: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
-    signal?: AbortSignal,
   ) => Promise<void>;
   readonly scheduleRenewal: () => void;
   readonly clearRenewal: () => void;
@@ -126,7 +116,6 @@ export const processorLockLease = <
   const {
     processorId,
     instanceId,
-    type,
     lockOptions,
     hooks,
     collector,
@@ -137,18 +126,9 @@ export const processorLockLease = <
     onLockLost,
   } = options;
 
-  const processorIds = {
-    [EmmettAttributes.processor.id]: processorId,
-    [EmmettAttributes.processor.instanceId]: instanceId,
-    [EmmettAttributes.processor.type]: type,
-  };
-
   let isLockAcquired = false;
   let lockRenewTimer: ScheduledTask | null = null;
   let lockRenewContext: PartialHandlerContext<HandlerContext> = {};
-
-  const renewRetryEventName: TelemetryName = `${EmmettSpans.processor.lock.renew.operation}.retry`;
-  const renewExceptionEventName: TelemetryName = `${EmmettSpans.processor.lock.renew.operation}.exception`;
 
   const lockOwner: ProcessorLockOwner = {
     processorId,
@@ -172,16 +152,19 @@ export const processorLockLease = <
     onLockLost();
   };
 
-  const runLockHook = (
+  const notifyLockHook = async (
     scope: ObservabilityScope,
-    span:
-      | typeof EmmettSpans.processor.hooks.onLockRenewed
-      | typeof EmmettSpans.processor.hooks.onLockTakenOver,
+    name: Extract<ProcessorHookName, 'onLockRenewed' | 'onLockTakenOver'>,
     hook: OnReactorLockRenewedHook | OnReactorLockTakenOverHook | undefined,
-  ): Promise<void> =>
-    hook
-      ? scope.scope(span, () => hook(lockOwner)).catch(() => undefined)
-      : Promise.resolve();
+  ): Promise<void> => {
+    if (!hook) return;
+
+    try {
+      await collector.hook(scope, name, () => hook(lockOwner));
+    } catch {
+      return;
+    }
+  };
 
   const scheduleRenewal = () => {
     clearRenewal();
@@ -209,76 +192,52 @@ export const processorLockLease = <
     const shouldRetry = renewRetry.shouldRetryError ?? isTransientError;
 
     try {
-      await collector.lifecycleScope(
-        EmmettSpans.processor.lock.renew,
-        async (renewScope) => {
-          let renewed: boolean;
-          try {
-            renewed = await asyncRetry(
-              async () => {
-                if (!isActive() || !isLockAcquired) return false;
-                return await processingScope<boolean>(
-                  (context) =>
-                    lock.renew!({
-                      ...context,
-                      observabilityScope: renewScope,
-                    }),
-                  {
-                    ...lockRenewContext,
-                    observabilityScope: renewScope,
-                  },
-                );
-              },
+      await collector.lock.renew(async ({ scope: renewScope, logRetry }) => {
+        const renewed = await asyncRetry(
+          async () => {
+            if (!isActive() || !isLockAcquired) return false;
+            return await processingScope<boolean>(
+              (context) =>
+                lock.renew!({
+                  ...context,
+                  observabilityScope: renewScope,
+                }),
               {
-                ...renewRetry,
-                shouldRetryError: (error) =>
-                  isActive() && isLockAcquired && shouldRetry(error),
-                onRetry: (error, attempt) => {
-                  renewScope.log(
-                    LogEvent.warn(renewRetryEventName, {
-                      body: 'Processor lock renewal failed, retrying',
-                      error,
-                      attributes: {
-                        ...processorIds,
-                        [EmmettAttributes.processor.retry.attempt]: attempt,
-                      },
-                    }),
-                  );
-                  renewRetry.onRetry?.(error, attempt);
-                },
+                ...lockRenewContext,
+                observabilityScope: renewScope,
               },
-              { clock, scheduler },
             );
-          } catch (err) {
-            renewScope.log(
-              LogEvent.error(renewExceptionEventName, {
-                body: 'Processor lock renewal failed',
-                error: err,
-                attributes: { ...processorIds },
-              }),
-            );
-            throw err;
-          }
+          },
+          {
+            ...renewRetry,
+            shouldRetryError: (error) =>
+              isActive() && isLockAcquired && shouldRetry(error),
+            onRetry: (error, attempt) => {
+              logRetry(error, attempt);
+              renewRetry.onRetry?.(error, attempt);
+            },
+          },
+          { clock, scheduler },
+        );
 
-          if (!isActive() || !isLockAcquired) return;
+        if (!isActive() || !isLockAcquired) return;
 
-          if (renewed) {
-            await runLockHook(
-              renewScope,
-              EmmettSpans.processor.hooks.onLockRenewed,
-              hooks.onLockRenewed,
-            );
-            return;
-          }
-
-          stopHoldingLock();
-          await runLockHook(
+        if (renewed) {
+          await notifyLockHook(
             renewScope,
-            EmmettSpans.processor.hooks.onLockTakenOver,
-            hooks.onLockTakenOver,
+            'onLockRenewed',
+            hooks.onLockRenewed,
           );
-        },
-      );
+          return;
+        }
+
+        stopHoldingLock();
+        await notifyLockHook(
+          renewScope,
+          'onLockTakenOver',
+          hooks.onLockTakenOver,
+        );
+      });
 
       if (!isActive() || !isLockAcquired) return;
 
@@ -310,20 +269,18 @@ export const processorLockLease = <
     } = startOptions;
     lockRenewContext = renewContext as PartialHandlerContext<HandlerContext>;
 
-    isLockAcquired = await startScope.scope(
-      EmmettSpans.processor.lock.acquire,
-      (lockScope) =>
-        acquireProcessorLock(
-          {
-            processorId,
-            lock,
-            acquisitionPolicy: lockOptions.acquisitionPolicy,
-            scheduler,
-            processingScope,
-            signal: startOptions.signal,
-          },
-          { ...startOptions, observabilityScope: lockScope },
-        ),
+    isLockAcquired = await collector.lock.acquire(startScope, (lockScope) =>
+      acquireProcessorLock(
+        {
+          processorId,
+          lock,
+          acquisitionPolicy: lockOptions.acquisitionPolicy,
+          scheduler,
+          processingScope,
+          signal: startOptions.signal,
+        },
+        { ...startOptions, observabilityScope: lockScope },
+      ),
     );
   };
 
@@ -336,30 +293,13 @@ export const processorLockLease = <
     if (!isLockAcquired || !lock) return;
 
     try {
-      await stopScope.scope(
-        EmmettSpans.processor.lock.release,
-        async (lockScope) => {
-          try {
-            await processingScope(
-              (context) =>
-                lock.release({ ...context, observabilityScope: lockScope }),
-              { ...stopOptions, observabilityScope: lockScope },
-            );
-          } catch (error) {
-            lockScope.log(
-              LogEvent.error(
-                `${EmmettSpans.processor.lock.release.operation}.exception`,
-                {
-                  body: `Processor '${processorId}' failed to release its lock; the lock stays held until it expires`,
-                  error,
-                  attributes: { ...processorIds },
-                },
-              ),
-            );
-            throw error;
-          }
-        },
-      );
+      await collector.lock.release(stopScope, async (lockScope) => {
+        await processingScope(
+          (context) =>
+            lock.release({ ...context, observabilityScope: lockScope }),
+          { ...stopOptions, observabilityScope: lockScope },
+        );
+      });
     } finally {
       isLockAcquired = false;
     }
@@ -380,11 +320,7 @@ export const processorLockLease = <
       clearRenewal();
     },
     notifyTakenOver: (scope) =>
-      runLockHook(
-        scope,
-        EmmettSpans.processor.hooks.onLockTakenOver,
-        hooks.onLockTakenOver,
-      ),
+      notifyLockHook(scope, 'onLockTakenOver', hooks.onLockTakenOver),
     release,
   };
 };

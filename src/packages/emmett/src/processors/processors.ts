@@ -39,7 +39,9 @@ import { inMemoryCheckpointer } from './inMemoryProcessors';
 import {
   processorCollector,
   processorObservability,
+  tracedCheckpointer,
   type ProcessorBatchScope,
+  type ProcessorFailure,
 } from './observability';
 import { processorLockLease } from './processorLockLease';
 import {
@@ -130,7 +132,7 @@ export const reactor = <
   const checkpointer = cachedCheckpointer(
     checkpointsOption === undefined
       ? noopCheckpointer<MessageType, MessageMetadataType, HandlerContext>()
-      : collector.wrapCheckpointer(
+      : tracedCheckpointer(
           withCheckpointBehaviours(
             checkpointsOption === 'DISABLED'
               ? inMemoryCheckpointer<
@@ -144,41 +146,14 @@ export const reactor = <
         ),
   );
 
-  type FailedStep =
-    | {
-        kind: 'message';
-        message: RecordedMessage<MessageType, MessageMetadataType>;
-        scope: ObservabilityScope;
-        checkpoint: ProcessorCheckpoint | null;
-      }
-    | {
-        kind: 'batch';
-        messages: RecordedMessage<MessageType, MessageMetadataType>[];
-        checkpoint: ProcessorCheckpoint | null;
-      }
-    | {
-        kind: 'checkpoint';
-        checkpoint: ProcessorCheckpoint | null;
-      };
-
   let lastHandledCheckpoint: ProcessorCheckpoint | null = null;
   let lastHandledAt: Date | undefined = undefined;
-  let failedStep: FailedStep | undefined;
+  let failedStep:
+    ProcessorFailure<MessageType, MessageMetadataType> | undefined;
 
   const currentCheckpoint = (): ProcessorCheckpoint | null =>
     checkpointer.current ??
     (lifecycle.isActive() ? explicitStartCheckpoint : null);
-
-  const scoped = (
-    partialOptions?: PartialHandlerContext<HandlerContext>,
-  ): ScopedOptions => {
-    const normalized = (partialOptions ??
-      {}) as PartialHandlerContext<HandlerContext>;
-    return {
-      ...normalized,
-      observabilityScope: normalized.observabilityScope ?? noopScope,
-    };
-  };
 
   const progress = checkpointProgress({
     processorId,
@@ -233,7 +208,6 @@ export const reactor = <
   const lockLease = processorLockLease({
     processorId,
     instanceId,
-    type,
     lockOptions,
     hooks: {
       onLockRenewed: hooks.onLockRenewed,
@@ -259,24 +233,27 @@ export const reactor = <
     callerOptions: ScopedOptions,
     signal: AbortSignal,
   ): Promise<CurrentMessageProcessorPosition | undefined> =>
-    collector.traceStart(callerOptions.observabilityScope, async (start) => {
+    collector.lifecycle.start(async (startScope) => {
       const startOptions: ScopedOptions = {
         ...callerOptions,
         signal,
-        observabilityScope: start.scope,
+        observabilityScope: startScope,
       };
 
-      await lockLease.acquire(start.scope, startOptions);
+      await lockLease.acquire(startScope, startOptions);
       signal.throwIfAborted();
 
       const persisted = await processingScope(async (context) => {
         if (hooks.onStart) {
-          await start.onStartHook(context.observabilityScope, (hookScope) =>
-            hooks.onStart!({
-              ...context,
-              signal,
-              observabilityScope: hookScope,
-            }),
+          await collector.hook(
+            context.observabilityScope,
+            'onStart',
+            (hookScope) =>
+              hooks.onStart!({
+                ...context,
+                signal,
+                observabilityScope: hookScope,
+              }),
           );
         }
 
@@ -295,34 +272,29 @@ export const reactor = <
         typeof position === 'string' ? null : position.lastCheckpoint;
       lastHandledAt = undefined;
 
-      start.logStarted(position);
       return position;
-    });
+    }, callerOptions.observabilityScope);
 
   const stopProcessor = (stopOptions: ScopedOptions) =>
-    collector.traceStop(stopOptions.observabilityScope, async (stopScope) => {
+    collector.lifecycle.stop(async (stopScope) => {
       resetCheckpoints();
       await lockLease.release(stopScope, stopOptions);
-    });
+    }, stopOptions.observabilityScope);
 
   const closeProcessor = (callerOptions: ScopedOptions): Promise<void> => {
     resetCheckpoints();
 
-    return collector.traceClose(
-      callerOptions.observabilityScope,
-      async (closeScope) => {
-        if (!hooks.onClose) return;
+    return collector.lifecycle.close(async (closeScope) => {
+      if (!hooks.onClose) return;
 
-        await processingScope((context) => hooks.onClose!(context), {
-          ...callerOptions,
-          observabilityScope: closeScope,
-        });
-      },
-    );
+      await processingScope((context) => hooks.onClose!(context), {
+        ...callerOptions,
+        observabilityScope: closeScope,
+      });
+    }, callerOptions.observabilityScope);
   };
 
   const lifecycle = processorLifecycle({
-    scoped,
     init: initProcessor,
     start: startProcessor,
     stop: stopProcessor,
@@ -378,7 +350,7 @@ export const reactor = <
       const message = messages[i]!;
       let outcome: SingleMessageHandlerResult;
       try {
-        outcome = await batch.traceMessage(
+        outcome = await batch.handleMessage(
           message,
           async (messageScope) => {
             try {
@@ -541,33 +513,6 @@ export const reactor = <
   ): Promise<BatchMessageHandlerResult> => {
     let stoppedResult: BatchMessageHandlerResult = undefined;
 
-    const logFailure = (error: unknown, retryAttempt?: number) => {
-      if (!failedStep) return;
-
-      if (failedStep.kind === 'message') {
-        batch.logMessageFailure(
-          failedStep.scope,
-          failedStep.message,
-          failedStep.checkpoint,
-          error,
-          retryAttempt,
-        );
-        return;
-      }
-
-      if (failedStep.kind === 'batch') {
-        batch.logBatchFailure(
-          failedStep.messages,
-          failedStep.checkpoint,
-          error,
-          retryAttempt,
-        );
-        return;
-      }
-
-      batch.logCheckpointFailure(failedStep.checkpoint, error, retryAttempt);
-    };
-
     try {
       return await asyncRetry(
         async (attempt) => {
@@ -602,18 +547,16 @@ export const reactor = <
             lifecycle.isActive() &&
             (retryOptions.shouldRetryError?.(error) ?? true),
           onRetry: (error, attempt) => {
-            logFailure(error, attempt);
+            if (failedStep) batch.logFailure(failedStep, error, attempt);
             retryOptions.onRetry?.(error, attempt);
           },
           onStop: ({ attempt, reason, error }) => {
-            logFailure(error);
+            if (failedStep) batch.logFailure(failedStep, error);
             if (retries > 0) {
-              batch.setRetryStop(
+              batch.recordRetryStop({
                 attempt,
-                !lifecycle.isActive() || reason === 'aborted'
-                  ? 'closed'
-                  : reason,
-              );
+                reason: lifecycle.isActive() ? reason : 'closed',
+              });
             }
           },
         },
@@ -656,7 +599,7 @@ export const reactor = <
     ): Promise<BatchMessageHandlerResult> => {
       if (!lifecycle.isActive()) return Promise.resolve();
 
-      const result = await collector.traceBatch(
+      const result = await collector.handleBatch(
         {
           checkpoint: currentCheckpoint(),
           messageSource: partialContext.messageSource,
@@ -762,9 +705,6 @@ type ProcessorEvent = 'init' | 'start' | 'stop' | 'close';
 const processorLifecycle = <
   HandlerContext extends AnyMessageHandlerContext,
 >(options: {
-  scoped: (
-    partialOptions?: PartialHandlerContext<HandlerContext>,
-  ) => WithObservabilityScope<PartialHandlerContext<HandlerContext>>;
   init: (
     payload: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
   ) => Promise<void>;
@@ -783,6 +723,17 @@ const processorLifecycle = <
   type ScopedOptions = WithObservabilityScope<
     PartialHandlerContext<HandlerContext>
   >;
+
+  const scoped = (
+    partialOptions?: PartialHandlerContext<HandlerContext>,
+  ): ScopedOptions => {
+    const normalized = (partialOptions ??
+      {}) as PartialHandlerContext<HandlerContext>;
+    return {
+      ...normalized,
+      observabilityScope: normalized.observabilityScope ?? noopScope,
+    };
+  };
 
   const machine = stateMachine<ProcessorStatus, ProcessorEvent, ScopedOptions>({
     initial: 'uninitialized',
@@ -846,7 +797,7 @@ const processorLifecycle = <
   ): Promise<Result> =>
     machine.send<Result>(
       event,
-      options.scoped(partialOptions),
+      scoped(partialOptions),
       signal ? { abort: { signal } } : undefined,
     );
 
