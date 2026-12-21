@@ -38,6 +38,7 @@ import {
 import { messageSourceAttributes } from '../../observability/messageSourceAttributes';
 import { traceContextOf } from '../../observability/messageTraceContext';
 import type { EmmettObservabilityConfig } from '../../observability/options';
+import type { AsyncRetryStopReason } from '../../resiliency';
 import type {
   AnyReadEventMetadata,
   BatchMessageHandlerResult,
@@ -112,7 +113,7 @@ export type ProcessorIdentity = {
 };
 
 /**
- * Per-batch context passed to `processorCollector.traceBatch`.
+ * Per-batch context passed to `processorCollector.handleBatch`.
  */
 export type ProcessorBatchContext = {
   checkpoint: ProcessorCheckpoint | null;
@@ -120,15 +121,44 @@ export type ProcessorBatchContext = {
 };
 
 /**
- * Typed observability scope for a processor start operation.
+ * Processor hook name traced under a parent observability scope.
  */
-export type ProcessorStartScope = {
+export type ProcessorHookName = keyof typeof EmmettSpans.processor.hooks;
+
+/**
+ * Step that threw during batch handling, passed to `ProcessorBatchScope.logFailure`.
+ */
+export type ProcessorFailure<
+  MessageType extends Message = Message,
+  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+> =
+  | {
+      kind: 'message';
+      message: RecordedMessage<MessageType, MessageMetadataType>;
+      scope: ObservabilityScope;
+      checkpoint: ProcessorCheckpoint | null;
+    }
+  | {
+      kind: 'batch';
+      messages: RecordedMessage<MessageType, MessageMetadataType>[];
+      checkpoint: ProcessorCheckpoint | null;
+    }
+  | {
+      kind: 'checkpoint';
+      checkpoint: ProcessorCheckpoint | null;
+    };
+
+/**
+ * Why batch retry stopped on a processor.
+ */
+export type ProcessorRetryStopReason = AsyncRetryStopReason | 'closed';
+
+/**
+ * Typed observability scope for a processor lock renewal operation.
+ */
+export type ProcessorLockRenewScope = {
   scope: ObservabilityScope;
-  onStartHook: <T>(
-    parentScope: ObservabilityScope,
-    fn: (scope: ObservabilityScope) => Promise<T>,
-  ) => Promise<T>;
-  logStarted: (position: CurrentMessageProcessorPosition) => void;
+  logRetry: (error: unknown, attempt: number) => void;
 };
 
 /**
@@ -136,7 +166,7 @@ export type ProcessorStartScope = {
  */
 export type ProcessorBatchScope = {
   scope: ObservabilityScope;
-  traceMessage: <
+  handleMessage: <
     MessageType extends Message = Message,
     MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
     T = void,
@@ -145,55 +175,45 @@ export type ProcessorBatchScope = {
     fn: (scope: ObservabilityScope) => Promise<T>,
     options?: { retryAttempt?: number | undefined },
   ) => Promise<T>;
-  logMessageFailure: <
+  logFailure: <
     MessageType extends Message = Message,
     MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
   >(
-    messageScope: ObservabilityScope,
-    message: RecordedMessage<MessageType, MessageMetadataType>,
-    checkpoint: ProcessorCheckpoint | null,
+    failure: ProcessorFailure<MessageType, MessageMetadataType>,
     error: unknown,
     retryAttempt?: number,
   ) => void;
-  logBatchFailure: <
-    MessageType extends Message = Message,
-    MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
-  >(
-    messages: RecordedMessage<MessageType, MessageMetadataType>[],
-    checkpoint: ProcessorCheckpoint | null,
-    error: unknown,
-    retryAttempt?: number,
-  ) => void;
-  logCheckpointFailure: (
-    checkpoint: ProcessorCheckpoint | null,
-    error: unknown,
-    retryAttempt?: number,
-  ) => void;
-  setRetryStop: (attempt: number, decision: string) => void;
+  recordRetryStop: (info: {
+    attempt: number;
+    reason: ProcessorRetryStopReason;
+  }) => void;
 };
 
-const processorFailureLog = (
+const logOperationFailure = (
+  scope: ObservabilityScope,
   operation: TelemetryName,
-  failure: string,
-  err: unknown,
+  body: string,
+  error: unknown,
   attributes: Record<string, unknown>,
   retryAttempt?: number,
-): LogEvent => {
+): void => {
   const retrying = retryAttempt !== undefined;
 
-  return LogEvent(
-    retrying ? `${operation}.retry` : `${operation}.exception`,
-    {
-      body: `Processor ${retrying ? 'retrying' : 'stopped'}: ${failure}`,
-      error: err,
-      attributes: retrying
-        ? {
-            ...attributes,
-            [EmmettAttributes.processor.retry.attempt]: retryAttempt,
-          }
-        : attributes,
-    },
-    { level: retrying ? 'warn' : 'error' },
+  scope.log(
+    LogEvent(
+      retrying ? `${operation}.retry` : `${operation}.exception`,
+      {
+        body,
+        error,
+        attributes: retrying
+          ? {
+              ...attributes,
+              [EmmettAttributes.processor.retry.attempt]: retryAttempt,
+            }
+          : attributes,
+      },
+      { level: retrying ? 'warn' : 'error' },
+    ),
   );
 };
 
@@ -252,6 +272,27 @@ const messageFailureAttributes = <
   };
 };
 
+const sourceLinksOf = <
+  MessageType extends Message,
+  MessageMetadataType extends AnyReadEventMetadata,
+>(
+  tracer: Tracer,
+  messages: RecordedMessage<MessageType, MessageMetadataType>[],
+): { traceId: string; spanId: string }[] => {
+  if (isNoopTracer(tracer)) return [];
+  const seen = new Set<string>();
+  const links: { traceId: string; spanId: string }[] = [];
+  for (const message of messages) {
+    const link = traceContextOf(message);
+    if (!link) continue;
+    const key = `${link.traceId}:${link.spanId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    links.push(link);
+  }
+  return links;
+};
+
 const markReturnedFailure = (scope: ObservabilityScope, result: unknown) => {
   const failure = returnedFailure(result);
   if (failure)
@@ -263,22 +304,79 @@ const markReturnedFailure = (scope: ObservabilityScope, result: unknown) => {
 };
 
 /**
+ * Wraps a checkpointer so reads open a checkpoint read span and stores annotate the active scope with the stored checkpoint.
+ *
+ * @param inner Checkpointer to decorate with telemetry.
+ * @returns Decorated checkpointer preserving the inner checkpointer's behavior.
+ */
+export const tracedCheckpointer = <
+  MessageType extends Message,
+  MessageMetadataType extends AnyReadEventMetadata,
+  HandlerContext extends DefaultRecord,
+>(
+  inner: Checkpointer<MessageType, MessageMetadataType, HandlerContext>,
+): Checkpointer<MessageType, MessageMetadataType, HandlerContext> => ({
+  ...inner,
+  read: (options, context) => {
+    const scope = (context as { observabilityScope?: ObservabilityScope })
+      .observabilityScope;
+    if (!scope) return inner.read(options, context);
+
+    return scope.scope(
+      EmmettSpans.processor.checkpoint.read,
+      async (readScope) => {
+        const result = await inner.read(options, {
+          ...context,
+          observabilityScope: readScope,
+        });
+        if (result.lastCheckpoint !== null) {
+          readScope.setAttributes(
+            {
+              [EmmettAttributes.processor.checkpoint.last]:
+                result.lastCheckpoint,
+            },
+            { target: 'currentSpan' },
+          );
+        }
+        return result;
+      },
+    );
+  },
+  store: async (options, context) => {
+    const result = await inner.store(options, context);
+    const scope = (context as { observabilityScope?: ObservabilityScope })
+      .observabilityScope;
+    if (scope && result.success && result.newCheckpoint !== null) {
+      scope.setAttributes({
+        [EmmettAttributes.processor.checkpoint.after]: result.newCheckpoint,
+      });
+    }
+    return result;
+  },
+});
+
+/**
  * Creates a telemetry collector bound to one processor instance.
  *
  * @param observability Resolved observability dependencies for the processor.
  * @param identity Processor id, instance id, and processor type.
- * @returns Collector methods for processor lifecycle, checkpointing, and batch handling.
+ * @returns Collector methods for processor lifecycle, locks, hooks, and batch handling.
  */
 export const processorCollector = (
   observability: ResolvedProcessorObservability,
   identity: ProcessorIdentity,
 ) => {
-  const { startScope } = ObservabilityScope({
-    ...observability,
-    attributePrefix: 'emmett',
-  });
   const A = EmmettAttributes;
   const M = MessagingAttributes;
+  const { startScope } = ObservabilityScope(
+    { ...observability, attributePrefix: 'emmett' },
+    {
+      defaultAttributes: {
+        [A.processor.id]: identity.processorId,
+        [A.processor.type]: identity.type,
+      },
+    },
+  );
   const processingDuration = observability.meter.duration(
     EmmettMetrics.processor.handle.duration,
   );
@@ -304,34 +402,158 @@ export const processorCollector = (
     fn: (scope: ObservabilityScope) => Promise<T>,
     callerScope?: ObservabilityScope,
   ): Promise<T> =>
-    callerScope && callerScope !== noopScope
-      ? callerScope.scope(span, fn, {
-          attributes: processorIds,
-          attributePrefix: 'emmett',
-        })
-      : startScope(span, fn, { attributes: processorIds });
+    startScope(span, fn, {
+      scope: callerScope && callerScope !== noopScope ? callerScope : undefined,
+      attributes: { [A.processor.instanceId]: identity.instanceId },
+    });
+
+  const handleMessage = <
+    MessageType extends Message = Message,
+    MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+    T = void,
+  >(
+    batchScope: ObservabilityScope,
+    messageSource: Pick<MessageSource, 'name' | 'partition'> | undefined,
+    message: RecordedMessage<MessageType, MessageMetadataType>,
+    runMessage: (scope: ObservabilityScope) => Promise<T>,
+    options?: { retryAttempt?: number | undefined },
+  ): Promise<T> => {
+    const meta = message.metadata as Record<string, unknown>;
+    const tracingEnabled = !isNoopTracer(observability.tracer);
+    const batch = tracingEnabled
+      ? {
+          traceId: batchScope.context.traceId,
+          spanId: batchScope.context.spanId,
+        }
+      : undefined;
+    const span = EmmettSpans.processor.message.handle;
+    const { attributes, logFailure } = messageSpanAttributes(
+      observability,
+      message,
+    );
+
+    return startScope(
+      span,
+      async (messageScope) => {
+        logFailure(messageScope, span);
+        if (tracingEnabled) {
+          messageScope.setAttributes(
+            { [M.message.conversationId]: messageScope.context.correlationId },
+            { target: 'currentSpan' },
+          );
+        }
+        const result = await runMessage(messageScope);
+        markReturnedFailure(messageScope, result);
+        return result;
+      },
+      {
+        parent: traceContextOf(message) ?? rootContext,
+        links: batch ? [batch] : undefined,
+        target: message.type,
+        attributes: {
+          ...attributes,
+          [A.message.type]: message.type,
+          ...(options?.retryAttempt !== undefined
+            ? { [A.processor.retry.attempt]: options.retryAttempt }
+            : {}),
+          ...(meta?.messageId !== undefined
+            ? {
+                [A.message.id]: meta.messageId as string,
+                [M.message.id]: meta.messageId as string,
+              }
+            : {}),
+          ...(meta?.streamName !== undefined
+            ? { [A.stream.name]: meta.streamName as string }
+            : {}),
+          ...(meta?.streamPosition !== undefined
+            ? { [A.stream.position]: Number(meta.streamPosition) }
+            : {}),
+          ...consumerAttributes(messageSource),
+        },
+        context: {
+          correlationId: meta?.correlationId as string | undefined,
+          causationId: meta?.messageId as string | undefined,
+        },
+      },
+    );
+  };
+
+  const logBatchFailure = <
+    MessageType extends Message = Message,
+    MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  >(
+    batchScope: ObservabilityScope,
+    failure: ProcessorFailure<MessageType, MessageMetadataType>,
+    error: unknown,
+    retryAttempt?: number,
+  ): void => {
+    const verb = retryAttempt !== undefined ? 'retrying' : 'stopped';
+
+    if (failure.kind === 'message') {
+      logOperationFailure(
+        failure.scope,
+        EmmettSpans.processor.message.handle.operation,
+        `Processor ${verb}: message handling failed`,
+        error,
+        messageFailureAttributes(
+          processorIds,
+          failure.checkpoint,
+          failure.message,
+        ),
+        retryAttempt,
+      );
+      return;
+    }
+
+    if (failure.kind === 'batch') {
+      logOperationFailure(
+        batchScope,
+        EmmettSpans.processor.handle.operation,
+        `Processor ${verb}: batch handling failed`,
+        error,
+        batchFailureAttributes(
+          processorIds,
+          failure.checkpoint,
+          failure.messages,
+        ),
+        retryAttempt,
+      );
+      return;
+    }
+
+    logOperationFailure(
+      batchScope,
+      EmmettSpans.processor.handle.operation,
+      `Processor ${verb}: checkpoint storing failed`,
+      error,
+      {
+        ...processorIds,
+        ...(failure.checkpoint !== null
+          ? { [A.processor.checkpoint.before]: failure.checkpoint }
+          : {}),
+      },
+      retryAttempt,
+    );
+  };
 
   return {
-    lifecycleScope,
-
-    traceStart: <T>(
-      callerScope: ObservabilityScope | undefined,
-      fn: (scope: ProcessorStartScope) => Promise<T>,
-    ): Promise<T> =>
-      lifecycleScope(
-        EmmettSpans.processor.start,
-        (startScope) =>
-          fn({
-            scope: startScope,
-            onStartHook: (parentScope, runHook) =>
-              parentScope.scope(EmmettSpans.processor.hooks.onStart, runHook),
-            logStarted: (position) => {
+    lifecycle: {
+      start: (
+        fn: (
+          scope: ObservabilityScope,
+        ) => Promise<CurrentMessageProcessorPosition | undefined>,
+        callerScope?: ObservabilityScope,
+      ): Promise<CurrentMessageProcessorPosition | undefined> =>
+        lifecycleScope(
+          EmmettSpans.processor.start,
+          async (startScope) => {
+            const position = await fn(startScope);
+            if (position !== undefined) {
               const startFrom =
                 typeof position === 'string' ? position : 'checkpoint';
               const lastCheckpoint =
                 typeof position === 'string' ? null : position.lastCheckpoint;
-              const startedAttributes = {
-                ...processorIds,
+              const startPositionAttributes = {
                 [A.processor.start.from]: startFrom,
                 ...(lastCheckpoint !== null
                   ? { [A.processor.checkpoint.last]: lastCheckpoint }
@@ -339,7 +561,7 @@ export const processorCollector = (
               };
               startScope.setAttributes(
                 {
-                  ...startedAttributes,
+                  ...startPositionAttributes,
                   [A.processor.start.result]: 'started',
                 },
                 { target: 'currentSpan' },
@@ -349,101 +571,125 @@ export const processorCollector = (
                   `${EmmettSpans.processor.start.operation}.completed`,
                   {
                     body: 'Processor started',
-                    attributes: { ...startedAttributes },
+                    attributes: {
+                      ...processorIds,
+                      ...startPositionAttributes,
+                    },
                   },
                 ),
               );
-            },
-          }),
-        callerScope,
-      ),
+            }
+            return position;
+          },
+          callerScope,
+        ),
 
-    traceStop: <T>(
-      callerScope: ObservabilityScope | undefined,
-      fn: (scope: ObservabilityScope) => Promise<T>,
-    ): Promise<T> =>
-      lifecycleScope(EmmettSpans.processor.stop, fn, callerScope),
+      stop: <T>(
+        fn: (scope: ObservabilityScope) => Promise<T>,
+        callerScope?: ObservabilityScope,
+      ): Promise<T> =>
+        lifecycleScope(EmmettSpans.processor.stop, fn, callerScope),
 
-    traceClose: (
-      callerScope: ObservabilityScope | undefined,
-      fn: (scope: ObservabilityScope) => Promise<void>,
-    ): Promise<void> =>
-      lifecycleScope(
-        EmmettSpans.processor.close,
-        async (closeScope) => {
-          try {
-            await fn(closeScope);
-          } catch (error) {
+      close: (
+        fn: (scope: ObservabilityScope) => Promise<void>,
+        callerScope?: ObservabilityScope,
+      ): Promise<void> =>
+        lifecycleScope(
+          EmmettSpans.processor.close,
+          async (closeScope) => {
+            try {
+              await fn(closeScope);
+            } catch (error) {
+              logOperationFailure(
+                closeScope,
+                EmmettSpans.processor.close.operation,
+                `Processor '${identity.processorId}' failed in onClose hook`,
+                error,
+                { ...processorIds },
+              );
+              throw error;
+            }
+
             closeScope.log(
-              LogEvent.error(
-                `${EmmettSpans.processor.close.operation}.exception`,
+              LogEvent.info(
+                `${EmmettSpans.processor.close.operation}.completed`,
                 {
-                  body: `Processor '${identity.processorId}' failed in onClose hook`,
-                  error,
+                  body: 'Processor stopped',
                   attributes: { ...processorIds },
                 },
               ),
             );
+          },
+          callerScope,
+        ),
+    },
+
+    lock: {
+      acquire: <T>(
+        parentScope: ObservabilityScope,
+        fn: (scope: ObservabilityScope) => Promise<T>,
+      ): Promise<T> =>
+        parentScope.scope(EmmettSpans.processor.lock.acquire, fn),
+
+      release: (
+        parentScope: ObservabilityScope,
+        fn: (scope: ObservabilityScope) => Promise<void>,
+      ): Promise<void> =>
+        parentScope.scope(
+          EmmettSpans.processor.lock.release,
+          async (lockScope) => {
+            try {
+              await fn(lockScope);
+            } catch (error) {
+              logOperationFailure(
+                lockScope,
+                EmmettSpans.processor.lock.release.operation,
+                `Processor '${identity.processorId}' failed to release its lock; the lock stays held until it expires`,
+                error,
+                { ...processorIds },
+              );
+              throw error;
+            }
+          },
+        ),
+
+      renew: <T>(
+        fn: (scope: ProcessorLockRenewScope) => Promise<T>,
+      ): Promise<T> =>
+        lifecycleScope(EmmettSpans.processor.lock.renew, async (renewScope) => {
+          try {
+            return await fn({
+              scope: renewScope,
+              logRetry: (error, attempt) =>
+                logOperationFailure(
+                  renewScope,
+                  EmmettSpans.processor.lock.renew.operation,
+                  'Processor lock renewal failed, retrying',
+                  error,
+                  { ...processorIds },
+                  attempt,
+                ),
+            });
+          } catch (error) {
+            logOperationFailure(
+              renewScope,
+              EmmettSpans.processor.lock.renew.operation,
+              'Processor lock renewal failed',
+              error,
+              { ...processorIds },
+            );
             throw error;
           }
+        }),
+    },
 
-          closeScope.log(
-            LogEvent.info(
-              `${EmmettSpans.processor.close.operation}.completed`,
-              {
-                body: 'Processor stopped',
-                attributes: { ...processorIds },
-              },
-            ),
-          );
-        },
-        callerScope,
-      ),
+    hook: <T>(
+      parentScope: ObservabilityScope,
+      name: ProcessorHookName,
+      fn: (scope: ObservabilityScope) => Promise<T>,
+    ): Promise<T> => parentScope.scope(EmmettSpans.processor.hooks[name], fn),
 
-    wrapCheckpointer: <
-      MessageType extends Message,
-      MessageMetadataType extends AnyReadEventMetadata,
-      HandlerContext extends DefaultRecord,
-    >(
-      inner: Checkpointer<MessageType, MessageMetadataType, HandlerContext>,
-    ): Checkpointer<MessageType, MessageMetadataType, HandlerContext> => ({
-      ...inner,
-      read: (options, context) => {
-        const scope = (context as { observabilityScope?: ObservabilityScope })
-          .observabilityScope;
-        if (!scope) return inner.read(options, context);
-
-        return scope.scope(
-          EmmettSpans.processor.checkpoint.read,
-          async (readScope) => {
-            const result = await inner.read(options, {
-              ...context,
-              observabilityScope: readScope,
-            });
-            if (result.lastCheckpoint !== null) {
-              readScope.setAttributes(
-                { [A.processor.checkpoint.last]: result.lastCheckpoint },
-                { target: 'currentSpan' },
-              );
-            }
-            return result;
-          },
-        );
-      },
-      store: async (options, context) => {
-        const result = await inner.store(options, context);
-        const scope = (context as { observabilityScope?: ObservabilityScope })
-          .observabilityScope;
-        if (scope && result.success && result.newCheckpoint !== null) {
-          scope.setAttributes({
-            [A.processor.checkpoint.after]: result.newCheckpoint,
-          });
-        }
-        return result;
-      },
-    }),
-
-    traceBatch: <
+    handleBatch: <
       MessageType extends Message = Message,
       MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
       T extends BatchMessageHandlerResult = BatchMessageHandlerResult,
@@ -452,161 +698,28 @@ export const processorCollector = (
       messages: RecordedMessage<MessageType, MessageMetadataType>[],
       fn: (scope: ProcessorBatchScope) => Promise<T>,
     ): Promise<T> => {
-      const sourceLinks = (() => {
-        if (isNoopTracer(observability.tracer)) return [];
-        const seen = new Set<string>();
-        const links: { traceId: string; spanId: string }[] = [];
-        for (const message of messages) {
-          const link = traceContextOf(message);
-          if (!link) continue;
-          const key = `${link.traceId}:${link.spanId}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          links.push(link);
-        }
-        return links;
-      })();
-
       const timer = processingDuration.startTimer();
       return startScope(
         EmmettSpans.processor.handle,
         async (scope) => {
-          scope.setAttributes({
-            [A.processor.batch.message.types]: [
-              ...new Set(messages.map((m) => m.type)),
-            ],
-            ...(context.checkpoint
-              ? { [A.processor.checkpoint.before]: context.checkpoint }
-              : {}),
-          });
-
           const batchScope: ProcessorBatchScope = {
             scope,
-            traceMessage: (message, runMessage, options) => {
-              const meta = message.metadata as Record<string, unknown>;
-              const tracingEnabled = !isNoopTracer(observability.tracer);
-              const batch = tracingEnabled
-                ? {
-                    traceId: scope.context.traceId,
-                    spanId: scope.context.spanId,
-                  }
-                : undefined;
-              const span = EmmettSpans.processor.message.handle;
-              const { attributes, logFailure } = messageSpanAttributes(
-                observability,
+            handleMessage: (message, runMessage, options) =>
+              handleMessage(
+                scope,
+                context.messageSource,
                 message,
-              );
-
-              return startScope(
-                span,
-                async (messageScope) => {
-                  logFailure(messageScope, span);
-                  if (tracingEnabled) {
-                    messageScope.setAttributes(
-                      {
-                        [M.message.conversationId]:
-                          messageScope.context.correlationId,
-                      },
-                      { target: 'currentSpan' },
-                    );
-                  }
-                  const result = await runMessage(messageScope);
-                  markReturnedFailure(messageScope, result);
-                  return result;
-                },
-                {
-                  parent: traceContextOf(message) ?? rootContext,
-                  links: batch ? [batch] : undefined,
-                  target: message.type,
-                  attributes: {
-                    ...attributes,
-                    [A.processor.id]: identity.processorId,
-                    [A.processor.type]: identity.type,
-                    [A.message.type]: message.type,
-                    ...(options?.retryAttempt !== undefined
-                      ? { [A.processor.retry.attempt]: options.retryAttempt }
-                      : {}),
-                    ...(meta?.messageId !== undefined
-                      ? {
-                          [A.message.id]: meta.messageId as string,
-                          [M.message.id]: meta.messageId as string,
-                        }
-                      : {}),
-                    ...(meta?.streamName !== undefined
-                      ? { [A.stream.name]: meta.streamName as string }
-                      : {}),
-                    ...(meta?.streamPosition !== undefined
-                      ? {
-                          [A.stream.position]: Number(meta.streamPosition),
-                        }
-                      : {}),
-                    ...consumerAttributes(context.messageSource),
-                  },
-                  context: {
-                    correlationId: meta?.correlationId as string | undefined,
-                    causationId: meta?.messageId as string | undefined,
-                  },
-                },
-              );
-            },
-            logMessageFailure: (
-              messageScope,
-              message,
-              checkpoint,
-              error,
-              retryAttempt,
-            ) => {
-              messageScope.log(
-                processorFailureLog(
-                  EmmettSpans.processor.message.handle.operation,
-                  'message handling failed',
-                  error,
-                  messageFailureAttributes(processorIds, checkpoint, message),
-                  retryAttempt,
-                ),
-              );
-            },
-            logBatchFailure: (
-              failedMessages,
-              checkpoint,
-              error,
-              retryAttempt,
-            ) => {
-              scope.log(
-                processorFailureLog(
-                  EmmettSpans.processor.handle.operation,
-                  'batch handling failed',
-                  error,
-                  batchFailureAttributes(
-                    processorIds,
-                    checkpoint,
-                    failedMessages,
-                  ),
-                  retryAttempt,
-                ),
-              );
-            },
-            logCheckpointFailure: (checkpoint, error, retryAttempt) => {
-              scope.log(
-                processorFailureLog(
-                  EmmettSpans.processor.handle.operation,
-                  'checkpoint storing failed',
-                  error,
-                  {
-                    ...processorIds,
-                    ...(checkpoint !== null
-                      ? { [A.processor.checkpoint.before]: checkpoint }
-                      : {}),
-                  },
-                  retryAttempt,
-                ),
-              );
-            },
-            setRetryStop: (attempt, decision) => {
+                runMessage,
+                options,
+              ),
+            logFailure: (failure, error, retryAttempt) =>
+              logBatchFailure(scope, failure, error, retryAttempt),
+            recordRetryStop: ({ attempt, reason }) => {
               scope.setAttributes(
                 {
                   [A.processor.retry.attempt]: attempt,
-                  [A.processor.retry.decision]: decision,
+                  [A.processor.retry.decision]:
+                    reason === 'aborted' ? 'closed' : reason,
                 },
                 { target: 'currentSpan' },
               );
@@ -616,11 +729,9 @@ export const processorCollector = (
           let failure: { error: unknown } | undefined;
           try {
             const result = await fn(batchScope);
-            const spanResult =
-              result && typeof result === 'object' && 'type' in result
-                ? result.type.toLowerCase()
-                : 'ack';
-            scope.setAttributes({ [A.processor.result]: spanResult });
+            scope.setAttributes({
+              [A.processor.result]: result?.type.toLowerCase() ?? 'ack',
+            });
             failure = markReturnedFailure(scope, result);
             return result;
           } catch (error) {
@@ -636,12 +747,16 @@ export const processorCollector = (
         },
         {
           parent: rootContext,
-          links: sourceLinks,
+          links: sourceLinksOf(observability.tracer, messages),
           target: identity.processorId,
           attributes: {
-            [A.processor.id]: identity.processorId,
-            [A.processor.type]: identity.type,
             [A.processor.batch.message.count]: messages.length,
+            [A.processor.batch.message.types]: [
+              ...new Set(messages.map((m) => m.type)),
+            ],
+            ...(context.checkpoint !== null
+              ? { [A.processor.checkpoint.before]: context.checkpoint }
+              : {}),
             ...consumerAttributes(context.messageSource),
             [M.batch.messageCount]: messages.length,
           },
