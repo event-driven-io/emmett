@@ -3,7 +3,7 @@ import type { EmmettError } from '../errors';
 import { upcastRecordedMessage } from '../eventStore';
 import { withCheckpointBehaviours } from '../eventStore/eventStoreBehaviour';
 import { EmmettAttributes, EmmettSpans } from '../observability';
-import { asyncRetry } from '../resiliency';
+import { asyncRetryResult } from '../resiliency';
 import { stateMachine } from '../taskProcessing/stateMachine';
 import {
   DefaultMessageHandlerRetryOptions,
@@ -140,8 +140,6 @@ export const reactor = <
 
   let lastHandledCheckpoint: ProcessorCheckpoint | null = null;
   let lastHandledAt: Date | undefined = undefined;
-  let failedStep:
-    ProcessorFailure<MessageType, MessageMetadataType> | undefined;
 
   const currentCheckpoint = (): ProcessorCheckpoint | null =>
     checkpointer.current ??
@@ -179,32 +177,23 @@ export const reactor = <
     return lastCheckpoint;
   };
 
-  const storeCheckpoint = async (
+  const storeCheckpoint = (
     message: RecordedMessage<MessageType, MessageMetadataType>,
     stored: ProcessorCheckpoint | null,
     context: HandlerContext,
     scope: ObservabilityScope,
-  ): Promise<StoreProcessorCheckpointResult> => {
-    try {
-      return await checkpointer.store(
-        {
-          processorId,
-          version,
-          message,
-          lastCheckpoint: stored,
-          partition,
-          processorInstanceId: lockOptions.lock?.processorInstanceId,
-        },
-        { ...context, observabilityScope: scope },
-      );
-    } catch (err) {
-      failedStep = {
-        kind: 'checkpoint',
-        checkpoint: stored ?? explicitStartCheckpoint,
-      };
-      throw err;
-    }
-  };
+  ): Promise<StoreProcessorCheckpointResult> =>
+    checkpointer.store(
+      {
+        processorId,
+        version,
+        message,
+        lastCheckpoint: stored,
+        partition,
+        processorInstanceId: lockOptions.lock?.processorInstanceId,
+      },
+      { ...context, observabilityScope: scope },
+    );
 
   const lockLease = processorLockLease({
     processorId,
@@ -315,27 +304,18 @@ export const reactor = <
       messages: RecordedMessage<MessageType, MessageMetadataType>[],
       context: HandlerContext,
     ) => BatchMessageHandlerResult | Promise<BatchMessageHandlerResult>,
-    messages: RecordedMessage<MessageType, MessageMetadataType>[],
+    toHandle: RecordedMessage<MessageType, MessageMetadataType>[],
+    reachedStop: boolean,
     context: HandlerContext,
   ): Promise<BatchMessageHandlerResult> => {
-    const stopIndex = stopAfter ? messages.findIndex(stopAfter) : -1;
-    const toHandle =
-      stopIndex !== -1 ? messages.slice(0, stopIndex + 1) : messages;
-
-    failedStep = {
-      kind: 'batch',
-      messages: toHandle,
-      checkpoint: currentCheckpoint(),
-    };
     const result = await eachBatch(toHandle, context);
-    failedStep = undefined;
 
     if (result?.type === 'STOP') return result;
-    return stopIndex !== -1
+    return reachedStop
       ? {
           type: 'STOP',
           reason: 'Stop condition reached',
-          lastSuccessfulMessage: toHandle[stopIndex],
+          lastSuccessfulMessage: toHandle[toHandle.length - 1],
         }
       : result;
   };
@@ -348,56 +328,68 @@ export const reactor = <
     messages: RecordedMessage<MessageType, MessageMetadataType>[],
     context: HandlerContext,
     batch: ProcessorBatchScope,
+    checkpoint: ProcessorCheckpoint | null,
     attempt: number,
-  ): Promise<BatchMessageHandlerResult> => {
+  ): Promise<{
+    result: BatchMessageHandlerResult;
+    failure?: ProcessorFailure<MessageType, MessageMetadataType>;
+  }> => {
     let result: BatchMessageHandlerResult = undefined;
 
     for (let i = 0; i < messages.length; i++) {
       const message = messages[i]!;
+      let failedScope: ObservabilityScope | undefined;
       let outcome: SingleMessageHandlerResult;
       try {
         outcome = await batch.handleMessage(
           message,
           async (messageScope) => {
-            failedStep = {
-              kind: 'message',
-              message,
-              scope: messageScope,
-              checkpoint: currentCheckpoint(),
-            };
-            const messageResult = await eachMessage(
+            failedScope = messageScope;
+            return await eachMessage(
               message,
               withScopedMessageStore(
                 { ...context, observabilityScope: messageScope },
                 messageScope,
               ),
             );
-            failedStep = undefined;
-            return messageResult;
           },
           { retryAttempt: retries > 0 ? attempt : undefined },
         );
       } catch (err) {
         return {
-          type: 'STOP',
-          error: err as EmmettError,
-          reason: 'Error during message processing',
-          lastSuccessfulMessage: messages[i - 1],
+          result: {
+            type: 'STOP',
+            error: err as EmmettError,
+            reason: 'Error during message processing',
+            lastSuccessfulMessage: messages[i - 1],
+          },
+          failure: failedScope
+            ? {
+                kind: 'message',
+                message,
+                scope: failedScope,
+                checkpoint,
+              }
+            : undefined,
         };
       }
 
       if (outcome?.type === 'STOP') {
         return {
-          ...outcome,
-          lastSuccessfulMessage: outcome.error ? messages[i - 1] : message,
+          result: {
+            ...outcome,
+            lastSuccessfulMessage: outcome.error ? messages[i - 1] : message,
+          },
         };
       }
 
       if (stopAfter?.(message)) {
         return {
-          type: 'STOP',
-          reason: 'Stop condition reached',
-          lastSuccessfulMessage: message,
+          result: {
+            type: 'STOP',
+            reason: 'Stop condition reached',
+            lastSuccessfulMessage: message,
+          },
         };
       }
 
@@ -406,7 +398,7 @@ export const reactor = <
       }
     }
 
-    return result;
+    return { result };
   };
 
   const processBatch = async (
@@ -414,70 +406,104 @@ export const reactor = <
     partialContext: PartialHandlerContext<HandlerContext>,
     batch: ProcessorBatchScope,
     attempt: number,
-  ): Promise<BatchMessageHandlerResult> => {
+  ): Promise<{
+    result: BatchMessageHandlerResult;
+    failure?: ProcessorFailure<MessageType, MessageMetadataType>;
+  }> => {
     let checkpointStored = false;
+    let failure: ProcessorFailure<MessageType, MessageMetadataType> | undefined;
 
-    const result = await processingScope(
-      async (context): Promise<BatchMessageHandlerResult> => {
-        const stored = await readCheckpoint(
-          batch.scope,
-          context,
-          partialContext,
-        );
-        const checkpoint = stored ?? explicitStartCheckpoint;
-
-        const { unhandled, lastMessage } = filterMessages(messages, {
-          checkpoint,
-          upcast,
-          canHandle,
-        });
-
-        const handlerContext = {
-          ...withSessionStoreBehaviours(context, behaviours),
-          ...(partialContext.messageSource
-            ? { messageSource: partialContext.messageSource }
-            : {}),
-          ...(partialContext.signal ? { signal: partialContext.signal } : {}),
-          observabilityScope: batch.scope,
-        };
-
-        const batchResult =
-          'eachBatch' in options && options.eachBatch
-            ? await handleBatch(options.eachBatch, unhandled, handlerContext)
-            : await handleEachMessage(
-                options.eachMessage,
-                unhandled,
-                handlerContext,
-                batch,
-                attempt,
-              );
-
-        const checkpointMessage = (
-          batchResult?.type === 'STOP'
-            ? batchResult.lastSuccessfulMessage
-            : lastMessage
-        ) as RecordedMessage<MessageType, MessageMetadataType> | undefined;
-
-        if (checkpointMessage) {
-          const storeResult = await storeCheckpoint(
-            checkpointMessage,
-            stored,
-            context,
+    let result: BatchMessageHandlerResult;
+    try {
+      result = await processingScope(
+        async (context): Promise<BatchMessageHandlerResult> => {
+          const stored = await readCheckpoint(
             batch.scope,
+            context,
+            partialContext,
           );
+          const checkpoint = stored ?? explicitStartCheckpoint;
 
-          if (isCheckpointConflict(storeResult)) {
-            return { type: 'STOP', reason: storeResult.reason };
+          const { unhandled, lastMessage } = filterMessages(messages, {
+            checkpoint,
+            upcast,
+            canHandle,
+          });
+
+          const handlerContext = {
+            ...withSessionStoreBehaviours(context, behaviours),
+            ...(partialContext.messageSource
+              ? { messageSource: partialContext.messageSource }
+              : {}),
+            ...(partialContext.signal ? { signal: partialContext.signal } : {}),
+            observabilityScope: batch.scope,
+          };
+
+          let batchResult: BatchMessageHandlerResult;
+          if ('eachBatch' in options && options.eachBatch) {
+            const stopIndex = stopAfter ? unhandled.findIndex(stopAfter) : -1;
+            const toHandle =
+              stopIndex !== -1 ? unhandled.slice(0, stopIndex + 1) : unhandled;
+            failure = { kind: 'batch', messages: toHandle, checkpoint };
+            batchResult = await handleBatch(
+              options.eachBatch,
+              toHandle,
+              stopIndex !== -1,
+              handlerContext,
+            );
+            failure = undefined;
+          } else {
+            const handled = await handleEachMessage(
+              options.eachMessage,
+              unhandled,
+              handlerContext,
+              batch,
+              checkpoint,
+              attempt,
+            );
+            batchResult = handled.result;
+            failure = handled.failure;
           }
 
-          checkpointStored = storeResult.success;
-          recordHandled(checkpointMessage);
-        }
+          const checkpointMessage = (
+            batchResult?.type === 'STOP'
+              ? batchResult.lastSuccessfulMessage
+              : lastMessage
+          ) as RecordedMessage<MessageType, MessageMetadataType> | undefined;
 
-        return batchResult;
-      },
-      { ...partialContext, observabilityScope: batch.scope },
-    );
+          if (checkpointMessage) {
+            const handlerFailure = failure;
+            failure = { kind: 'checkpoint', checkpoint };
+            const storeResult = await storeCheckpoint(
+              checkpointMessage,
+              stored,
+              context,
+              batch.scope,
+            );
+            failure = handlerFailure;
+
+            if (isCheckpointConflict(storeResult)) {
+              return { type: 'STOP', reason: storeResult.reason };
+            }
+
+            checkpointStored = storeResult.success;
+            recordHandled(checkpointMessage);
+          }
+
+          return batchResult;
+        },
+        { ...partialContext, observabilityScope: batch.scope },
+      );
+    } catch (error) {
+      return {
+        result: {
+          type: 'STOP',
+          error: error as EmmettError,
+          reason: 'Error during message processing',
+        },
+        failure,
+      };
+    }
 
     if (MessageProcessor.result.isConflict(result)) {
       if (result.reason === 'TAKEN_OVER') {
@@ -486,7 +512,7 @@ export const reactor = <
       } else {
         lockLease.clearRenewal();
       }
-      return result;
+      return { result };
     }
 
     if (MessageProcessor.result.isSuccess(result)) {
@@ -494,7 +520,7 @@ export const reactor = <
       progress.notify();
     }
 
-    return result;
+    return { result, failure };
   };
 
   const handleBatchWithRetries = async (
@@ -502,66 +528,56 @@ export const reactor = <
     partialContext: PartialHandlerContext<HandlerContext>,
     batch: ProcessorBatchScope,
   ): Promise<BatchMessageHandlerResult> => {
-    let stoppedResult: BatchMessageHandlerResult = undefined;
-
-    try {
-      return await asyncRetry(
-        async (attempt) => {
-          if (!lifecycle.isActive()) return undefined;
-
-          failedStep = undefined;
-          stoppedResult = undefined;
-
-          try {
-            const result = await processBatch(
-              messages,
-              partialContext,
-              batch,
-              attempt,
-            );
-
-            if (MessageProcessor.result.isError(result)) {
-              stoppedResult = result;
-              throw result.error;
-            }
-
-            return result;
-          } catch (error) {
-            checkpointer.invalidate();
-            throw error;
-          }
-        },
-        {
-          ...retryOptions,
-          retries,
-          shouldRetryError: (error) =>
+    const outcome = await asyncRetryResult(
+      (attempt) =>
+        lifecycle.isActive()
+          ? processBatch(messages, partialContext, batch, attempt)
+          : { result: undefined },
+      {
+        ...retryOptions,
+        retries,
+        shouldRetryResult: ({ result }) => {
+          if (!MessageProcessor.result.isError(result)) return false;
+          checkpointer.invalidate();
+          return (
             lifecycle.isActive() &&
-            (retryOptions.shouldRetryError?.(error) ?? true),
-          onRetry: (error, attempt) => {
-            if (failedStep) batch.logFailure(failedStep, error, attempt);
-            retryOptions.onRetry?.(error, attempt);
-          },
-          onStop: ({ attempt, reason, error }) => {
-            if (failedStep) batch.logFailure(failedStep, error);
-            if (retries > 0) {
-              batch.recordRetryStop({
-                attempt,
-                reason: lifecycle.isActive() ? reason : 'closed',
-              });
-            }
-          },
+            (retryOptions.shouldRetryError?.(result.error) ?? true)
+          );
         },
-        { clock, scheduler, signal: partialContext.signal },
-      );
-    } catch (error) {
-      return (
-        stoppedResult ?? {
-          type: 'STOP',
-          error: error as EmmettError,
-          reason: 'Error during message processing',
-        }
-      );
+        onRetry: (_error, attempt, attemptOutcome) => {
+          const error = MessageProcessor.result.isError(attemptOutcome?.result)
+            ? attemptOutcome.result.error
+            : _error;
+          if (attemptOutcome?.failure)
+            batch.logFailure(attemptOutcome.failure, error, attempt);
+          retryOptions.onRetry?.(error, attempt);
+        },
+      },
+      { clock, scheduler, signal: partialContext.signal },
+    );
+
+    if (!outcome.ok) {
+      return {
+        type: 'STOP',
+        error: outcome.error as EmmettError,
+        reason: 'Error during message processing',
+      };
     }
+
+    const { result, failure } = outcome.result;
+    if (MessageProcessor.result.isError(result)) {
+      if (failure) batch.logFailure(failure, result.error);
+      if (retries > 0) {
+        batch.recordRetryStop({
+          attempt: outcome.attempts,
+          reason: !lifecycle.isActive()
+            ? 'closed'
+            : (outcome.stopReason ?? 'not_retryable'),
+        });
+      }
+    }
+
+    return result;
   };
 
   return asyncDisposable({

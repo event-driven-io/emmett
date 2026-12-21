@@ -8,7 +8,7 @@ import type {
 } from '../typing';
 import type { Clock } from '../utils/clock';
 import type { ScheduledTask, Scheduler } from '../utils/scheduler';
-import type { processorCollector, ProcessorHookName } from './observability';
+import type { processorCollector } from './observability';
 import {
   DefaultProcessorLockPolicy,
   DefaultProcessorLockRenewIntervalInMs,
@@ -18,11 +18,7 @@ import {
   type ProcessorLockOptions,
   type ProcessorLockOwner,
 } from './processorLock';
-import type {
-  MessageProcessingScope,
-  OnReactorLockRenewedHook,
-  OnReactorLockTakenOverHook,
-} from './types';
+import type { MessageProcessingScope, ProcessorHooks } from './types';
 
 const acquireProcessorLock = async <
   HandlerContext extends AnyMessageHandlerContext,
@@ -77,10 +73,7 @@ export type ProcessorLockLeaseOptions<
   processorId: string;
   instanceId: string;
   lockOptions: ProcessorLockOptions<HandlerContext>;
-  hooks: {
-    onLockRenewed?: OnReactorLockRenewedHook;
-    onLockTakenOver?: OnReactorLockTakenOverHook;
-  };
+  hooks: Pick<ProcessorHooks, 'onLockRenewed' | 'onLockTakenOver'>;
   collector: ReturnType<typeof processorCollector>;
   processingScope: MessageProcessingScope<HandlerContext>;
   clock: Clock;
@@ -154,15 +147,15 @@ export const processorLockLease = <
 
   const notifyLockHook = async (
     scope: ObservabilityScope,
-    name: Extract<ProcessorHookName, 'onLockRenewed' | 'onLockTakenOver'>,
-    hook: OnReactorLockRenewedHook | OnReactorLockTakenOverHook | undefined,
+    name: 'onLockRenewed' | 'onLockTakenOver',
   ): Promise<void> => {
+    const hook = hooks[name];
     if (!hook) return;
 
     try {
       await collector.hook(scope, name, () => hook(lockOwner));
-    } catch {
-      return;
+    } catch (error) {
+      collector.logHookFailure(scope, name, error);
     }
   };
 
@@ -223,20 +216,12 @@ export const processorLockLease = <
         if (!isActive() || !isLockAcquired) return;
 
         if (renewed) {
-          await notifyLockHook(
-            renewScope,
-            'onLockRenewed',
-            hooks.onLockRenewed,
-          );
+          await notifyLockHook(renewScope, 'onLockRenewed');
           return;
         }
 
         stopHoldingLock();
-        await notifyLockHook(
-          renewScope,
-          'onLockTakenOver',
-          hooks.onLockTakenOver,
-        );
+        await notifyLockHook(renewScope, 'onLockTakenOver');
       });
 
       if (!isActive() || !isLockAcquired) return;
@@ -319,8 +304,7 @@ export const processorLockLease = <
       isLockAcquired = false;
       clearRenewal();
     },
-    notifyTakenOver: (scope) =>
-      notifyLockHook(scope, 'onLockTakenOver', hooks.onLockTakenOver),
+    notifyTakenOver: (scope) => notifyLockHook(scope, 'onLockTakenOver'),
     release,
   };
 };

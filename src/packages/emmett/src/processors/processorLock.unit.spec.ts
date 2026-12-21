@@ -961,7 +961,7 @@ void describe('Processor lock', () => {
         });
     });
 
-    void it('keeps Replica A stopped when its onLockTakenOver hook fails after Replica B took over, recording the error on the hook span', async () => {
+    void it('keeps Replica A stopped when its onLockTakenOver hook fails after Replica B took over, recording and logging the hook error', async () => {
       const scheduler = Scheduler.fixed();
       const failure = new Error('hook failed');
 
@@ -991,7 +991,12 @@ void describe('Processor lock', () => {
             .noLogs();
           spans
             .hasSingleSpanNamed(EmmettSpans.processor.lock.renew.operation)
-            .noLogs();
+            .logged(
+              'error',
+              `${EmmettSpans.processor.hooks.onLockTakenOver.operation}.exception`,
+              { error: failure },
+            )
+            .loggedCount(1);
         });
     });
 
