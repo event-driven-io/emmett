@@ -153,6 +153,18 @@ export type StoreProcessorCheckpointResult =
       reason: 'IGNORED' | 'MISMATCH' | 'CURRENT_AHEAD' | 'TAKEN_OVER';
     };
 
+/**
+ * Checks whether storing a checkpoint failed because another instance took over the lock or the stored checkpoint no longer matches.
+ *
+ * @param result Result returned from `Checkpointer.store`.
+ * @returns `true` when `result` is a `TAKEN_OVER` or `MISMATCH` failure.
+ */
+export const isCheckpointConflict = (
+  result: StoreProcessorCheckpointResult,
+): result is { success: false; reason: 'TAKEN_OVER' | 'MISMATCH' } =>
+  !result.success &&
+  (result.reason === 'TAKEN_OVER' || result.reason === 'MISMATCH');
+
 export type ReadProcessorCheckpointResult = {
   lastCheckpoint: ProcessorCheckpoint | null;
 };
@@ -207,8 +219,7 @@ export const cachedCheckpointer = <
       try {
         const result = await inner.store(options, context);
         if (result.success) cached = result.newCheckpoint;
-        else if (result.reason === 'TAKEN_OVER' || result.reason === 'MISMATCH')
-          cached = undefined;
+        else if (isCheckpointConflict(result)) cached = undefined;
         return result;
       } catch (err) {
         cached = undefined;

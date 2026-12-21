@@ -689,6 +689,19 @@ export const processorCollector = (
       fn: (scope: ObservabilityScope) => Promise<T>,
     ): Promise<T> => parentScope.scope(EmmettSpans.processor.hooks[name], fn),
 
+    logHookFailure: (
+      scope: ObservabilityScope,
+      name: ProcessorHookName,
+      error: unknown,
+    ): void =>
+      logOperationFailure(
+        scope,
+        EmmettSpans.processor.hooks[name].operation,
+        `Processor '${identity.processorId}' failed in ${name} hook`,
+        error,
+        { ...processorIds },
+      ),
+
     handleBatch: <
       MessageType extends Message = Message,
       MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
