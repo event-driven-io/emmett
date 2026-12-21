@@ -61,6 +61,15 @@ const retryOptionsFor = (policy: LockAcquisitionPolicy): AsyncRetryOptions => {
       };
 };
 
+/**
+ * Outcome of acquiring a processor lock during `start()`.
+ */
+export type ProcessorLockAcquireResult =
+  | { type: 'ACQUIRED' }
+  | { type: 'SKIPPED' }
+  | { type: 'CANCELLED' }
+  | { type: 'FAILED'; error: EmmettError };
+
 const acquireProcessorLock = async <
   HandlerContext extends AnyMessageHandlerContext,
 >(
@@ -75,14 +84,14 @@ const acquireProcessorLock = async <
     logRetry: (error: unknown, attempt: number) => void;
   },
   partialContext: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
-): Promise<boolean> => {
+): Promise<ProcessorLockAcquireResult> => {
   const policy =
     options.acquisitionPolicy ?? defaultLockAcquisitionPolicy(options.lock);
   const retryOptions = retryOptionsFor(policy);
 
   const outcome = await asyncRetryResult(
     () =>
-      options.processingScope<Promise<boolean>>(
+      options.processingScope<boolean>(
         (context) => options.lock.tryAcquire(context),
         partialContext,
       ),
@@ -101,21 +110,21 @@ const acquireProcessorLock = async <
     },
   );
 
-  if (options.signal?.aborted) {
-    return outcome.ok ? outcome.result : false;
-  }
+  if (outcome.stopReason === 'aborted') return { type: 'CANCELLED' };
+  if (!outcome.ok)
+    return {
+      type: 'FAILED',
+      error: EmmettError.mapFrom(outcome.error as Error),
+    };
+  if (outcome.result) return { type: 'ACQUIRED' };
+  if (policy.type === 'skip') return { type: 'SKIPPED' };
 
-  if (!outcome.ok) {
-    throw EmmettError.mapFrom(outcome.error as Error);
-  }
-
-  if (!outcome.result && policy.type !== 'skip') {
-    throw new EmmettError(
+  return {
+    type: 'FAILED',
+    error: new EmmettError(
       `Failed to acquire lock for processor '${options.processorId}'`,
-    );
-  }
-
-  return outcome.result;
+    ),
+  };
 };
 
 export type ProcessorLockLeaseOptions<
@@ -140,7 +149,7 @@ export type ProcessorLockLease<
   readonly acquire: (
     startScope: ObservabilityScope,
     startOptions: PartialHandlerContext<HandlerContext>,
-  ) => Promise<void>;
+  ) => Promise<ProcessorLockAcquireResult>;
   readonly startRenewal: (signal: AbortSignal) => () => void;
   readonly scheduleRenewal: () => void;
   readonly clearRenewal: () => void;
@@ -316,9 +325,9 @@ export const processorLockLease = <
   const acquire = async (
     startScope: ObservabilityScope,
     startOptions: PartialHandlerContext<HandlerContext>,
-  ): Promise<void> => {
+  ): Promise<ProcessorLockAcquireResult> => {
     const { lock } = lockOptions;
-    if (!lock) return;
+    if (!lock) return { type: 'SKIPPED' };
 
     const {
       observabilityScope: _ignoredScope,
@@ -327,7 +336,7 @@ export const processorLockLease = <
     } = startOptions;
     lockRenewContext = renewContext as PartialHandlerContext<HandlerContext>;
 
-    isLockAcquired = await collector.lock.acquire(
+    const result = await collector.lock.acquire(
       startScope,
       ({ scope: lockScope, logRetry }) =>
         acquireProcessorLock(
@@ -345,7 +354,10 @@ export const processorLockLease = <
         ),
     );
 
-    startOptions.signal?.throwIfAborted();
+    isLockAcquired = result.type === 'ACQUIRED';
+    return result.type !== 'FAILED' && startOptions.signal?.aborted
+      ? { type: 'CANCELLED' }
+      : result;
   };
 
   const release = async (

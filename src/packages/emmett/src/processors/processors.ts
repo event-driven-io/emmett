@@ -235,43 +235,40 @@ export const reactor = <
         observabilityScope: startScope,
       };
 
-      try {
-        await lockLease.acquire(startScope, startOptions);
+      const lockResult = await lockLease.acquire(startScope, startOptions);
+      if (lockResult.type === 'CANCELLED') return undefined;
+      if (lockResult.type === 'FAILED') throw lockResult.error;
 
-        const persisted = await processingScope(async (context) => {
-          if (hooks.onStart) {
-            await collector.hook(
-              context.observabilityScope,
-              'onStart',
-              (hookScope) =>
-                hooks.onStart!({
-                  ...context,
-                  signal,
-                  observabilityScope: hookScope,
-                }),
-            );
-            signal.throwIfAborted();
-          }
-
-          return readCheckpoint(
+      const persisted = await processingScope(async (context) => {
+        if (hooks.onStart) {
+          await collector.hook(
             context.observabilityScope,
-            context,
-            startOptions,
+            'onStart',
+            (hookScope) =>
+              hooks.onStart!({
+                ...context,
+                signal,
+                observabilityScope: hookScope,
+              }),
           );
-        }, startOptions);
+          if (signal.aborted) return undefined;
+        }
 
-        signal.throwIfAborted();
+        return readCheckpoint(
+          context.observabilityScope,
+          context,
+          startOptions,
+        );
+      }, startOptions);
 
-        const position = resolveStartPosition(persisted, startFrom);
-        lastHandledCheckpoint =
-          typeof position === 'string' ? null : position.lastCheckpoint;
-        lastHandledAt = undefined;
+      if (persisted === undefined || signal.aborted) return undefined;
 
-        return position;
-      } catch (error) {
-        if (signal.aborted && error === signal.reason) return undefined;
-        throw error;
-      }
+      const position = resolveStartPosition(persisted, startFrom);
+      lastHandledCheckpoint =
+        typeof position === 'string' ? null : position.lastCheckpoint;
+      lastHandledAt = undefined;
+
+      return position;
     }, callerOptions.observabilityScope);
 
   const stopProcessor = (stopOptions: PartialHandlerContext<HandlerContext>) =>
