@@ -721,6 +721,36 @@ void describe('stateMachine', () => {
     );
   });
 
+  void it('propagates a non-abort error thrown by an active step even when its caller signal aborted', async () => {
+    const startEntered = asyncAwaiter<void>();
+    const finishStart = asyncAwaiter<void>();
+    const stepFailure = new Error('step failed');
+    let stopRuns = 0;
+    const machine = lifecycleMachine({
+      start: async () => {
+        startEntered.resolve();
+        await finishStart.wait;
+        throw stepFailure;
+      },
+      stop: () => {
+        stopRuns++;
+      },
+    });
+
+    const controller = new AbortController();
+    const starting = machine.send<string | undefined>('start', undefined, {
+      signal: controller.signal,
+    });
+    await startEntered.wait;
+
+    controller.abort(new EmmettError('caller aborted'));
+    finishStart.resolve();
+
+    await assertRejects(starting, (error: unknown) => error === stepFailure);
+    assertEqual('stopped', machine.status);
+    assertEqual(1, stopRuns);
+  });
+
   void it('cancels a queued event when its caller signal aborts before it starts', async () => {
     const stopEntered = asyncAwaiter<void>();
     const finishStop = asyncAwaiter<void>();

@@ -234,13 +234,13 @@ Tests
 Use the `implement-step` skill.
 
 What to build
-Build the default lock wait and nested `LockAcquisitionPolicy` retry contract in core `emmett`, wire cancellation cleanly through `processor.start()` and `processorStartPositions.ts`, and stop already-started processors before consumer resilience retries.
+Build the default lock wait and nested `LockAcquisitionPolicy` retry contract in core `emmett`, and wire cancellation cleanly through `processor.start()`.
 
 Lock options and policies. Add `timeoutInMs?: number` to `ProcessorLock`. Update the `type: 'retry'` branch of `LockAcquisitionPolicy` to take `AsyncRetryOptions` in a nested `retry` field (`retry.retries` counts retries after the first try); keep the flat `retries`, `minTimeout`, and `maxTimeout` fields `@deprecated` with their old meaning (`retries` counts all tries), with `retry` winning when both are set.
 
 Lock acquisition wait. With no `acquisitionPolicy` and a lock exposing `timeoutInMs`, `processor.start()` defaults to `{ type: 'retry', retry: { forever: true, minTimeout: 100, factor: 1.5, maxTimeout: 5_000, randomize: true, maxRetryTime: timeoutInMs + renewIntervalInMs, shouldRetryError: isTransientError } }`; a lock without `timeoutInMs` falls back to `DefaultProcessorLockPolicy`. Every policy runs through `asyncRetry` (`src/packages/emmett/src/resiliency/retry/asyncRetry.ts`) with the processor's `clock`, `scheduler`, and abort signal. A held lock (`tryAcquire` returning `false`) is a retried result (`shouldRetryResult`), always retried and never passed to `shouldRetryError`; a thrown error goes to `shouldRetryError`. Each retry logs `warn` `emmett.processor.lock.acquire.retry`. Each try runs in its own short `processingScope`. When the wait ends on a held lock, `processor.start()` throws an `EmmettError` naming the processor; when it ends on a thrown error, transient or not, `processor.start()` throws `EmmettError.mapFrom(error)`, so a Dumbo transient error (`errorCode` 503) stays transient for the consumer's start retry (Q105). The `emmett.processor.start` span records the error. `{ type: 'skip' }` keeps today's behaviour: one try, and on a held lock `processor.start()` resolves without the lock and runs unlocked and active.
 
-Cancellation and sibling coordination. When the start's signal aborts (from `processor.stop()` during `start()`, from a consumer cancelling `start()`, or from a sibling failing in `processorStartPositions.ts`), the lock wait ends at once without advancing the scheduler; if `tryAcquire` had already returned `true`, the lock is released. The `emmett.processor.start` span records `emmett.processor.start.result = 'cancelled'` (not Error) and `processor.start()` resolves to `undefined` without starting (rejecting only if cleanup itself, such as `lock.release`, throws). In `processorStartPositions.ts`, when one processor fails to start, abort sibling lock waits at once and stop every processor that already started in that attempt before rethrowing (so consumer resilience retries start from a clean slate with no leaked locks).
+Cancellation. When the start's signal aborts (from `processor.stop()` during `start()` or from a caller cancelling `start()`), the lock wait ends at once without advancing the scheduler; if `tryAcquire` had already returned `true`, the lock is released. The `emmett.processor.start` span records `emmett.processor.start.result = 'cancelled'` (not Error) and `processor.start()` resolves to `undefined` without starting (rejecting only if cleanup itself, such as `lock.release`, throws). Sibling consumer start coordination (12.27 and 12.28) belongs in Step 3c with the consumer lifecycle.
 
 Context
 Spec reference: `spec.md` r34 Solution §5 (Lock timeout and wait), Implementation Decisions §1 Behavioral rules (Processor lifecycle (`#485`), Lock timeout and acquisition defaults), §4 Telemetry & Observability (`emmett.processor.lock.acquire.retry`, `'cancelled'` on `emmett.processor.start.result`). Q&A: Q63–Q67, Q73, Q75–Q77, Q79, Q80, Q82, Q85, Q87, Q105.
@@ -254,7 +254,6 @@ Rules:
 Files to change:
 - `src/packages/emmett/src/processors/processorLock.ts`: `timeoutInMs?: number` on `ProcessorLock`; nested `retry?: AsyncRetryOptions` and `@deprecated` flat fields on `LockAcquisitionPolicy`.
 - `src/packages/emmett/src/processors/processorLockLease.ts` & `src/packages/emmett/src/processors/processors.ts`: clean `acquireProcessorLock` using `asyncRetry(..., { clock, scheduler, signal })`, default `timeoutInMs + renewIntervalInMs` wait, `emmett.processor.lock.acquire.retry` warn log, clean cancelled start (`emmett.processor.start.result = 'cancelled'`), `stop()` during `start()` cancelling wait and releasing if acquired.
-- `src/packages/emmett/src/processors/processorStartPositions.ts`: pass linked abort signal across processors starting together, abort sibling lock waits when one fails, and stop processors started in the failed attempt.
 - `src/packages/emmett/src/observability/attributes.ts` & `attributes.unit.spec.ts`: verify/add `emmett.processor.start.result` `'cancelled'` documentation/tests if applicable.
 
 Existing tests to update:
@@ -269,13 +268,11 @@ Blocked by
 Step 3a
 
 Acceptance criteria
-Scope for this step: core processor lock wait, retry policies, cancellation, and sibling start cleanup verified by unit tests in `emmett`.
+Scope for this step: core processor lock wait, retry policies, and start cancellation verified by unit tests in `emmett` (consumer sibling start coordination 12.27–12.28 moves to Step 3c).
 - 12.10 (core unit part): GIVEN a lock with `timeoutInMs: 30_000` and `renewIntervalInMs: 10_000` held at start WHEN it becomes free before `40_000 ms` THEN `processor.start()` acquires it; AND WHEN it stays held for `40_000 ms` THEN `processor.start()` rejects with an `EmmettError` naming the processor.
 - 12.24 (policy count part): GIVEN deprecated `{ type: 'retry', retries: 3 }` WHEN the lock stays held THEN it tries 3 times; GIVEN `{ type: 'retry', retry: { retries: 3 } }` THEN it tries 4 times; GIVEN `{ type: 'retry', retry: { retries: 3 }, retries: 10 }` THEN it tries 4 times.
 - 12.25 (processor part): GIVEN a lock held on the first two tries THEN two `warn` logs `emmett.processor.lock.acquire.retry` are written; GIVEN cancellation during lock wait THEN `emmett.processor.start.result = 'cancelled'`; GIVEN timeout, `{ type: 'fail' }`, or exhausted retries THEN `processor.start()` throws an `EmmettError` naming the processor and `emmett.processor.start` records that error.
 - 12.26 (core unit part): GIVEN transient errors on the first two tries THEN two `warn` logs `emmett.processor.lock.acquire.retry` are written and start acquires within the window; GIVEN a non-transient `Error` THEN wait ends at once throwing `EmmettError` with that message; GIVEN a transient error (e.g., 503 / Dumbo `ConnectionError`-shaped) on every try THEN wait ends after `40_000 ms` throwing a transient `EmmettError` (`ServiceUnavailable`); GIVEN `shouldRetryError: () => false` and a held lock on the first two tries THEN it still retries the held lock and acquires on try 3.
-- 12.27 (start positions part): GIVEN `'p0'` waiting for a held lock and `'p1'` failing with a non-transient error WHEN both start together THEN `'p0'`'s lock wait ends at once without advancing the scheduler and `'p0'` holds no lock.
-- 12.28 (start positions part): GIVEN `'p0'` acquired its lock while `'p1'` failed THEN `'p0'` is stopped and releases its lock before the failed start rejects.
 - 12.29 (core unit part): GIVEN a processor waiting for its lock under the default policy or `{ type: 'retry', retry: { retries: 99 } }` WHEN `processor.stop()` is called THEN the wait ends at once without advancing the scheduler, `start()` resolves to `undefined` without starting, `stop()` resolves after that, and no lock is held.
 
 Tests
@@ -283,7 +280,6 @@ Tests
 - 12.24 (unit): counts 3 tries for deprecated `{ type: 'retry', retries: 3 }`, 4 tries for `{ type: 'retry', retry: { retries: 3 } }`, and 4 tries when both are set.
 - 12.25 (unit): logs `warn` `emmett.processor.lock.acquire.retry` per held-lock retry, records `emmett.processor.start.result = 'cancelled'` when aborted, and records error on `emmett.processor.start` for timeout / `fail` / exhausted retries.
 - 12.26 (unit): retries transient lock errors, ends immediately on non-transient errors with `EmmettError.mapFrom`, preserves `ServiceUnavailable` when transient errors outlast the window, and always retries held locks even when `shouldRetryError: () => false`.
-- 12.27 & 12.28 (unit): aborts sibling lock wait immediately when another processor fails and stops already-started processors before rejecting.
 - 12.29 (unit): aborts lock wait immediately on `processor.stop()` under both default wait and explicit retry policy, leaving no lock held.
 - extra: `expectTypeOf` tests in `processorLock.unit.spec.ts` verifying nested `retry: AsyncRetryOptions` and deprecated flat fields both compile, and existing `{ type: 'skip' }` test keeps passing.
 ```

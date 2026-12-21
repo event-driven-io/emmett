@@ -551,24 +551,11 @@ export const processorCollector = (
           scope: ObservabilityScope,
         ) => Promise<CurrentMessageProcessorPosition | undefined>,
         callerScope?: ObservabilityScope,
-        signal?: AbortSignal,
       ): Promise<CurrentMessageProcessorPosition | undefined> =>
         lifecycleScope(
           EmmettSpans.processor.start,
           async (startScope) => {
-            let position: CurrentMessageProcessorPosition | undefined;
-            try {
-              position = await fn(startScope);
-            } catch (error) {
-              if (signal?.aborted && error === signal.reason) {
-                startScope.setAttributes(
-                  { [A.processor.start.result]: 'cancelled' },
-                  { target: 'currentSpan' },
-                );
-                return undefined;
-              }
-              throw error;
-            }
+            const position = await fn(startScope);
 
             if (position === undefined) {
               startScope.setAttributes(

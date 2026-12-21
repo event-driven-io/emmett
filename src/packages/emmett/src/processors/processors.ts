@@ -228,14 +228,14 @@ export const reactor = <
     callerOptions: PartialHandlerContext<HandlerContext>,
     signal: AbortSignal,
   ): Promise<CurrentMessageProcessorPosition | undefined> =>
-    collector.lifecycle.start(
-      async (startScope) => {
-        const startOptions = {
-          ...callerOptions,
-          signal,
-          observabilityScope: startScope,
-        };
+    collector.lifecycle.start(async (startScope) => {
+      const startOptions = {
+        ...callerOptions,
+        signal,
+        observabilityScope: startScope,
+      };
 
+      try {
         await lockLease.acquire(startScope, startOptions);
 
         const persisted = await processingScope(async (context) => {
@@ -250,6 +250,7 @@ export const reactor = <
                   observabilityScope: hookScope,
                 }),
             );
+            signal.throwIfAborted();
           }
 
           return readCheckpoint(
@@ -259,7 +260,7 @@ export const reactor = <
           );
         }, startOptions);
 
-        if (signal.aborted) return undefined;
+        signal.throwIfAborted();
 
         const position = resolveStartPosition(persisted, startFrom);
         lastHandledCheckpoint =
@@ -267,10 +268,11 @@ export const reactor = <
         lastHandledAt = undefined;
 
         return position;
-      },
-      callerOptions.observabilityScope,
-      signal,
-    );
+      } catch (error) {
+        if (signal.aborted && error === signal.reason) return undefined;
+        throw error;
+      }
+    }, callerOptions.observabilityScope);
 
   const stopProcessor = (stopOptions: PartialHandlerContext<HandlerContext>) =>
     collector.lifecycle.stop(async (stopScope) => {

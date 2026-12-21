@@ -1005,14 +1005,24 @@ void describe('Processors', () => {
       );
     });
 
-    void it('aborts start and releases the lock when the caller signal aborts during start', async () => {
+    void it('aborts start and releases the lock without reading checkpoints when the caller signal aborts during onStart', async () => {
       const onStartEntered = asyncAwaiter<void>();
       const finishOnStart = asyncAwaiter<void>();
       let lockHeld = false;
       let releaseCalls = 0;
+      let checkpointReads = 0;
       await using processor = reactor({
         processorId: uuid(),
         eachMessage: () => Promise.resolve(),
+        checkpoints: {
+          ...inMemoryCheckpointer(),
+          read: () => {
+            checkpointReads++;
+            return Promise.resolve({
+              lastCheckpoint: bigIntProcessorCheckpoint(5n),
+            });
+          },
+        },
         lock: {
           lock: {
             tryAcquire: () => {
@@ -1045,6 +1055,35 @@ void describe('Processors', () => {
       assertEqual(false, processor.isActive);
       assertEqual(false, lockHeld);
       assertEqual(1, releaseCalls);
+      assertEqual(0, checkpointReads);
+      assertEqual(null, processor.lastHandledCheckpoint);
+    });
+
+    void it('propagates a non-abort error from onStart even when the caller signal also aborted', async () => {
+      const onStartEntered = asyncAwaiter<void>();
+      const finishOnStart = asyncAwaiter<void>();
+      const hookFailure = new Error('onStart failed');
+      await using processor = reactor({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        hooks: {
+          onStart: async () => {
+            onStartEntered.resolve();
+            await finishOnStart.wait;
+            throw hookFailure;
+          },
+        },
+      });
+
+      const controller = new AbortController();
+      const starting = processor.start({ signal: controller.signal });
+      await onStartEntered.wait;
+
+      controller.abort(new EmmettError('caller aborted start'));
+      finishOnStart.resolve();
+
+      await assertRejects(starting, (error: unknown) => error === hookFailure);
+      assertEqual(false, processor.isActive);
     });
 
     void it('still rejects start after close even when caller signal is already aborted', async () => {

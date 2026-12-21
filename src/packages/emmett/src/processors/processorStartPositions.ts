@@ -6,8 +6,7 @@ import type {
   PartialHandlerContext,
   RecordedMessage,
 } from '../typing';
-import { Abort } from '../taskProcessing/abort';
-import { combineErrors, type MaybePromise } from '../utils';
+import type { MaybePromise } from '../utils';
 import { getCheckpoint, ProcessorCheckpoint } from './checkpoints';
 import {
   CurrentMessageProcessorPosition,
@@ -103,25 +102,6 @@ export type ResolveConsumerStartPositionsOptions<
   ) => Promise<Result>;
 };
 
-const rejectedReasons = (results: PromiseSettledResult<unknown>[]): unknown[] =>
-  results
-    .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
-    .map((r): unknown => r.reason);
-
-const stopProcessors = async <
-  ConsumerMessageType extends Message,
-  HandlerContext extends AnyMessageHandlerContext,
->(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  processors: Array<MessageProcessor<ConsumerMessageType, any, HandlerContext>>,
-  context: PartialHandlerContext<HandlerContext>,
-): Promise<unknown[]> =>
-  rejectedReasons(
-    await Promise.allSettled(
-      processors.map((processor) => processor.stop(context)),
-    ),
-  );
-
 export const ConsumerStartPositions = {
   resolve: async <
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -140,71 +120,26 @@ export const ConsumerStartPositions = {
 
     const inScope =
       scope ??
-      (<Result>(
+      ((
         handler: (
           context: PartialHandlerContext<HandlerContext>,
-        ) => Promise<Result>,
+        ) => Promise<void>,
       ) => handler(handlerOptions));
 
-    const started: typeof processors = [];
-    const startAbort = Abort.scope(
-      handlerOptions.signal ? { signal: handlerOptions.signal } : undefined,
+    await inScope((context) =>
+      Promise.all(
+        processors.map(async (o) => {
+          const position = await o.start(context);
+
+          positions.set(o.id, position);
+        }),
+      ).then(() => undefined),
     );
 
-    const startAll = async (
-      context: PartialHandlerContext<HandlerContext>,
-    ): Promise<void> => {
-      const mergedContext = { ...handlerOptions, ...context };
-      const startContext = { ...mergedContext, signal: startAbort.signal };
-
-      const results = await Promise.allSettled(
-        processors.map((processor) =>
-          processor.start(startContext).then(
-            (position) => {
-              if (position === undefined) return;
-              started.push(processor);
-              positions.set(processor.id, position);
-            },
-            (error: unknown) => {
-              startAbort.abort(error);
-              throw error;
-            },
-          ),
-        ),
-      );
-
-      const errors = rejectedReasons(results);
-
-      if (errors.length > 0 || startAbort.signal.aborted) {
-        errors.push(...(await stopProcessors(started, mergedContext)));
-      }
-
-      const combined = combineErrors(errors, 'Failed to start processors');
-      if (combined) throw combined;
-    };
-
-    try {
-      await inScope(startAll);
-    } finally {
-      startAbort.dispose();
-    }
-
-    const endProcessorIds = startAbort.signal.aborted
-      ? []
-      : positions.with('END');
+    const endProcessorIds = positions.with('END');
 
     if (endProcessorIds.length > 0) {
-      const lastCheckpoint = await Promise.resolve()
-        .then(() => readLastMessageCheckpoint(handlerOptions))
-        .catch(async (error: unknown) => {
-          const stopErrors = await inScope((context) =>
-            stopProcessors(started, { ...handlerOptions, ...context }),
-          ).catch((scopeError: unknown) => [scopeError]);
-          throw combineErrors(
-            [error, ...stopErrors],
-            'Failed to resolve start positions',
-          )!;
-        });
+      const lastCheckpoint = await readLastMessageCheckpoint(handlerOptions);
 
       for (const processorId of endProcessorIds)
         positions.set(
@@ -213,8 +148,10 @@ export const ConsumerStartPositions = {
         );
     }
 
+    const earliestPosition = positions.zip();
+
     return {
-      earliestPosition: positions.zip(),
+      earliestPosition,
       afterStartPosition: (processorId, messages) =>
         positions.afterStartPosition(processorId, messages),
     };
