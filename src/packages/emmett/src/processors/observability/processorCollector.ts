@@ -644,21 +644,38 @@ export const processorCollector = (
         parentScope: ObservabilityScope,
         fn: (scope: ProcessorLockAcquireScope) => Promise<T>,
       ): Promise<T> =>
-        parentScope.scope(EmmettSpans.processor.lock.acquire, (acquireScope) =>
-          fn({
-            scope: acquireScope,
-            logRetry: (error, attempt) =>
-              logOperationFailure(
-                acquireScope,
-                EmmettSpans.processor.lock.acquire.operation,
-                error !== undefined
-                  ? 'Processor lock acquisition failed, retrying'
-                  : 'Processor lock is held, retrying',
-                error,
-                { ...processorIds },
-                attempt,
-              ),
-          }),
+        parentScope.scope(
+          EmmettSpans.processor.lock.acquire,
+          async (acquireScope) => {
+            const result = await fn({
+              scope: acquireScope,
+              logRetry: (error, attempt) =>
+                logOperationFailure(
+                  acquireScope,
+                  EmmettSpans.processor.lock.acquire.operation,
+                  error !== undefined
+                    ? 'Processor lock acquisition failed, retrying'
+                    : 'Processor lock is held, retrying',
+                  error,
+                  { ...processorIds },
+                  attempt,
+                ),
+            });
+            if (
+              typeof result === 'object' &&
+              result !== null &&
+              'type' in result &&
+              result.type === 'FAILED' &&
+              'error' in result &&
+              result.error instanceof Error
+            ) {
+              acquireScope.setStatus(
+                { code: 'error', error: result.error },
+                { target: 'currentSpan' },
+              );
+            }
+            return result;
+          },
         ),
 
       release: (
