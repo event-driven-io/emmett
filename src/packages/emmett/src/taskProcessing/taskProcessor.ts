@@ -9,6 +9,7 @@ import { EmmettAttributes } from '../observability/attributes';
 import { Abort } from './abort';
 import type { AbortOptions } from './abort';
 import { systemClock, type Clock } from '../utils/clock';
+import { orTimeout, TimedOut } from '../utils/promises';
 import { Scheduler, type ScheduledTask } from '../utils/scheduler';
 import { taskScheduler } from './taskScheduler';
 
@@ -116,11 +117,12 @@ export const taskProcessor = (processorOptions: TaskProcessorOptions) => {
       return;
     }
 
-    const didDrain = await waitForProcessingOrDeadline(
-      waitForEndOfProcessing(),
-      options.closeDeadline,
-      scheduler,
-    );
+    const didDrain =
+      (await orTimeout(
+        waitForEndOfProcessing(),
+        options.closeDeadline,
+        scheduler,
+      )) !== TimedOut;
 
     if (!didDrain) {
       abortActiveItems(stoppedError);
@@ -357,26 +359,6 @@ const createDeferred = <T>(): PromiseWithResolvers<T> => {
   });
 
   return { promise, resolve, reject };
-};
-
-const waitForProcessingOrDeadline = async (
-  processing: Promise<void>,
-  closeDeadline: number,
-  scheduler: Scheduler,
-): Promise<boolean> => {
-  const deadlineReached = createDeferred<boolean>();
-  const deadline = scheduler.schedule(
-    () => deadlineReached.resolve(false),
-    closeDeadline,
-  );
-  try {
-    return await Promise.race([
-      processing.then(() => true),
-      deadlineReached.promise,
-    ]);
-  } finally {
-    deadline.cancel();
-  }
 };
 
 const createTaskIdleTimeoutError = (): EmmettError =>

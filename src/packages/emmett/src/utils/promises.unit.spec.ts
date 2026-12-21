@@ -2,7 +2,13 @@ import { getEventListeners } from 'node:events';
 import { describe, it } from 'vitest';
 import { assertEqual, assertThrowsAsync } from '../testing';
 import { Clock } from './clock';
-import { Aborted, delayOrAbort, orAborted } from './promises';
+import {
+  Aborted,
+  delayOrAbort,
+  orAborted,
+  orTimeout,
+  TimedOut,
+} from './promises';
 import { Scheduler } from './scheduler';
 
 void describe('delayOrAbort', () => {
@@ -76,5 +82,44 @@ void describe('orAborted', () => {
     await orAborted(Promise.resolve(1), controller.signal);
 
     assertEqual(0, getEventListeners(controller.signal, 'abort').length);
+  });
+});
+
+void describe('orTimeout', () => {
+  void it('resolves with the promise result and cancels the timer when it settles before the timeout', async () => {
+    const scheduler = Scheduler.fixed();
+
+    const result = await orTimeout(Promise.resolve(42), 100, scheduler);
+
+    assertEqual(42, result);
+    assertEqual(0, scheduler.countPending());
+  });
+
+  void it('resolves TimedOut when the timeout elapses before the promise settles', async () => {
+    const scheduler = Scheduler.fixed();
+    const pending = orTimeout(new Promise<number>(() => {}), 100, scheduler);
+
+    await scheduler.advanceBy(100);
+
+    assertEqual(TimedOut, await pending);
+  });
+
+  void it('awaits the promise with no timer when timeout is undefined', async () => {
+    const scheduler = Scheduler.fixed();
+
+    const result = await orTimeout(Promise.resolve('ok'), undefined, scheduler);
+
+    assertEqual('ok', result);
+    assertEqual(0, scheduler.countPending());
+  });
+
+  void it('rejects with the promise error and cancels the timer', async () => {
+    const scheduler = Scheduler.fixed();
+
+    await assertThrowsAsync(
+      () => orTimeout(Promise.reject(new Error('boom')), 100, scheduler),
+      (error) => error.message === 'boom',
+    );
+    assertEqual(0, scheduler.countPending());
   });
 });
