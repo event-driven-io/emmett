@@ -96,7 +96,7 @@ export type ProcessorLockLease<
   readonly processorInstanceId: string | undefined;
   readonly acquire: (
     startScope: ObservabilityScope,
-    startOptions: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
+    startOptions: PartialHandlerContext<HandlerContext>,
   ) => Promise<void>;
   readonly scheduleRenewal: () => void;
   readonly clearRenewal: () => void;
@@ -104,7 +104,7 @@ export type ProcessorLockLease<
   readonly notifyTakenOver: (scope: ObservabilityScope) => Promise<void>;
   readonly release: (
     stopScope: ObservabilityScope,
-    stopOptions: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
+    stopOptions: PartialHandlerContext<HandlerContext>,
   ) => Promise<void>;
 };
 
@@ -256,7 +256,7 @@ export const processorLockLease = <
 
   const acquire = async (
     startScope: ObservabilityScope,
-    startOptions: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
+    startOptions: PartialHandlerContext<HandlerContext>,
   ): Promise<void> => {
     startOptions.signal?.throwIfAborted();
     const { lock } = lockOptions;
@@ -286,7 +286,7 @@ export const processorLockLease = <
 
   const release = async (
     stopScope: ObservabilityScope,
-    stopOptions: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
+    stopOptions: PartialHandlerContext<HandlerContext>,
   ): Promise<void> => {
     clearRenewal();
     const { lock } = lockOptions;

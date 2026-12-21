@@ -1,12 +1,8 @@
 import { noopScope, type ObservabilityScope } from '@event-driven-io/almanac';
-import { EmmettError } from '../errors';
+import type { EmmettError } from '../errors';
 import { upcastRecordedMessage } from '../eventStore';
 import { withCheckpointBehaviours } from '../eventStore/eventStoreBehaviour';
-import {
-  EmmettAttributes,
-  EmmettSpans,
-  type WithObservabilityScope,
-} from '../observability';
+import { EmmettAttributes, EmmettSpans } from '../observability';
 import { asyncRetry } from '../resiliency';
 import { stateMachine } from '../taskProcessing/stateMachine';
 import {
@@ -25,14 +21,15 @@ import {
 } from '../typing';
 import { systemClock } from '../utils/clock';
 import { asyncDisposable } from '../utils/lifecycle/closeable';
-import { asyncAwaiter, orTimeout, TimedOut } from '../utils/promises';
 import { Scheduler } from '../utils/scheduler';
+import { checkpointProgress } from './checkpointProgress';
 import {
   cachedCheckpointer,
   getCheckpoint,
+  isCheckpointConflict,
   noopCheckpointer,
-  ProcessorCheckpoint,
   wasMessageHandled,
+  type ProcessorCheckpoint,
   type StoreProcessorCheckpointResult,
 } from './checkpoints';
 import { inMemoryCheckpointer } from './inMemoryProcessors';
@@ -60,7 +57,6 @@ import {
   type MessageProcessorStartFrom,
   type ProjectorOptions,
   type ReactorOptions,
-  type WaitOptions,
 } from './types';
 
 export * from './types';
@@ -108,10 +104,6 @@ export const reactor = <
     clock = systemClock,
     scheduler = Scheduler.system,
   } = options;
-
-  type ScopedOptions = WithObservabilityScope<
-    PartialHandlerContext<HandlerContext>
-  >;
 
   const instanceId = processorInstanceId ?? getProcessorInstanceId(processorId);
   const retryOptions = retry ?? DefaultMessageHandlerRetryOptions;
@@ -187,23 +179,32 @@ export const reactor = <
     return lastCheckpoint;
   };
 
-  const storeCheckpoint = (
+  const storeCheckpoint = async (
     message: RecordedMessage<MessageType, MessageMetadataType>,
     stored: ProcessorCheckpoint | null,
     context: HandlerContext,
     scope: ObservabilityScope,
-  ): Promise<StoreProcessorCheckpointResult> =>
-    checkpointer.store(
-      {
-        processorId,
-        version,
-        message,
-        lastCheckpoint: stored,
-        partition,
-        processorInstanceId: lockOptions.lock?.processorInstanceId,
-      },
-      { ...context, observabilityScope: scope },
-    );
+  ): Promise<StoreProcessorCheckpointResult> => {
+    try {
+      return await checkpointer.store(
+        {
+          processorId,
+          version,
+          message,
+          lastCheckpoint: stored,
+          partition,
+          processorInstanceId: lockOptions.lock?.processorInstanceId,
+        },
+        { ...context, observabilityScope: scope },
+      );
+    } catch (err) {
+      failedStep = {
+        kind: 'checkpoint',
+        checkpoint: stored ?? explicitStartCheckpoint,
+      };
+      throw err;
+    }
+  };
 
   const lockLease = processorLockLease({
     processorId,
@@ -223,18 +224,23 @@ export const reactor = <
     },
   });
 
-  const initProcessor = async (callerOptions: ScopedOptions): Promise<void> => {
+  const initProcessor = async (
+    callerOptions: PartialHandlerContext<HandlerContext>,
+  ): Promise<void> => {
     if (hooks.onInit) {
-      await processingScope((context) => hooks.onInit!(context), callerOptions);
+      await processingScope((context) => hooks.onInit!(context), {
+        ...callerOptions,
+        observabilityScope: callerOptions.observabilityScope ?? noopScope,
+      });
     }
   };
 
   const startProcessor = (
-    callerOptions: ScopedOptions,
+    callerOptions: PartialHandlerContext<HandlerContext>,
     signal: AbortSignal,
   ): Promise<CurrentMessageProcessorPosition | undefined> =>
     collector.lifecycle.start(async (startScope) => {
-      const startOptions: ScopedOptions = {
+      const startOptions = {
         ...callerOptions,
         signal,
         observabilityScope: startScope,
@@ -275,13 +281,15 @@ export const reactor = <
       return position;
     }, callerOptions.observabilityScope);
 
-  const stopProcessor = (stopOptions: ScopedOptions) =>
+  const stopProcessor = (stopOptions: PartialHandlerContext<HandlerContext>) =>
     collector.lifecycle.stop(async (stopScope) => {
       resetCheckpoints();
       await lockLease.release(stopScope, stopOptions);
     }, stopOptions.observabilityScope);
 
-  const closeProcessor = (callerOptions: ScopedOptions): Promise<void> => {
+  const closeProcessor = (
+    callerOptions: PartialHandlerContext<HandlerContext>,
+  ): Promise<void> => {
     resetCheckpoints();
 
     return collector.lifecycle.close(async (closeScope) => {
@@ -314,24 +322,22 @@ export const reactor = <
     const toHandle =
       stopIndex !== -1 ? messages.slice(0, stopIndex + 1) : messages;
 
-    try {
-      const result = await eachBatch(toHandle, context);
-      if (result?.type === 'STOP') return result;
-      return stopIndex !== -1
-        ? {
-            type: 'STOP',
-            reason: 'Stop condition reached',
-            lastSuccessfulMessage: toHandle[stopIndex],
-          }
-        : result;
-    } catch (err) {
-      failedStep = {
-        kind: 'batch',
-        messages: toHandle,
-        checkpoint: currentCheckpoint(),
-      };
-      throw err;
-    }
+    failedStep = {
+      kind: 'batch',
+      messages: toHandle,
+      checkpoint: currentCheckpoint(),
+    };
+    const result = await eachBatch(toHandle, context);
+    failedStep = undefined;
+
+    if (result?.type === 'STOP') return result;
+    return stopIndex !== -1
+      ? {
+          type: 'STOP',
+          reason: 'Stop condition reached',
+          lastSuccessfulMessage: toHandle[stopIndex],
+        }
+      : result;
   };
 
   const handleEachMessage = async (
@@ -353,23 +359,21 @@ export const reactor = <
         outcome = await batch.handleMessage(
           message,
           async (messageScope) => {
-            try {
-              return await eachMessage(
-                message,
-                withScopedMessageStore(
-                  { ...context, observabilityScope: messageScope },
-                  messageScope,
-                ),
-              );
-            } catch (err) {
-              failedStep = {
-                kind: 'message',
-                message,
-                scope: messageScope,
-                checkpoint: currentCheckpoint(),
-              };
-              throw err;
-            }
+            failedStep = {
+              kind: 'message',
+              message,
+              scope: messageScope,
+              checkpoint: currentCheckpoint(),
+            };
+            const messageResult = await eachMessage(
+              message,
+              withScopedMessageStore(
+                { ...context, observabilityScope: messageScope },
+                messageScope,
+              ),
+            );
+            failedStep = undefined;
+            return messageResult;
           },
           { retryAttempt: retries > 0 ? attempt : undefined },
         );
@@ -455,27 +459,14 @@ export const reactor = <
         ) as RecordedMessage<MessageType, MessageMetadataType> | undefined;
 
         if (checkpointMessage) {
-          let storeResult: StoreProcessorCheckpointResult;
-          try {
-            storeResult = await storeCheckpoint(
-              checkpointMessage,
-              stored,
-              context,
-              batch.scope,
-            );
-          } catch (err) {
-            failedStep = {
-              kind: 'checkpoint',
-              checkpoint: stored ?? explicitStartCheckpoint,
-            };
-            throw err;
-          }
+          const storeResult = await storeCheckpoint(
+            checkpointMessage,
+            stored,
+            context,
+            batch.scope,
+          );
 
-          if (
-            !storeResult.success &&
-            (storeResult.reason === 'TAKEN_OVER' ||
-              storeResult.reason === 'MISMATCH')
-          ) {
+          if (isCheckpointConflict(storeResult)) {
             return { type: 'STOP', reason: storeResult.reason };
           }
 
@@ -705,37 +696,20 @@ type ProcessorEvent = 'init' | 'start' | 'stop' | 'close';
 const processorLifecycle = <
   HandlerContext extends AnyMessageHandlerContext,
 >(options: {
-  init: (
-    payload: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
-  ) => Promise<void>;
+  init: (payload: PartialHandlerContext<HandlerContext>) => Promise<void>;
   start: (
-    payload: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
+    payload: PartialHandlerContext<HandlerContext>,
     signal: AbortSignal,
   ) => Promise<CurrentMessageProcessorPosition | undefined>;
-  stop: (
-    payload: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
-  ) => Promise<void>;
-  close: (
-    payload: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
-  ) => Promise<void>;
+  stop: (payload: PartialHandlerContext<HandlerContext>) => Promise<void>;
+  close: (payload: PartialHandlerContext<HandlerContext>) => Promise<void>;
   onRunning: () => void;
 }) => {
-  type ScopedOptions = WithObservabilityScope<
+  const machine = stateMachine<
+    ProcessorStatus,
+    ProcessorEvent,
     PartialHandlerContext<HandlerContext>
-  >;
-
-  const scoped = (
-    partialOptions?: PartialHandlerContext<HandlerContext>,
-  ): ScopedOptions => {
-    const normalized = (partialOptions ??
-      {}) as PartialHandlerContext<HandlerContext>;
-    return {
-      ...normalized,
-      observabilityScope: normalized.observabilityScope ?? noopScope,
-    };
-  };
-
-  const machine = stateMachine<ProcessorStatus, ProcessorEvent, ScopedOptions>({
+  >({
     initial: 'uninitialized',
     states: {
       uninitialized: {
@@ -797,7 +771,7 @@ const processorLifecycle = <
   ): Promise<Result> =>
     machine.send<Result>(
       event,
-      scoped(partialOptions),
+      partialOptions ?? {},
       signal ? { abort: { signal } } : undefined,
     );
 
@@ -864,69 +838,4 @@ const resolveStartPosition = (
   if (persisted !== null) return { lastCheckpoint: persisted };
   if (startFrom !== undefined && startFrom !== 'CURRENT') return startFrom;
   return 'BEGINNING';
-};
-
-const checkpointProgress = (options: {
-  processorId: string;
-  instanceId: string;
-  scheduler: Scheduler;
-  current: () => ProcessorCheckpoint | null;
-  isClosed: () => boolean;
-}) => {
-  const { processorId, instanceId, scheduler, current, isClosed } = options;
-  let gate = asyncAwaiter<'progress' | 'reset'>();
-
-  const wake = (event: 'progress' | 'reset') => {
-    const currentGate = gate;
-    gate = asyncAwaiter<'progress' | 'reset'>();
-    currentGate.resolve(event);
-  };
-
-  const hasProcessed = (target: ProcessorCheckpoint): boolean => {
-    const position = current();
-    return (
-      position !== null && ProcessorCheckpoint.compare(position, target) >= 0
-    );
-  };
-
-  const stoppedError = (
-    target: ProcessorCheckpoint,
-    action: 'stopped' | 'closed',
-    last: ProcessorCheckpoint | null,
-  ) =>
-    new EmmettError(
-      `Processor ${processorId} with instance id ${instanceId} was ${action} before reaching checkpoint ${target} (last processed checkpoint: ${last ?? 'none'})`,
-    );
-
-  return {
-    notify: () => wake('progress'),
-    reset: () => wake('reset'),
-    whenProcessed: async (
-      target: ProcessorCheckpoint,
-      waitOptions?: WaitOptions,
-    ): Promise<void> => {
-      let done = false;
-      const wait = async (): Promise<void> => {
-        while (!done && !hasProcessed(target)) {
-          const lastKnown = current();
-          if (isClosed()) throw stoppedError(target, 'closed', lastKnown);
-
-          const outcome = await gate.wait;
-          if (done) return;
-          if (outcome === 'reset') {
-            throw stoppedError(target, 'stopped', lastKnown);
-          }
-        }
-      };
-
-      const outcome = await orTimeout(wait(), waitOptions?.timeout, scheduler);
-      done = true;
-
-      if (outcome === TimedOut) {
-        throw new EmmettError(
-          `Processor ${processorId} with instance id ${instanceId} did not process checkpoint ${target} within ${waitOptions?.timeout}ms (last processed checkpoint: ${current() ?? 'none'})`,
-        );
-      }
-    },
-  };
 };
