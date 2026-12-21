@@ -18,6 +18,12 @@ export type ProcessorLock<
   release: (context: HandlerContext) => Promise<void>;
   renew?: (context: HandlerContext) => Promise<boolean>;
   renewIntervalInMs?: number;
+  /**
+   * Lock lease duration in milliseconds. When set and no explicit
+   * `acquisitionPolicy` is provided, processor start waits up to
+   * `timeoutInMs + renewIntervalInMs` for a held lock to be released.
+   */
+  timeoutInMs?: number;
 };
 
 export type ProcessorLockOwner = {
@@ -35,13 +41,40 @@ export const DefaultProcessorLockRenewRetryOptions: AsyncRetryOptions = {
   shouldRetryError: isTransientError,
 };
 
+/**
+ * Policy controlling how a processor handles an already-held lock during
+ * `start()`. The `retry` policy accepts `AsyncRetryOptions` under `retry`
+ * (where `retry.retries` counts retries after the first try), and keeps the
+ * deprecated flat `retries`, `minTimeout`, and `maxTimeout` fields for backward
+ * compatibility (`retry` wins when both are set).
+ */
 export type LockAcquisitionPolicy =
   | { type: 'fail' }
   | { type: 'skip' }
   | {
       type: 'retry';
-      retries: number;
+      retry: AsyncRetryOptions;
+      /**
+       * @deprecated Use `retry: { retries }` instead. Counts all tries
+       * including the first.
+       */
+      retries?: number;
+      /** @deprecated Use `retry: { minTimeout }` instead. */
       minTimeout?: number;
+      /** @deprecated Use `retry: { maxTimeout }` instead. */
+      maxTimeout?: number;
+    }
+  | {
+      type: 'retry';
+      retry?: undefined;
+      /**
+       * @deprecated Use `retry: { retries }` instead. Counts all tries
+       * including the first.
+       */
+      retries: number;
+      /** @deprecated Use `retry: { minTimeout }` instead. */
+      minTimeout?: number;
+      /** @deprecated Use `retry: { maxTimeout }` instead. */
       maxTimeout?: number;
     };
 

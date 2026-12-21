@@ -1,5 +1,5 @@
 import { v7 as uuid } from 'uuid';
-import type { EmmettError } from '../errors';
+import { EmmettError } from '../errors';
 import type { EventStoreBehaviour } from '../eventStore/eventStoreBehaviour';
 import type {
   EmmettObservabilityConfig,
@@ -413,3 +413,53 @@ export const getProcessorInstanceId = (processorId: string): string =>
 
 export const getProjectorId = (options: { projectionName: string }): string =>
   `emt:processor:projector:${options.projectionName}`;
+
+/**
+ * Error code set on the {@link EmmettError} thrown when a processor's `start()`
+ * is cancelled by `stop()`, `close()`, or an aborted caller signal.
+ */
+export const ProcessorStartCancelledErrorCode =
+  'EMT_ERR_PROCESSOR_START_CANCELLED';
+
+/**
+ * Checks whether an error indicates that a processor's `start()` was cancelled.
+ *
+ * @param error Unknown error value to inspect.
+ * @returns `true` when `error` is an {@link EmmettError} with
+ * {@link ProcessorStartCancelledErrorCode}.
+ */
+export const isProcessorStartCancelledError = (
+  error: unknown,
+): error is EmmettError =>
+  error instanceof EmmettError &&
+  error.code === ProcessorStartCancelledErrorCode;
+
+/**
+ * Builds an {@link EmmettError} representing a cancelled processor start.
+ *
+ * @param processorId Identifier of the processor whose start was cancelled.
+ * @param reason Optional abort reason supplied by the caller.
+ * @returns An {@link EmmettError} marked with
+ * {@link ProcessorStartCancelledErrorCode}.
+ */
+export const processorStartCancelledError = (
+  processorId: string,
+  reason?: unknown,
+): EmmettError => {
+  if (isProcessorStartCancelledError(reason)) return reason;
+
+  const customMessage =
+    reason instanceof Error && reason.name !== 'AbortError'
+      ? reason.message
+      : typeof reason === 'string' && reason.length > 0
+        ? reason
+        : undefined;
+
+  return new EmmettError({
+    status: EmmettError.Codes.InternalServerError,
+    code: ProcessorStartCancelledErrorCode,
+    message:
+      customMessage ??
+      `Processor '${processorId}' was stopped before it started`,
+  });
+};

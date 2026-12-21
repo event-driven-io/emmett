@@ -53,6 +53,7 @@ import {
   getProjectorId,
   MessageProcessor,
   MessageProcessorType,
+  processorStartCancelledError,
   type CurrentMessageProcessorPosition,
   type MessageProcessorStartFrom,
   type ProjectorOptions,
@@ -228,47 +229,51 @@ export const reactor = <
     callerOptions: PartialHandlerContext<HandlerContext>,
     signal: AbortSignal,
   ): Promise<CurrentMessageProcessorPosition | undefined> =>
-    collector.lifecycle.start(async (startScope) => {
-      const startOptions = {
-        ...callerOptions,
-        signal,
-        observabilityScope: startScope,
-      };
+    collector.lifecycle.start(
+      async (startScope) => {
+        const startOptions = {
+          ...callerOptions,
+          signal,
+          observabilityScope: startScope,
+        };
 
-      await lockLease.acquire(startScope, startOptions);
-      signal.throwIfAborted();
+        await lockLease.acquire(startScope, startOptions);
+        signal.throwIfAborted();
 
-      const persisted = await processingScope(async (context) => {
-        if (hooks.onStart) {
-          await collector.hook(
+        const persisted = await processingScope(async (context) => {
+          if (hooks.onStart) {
+            await collector.hook(
+              context.observabilityScope,
+              'onStart',
+              (hookScope) =>
+                hooks.onStart!({
+                  ...context,
+                  signal,
+                  observabilityScope: hookScope,
+                }),
+            );
+          }
+
+          signal.throwIfAborted();
+          return readCheckpoint(
             context.observabilityScope,
-            'onStart',
-            (hookScope) =>
-              hooks.onStart!({
-                ...context,
-                signal,
-                observabilityScope: hookScope,
-              }),
+            context,
+            startOptions,
           );
-        }
+        }, startOptions);
 
         signal.throwIfAborted();
-        return readCheckpoint(
-          context.observabilityScope,
-          context,
-          startOptions,
-        );
-      }, startOptions);
 
-      signal.throwIfAborted();
+        const position = resolveStartPosition(persisted, startFrom);
+        lastHandledCheckpoint =
+          typeof position === 'string' ? null : position.lastCheckpoint;
+        lastHandledAt = undefined;
 
-      const position = resolveStartPosition(persisted, startFrom);
-      lastHandledCheckpoint =
-        typeof position === 'string' ? null : position.lastCheckpoint;
-      lastHandledAt = undefined;
-
-      return position;
-    }, callerOptions.observabilityScope);
+        return position;
+      },
+      signal,
+      callerOptions.observabilityScope,
+    );
 
   const stopProcessor = (stopOptions: PartialHandlerContext<HandlerContext>) =>
     collector.lifecycle.stop(async (stopScope) => {
@@ -292,6 +297,7 @@ export const reactor = <
   };
 
   const lifecycle = processorLifecycle({
+    processorId,
     init: initProcessor,
     start: startProcessor,
     stop: stopProcessor,
@@ -709,6 +715,7 @@ type ProcessorEvent = 'init' | 'start' | 'stop' | 'close';
 const processorLifecycle = <
   HandlerContext extends AnyMessageHandlerContext,
 >(options: {
+  processorId: string;
   init: (payload: PartialHandlerContext<HandlerContext>) => Promise<void>;
   start: (
     payload: PartialHandlerContext<HandlerContext>,
@@ -724,6 +731,7 @@ const processorLifecycle = <
     PartialHandlerContext<HandlerContext>
   >({
     initial: 'uninitialized',
+    interruptError: () => processorStartCancelledError(options.processorId),
     states: {
       uninitialized: {
         on: {
@@ -787,11 +795,18 @@ const processorLifecycle = <
     init: (partialOptions?: PartialHandlerContext<HandlerContext>) =>
       machine.send('init', partialOptions ?? {}),
     start: (partialOptions?: PartialHandlerContext<HandlerContext>) =>
-      machine.send<CurrentMessageProcessorPosition | undefined>(
-        'start',
-        partialOptions ?? {},
-        partialOptions,
-      ),
+      partialOptions?.signal?.aborted
+        ? Promise.reject(
+            processorStartCancelledError(
+              options.processorId,
+              partialOptions.signal.reason,
+            ),
+          )
+        : machine.send<CurrentMessageProcessorPosition | undefined>(
+            'start',
+            partialOptions ?? {},
+            partialOptions,
+          ),
     stop: (partialOptions?: PartialHandlerContext<HandlerContext>) =>
       machine.send('stop', partialOptions ?? {}),
     close: (partialOptions?: PartialHandlerContext<HandlerContext>) =>

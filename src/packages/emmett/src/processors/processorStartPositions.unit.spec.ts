@@ -1,18 +1,26 @@
 import { describe, it } from 'vitest';
-import { assertDeepEqual } from '../testing';
+import { EmmettError } from '../errors';
+import {
+  assertDeepEqual,
+  assertEqual,
+  assertFalse,
+  assertRejects,
+} from '../testing';
 import type {
   AnyMessage,
   MessageHandlerContext,
   RecordedMessage,
 } from '../typing';
+import { Clock, Scheduler } from '../utils';
 import { bigIntProcessorCheckpoint } from './checkpoints';
 import {
   ConsumerStartPositions,
   ProcessorStartPositions,
 } from './processorStartPositions';
-import type {
-  CurrentMessageProcessorPosition,
-  MessageProcessor,
+import {
+  reactor,
+  type CurrentMessageProcessorPosition,
+  type MessageProcessor,
 } from './processors';
 
 const messageAt = (checkpoint: bigint): RecordedMessage =>
@@ -72,6 +80,7 @@ void describe('processorStartPositions', () => {
       ({
         id,
         start: () => Promise.resolve(startFrom),
+        stop: () => Promise.resolve(),
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
       }) as MessageProcessor<AnyMessage, any, MessageHandlerContext>;
 
@@ -218,6 +227,108 @@ void describe('processorStartPositions', () => {
         messages,
         startPositions.afterStartPosition('a', messages),
       );
+    });
+  });
+
+  void describe('sibling start coordination', () => {
+    void it('aborts a sibling lock wait immediately when another processor fails to start', async () => {
+      const clock = Clock.fixed(0);
+      const scheduler = Scheduler.fixed(clock);
+      let p0LockHeld = false;
+      const p0 = reactor({
+        processorId: 'p0',
+        clock,
+        scheduler,
+        eachMessage: () => Promise.resolve(),
+        lock: {
+          lock: {
+            timeoutInMs: 30_000,
+            renewIntervalInMs: 10_000,
+            tryAcquire: () => Promise.resolve(false),
+            release: () => {
+              p0LockHeld = false;
+              return Promise.resolve();
+            },
+          },
+        },
+      });
+      const p1 = reactor({
+        processorId: 'p1',
+        clock,
+        scheduler,
+        eachMessage: () => Promise.resolve(),
+        lock: {
+          lock: {
+            timeoutInMs: 30_000,
+            renewIntervalInMs: 10_000,
+            tryAcquire: () => Promise.reject(new Error('non-transient boom')),
+            release: () => Promise.resolve(),
+          },
+        },
+      });
+
+      await assertRejects(
+        ConsumerStartPositions.resolve({
+          processors: [p0, p1],
+          handlerContext: {},
+          readLastMessageCheckpoint: () => Promise.resolve(null),
+        }),
+        (error: unknown) =>
+          error instanceof EmmettError &&
+          error.message === 'non-transient boom',
+      );
+
+      assertEqual(0, scheduler.countPending());
+      assertFalse(p0LockHeld);
+      assertFalse(p0.isActive);
+      assertFalse(p1.isActive);
+    });
+
+    void it('stops already-started sibling processors and releases their locks when another processor fails to start', async () => {
+      let p0LockHeld = false;
+      let p0ReleaseCalls = 0;
+      const p0 = reactor({
+        processorId: 'p0',
+        eachMessage: () => Promise.resolve(),
+        lock: {
+          lock: {
+            tryAcquire: () => {
+              p0LockHeld = true;
+              return Promise.resolve(true);
+            },
+            release: () => {
+              p0ReleaseCalls++;
+              p0LockHeld = false;
+              return Promise.resolve();
+            },
+          },
+        },
+      });
+      const p1 = reactor({
+        processorId: 'p1',
+        eachMessage: () => Promise.resolve(),
+        lock: {
+          acquisitionPolicy: { type: 'fail' },
+          lock: {
+            tryAcquire: () => Promise.resolve(false),
+            release: () => Promise.resolve(),
+          },
+        },
+      });
+
+      await assertRejects(
+        ConsumerStartPositions.resolve({
+          processors: [p0, p1],
+          handlerContext: {},
+          readLastMessageCheckpoint: () => Promise.resolve(null),
+        }),
+        (error: unknown) =>
+          error instanceof EmmettError && error.message.includes('p1'),
+      );
+
+      assertFalse(p0LockHeld);
+      assertEqual(1, p0ReleaseCalls);
+      assertFalse(p0.isActive);
     });
   });
 });

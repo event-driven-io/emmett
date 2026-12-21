@@ -1,7 +1,11 @@
 import type { ObservabilityScope } from '@event-driven-io/almanac';
 import { EmmettError, isTransientError } from '../errors';
 import type { WithObservabilityScope } from '../observability';
-import { asyncRetry, asyncRetryResult } from '../resiliency';
+import {
+  asyncRetryResult,
+  NoRetries,
+  type AsyncRetryOptions,
+} from '../resiliency';
 import { Abort, type AbortScope } from '../taskProcessing/abort';
 import type {
   AnyMessageHandlerContext,
@@ -21,6 +25,42 @@ import {
 } from './processorLock';
 import type { MessageProcessingScope, ProcessorHooks } from './types';
 
+const defaultLockAcquisitionPolicy = <
+  HandlerContext extends AnyMessageHandlerContext,
+>(
+  lock: ProcessorLock<HandlerContext>,
+): LockAcquisitionPolicy => {
+  if (lock.timeoutInMs === undefined) return DefaultProcessorLockPolicy;
+
+  const renewIntervalInMs =
+    lock.renewIntervalInMs ?? DefaultProcessorLockRenewIntervalInMs;
+
+  return {
+    type: 'retry',
+    retry: {
+      forever: true,
+      minTimeout: 100,
+      factor: 1.5,
+      maxTimeout: 5_000,
+      randomize: true,
+      maxRetryTime: lock.timeoutInMs + renewIntervalInMs,
+      shouldRetryError: isTransientError,
+    },
+  };
+};
+
+const retryOptionsFor = (policy: LockAcquisitionPolicy): AsyncRetryOptions => {
+  if (policy.type !== 'retry') return NoRetries;
+
+  return policy.retry !== undefined
+    ? policy.retry
+    : {
+        retries: Math.max(0, policy.retries - 1),
+        minTimeout: policy.minTimeout,
+        maxTimeout: policy.maxTimeout,
+      };
+};
+
 const acquireProcessorLock = async <
   HandlerContext extends AnyMessageHandlerContext,
 >(
@@ -28,44 +68,54 @@ const acquireProcessorLock = async <
     processorId: string;
     lock: ProcessorLock<HandlerContext>;
     acquisitionPolicy?: LockAcquisitionPolicy;
+    clock: Clock;
     scheduler: Scheduler;
     processingScope: MessageProcessingScope<HandlerContext>;
     signal?: AbortSignal;
+    logRetry: (error: unknown, attempt: number) => void;
   },
   partialContext: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
 ): Promise<boolean> => {
-  const policy = options.acquisitionPolicy ?? DefaultProcessorLockPolicy;
-  const tryAcquire = () =>
-    options.processingScope<Promise<boolean>>(
-      (context) => options.lock.tryAcquire(context),
-      partialContext,
-    );
+  const policy =
+    options.acquisitionPolicy ?? defaultLockAcquisitionPolicy(options.lock);
+  const retryOptions = retryOptionsFor(policy);
 
-  const failedToAcquire = () =>
-    new EmmettError(
-      `Failed to acquire lock for processor '${options.processorId}'`,
-    );
+  const outcome = await asyncRetryResult(
+    () =>
+      options.processingScope<Promise<boolean>>(
+        (context) => options.lock.tryAcquire(context),
+        partialContext,
+      ),
+    {
+      ...retryOptions,
+      shouldRetryResult: (acquired) => !acquired && policy.type === 'retry',
+      onRetry: (error, attempt) => {
+        options.logRetry(error, attempt);
+        retryOptions.onRetry?.(error, attempt);
+      },
+    },
+    {
+      clock: options.clock,
+      scheduler: options.scheduler,
+      signal: options.signal,
+    },
+  );
 
-  if (policy.type === 'retry') {
-    await asyncRetry(
-      async () => {
-        if (!(await tryAcquire())) throw failedToAcquire();
-      },
-      {
-        retries: policy.retries - 1,
-        minTimeout: policy.minTimeout,
-        maxTimeout: policy.maxTimeout,
-      },
-      { scheduler: options.scheduler, signal: options.signal },
-    );
-    return true;
+  if (options.signal?.aborted) {
+    return outcome.ok ? outcome.result : false;
   }
 
-  const acquired = await tryAcquire();
+  if (!outcome.ok) {
+    throw EmmettError.mapFrom(outcome.error as Error);
+  }
 
-  if (!acquired && policy.type !== 'skip') throw failedToAcquire();
+  if (!outcome.result && policy.type !== 'skip') {
+    throw new EmmettError(
+      `Failed to acquire lock for processor '${options.processorId}'`,
+    );
+  }
 
-  return acquired;
+  return outcome.result;
 };
 
 export type ProcessorLockLeaseOptions<
@@ -277,18 +327,22 @@ export const processorLockLease = <
     } = startOptions;
     lockRenewContext = renewContext as PartialHandlerContext<HandlerContext>;
 
-    isLockAcquired = await collector.lock.acquire(startScope, (lockScope) =>
-      acquireProcessorLock(
-        {
-          processorId,
-          lock,
-          acquisitionPolicy: lockOptions.acquisitionPolicy,
-          scheduler,
-          processingScope,
-          signal: startOptions.signal,
-        },
-        { ...startOptions, observabilityScope: lockScope },
-      ),
+    isLockAcquired = await collector.lock.acquire(
+      startScope,
+      ({ scope: lockScope, logRetry }) =>
+        acquireProcessorLock(
+          {
+            processorId,
+            lock,
+            acquisitionPolicy: lockOptions.acquisitionPolicy,
+            clock,
+            scheduler,
+            processingScope,
+            signal: startOptions.signal,
+            logRetry,
+          },
+          { ...startOptions, observabilityScope: lockScope },
+        ),
     );
   };
 
