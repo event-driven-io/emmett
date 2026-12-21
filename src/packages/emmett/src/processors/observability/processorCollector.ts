@@ -51,7 +51,10 @@ import {
   type Checkpointer,
   type ProcessorCheckpoint,
 } from '../checkpoints';
-import type { CurrentMessageProcessorPosition } from '../types';
+import {
+  processorStartCancelledError,
+  type CurrentMessageProcessorPosition,
+} from '../types';
 
 export type ProcessorObservabilityConfig = Pick<
   EmmettObservabilityConfig,
@@ -154,6 +157,14 @@ export type ProcessorFailure<
 export type ProcessorRetryStopReason = AsyncRetryStopReason | 'closed';
 
 /**
+ * Typed observability scope for a processor lock acquisition operation.
+ */
+export type ProcessorLockAcquireScope = {
+  scope: ObservabilityScope;
+  logRetry: (error: unknown, attempt: number) => void;
+};
+
+/**
  * Typed observability scope for a processor lock renewal operation.
  */
 export type ProcessorLockRenewScope = {
@@ -204,7 +215,7 @@ const logOperationFailure = (
       retrying ? `${operation}.retry` : `${operation}.exception`,
       {
         body,
-        error,
+        ...(error !== undefined ? { error } : {}),
         attributes: retrying
           ? {
               ...attributes,
@@ -538,51 +549,77 @@ export const processorCollector = (
 
   return {
     lifecycle: {
-      start: (
+      start: async (
         fn: (
           scope: ObservabilityScope,
         ) => Promise<CurrentMessageProcessorPosition | undefined>,
+        signal: AbortSignal,
         callerScope?: ObservabilityScope,
-      ): Promise<CurrentMessageProcessorPosition | undefined> =>
-        lifecycleScope(
+      ): Promise<CurrentMessageProcessorPosition | undefined> => {
+        let cancelledError: Error | undefined;
+
+        const position = await lifecycleScope(
           EmmettSpans.processor.start,
           async (startScope) => {
-            const position = await fn(startScope);
-            if (position !== undefined) {
-              const startFrom =
-                typeof position === 'string' ? position : 'checkpoint';
-              const lastCheckpoint =
-                typeof position === 'string' ? null : position.lastCheckpoint;
-              const startPositionAttributes = {
-                [A.processor.start.from]: startFrom,
-                ...(lastCheckpoint !== null
-                  ? { [A.processor.checkpoint.last]: lastCheckpoint }
-                  : {}),
-              };
+            const recordCancelled = () => {
+              cancelledError = processorStartCancelledError(
+                identity.processorId,
+                signal.reason,
+              );
               startScope.setAttributes(
-                {
-                  ...startPositionAttributes,
-                  [A.processor.start.result]: 'started',
-                },
+                { [A.processor.start.result]: 'cancelled' },
                 { target: 'currentSpan' },
               );
-              startScope.log(
-                LogEvent.info(
-                  `${EmmettSpans.processor.start.operation}.completed`,
+              return undefined;
+            };
+
+            try {
+              const resolved = await fn(startScope);
+              if (signal.aborted) return recordCancelled();
+
+              if (resolved !== undefined) {
+                const startFrom =
+                  typeof resolved === 'string' ? resolved : 'checkpoint';
+                const lastCheckpoint =
+                  typeof resolved === 'string' ? null : resolved.lastCheckpoint;
+                const startPositionAttributes = {
+                  [A.processor.start.from]: startFrom,
+                  ...(lastCheckpoint !== null
+                    ? { [A.processor.checkpoint.last]: lastCheckpoint }
+                    : {}),
+                };
+                startScope.setAttributes(
                   {
-                    body: 'Processor started',
-                    attributes: {
-                      ...processorIds,
-                      ...startPositionAttributes,
-                    },
+                    ...startPositionAttributes,
+                    [A.processor.start.result]: 'started',
                   },
-                ),
-              );
+                  { target: 'currentSpan' },
+                );
+                startScope.log(
+                  LogEvent.info(
+                    `${EmmettSpans.processor.start.operation}.completed`,
+                    {
+                      body: 'Processor started',
+                      attributes: {
+                        ...processorIds,
+                        ...startPositionAttributes,
+                      },
+                    },
+                  ),
+                );
+              }
+              return resolved;
+            } catch (error) {
+              if (signal.aborted) return recordCancelled();
+              throw error;
             }
-            return position;
           },
           callerScope,
-        ),
+        );
+
+        if (cancelledError) throw cancelledError;
+        return position;
+      },
 
       stop: <T>(
         fn: (scope: ObservabilityScope) => Promise<T>,
@@ -627,9 +664,24 @@ export const processorCollector = (
     lock: {
       acquire: <T>(
         parentScope: ObservabilityScope,
-        fn: (scope: ObservabilityScope) => Promise<T>,
+        fn: (scope: ProcessorLockAcquireScope) => Promise<T>,
       ): Promise<T> =>
-        parentScope.scope(EmmettSpans.processor.lock.acquire, fn),
+        parentScope.scope(EmmettSpans.processor.lock.acquire, (acquireScope) =>
+          fn({
+            scope: acquireScope,
+            logRetry: (error, attempt) =>
+              logOperationFailure(
+                acquireScope,
+                EmmettSpans.processor.lock.acquire.operation,
+                error !== undefined
+                  ? 'Processor lock acquisition failed, retrying'
+                  : 'Processor lock is held, retrying',
+                error,
+                { ...processorIds },
+                attempt,
+              ),
+          }),
+        ),
 
       release: (
         parentScope: ObservabilityScope,

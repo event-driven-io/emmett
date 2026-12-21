@@ -3,10 +3,10 @@ import {
   type ObservabilityTestConfig,
 } from '@event-driven-io/almanac';
 import { v7 as uuid } from 'uuid';
-import { describe, it } from 'vitest';
+import { describe, expectTypeOf, it } from 'vitest';
 import { consumer } from '../consumers';
 import { pollingMessageSource } from '../consumers/messageSources';
-import { EmmettError, TransientError } from '../errors';
+import { EmmettError, isTransientError, TransientError } from '../errors';
 import {
   EmmettAttributes,
   EmmettSpans,
@@ -28,7 +28,11 @@ import {
   type ProcessorCheckpoint,
 } from './checkpoints';
 import { inMemoryCheckpointer } from './inMemoryProcessors';
-import type { ProcessorLock, ProcessorLockOwner } from './processorLock';
+import type {
+  LockAcquisitionPolicy,
+  ProcessorLock,
+  ProcessorLockOwner,
+} from './processorLock';
 import {
   defaultProcessingMessageProcessingScope,
   MessageProcessor,
@@ -404,6 +408,504 @@ void describe('Processor lock', () => {
       );
 
       assertEqual(1, lock.attempts);
+    });
+
+    void it.each([
+      {
+        label: 'deprecated flat retries: 3',
+        policy: { type: 'retry' as const, retries: 3, minTimeout: 0 },
+        expectedAttempts: 3,
+      },
+      {
+        label: 'nested retry.retries: 3',
+        policy: {
+          type: 'retry' as const,
+          retry: { retries: 3, minTimeout: 0 },
+        },
+        expectedAttempts: 4,
+      },
+      {
+        label: 'nested retry.retries: 3 overriding flat retries: 10',
+        policy: {
+          type: 'retry' as const,
+          retry: { retries: 3, minTimeout: 0 },
+          retries: 10,
+        },
+        expectedAttempts: 4,
+      },
+    ])(
+      'tries the expected number of times for $label',
+      async ({ policy, expectedAttempts }) => {
+        const processorId = uuid();
+        const scheduler = Scheduler.fixed();
+        const lock = inMemoryProcessorLock({ acquires: false });
+
+        const processor = reactor<TestEvent>({
+          processorId,
+          eachMessage: () => Promise.resolve(),
+          scheduler,
+          lock: { lock, acquisitionPolicy: policy },
+        });
+
+        const failed = assertRejects(
+          processor.start(),
+          (error: unknown) =>
+            error instanceof EmmettError && error.message.includes(processorId),
+        );
+        await scheduler.advanceBy(100);
+        await failed;
+
+        assertEqual(expectedAttempts, lock.attempts);
+      },
+    );
+
+    void it('retries a held lock even when shouldRetryError returns false', async () => {
+      const scheduler = Scheduler.fixed();
+      const lock = inMemoryProcessorLock({ acquiresAfterAttempts: 2 });
+
+      const processor = reactor<TestEvent>({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        scheduler,
+        lock: {
+          lock,
+          acquisitionPolicy: {
+            type: 'retry',
+            retry: {
+              retries: 5,
+              minTimeout: 10,
+              randomize: false,
+              shouldRetryError: () => false,
+            },
+          },
+        },
+      });
+
+      const started = processor.start();
+      await scheduler.advanceBy(1_000);
+      await started;
+
+      assertEqual(3, lock.attempts);
+      assertTrue(lock.isHeld);
+    });
+
+    void it('supports nested AsyncRetryOptions and deprecated flat fields in LockAcquisitionPolicy types', () => {
+      expectTypeOf<{
+        type: 'retry';
+        retry: { retries: number; maxRetryTime?: number };
+      }>().toExtend<LockAcquisitionPolicy>();
+      expectTypeOf<{
+        type: 'retry';
+        retries: number;
+        minTimeout?: number;
+        maxTimeout?: number;
+      }>().toExtend<LockAcquisitionPolicy>();
+      expectTypeOf<{
+        type: 'retry';
+        retry: { retries: number };
+        retries: number;
+      }>().toExtend<LockAcquisitionPolicy>();
+      expectTypeOf<ProcessorLock['timeoutInMs']>().toEqualTypeOf<
+        number | undefined
+      >();
+    });
+  });
+
+  void describe('default lock acquisition wait', () => {
+    void it('retries a held lock with timeoutInMs until released before timeoutInMs + renewIntervalInMs', async () => {
+      const clock = Clock.fixed(0);
+      const scheduler = Scheduler.fixed(clock);
+      let held = true;
+      let attempts = 0;
+
+      const processor = reactor<TestEvent>({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        clock,
+        scheduler,
+        lock: {
+          lock: {
+            timeoutInMs: 30_000,
+            renewIntervalInMs: 10_000,
+            tryAcquire: () => {
+              attempts++;
+              return Promise.resolve(!held);
+            },
+            release: () => Promise.resolve(),
+          },
+        },
+      });
+
+      const starting = processor.start();
+      await scheduler.advanceBy(25_000);
+      assertFalse(processor.isActive);
+      assertTrue(attempts > 1);
+
+      held = false;
+      await scheduler.advanceBy(10_000);
+      await starting;
+
+      assertTrue(processor.isActive);
+      await processor.close();
+    });
+
+    void it.each([
+      {
+        label: 'default lock wait timeout',
+        policy: undefined,
+        advanceMs: 50_000,
+      },
+      {
+        label: 'explicit fail policy',
+        policy: { type: 'fail' as const },
+        advanceMs: 0,
+      },
+      {
+        label: 'exhausted retries',
+        policy: {
+          type: 'retry' as const,
+          retry: { retries: 2, minTimeout: 10, randomize: false },
+        },
+        advanceMs: 1_000,
+      },
+    ])(
+      'rejects with EmmettError naming the processor and records error on the start span for $label',
+      async ({ policy, advanceMs }) => {
+        const clock = Clock.fixed(0);
+        const scheduler = Scheduler.fixed(clock);
+        const processorId = 'orders-lock-give-up';
+
+        await givenObservability((config) => ({
+          processor: reactor<TestEvent>({
+            processorId,
+            eachMessage: () => Promise.resolve(),
+            clock,
+            scheduler,
+            observability: config,
+            lock: {
+              acquisitionPolicy: policy,
+              lock: {
+                timeoutInMs: 30_000,
+                renewIntervalInMs: 10_000,
+                tryAcquire: () => Promise.resolve(false),
+                release: () => Promise.resolve(),
+              },
+            },
+          }),
+        }))
+          .when(async ({ processor }) => {
+            const starting = processor.start();
+            const [outcome] = await Promise.all([
+              starting.then(
+                () => undefined,
+                (error: unknown) => ({ error }),
+              ),
+              advanceMs > 0
+                ? scheduler.advanceBy(advanceMs)
+                : Promise.resolve(),
+            ]);
+            if (outcome) throw outcome.error;
+          })
+          .thenThrows(({ error, spans }) => {
+            assertTrue(error instanceof EmmettError);
+            assertTrue((error as EmmettError).message.includes(processorId));
+            spans
+              .hasSingleSpanNamed(EmmettSpans.processor.start.operation)
+              .hasError(error);
+          });
+      },
+    );
+
+    void it('logs warn emmett.processor.lock.acquire.retry for each held-lock retry before succeeding', async () => {
+      const clock = Clock.fixed(0);
+      const scheduler = Scheduler.fixed(clock);
+      let attempts = 0;
+
+      await givenObservability((config) => ({
+        processor: reactor<TestEvent>({
+          processorId: 'orders-held-retry-log',
+          eachMessage: () => Promise.resolve(),
+          clock,
+          scheduler,
+          observability: config,
+          lock: {
+            lock: {
+              timeoutInMs: 30_000,
+              renewIntervalInMs: 10_000,
+              tryAcquire: () => {
+                attempts++;
+                return Promise.resolve(attempts === 3);
+              },
+              release: () => Promise.resolve(),
+            },
+          },
+        }),
+      }))
+        .when(async ({ processor }) => {
+          const starting = processor.start();
+          await scheduler.advanceBy(5_000);
+          await starting;
+          await processor.close();
+        })
+        .then(({ spans }) => {
+          assertEqual(3, attempts);
+          spans
+            .hasSingleSpanNamed(EmmettSpans.processor.lock.acquire.operation)
+            .logged('warn', 'emmett.processor.lock.acquire.retry', {
+              attributes: { [EmmettAttributes.processor.retry.attempt]: 1 },
+            })
+            .logged('warn', 'emmett.processor.lock.acquire.retry', {
+              attributes: { [EmmettAttributes.processor.retry.attempt]: 2 },
+            })
+            .loggedCount(2);
+        });
+    });
+
+    void it('retries transient lock errors within the default wait and logs warn retries', async () => {
+      const clock = Clock.fixed(0);
+      const scheduler = Scheduler.fixed(clock);
+      let attempts = 0;
+
+      await givenObservability((config) => ({
+        processor: reactor<TestEvent>({
+          processorId: 'orders-transient-acquire',
+          eachMessage: () => Promise.resolve(),
+          clock,
+          scheduler,
+          observability: config,
+          lock: {
+            lock: {
+              timeoutInMs: 30_000,
+              renewIntervalInMs: 10_000,
+              tryAcquire: () => {
+                attempts++;
+                if (attempts <= 2) {
+                  return Promise.reject(
+                    new TransientError('database restarting'),
+                  );
+                }
+                return Promise.resolve(true);
+              },
+              release: () => Promise.resolve(),
+            },
+          },
+        }),
+      }))
+        .when(async ({ processor }) => {
+          const starting = processor.start();
+          await scheduler.advanceBy(5_000);
+          await starting;
+          await processor.close();
+        })
+        .then(({ spans }) => {
+          assertEqual(3, attempts);
+          spans
+            .hasSingleSpanNamed(EmmettSpans.processor.lock.acquire.operation)
+            .logged('warn', 'emmett.processor.lock.acquire.retry', {
+              attributes: { [EmmettAttributes.processor.retry.attempt]: 1 },
+            })
+            .logged('warn', 'emmett.processor.lock.acquire.retry', {
+              attributes: { [EmmettAttributes.processor.retry.attempt]: 2 },
+            })
+            .loggedCount(2);
+        });
+    });
+
+    void it('ends the default wait immediately on a non-transient error and wraps it with EmmettError.mapFrom', async () => {
+      const clock = Clock.fixed(0);
+      const scheduler = Scheduler.fixed(clock);
+      let attempts = 0;
+
+      const processor = reactor<TestEvent>({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        clock,
+        scheduler,
+        lock: {
+          lock: {
+            timeoutInMs: 30_000,
+            renewIntervalInMs: 10_000,
+            tryAcquire: () => {
+              attempts++;
+              return Promise.reject(new Error('permission denied'));
+            },
+            release: () => Promise.resolve(),
+          },
+        },
+      });
+
+      await assertRejects(
+        processor.start(),
+        (error: unknown) =>
+          error instanceof EmmettError &&
+          error.message === 'permission denied' &&
+          !isTransientError(error),
+      );
+      assertEqual(1, attempts);
+      assertEqual(0, scheduler.countPending());
+    });
+
+    void it('preserves ServiceUnavailable when a Dumbo-shaped transient error outlasts the 40-second default wait', async () => {
+      const clock = Clock.fixed(0);
+      const scheduler = Scheduler.fixed(clock);
+      const connectionError = Object.assign(new Error('connection refused'), {
+        errorCode: EmmettError.Codes.ServiceUnavailable,
+      });
+
+      const processor = reactor<TestEvent>({
+        processorId: uuid(),
+        eachMessage: () => Promise.resolve(),
+        clock,
+        scheduler,
+        lock: {
+          lock: {
+            timeoutInMs: 30_000,
+            renewIntervalInMs: 10_000,
+            tryAcquire: () => Promise.reject(connectionError),
+            release: () => Promise.resolve(),
+          },
+        },
+      });
+
+      const failed = assertRejects(
+        processor.start(),
+        (error: unknown) =>
+          error instanceof EmmettError &&
+          error.status === EmmettError.Codes.ServiceUnavailable &&
+          isTransientError(error) &&
+          error.message === 'connection refused',
+      );
+      await scheduler.advanceBy(50_000);
+      await failed;
+    });
+
+    void it.each([
+      {
+        label: 'default lock wait',
+        policy: undefined,
+      },
+      {
+        label: 'explicit retry policy',
+        policy: {
+          type: 'retry' as const,
+          retry: { retries: 99, minTimeout: 5_000 },
+        },
+      },
+    ])(
+      'ends the lock wait immediately on stop under $label and records cancelled on the start span',
+      async ({ policy }) => {
+        const clock = Clock.fixed(0);
+        const scheduler = Scheduler.fixed(clock);
+        const processorId = 'orders-cancelled-start';
+        let lockHeld = false;
+
+        await givenObservability((config) => ({
+          processor: reactor<TestEvent>({
+            processorId,
+            eachMessage: () => Promise.resolve(),
+            clock,
+            scheduler,
+            observability: config,
+            lock: {
+              acquisitionPolicy: policy,
+              lock: {
+                timeoutInMs: 30_000,
+                renewIntervalInMs: 10_000,
+                tryAcquire: () => Promise.resolve(false),
+                release: () => {
+                  lockHeld = false;
+                  return Promise.resolve();
+                },
+              },
+            },
+          }),
+        }))
+          .when(async ({ processor }) => {
+            const starting = processor.start();
+            await scheduler.whenPending();
+            assertEqual(1, scheduler.countPending());
+
+            const stopping = processor.stop();
+            await assertRejects(
+              starting,
+              (error: unknown) =>
+                error instanceof EmmettError &&
+                error.message.includes('stopped'),
+            );
+            await stopping;
+            return { isActive: processor.isActive };
+          })
+          .then(({ result: { isActive }, spans }) => {
+            assertFalse(isActive);
+            assertFalse(lockHeld);
+            assertEqual(0, scheduler.countPending());
+            spans
+              .hasSingleSpanNamed(EmmettSpans.processor.start.operation)
+              .hasAttributes({
+                [EmmettAttributes.processor.start.result]: 'cancelled',
+              })
+              .hasNoError();
+          });
+      },
+    );
+
+    void it('releases the lock and records cancelled when tryAcquire resolves true after caller signal aborts', async () => {
+      const acquireEntered = asyncAwaiter<void>();
+      const finishAcquire = asyncAwaiter<void>();
+      let lockHeld = false;
+      let releaseCalls = 0;
+
+      await givenObservability((config) => ({
+        processor: reactor<TestEvent>({
+          processorId: 'orders-abort-after-acquire',
+          eachMessage: () => Promise.resolve(),
+          observability: config,
+          lock: {
+            lock: {
+              timeoutInMs: 30_000,
+              renewIntervalInMs: 10_000,
+              tryAcquire: async () => {
+                acquireEntered.resolve();
+                await finishAcquire.wait;
+                lockHeld = true;
+                return true;
+              },
+              release: () => {
+                releaseCalls++;
+                lockHeld = false;
+                return Promise.resolve();
+              },
+            },
+          },
+        }),
+      }))
+        .when(async ({ processor }) => {
+          const controller = new AbortController();
+          const starting = processor.start({ signal: controller.signal });
+          await acquireEntered.wait;
+
+          controller.abort();
+          finishAcquire.resolve();
+
+          await assertRejects(
+            starting,
+            (error: unknown) =>
+              error instanceof EmmettError &&
+              error.message.includes('orders-abort-after-acquire'),
+          );
+          return { isActive: processor.isActive };
+        })
+        .then(({ result: { isActive }, spans }) => {
+          assertFalse(isActive);
+          assertFalse(lockHeld);
+          assertEqual(1, releaseCalls);
+          spans
+            .hasSingleSpanNamed(EmmettSpans.processor.start.operation)
+            .hasAttributes({
+              [EmmettAttributes.processor.start.result]: 'cancelled',
+            })
+            .hasNoError();
+        });
     });
   });
 

@@ -47,6 +47,8 @@ export type StateMachineOptions<
   initial: Status;
   /** State definitions keyed by status. */
   states: Record<Status, StateDefinition<Status, Event, Payload>>;
+  /** Optional factory building the error used when an incoming event interrupts an active or queued state. */
+  interruptError?: (state: Status, event: Event) => Error;
 };
 
 /**
@@ -163,6 +165,10 @@ export const stateMachine = <
     return settledStatus(targets[targets.length - 1]!);
   };
 
+  const interruptErrorFor = (state: Status, event: Event): Error =>
+    options.interruptError?.(state, event) ??
+    new EmmettError(`State '${state}' was interrupted by '${event}'`);
+
   const interruptMatching = (event: Event): Status => {
     let predicted: Status = current;
     let index = 0;
@@ -175,9 +181,7 @@ export const stateMachine = <
           options.states[current].on?.[event] !== undefined
         ) {
           item.interrupted = true;
-          item.abort.abort(
-            new EmmettError(`State '${current}' was interrupted by '${event}'`),
-          );
+          item.abort.abort(interruptErrorFor(current, event));
           pending.splice(index, 1);
           continue;
         }
@@ -195,11 +199,7 @@ export const stateMachine = <
         options.states[firstTarget].on?.[event] !== undefined
       ) {
         item.interrupted = true;
-        item.abort.abort(
-          new EmmettError(
-            `State '${firstTarget}' was interrupted by '${event}'`,
-          ),
-        );
+        item.abort.abort(interruptErrorFor(firstTarget, event));
         pending.splice(index, 1);
         continue;
       }
