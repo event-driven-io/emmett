@@ -715,11 +715,11 @@ describe('processor start observability', () => {
       );
   });
 
-  it('starting a processor from an explicit checkpoint logs Processor started with start.from explicit and the checkpoint', async () => {
+  it('starting a processor from a configured checkpoint logs Processor started with start.from checkpoint and the checkpoint', async () => {
     const checkpoint = ProcessorCheckpoint('42');
     const started = {
       ...processorIds,
-      [A.processor.start.from]: 'explicit',
+      [A.processor.start.from]: 'checkpoint',
       [A.processor.checkpoint.last]: checkpoint,
     };
 
@@ -1322,7 +1322,11 @@ describe('processor failure observability', () => {
         spans.loggedCount(1, 'error');
         spans
           .hasSingleSpanNamed('emmett.processor.handle orders')
-          .hasError(failure)
+          .hasStatus('error')
+          .hasAttributes({
+            'error.type': 'EmmettError',
+            [A.processor.result]: 'stop',
+          })
           .logged('error', 'emmett.processor.handle.exception', {
             attributes: processorIds,
           });
@@ -1590,7 +1594,11 @@ describe('processor failure observability', () => {
         assertDeepEqual(false, isActive);
         spans
           .hasSingleSpanNamed('emmett.processor.handle orders')
-          .hasError(failure)
+          .hasStatus('error')
+          .hasAttributes({
+            'error.type': 'EmmettError',
+            [A.processor.result]: 'stop',
+          })
           .logged('warn', 'emmett.processor.handle.retry', {
             attributes: {
               ...processorIds,
@@ -1654,7 +1662,11 @@ describe('processor failure observability', () => {
         );
         spans
           .hasSingleSpanNamed('emmett.processor.handle orders')
-          .hasError(failure)
+          .hasStatus('error')
+          .hasAttributes({
+            'error.type': 'EmmettError',
+            [A.processor.result]: 'stop',
+          })
           .logged('error', 'emmett.processor.handle.exception', {
             attributes: {
               ...processorIds,
@@ -1704,7 +1716,11 @@ describe('processor failure observability', () => {
         );
         spans
           .hasSingleSpanNamed('emmett.processor.handle orders')
-          .hasError(failure)
+          .hasStatus('error')
+          .hasAttributes({
+            'error.type': 'EmmettError',
+            [A.processor.result]: 'stop',
+          })
           .logged('error', 'emmett.processor.handle.exception', {
             attributes: {
               ...processorIds,

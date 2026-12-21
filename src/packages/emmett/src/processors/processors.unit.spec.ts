@@ -2370,7 +2370,7 @@ void describe('Processors', () => {
       assertDeepEqual([1, 2], handledCounters);
     });
 
-    void it('handles every delivery of a message delivered twice in one batch when it has no checkpoints', async () => {
+    void it('handles a message delivered twice in one batch once when messages carry checkpoints', async () => {
       // Given
       const handledCounters: number[] = [];
       await using processor = reactor<TestEvent>({
@@ -2388,7 +2388,7 @@ void describe('Processors', () => {
       await processor.handle([first, first, recordedAt(2n)], {});
 
       // Then
-      assertDeepEqual([1, 1, 2], handledCounters);
+      assertDeepEqual([1, 2], handledCounters);
     });
   });
 
