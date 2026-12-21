@@ -234,8 +234,9 @@ void describe('processorStartPositions', () => {
     void it('aborts a sibling lock wait immediately when another processor fails to start', async () => {
       const clock = Clock.fixed(0);
       const scheduler = Scheduler.fixed(clock);
-      let p0LockHeld = false;
-      const p0 = reactor({
+      let p0AcquireCalls = 0;
+      let p0ReleaseCalls = 0;
+      await using p0 = reactor({
         processorId: 'p0',
         clock,
         scheduler,
@@ -244,15 +245,18 @@ void describe('processorStartPositions', () => {
           lock: {
             timeoutInMs: 30_000,
             renewIntervalInMs: 10_000,
-            tryAcquire: () => Promise.resolve(false),
+            tryAcquire: () => {
+              p0AcquireCalls++;
+              return Promise.resolve(false);
+            },
             release: () => {
-              p0LockHeld = false;
+              p0ReleaseCalls++;
               return Promise.resolve();
             },
           },
         },
       });
-      const p1 = reactor({
+      await using p1 = reactor({
         processorId: 'p1',
         clock,
         scheduler,
@@ -279,7 +283,8 @@ void describe('processorStartPositions', () => {
       );
 
       assertEqual(0, scheduler.countPending());
-      assertFalse(p0LockHeld);
+      assertEqual(1, p0AcquireCalls);
+      assertEqual(0, p0ReleaseCalls);
       assertFalse(p0.isActive);
       assertFalse(p1.isActive);
     });
@@ -287,7 +292,7 @@ void describe('processorStartPositions', () => {
     void it('stops already-started sibling processors and releases their locks when another processor fails to start', async () => {
       let p0LockHeld = false;
       let p0ReleaseCalls = 0;
-      const p0 = reactor({
+      await using p0 = reactor({
         processorId: 'p0',
         eachMessage: () => Promise.resolve(),
         lock: {
@@ -304,7 +309,7 @@ void describe('processorStartPositions', () => {
           },
         },
       });
-      const p1 = reactor({
+      await using p1 = reactor({
         processorId: 'p1',
         eachMessage: () => Promise.resolve(),
         lock: {
@@ -324,6 +329,144 @@ void describe('processorStartPositions', () => {
         }),
         (error: unknown) =>
           error instanceof EmmettError && error.message.includes('p1'),
+      );
+
+      assertFalse(p0LockHeld);
+      assertEqual(1, p0ReleaseCalls);
+      assertFalse(p0.isActive);
+    });
+
+    void it('stops already-started processors without forwarding an aborted signal when caller signal aborts', async () => {
+      const clock = Clock.fixed(0);
+      const scheduler = Scheduler.fixed(clock);
+      let p0LockHeld = false;
+      let observedReleaseSignal: AbortSignal | undefined;
+      let readCalls = 0;
+      await using p0 = reactor({
+        processorId: 'p0',
+        clock,
+        scheduler,
+        startFrom: 'END',
+        eachMessage: () => Promise.resolve(),
+        lock: {
+          lock: {
+            tryAcquire: () => {
+              p0LockHeld = true;
+              return Promise.resolve(true);
+            },
+            release: (context) => {
+              observedReleaseSignal = context.signal;
+              p0LockHeld = false;
+              return Promise.resolve();
+            },
+          },
+        },
+      });
+      await using p1 = reactor({
+        processorId: 'p1',
+        clock,
+        scheduler,
+        eachMessage: () => Promise.resolve(),
+        lock: {
+          lock: {
+            timeoutInMs: 30_000,
+            renewIntervalInMs: 10_000,
+            tryAcquire: () => Promise.resolve(false),
+            release: () => Promise.resolve(),
+          },
+        },
+      });
+
+      const controller = new AbortController();
+      const resolving = ConsumerStartPositions.resolve({
+        processors: [p0, p1],
+        handlerContext: { signal: controller.signal },
+        readLastMessageCheckpoint: () => {
+          readCalls++;
+          return Promise.resolve(null);
+        },
+      });
+      await scheduler.whenPending();
+      controller.abort();
+      await resolving;
+
+      assertEqual(0, scheduler.countPending());
+      assertFalse(p0LockHeld);
+      assertEqual(undefined, observedReleaseSignal);
+      assertFalse(p0.isActive);
+      assertFalse(p1.isActive);
+      assertEqual(0, readCalls);
+    });
+
+    void it('combines sibling stop release errors with the processor start error', async () => {
+      const releaseError = new Error('release failed during rollback');
+      await using p0 = reactor({
+        processorId: 'p0',
+        eachMessage: () => Promise.resolve(),
+        lock: {
+          lock: {
+            tryAcquire: () => Promise.resolve(true),
+            release: () => Promise.reject(releaseError),
+          },
+        },
+      });
+      await using p1 = reactor({
+        processorId: 'p1',
+        eachMessage: () => Promise.resolve(),
+        lock: {
+          acquisitionPolicy: { type: 'fail' },
+          lock: {
+            tryAcquire: () => Promise.resolve(false),
+            release: () => Promise.resolve(),
+          },
+        },
+      });
+
+      await assertRejects(
+        ConsumerStartPositions.resolve({
+          processors: [p0, p1],
+          handlerContext: {},
+          readLastMessageCheckpoint: () => Promise.resolve(null),
+        }),
+        (error: unknown) =>
+          error instanceof AggregateError &&
+          error.errors.length === 2 &&
+          error.errors[0] instanceof EmmettError &&
+          error.errors[0].message.includes('p1') &&
+          error.errors[1] === releaseError,
+      );
+    });
+
+    void it('stops started processors when readLastMessageCheckpoint throws', async () => {
+      const readError = new Error('checkpoint read failed');
+      let p0LockHeld = false;
+      let p0ReleaseCalls = 0;
+      await using p0 = reactor({
+        processorId: 'p0',
+        startFrom: 'END',
+        eachMessage: () => Promise.resolve(),
+        lock: {
+          lock: {
+            tryAcquire: () => {
+              p0LockHeld = true;
+              return Promise.resolve(true);
+            },
+            release: () => {
+              p0ReleaseCalls++;
+              p0LockHeld = false;
+              return Promise.resolve();
+            },
+          },
+        },
+      });
+
+      await assertRejects(
+        ConsumerStartPositions.resolve({
+          processors: [p0],
+          handlerContext: {},
+          readLastMessageCheckpoint: () => Promise.reject(readError),
+        }),
+        (error: unknown) => error === readError,
       );
 
       assertFalse(p0LockHeld);

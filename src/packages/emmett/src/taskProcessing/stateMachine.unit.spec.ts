@@ -456,13 +456,11 @@ void describe('stateMachine', () => {
     assertEqual(false, stopResolved);
 
     finishStart.resolve();
-    await assertRejects(
-      starting,
-      (error: unknown) => error instanceof EmmettError,
-    );
+    const startResult = await starting;
     await stopping;
     await collecting;
 
+    assertEqual(undefined, startResult);
     assertEqual(true, observedSignalAborted);
     assertEqual(1, stopRuns);
     assertEqual('stopped', machine.status);
@@ -492,18 +490,19 @@ void describe('stateMachine', () => {
     const firstStop = machine.send('stop');
     await stopEntered.wait;
 
-    const queuedStart = machine.send('start');
+    const queuedStart = machine.send<string | undefined>('start');
     const secondStop = machine.send('stop');
 
     assertEqual(firstStop, secondStop);
 
     finishStop.resolve();
-    await Promise.all([firstStop, secondStop]);
-    await assertRejects(
+    const [, , queuedResult] = await Promise.all([
+      firstStop,
+      secondStop,
       queuedStart,
-      (error: unknown) => error instanceof EmmettError,
-    );
+    ]);
 
+    assertEqual(undefined, queuedResult);
     assertEqual(1, startRuns);
     assertEqual(1, stopRuns);
     assertEqual('stopped', machine.status);
@@ -696,7 +695,7 @@ void describe('stateMachine', () => {
     assertEqual(0, startRuns);
   });
 
-  void it('rejects immediately when send is called with an already aborted signal', async () => {
+  void it('resolves to undefined immediately when send is called with an already aborted signal on a valid transition, and rejects on a disallowed state', async () => {
     let startRuns = 0;
     const machine = lifecycleMachine({
       start: () => {
@@ -707,16 +706,19 @@ void describe('stateMachine', () => {
     const controller = new AbortController();
     controller.abort(new EmmettError('caller aborted'));
 
-    await assertRejects(
-      machine.send('start', undefined, {
-        abort: { signal: controller.signal },
-      }),
-      (error: unknown) =>
-        error instanceof EmmettError && error.message === 'caller aborted',
-    );
+    const result = await machine.send<string | undefined>('start', undefined, {
+      abort: { signal: controller.signal },
+    });
 
+    assertEqual(undefined, result);
     assertEqual('stopped', machine.status);
     assertEqual(0, startRuns);
+
+    await machine.send('close');
+    await assertRejects(
+      machine.send('start', undefined, { signal: controller.signal }),
+      (error: unknown) => error instanceof EmmettError,
+    );
   });
 
   void it('cancels a queued event when its caller signal aborts before it starts', async () => {
@@ -740,27 +742,23 @@ void describe('stateMachine', () => {
     await stopEntered.wait;
 
     const controller = new AbortController();
-    const restarting = machine.send('start', undefined, {
+    const restarting = machine.send<string | undefined>('start', undefined, {
       abort: { signal: controller.signal },
     });
 
     controller.abort(new EmmettError('cancelled while queued'));
 
-    await assertRejects(
-      restarting,
-      (error: unknown) =>
-        error instanceof EmmettError &&
-        error.message === 'cancelled while queued',
-    );
+    const result = await restarting;
 
     finishStop.resolve();
     await stopping;
 
+    assertEqual(undefined, result);
     assertEqual('stopped', machine.status);
     assertEqual(1, startRuns);
   });
 
-  void it('aborts an active run when its caller signal aborts and runs catch cleanup before rejecting', async () => {
+  void it('aborts an active run when its caller signal aborts, runs catch cleanup, and resolves to undefined', async () => {
     const startEntered = asyncAwaiter<void>();
     const finishStart = asyncAwaiter<void>();
     let observedAborted = false;
@@ -779,7 +777,7 @@ void describe('stateMachine', () => {
     });
 
     const controller = new AbortController();
-    const starting = machine.send('start', undefined, {
+    const starting = machine.send<string | undefined>('start', undefined, {
       abort: { signal: controller.signal },
     });
     await startEntered.wait;
@@ -787,15 +785,37 @@ void describe('stateMachine', () => {
     controller.abort(new EmmettError('caller cancelled start'));
     finishStart.resolve();
 
-    await assertRejects(
-      starting,
-      (error: unknown) =>
-        error instanceof EmmettError &&
-        error.message === 'caller cancelled start',
-    );
+    const result = await starting;
 
+    assertEqual(undefined, result);
     assertEqual(true, observedAborted);
     assertEqual(1, stopRuns);
+    assertEqual('stopped', machine.status);
+  });
+
+  void it('rejects with the catch cleanup error when caller abort cleanup throws', async () => {
+    const startEntered = asyncAwaiter<void>();
+    const finishStart = asyncAwaiter<void>();
+    const cleanupError = new Error('release failed');
+    const machine = lifecycleMachine({
+      start: async () => {
+        startEntered.resolve();
+        await finishStart.wait;
+        return 'BEGINNING';
+      },
+      stop: () => Promise.reject(cleanupError),
+    });
+
+    const controller = new AbortController();
+    const starting = machine.send('start', undefined, {
+      signal: controller.signal,
+    });
+    await startEntered.wait;
+
+    controller.abort();
+    finishStart.resolve();
+
+    await assertRejects(starting, (error: unknown) => error === cleanupError);
     assertEqual('stopped', machine.status);
   });
 
@@ -815,7 +835,7 @@ void describe('stateMachine', () => {
     });
 
     const controller = new AbortController();
-    const starting = machine.send('start', undefined, {
+    const starting = machine.send<string | undefined>('start', undefined, {
       signal: controller.signal,
     });
     await startEntered.wait;
@@ -823,13 +843,9 @@ void describe('stateMachine', () => {
     controller.abort(new EmmettError('caller cancelled without handler throw'));
     finishStart.resolve();
 
-    await assertRejects(
-      starting,
-      (error: unknown) =>
-        error instanceof EmmettError &&
-        error.message === 'caller cancelled without handler throw',
-    );
+    const result = await starting;
 
+    assertEqual(undefined, result);
     assertEqual(1, stopRuns);
     assertEqual('stopped', machine.status);
   });
@@ -874,12 +890,9 @@ void describe('stateMachine', () => {
     controller.abort(new EmmettError('aborted during init'));
     finishInit.resolve();
 
-    await assertRejects(
-      starting,
-      (error: unknown) =>
-        error instanceof EmmettError && error.message === 'aborted during init',
-    );
+    const result = await starting;
 
+    assertEqual(undefined, result);
     assertEqual(0, startRuns);
     assertEqual('uninitialized', machine.status);
   });

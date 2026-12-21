@@ -51,10 +51,7 @@ import {
   type Checkpointer,
   type ProcessorCheckpoint,
 } from '../checkpoints';
-import {
-  processorStartCancelledError,
-  type CurrentMessageProcessorPosition,
-} from '../types';
+import type { CurrentMessageProcessorPosition } from '../types';
 
 export type ProcessorObservabilityConfig = Pick<
   EmmettObservabilityConfig,
@@ -549,77 +546,71 @@ export const processorCollector = (
 
   return {
     lifecycle: {
-      start: async (
+      start: (
         fn: (
           scope: ObservabilityScope,
         ) => Promise<CurrentMessageProcessorPosition | undefined>,
-        signal: AbortSignal,
         callerScope?: ObservabilityScope,
-      ): Promise<CurrentMessageProcessorPosition | undefined> => {
-        let cancelledError: Error | undefined;
-
-        const position = await lifecycleScope(
+        signal?: AbortSignal,
+      ): Promise<CurrentMessageProcessorPosition | undefined> =>
+        lifecycleScope(
           EmmettSpans.processor.start,
           async (startScope) => {
-            const recordCancelled = () => {
-              cancelledError = processorStartCancelledError(
-                identity.processorId,
-                signal.reason,
-              );
+            let position: CurrentMessageProcessorPosition | undefined;
+            try {
+              position = await fn(startScope);
+            } catch (error) {
+              if (signal?.aborted && error === signal.reason) {
+                startScope.setAttributes(
+                  { [A.processor.start.result]: 'cancelled' },
+                  { target: 'currentSpan' },
+                );
+                return undefined;
+              }
+              throw error;
+            }
+
+            if (position === undefined) {
               startScope.setAttributes(
                 { [A.processor.start.result]: 'cancelled' },
                 { target: 'currentSpan' },
               );
               return undefined;
-            };
-
-            try {
-              const resolved = await fn(startScope);
-              if (signal.aborted) return recordCancelled();
-
-              if (resolved !== undefined) {
-                const startFrom =
-                  typeof resolved === 'string' ? resolved : 'checkpoint';
-                const lastCheckpoint =
-                  typeof resolved === 'string' ? null : resolved.lastCheckpoint;
-                const startPositionAttributes = {
-                  [A.processor.start.from]: startFrom,
-                  ...(lastCheckpoint !== null
-                    ? { [A.processor.checkpoint.last]: lastCheckpoint }
-                    : {}),
-                };
-                startScope.setAttributes(
-                  {
-                    ...startPositionAttributes,
-                    [A.processor.start.result]: 'started',
-                  },
-                  { target: 'currentSpan' },
-                );
-                startScope.log(
-                  LogEvent.info(
-                    `${EmmettSpans.processor.start.operation}.completed`,
-                    {
-                      body: 'Processor started',
-                      attributes: {
-                        ...processorIds,
-                        ...startPositionAttributes,
-                      },
-                    },
-                  ),
-                );
-              }
-              return resolved;
-            } catch (error) {
-              if (signal.aborted) return recordCancelled();
-              throw error;
             }
+
+            const startFrom =
+              typeof position === 'string' ? position : 'checkpoint';
+            const lastCheckpoint =
+              typeof position === 'string' ? null : position.lastCheckpoint;
+            const startPositionAttributes = {
+              [A.processor.start.from]: startFrom,
+              ...(lastCheckpoint !== null
+                ? { [A.processor.checkpoint.last]: lastCheckpoint }
+                : {}),
+            };
+            startScope.setAttributes(
+              {
+                ...startPositionAttributes,
+                [A.processor.start.result]: 'started',
+              },
+              { target: 'currentSpan' },
+            );
+            startScope.log(
+              LogEvent.info(
+                `${EmmettSpans.processor.start.operation}.completed`,
+                {
+                  body: 'Processor started',
+                  attributes: {
+                    ...processorIds,
+                    ...startPositionAttributes,
+                  },
+                },
+              ),
+            );
+            return position;
           },
           callerScope,
-        );
-
-        if (cancelledError) throw cancelledError;
-        return position;
-      },
+        ),
 
       stop: <T>(
         fn: (scope: ObservabilityScope) => Promise<T>,

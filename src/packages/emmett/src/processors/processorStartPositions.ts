@@ -6,6 +6,7 @@ import type {
   PartialHandlerContext,
   RecordedMessage,
 } from '../typing';
+import { Abort } from '../taskProcessing/abort';
 import { combineErrors, type MaybePromise } from '../utils';
 import { getCheckpoint, ProcessorCheckpoint } from './checkpoints';
 import {
@@ -102,6 +103,25 @@ export type ResolveConsumerStartPositionsOptions<
   ) => Promise<Result>;
 };
 
+const rejectedReasons = (results: PromiseSettledResult<unknown>[]): unknown[] =>
+  results
+    .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+    .map((r): unknown => r.reason);
+
+const stopProcessors = async <
+  ConsumerMessageType extends Message,
+  HandlerContext extends AnyMessageHandlerContext,
+>(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  processors: Array<MessageProcessor<ConsumerMessageType, any, HandlerContext>>,
+  context: PartialHandlerContext<HandlerContext>,
+): Promise<unknown[]> =>
+  rejectedReasons(
+    await Promise.allSettled(
+      processors.map((processor) => processor.stop(context)),
+    ),
+  );
+
 export const ConsumerStartPositions = {
   resolve: async <
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -120,80 +140,71 @@ export const ConsumerStartPositions = {
 
     const inScope =
       scope ??
-      ((
+      (<Result>(
         handler: (
           context: PartialHandlerContext<HandlerContext>,
-        ) => Promise<void>,
+        ) => Promise<Result>,
       ) => handler(handlerOptions));
 
     const started: typeof processors = [];
+    const startAbort = Abort.scope(
+      handlerOptions.signal ? { signal: handlerOptions.signal } : undefined,
+    );
 
-    await inScope(async (context) => {
+    const startAll = async (
+      context: PartialHandlerContext<HandlerContext>,
+    ): Promise<void> => {
       const mergedContext = { ...handlerOptions, ...context };
-      const startAbort = new AbortController();
-      const signal = mergedContext.signal
-        ? AbortSignal.any([startAbort.signal, mergedContext.signal])
-        : startAbort.signal;
-      const startContext = { ...mergedContext, signal };
+      const startContext = { ...mergedContext, signal: startAbort.signal };
 
-      let firstError: unknown;
-      let hasError = false;
-
-      await Promise.allSettled(
-        processors.map(async (processor) => {
-          try {
-            const position = await processor.start(startContext);
-            started.push(processor);
-            positions.set(processor.id, position);
-          } catch (error) {
-            if (!hasError) {
-              hasError = true;
-              firstError = error;
+      const results = await Promise.allSettled(
+        processors.map((processor) =>
+          processor.start(startContext).then(
+            (position) => {
+              if (position === undefined) return;
+              started.push(processor);
+              positions.set(processor.id, position);
+            },
+            (error: unknown) => {
               startAbort.abort(error);
-            }
-          }
-        }),
+              throw error;
+            },
+          ),
+        ),
       );
 
-      if (hasError) {
-        const errors: unknown[] = [firstError];
-        const stopResults = await Promise.allSettled(
-          started.map((processor) => processor.stop(mergedContext)),
-        );
-        for (const stopResult of stopResults) {
-          if (stopResult.status === 'rejected') errors.push(stopResult.reason);
-        }
-        throw combineErrors(
-          errors,
-          `Failed to start processors (${errors.length} errors)`,
-        )!;
-      }
-    });
+      const errors = rejectedReasons(results);
 
-    const endProcessorIds = positions.with('END');
+      if (errors.length > 0 || startAbort.signal.aborted) {
+        errors.push(...(await stopProcessors(started, mergedContext)));
+      }
+
+      const combined = combineErrors(errors, 'Failed to start processors');
+      if (combined) throw combined;
+    };
+
+    try {
+      await inScope(startAll);
+    } finally {
+      startAbort.dispose();
+    }
+
+    const endProcessorIds = startAbort.signal.aborted
+      ? []
+      : positions.with('END');
 
     if (endProcessorIds.length > 0) {
-      let lastCheckpoint: ProcessorCheckpoint | null;
-      try {
-        lastCheckpoint = await readLastMessageCheckpoint(handlerOptions);
-      } catch (error) {
-        const errors: unknown[] = [error];
-        await inScope(async (context) => {
-          const mergedContext = { ...handlerOptions, ...context };
-          const stopResults = await Promise.allSettled(
-            started.map((processor) => processor.stop(mergedContext)),
-          );
-          for (const stopResult of stopResults) {
-            if (stopResult.status === 'rejected') {
-              errors.push(stopResult.reason);
-            }
-          }
+      const lastCheckpoint = await Promise.resolve()
+        .then(() => readLastMessageCheckpoint(handlerOptions))
+        .catch(async (error: unknown) => {
+          const stopErrors = await inScope((context) =>
+            stopProcessors(started, { ...handlerOptions, ...context }),
+          ).catch((scopeError: unknown) => [scopeError]);
+          throw combineErrors(
+            [error, ...stopErrors],
+            'Failed to resolve start positions',
+          )!;
         });
-        throw combineErrors(
-          errors,
-          `Failed to resolve start positions (${errors.length} errors)`,
-        )!;
-      }
 
       for (const processorId of endProcessorIds)
         positions.set(
@@ -202,10 +213,8 @@ export const ConsumerStartPositions = {
         );
     }
 
-    const earliestPosition = positions.zip();
-
     return {
-      earliestPosition,
+      earliestPosition: positions.zip(),
       afterStartPosition: (processorId, messages) =>
         positions.afterStartPosition(processorId, messages),
     };
