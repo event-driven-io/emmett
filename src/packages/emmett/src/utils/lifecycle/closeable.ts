@@ -67,12 +67,15 @@ export const combineErrors = (
   errors: readonly unknown[],
   message: string,
 ): Error | undefined => {
-  if (errors.length === 0) return undefined;
-  if (errors.length === 1) {
-    const [error] = errors;
+  const flat = errors.flatMap((error) =>
+    error instanceof AggregateError ? (error.errors as unknown[]) : [error],
+  );
+  if (flat.length === 0) return undefined;
+  if (flat.length === 1) {
+    const [error] = flat;
     return error instanceof Error ? error : new Error(String(error));
   }
-  return new AggregateError(errors, message);
+  return new AggregateError(flat, message);
 };
 
 /**

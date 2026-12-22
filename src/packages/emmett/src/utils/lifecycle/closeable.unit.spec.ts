@@ -114,6 +114,24 @@ void describe('combineErrors', () => {
     assertEqual('two steps failed', (combined as AggregateError).message);
     assertDeepEqual([first, second], (combined as AggregateError).errors);
   });
+
+  void it('flattens nested AggregateErrors when combining errors', () => {
+    const first = new Error('first');
+    const second = new Error('second');
+    const third = new Error('third');
+
+    const combined = combineErrors(
+      [new AggregateError([first, second], 'inner'), third],
+      'outer',
+    );
+
+    assertTrue(combined instanceof AggregateError);
+    assertEqual('outer', (combined as AggregateError).message);
+    assertDeepEqual(
+      [first, second, third],
+      (combined as AggregateError).errors,
+    );
+  });
 });
 
 void describe('runSteps', () => {

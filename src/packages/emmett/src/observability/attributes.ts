@@ -289,6 +289,7 @@ export const EmmettSpans = {
       close: spanDefinition('emmett.consumer.source.close'),
     },
     hooks: {
+      onStop: spanDefinition('emmett.consumer.hooks.on_stop'),
       onClose: spanDefinition('emmett.consumer.hooks.on_close'),
     },
   },

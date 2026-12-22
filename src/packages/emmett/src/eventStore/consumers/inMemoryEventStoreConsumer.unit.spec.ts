@@ -8,6 +8,7 @@ import type { EmmettError } from '../../errors';
 import { getInMemoryDatabase } from '../../database';
 import {
   bigIntProcessorCheckpoint,
+  inMemoryCheckpointer,
   MessageProcessorType,
   type MessageProcessor,
 } from '../../processors';
@@ -1334,5 +1335,77 @@ void describe('In-memory event store consumer', () => {
         assertEqual(null, checkpoint);
       },
     );
+  });
+
+  void describe('lifecycle hooks and checkpoint reset', () => {
+    void it('forwards hooks.onStop and runs it with stopped status', async () => {
+      const scheduler = Scheduler.fixed();
+      const { streamName, events } = guestStay();
+      await eventStore.appendToStream(streamName, events);
+
+      const observed: string[] = [];
+      await using consumer = eventStore.consumer({
+        scheduler,
+        stopWhen: { noMessagesLeft: true },
+        hooks: {
+          onStop: () => {
+            observed.push(consumer.status);
+            return Promise.resolve();
+          },
+        },
+      });
+      collectingReactor(consumer);
+
+      await scheduler.advanceUntil(consumer.start());
+
+      assertDeepEqual(['stopped'], observed);
+    });
+
+    void it('replays all messages after stop, checkpointer reset, and restart on an unlocked processor', async () => {
+      const scheduler = Scheduler.fixed();
+      const guestId = uuid();
+      const streamName = `guestStay-${guestId}`;
+      await eventStore.appendToStream<GuestStayEvent>(streamName, [
+        { type: 'GuestCheckedIn', data: { guestId } },
+        { type: 'GuestCheckedOut', data: { guestId } },
+        { type: 'GuestCheckedIn', data: { guestId } },
+      ]);
+
+      const checkpointer = inMemoryCheckpointer({
+        database: eventStore.database,
+      });
+      const handled: GuestStayEvent[] = [];
+
+      await using consumer = eventStore.consumer({ scheduler });
+      consumer.reactor<GuestStayEvent>({
+        processorId: 'p1',
+        checkpoints: checkpointer,
+        eachMessage: (event) => {
+          handled.push(event);
+        },
+      });
+
+      const firstRun = consumer.start();
+      await consumer.whenStarted();
+      await scheduler.advanceUntil(
+        consumer.whenProcessed(bigIntProcessorCheckpoint(3n)),
+      );
+      await consumer.stop();
+      await firstRun;
+
+      assertEqual(3, handled.length);
+
+      await checkpointer.reset({ processorId: 'p1' }, { session: {} });
+
+      const secondRun = consumer.start();
+      await consumer.whenStarted();
+      await scheduler.advanceUntil(
+        consumer.whenProcessed(bigIntProcessorCheckpoint(3n)),
+      );
+      await consumer.stop();
+      await secondRun;
+
+      assertEqual(6, handled.length);
+    });
   });
 });

@@ -17,6 +17,10 @@ import { Aborted, orAborted } from '../utils/promises';
 import type { MessageSource } from './messageSources/messageSource';
 import { subscriptionMessageSource } from './messageSources/subscriptionMessageSource';
 
+/**
+ * Options for {@link inMemoryMessageSource}: either a static message array or
+ * a batch stream (shared iterable or per-read factory) paired with a last-checkpoint reader.
+ */
 export type InMemoryMessageSourceOptions<
   MessageType extends Message = AnyMessage,
   MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
@@ -27,9 +31,13 @@ export type InMemoryMessageSourceOptions<
       close?: never;
     }
   | {
-      messages: AsyncIterable<
-        RecordedMessage<MessageType, MessageMetadataType>[]
-      >;
+      messages:
+        | AsyncIterable<RecordedMessage<MessageType, MessageMetadataType>[]>
+        | ((options: {
+            signal: AbortSignal;
+          }) => AsyncIterable<
+            RecordedMessage<MessageType, MessageMetadataType>[]
+          >);
       readLastMessageCheckpoint: () => ProcessorCheckpoint | null;
       close?: () => Promise<void>;
     }
@@ -39,6 +47,24 @@ const inMemoryOrigin = {
   name: `${emmettPrefix}:in_memory`,
   partition: defaultTag,
 } satisfies Pick<MessageSource, 'name' | 'partition'>;
+
+const sharedBatches = <T>(messages: AsyncIterable<T>) => {
+  const iterator = messages[Symbol.asyncIterator]();
+  let pending: Promise<IteratorResult<T>> | undefined;
+
+  return async function* ({ signal }: { signal: AbortSignal }) {
+    while (!signal.aborted) {
+      pending ??= iterator.next();
+      const batch = await orAborted(pending, signal);
+
+      if (batch === Aborted) return;
+      pending = undefined;
+      if (batch.done) return;
+
+      yield batch.value;
+    }
+  };
+};
 
 export const inMemoryMessageSource = <
   MessageType extends Message = AnyMessage,
@@ -109,22 +135,19 @@ export const inMemoryMessageSource = <
   }
 
   const { readLastMessageCheckpoint } = options;
-  const batches = options.messages[Symbol.asyncIterator]();
-  let pending: Promise<IteratorResult<Recorded[]>> | undefined;
+  const readBatches =
+    typeof options.messages === 'function'
+      ? options.messages
+      : sharedBatches(options.messages);
 
   const source = subscriptionMessageSource<MessageType, MessageMetadataType>({
     subscribe: async function* ({ from, signal }) {
       let after = startAfter(from, readLastMessageCheckpoint);
 
-      while (!signal.aborted) {
-        pending ??= batches.next();
-        const batch = await orAborted(pending, signal);
+      for await (const batch of readBatches({ signal })) {
+        if (signal.aborted) return;
 
-        if (batch === Aborted) return;
-        pending = undefined;
-        if (batch.done) return;
-
-        const read = messagesAfter(batch.value, after);
+        const read = messagesAfter(batch, after);
 
         for (const message of read)
           yield { ...message, metadata: { ...message.metadata } };

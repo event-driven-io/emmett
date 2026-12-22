@@ -288,6 +288,10 @@ describe('EmmettSpans', () => {
           },
         },
         hooks: {
+          onStop: {
+            operation: 'emmett.consumer.hooks.on_stop',
+            requiresTarget: false,
+          },
           onClose: {
             operation: 'emmett.consumer.hooks.on_close',
             requiresTarget: false,
