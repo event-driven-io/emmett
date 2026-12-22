@@ -5,13 +5,13 @@ import {
   assertRejects,
   assertThrowsAsync,
   EmmettError,
+  EventStoreBehaviours,
   assertThatArray,
   inMemoryMessageSource,
   inMemoryReactor,
   ProcessorCheckpoint,
   TransientError,
   type Event,
-  type EventStoreBehaviour,
   type MessageSource,
   type RecordedMessage,
   type WorkflowOptions,
@@ -328,27 +328,14 @@ void describe('mongoDB event store consumer created by the event store', () => {
       clock: { now: () => storeNow },
     });
 
-    const failingRead = (onRead: () => void): EventStoreBehaviour => ({
-      decorateSource: (source) => ({
-        ...source,
-        read: async function* () {
-          onRead();
-          await Promise.resolve();
-          yield* [];
-          throw failure;
-        },
-      }),
-    });
+    const inheritedFailures = EventStoreBehaviours.failsOnTheNextReads();
+    inheritedFailures.times(10, failure);
 
-    let inheritedAttempts = 0;
+    let inheritedRetries = 0;
     const inheritedConsumer = eventStore.consumer({
       pulling: fastPolling,
       clock: undefined,
-      behaviours: [
-        failingRead(() => {
-          inheritedAttempts++;
-        }),
-      ],
+      behaviours: [inheritedFailures],
       processors: [
         inMemoryReactor<NumberRecorded>({
           processorId: uuid(),
@@ -362,6 +349,7 @@ void describe('mongoDB event store consumer created by the event store', () => {
           maxRetryTime: 500,
           shouldRetryError: () => true,
           onRetry: () => {
+            inheritedRetries++;
             storeNow += 300;
           },
         },
@@ -369,18 +357,17 @@ void describe('mongoDB event store consumer created by the event store', () => {
     });
 
     await assertRejects(inheritedConsumer.start(), failure);
-    assertEqual(3, inheritedAttempts);
+    assertEqual(2, inheritedRetries);
+
+    const overrideFailures = EventStoreBehaviours.failsOnTheNextReads();
+    overrideFailures.times(10, failure);
 
     let overrideNow = 1_000;
-    let overrideAttempts = 0;
+    let overrideRetries = 0;
     const overrideConsumer = eventStore.consumer({
       pulling: fastPolling,
       clock: { now: () => overrideNow },
-      behaviours: [
-        failingRead(() => {
-          overrideAttempts++;
-        }),
-      ],
+      behaviours: [overrideFailures],
       processors: [
         inMemoryReactor<NumberRecorded>({
           processorId: uuid(),
@@ -394,6 +381,7 @@ void describe('mongoDB event store consumer created by the event store', () => {
           maxRetryTime: 500,
           shouldRetryError: () => true,
           onRetry: () => {
+            overrideRetries++;
             overrideNow += 600;
           },
         },
@@ -401,7 +389,7 @@ void describe('mongoDB event store consumer created by the event store', () => {
     });
 
     await assertRejects(overrideConsumer.start(), failure);
-    assertEqual(2, overrideAttempts);
+    assertEqual(1, overrideRetries);
   });
 });
 

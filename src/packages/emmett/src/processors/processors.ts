@@ -231,8 +231,9 @@ export const reactor = <
   const readStartCheckpoint = (
     startOptions: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
     signal: AbortSignal,
-  ): Promise<ProcessorCheckpoint | null> =>
-    asyncRetry(
+  ): Promise<ProcessorCheckpoint | null> => {
+    signal.throwIfAborted();
+    return asyncRetry(
       () =>
         processingScope(
           (context) =>
@@ -242,6 +243,7 @@ export const reactor = <
       DefaultMessageHandlerRetryOptions,
       { clock, scheduler, signal },
     );
+  };
 
   const startProcessor = (
     callerOptions: PartialHandlerContext<HandlerContext>,

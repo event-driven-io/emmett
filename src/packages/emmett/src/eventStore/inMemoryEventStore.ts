@@ -26,6 +26,7 @@ import {
   type ReadEvent,
   type ReadEventMetadataWithGlobalPosition,
 } from '../typing';
+import { asyncAwaiter, orAborted } from '../utils/promises';
 import { systemClock, type Clock } from '../utils/clock';
 import {
   asyncDisposable,
@@ -118,23 +119,7 @@ export const getInMemoryEventStore = (
   eventStoreOptions?: InMemoryEventStoreOptions,
 ): InMemoryEventStore => {
   const allEvents: InMemoryReadEvent[] = [];
-  const waiters = new Set<() => void>();
-
-  const waitForAppend = (signal: AbortSignal, closed: AbortSignal) =>
-    new Promise<void>((resolve) => {
-      if (signal.aborted || closed.aborted) return resolve();
-
-      const wake = () => {
-        waiters.delete(wake);
-        signal.removeEventListener('abort', wake);
-        closed.removeEventListener('abort', wake);
-        resolve();
-      };
-
-      waiters.add(wake);
-      signal.addEventListener('abort', wake, { once: true });
-      closed.addEventListener('abort', wake, { once: true });
-    });
+  let nextAppend = asyncAwaiter<void>();
 
   const subscribeToAllEvents = () => {
     const closed = new AbortController();
@@ -144,15 +129,16 @@ export const getInMemoryEventStore = (
     }: {
       signal: AbortSignal;
     }) {
+      const liveSignal = AbortSignal.any([signal, closed.signal]);
       let index = 0;
 
-      while (!signal.aborted && !closed.signal.aborted) {
+      while (!liveSignal.aborted) {
         const end = allEvents.length;
         yield allEvents.slice(index, end);
         index = end;
 
         if (allEvents.length === end) {
-          await waitForAppend(signal, closed.signal);
+          await orAborted(nextAppend.wait, liveSignal);
         }
       }
     };
@@ -363,7 +349,8 @@ export const getInMemoryEventStore = (
           );
 
           allEvents.push(...storedEvents);
-          for (const wake of [...waiters]) wake();
+          nextAppend.resolve();
+          nextAppend = asyncAwaiter<void>();
           const lastEventGlobalPosition = bigIntProcessorCheckpoint(
             BigInt(allEvents.length),
           );
