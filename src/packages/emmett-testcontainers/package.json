@@ -1,6 +1,6 @@
 {
   "name": "@event-driven-io/emmett-testcontainers",
-  "version": "1.0.0-rc.2",
+  "version": "1.0.0-rc.3",
   "type": "module",
   "description": "Emmett - TestContainers - Event Sourcing development made simple",
   "scripts": {
@@ -98,7 +98,7 @@
     "@testcontainers/postgresql": "^12.2.2"
   },
   "peerDependencies": {
-    "@event-driven-io/emmett": "1.0.0-rc.2",
+    "@event-driven-io/emmett": "1.0.0-rc.3",
     "@eventstore/db-client": "^6.2.1",
     "@testcontainers/mongodb": "^12.2.2",
     "@testcontainers/postgresql": "^12.2.2"

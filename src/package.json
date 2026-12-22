@@ -1,7 +1,7 @@
 {
   "name": "@event-driven-io/core",
   "type": "module",
-  "version": "1.0.0-rc.2",
+  "version": "1.0.0-rc.3",
   "description": "Emmett - Event Sourcing development made simple",
   "engines": {
     "node": ">=24.22.1"
@@ -120,7 +120,7 @@
     "@types/supertest": "^7.2.1",
     "@typescript-eslint/eslint-plugin": "^8.74.0",
     "@typescript-eslint/parser": "^8.74.0",
-    "@typescript/native": "npm:typescript@^7.0.2",
+    "@typescript/native": "npm:typescript@7.0.2",
     "commander": "^15.1.0",
     "dotenv": "^18.0.10",
     "esbuild": "^0.28.2",

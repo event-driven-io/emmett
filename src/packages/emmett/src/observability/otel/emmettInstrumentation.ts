@@ -10,7 +10,7 @@ import type {
   PollTracing,
 } from '../options';
 
-const EMMETT_INSTRUMENTATION_VERSION = '1.0.0-rc.2';
+const EMMETT_INSTRUMENTATION_VERSION = '1.0.0-rc.3';
 
 export interface EmmettInstrumentationConfig extends AlmanacInstrumentationConfig {
   pollTracing?: PollTracing;

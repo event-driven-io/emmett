@@ -1,6 +1,6 @@
 {
   "name": "@event-driven-io/emmett-postgresql",
-  "version": "1.0.0-rc.2",
+  "version": "1.0.0-rc.3",
   "type": "module",
   "description": "Emmett - PostgreSQL - Event Sourcing development made simple",
   "scripts": {
@@ -67,7 +67,7 @@
     "dist"
   ],
   "devDependencies": {
-    "@event-driven-io/emmett-testcontainers": "1.0.0-rc.2",
+    "@event-driven-io/emmett-testcontainers": "1.0.0-rc.3",
     "@testcontainers/postgresql": "^12.2.2",
     "@types/node": "^24.19.4",
     "@types/pg": "^8.23.1",
@@ -78,7 +78,7 @@
   },
   "peerDependencies": {
     "@event-driven-io/dumbo": "1.0.0-rc.3",
-    "@event-driven-io/emmett": "1.0.0-rc.2",
+    "@event-driven-io/emmett": "1.0.0-rc.3",
     "@event-driven-io/pongo": "1.0.0-rc.3",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1"
