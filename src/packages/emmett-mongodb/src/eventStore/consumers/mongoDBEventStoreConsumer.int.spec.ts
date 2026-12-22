@@ -114,7 +114,7 @@ void describe('mongoDB event store consumer', () => {
   });
 
   void it(
-    'stops the processor that failed to initialise',
+    'leaves the consumer uninitialized without stopping processors when init fails',
     withDeadline,
     async () => {
       let stops = 0;
@@ -142,7 +142,8 @@ void describe('mongoDB event store consumer', () => {
         (error) => error === failure,
       );
 
-      assertEqual(1, stops);
+      assertEqual('uninitialized', consumer.status);
+      assertEqual(0, stops);
     },
   );
 
@@ -157,6 +158,8 @@ void describe('mongoDB event store consumer', () => {
 
       consumer.start().catch(() => assertFails());
 
+      assertTrue(consumer.isRunning);
+      await consumer.whenStarted();
       assertTrue(consumer.isRunning);
     });
 

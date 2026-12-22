@@ -123,7 +123,9 @@ export type MessageConsumer<
    */
   status: ConsumerStatus;
   /**
-   * `true` while `status` is `'starting'`, `'running'`, or `'stopping'`.
+   * `true` from when `start()` is called until stopping finishes
+   * (`'initializing'` during `start()`, `'starting'`, `'running'`, or
+   * `'stopping'`).
    */
   isRunning: boolean;
   init: () => Promise<void>;
@@ -867,11 +869,13 @@ const consumerLifecycle = (options: {
     started = runStarted;
     activeLoop = undefined;
 
-    const runPromise = runConsumer(runStarted).finally(() => {
+    const run = asyncAwaiter<void>();
+    const runPromise = run.wait.finally(() => {
       if (running === runPromise) running = undefined;
     });
-
     running = runPromise;
+    void runConsumer(runStarted).then(run.resolve, run.reject);
+
     return runPromise;
   };
 
@@ -881,6 +885,7 @@ const consumerLifecycle = (options: {
     },
     get isRunning(): boolean {
       return (
+        running !== undefined ||
         machine.status === 'starting' ||
         machine.status === 'running' ||
         machine.status === 'stopping'

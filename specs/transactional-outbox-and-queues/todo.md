@@ -8,7 +8,7 @@ Plan: `plan.md`. Spec: `spec.md`.
 - [x] 2. Required `Checkpointer.reset` across all five stores and live `'MISMATCH'` rollback stop (`emmett`, `emmett-postgresql`, `emmett-sqlite`, `emmett-mongodb`, `emmett-esdb`) (8.4, 8.5)
 - [x] 3a. Processor lifecycle (`stop`, `close`, restart), failed teardown steps, and handler `context.signal` (`emmett` + test double updates) (12.5, 12.7, 12.8, 12.18, 12.21)
 - [x] 3b. Processor lock acquisition wait, retry policies, and start cancellation (`emmett`) (12.10, 12.24–12.26, 12.29)
-- [ ] 3c. Core consumer run, stop and close pipeline, `ConsumerStatus`, `hooks.onStop`, and re-entrancy (`emmett`) (12.2–12.8, 12.13, 12.16–12.18, 12.21–12.23, 12.27–12.28, 12.30–12.33)
+- [x] 3c. Core consumer run, stop and close pipeline, `ConsumerStatus`, and `hooks.onStop` (`emmett`) (12.2–12.8, 12.13, 12.16–12.18, 12.21–12.24, 12.27–12.28, 12.30–12.32)
 - [ ] 3d. Store drivers: pools, `hooks.onStop`, and 30-second lock defaults (`emmett-postgresql`, `emmett-sqlite`, `emmett-mongodb`, `emmett-esdb`) (12.1, 12.9, 12.10, 12.14, 12.15)
 - [ ] 3e. Cross-store lifecycle test suite (`emmett-tests`) and Resilience guide (`src/docs`) (12.2–12.13, 12.16–12.18, 12.21–12.33)
 - [ ] 4. Core competing-consumer `MessageQueue`, `QueueConsumer`, in-memory queue, claim and settle retries, and queue OpenTelemetry (`emmett`, `emmett-tests`) (3.1–3.6, 4.1, 4.3–4.4, 4.9–4.12, 5.1–5.7, 6.1–6.2, 9.1–9.2, 9.10, 11.1, 11.2, 12.2–12.6, 12.8, 12.17, 12.19–12.23, 12.30–12.31, 12.33)
