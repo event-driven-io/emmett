@@ -1,6 +1,7 @@
 import {
   type SpanDefinitionWithoutTarget,
   defaultObservabilityContextGenerator,
+  LogEvent,
   MessagingAttributes,
   noopLogger,
   noopMeter,
@@ -13,7 +14,7 @@ import {
   type ObservabilityContextGenerator,
   type ObservableGauge,
   type SpanLink,
-  type TelemetryAttributes,
+  type TelemetryName,
   type Tracer,
 } from '@event-driven-io/almanac';
 import {
@@ -87,6 +88,32 @@ export type ConsumerReadTrace = {
   }) => void;
 };
 
+/**
+ * Consumer identity and current processor count attached to lifecycle spans.
+ */
+export type ConsumerLifecycleContext = {
+  consumerId: string;
+  processorCount: number;
+};
+
+/**
+ * Typed observability scope passed to `consumerCollector.lifecycle.start`.
+ */
+export type ConsumerStartScope = {
+  scope: ObservabilityScope;
+  link: SpanLink;
+  logRetry: (error: unknown, attempt: number) => void;
+};
+
+/**
+ * Typed observability scope passed to `consumerCollector.lifecycle.close`.
+ */
+export type ConsumerCloseScope = {
+  scope: ObservabilityScope;
+  sourceClose: (fn: () => PromiseLike<void> | void) => Promise<void>;
+  onClose: (fn: () => PromiseLike<void> | void) => Promise<void>;
+};
+
 export const consumerCollector = (
   observability: ResolvedConsumerObservability,
 ) => {
@@ -103,6 +130,58 @@ export const consumerCollector = (
     EmmettMetrics.consumer.deliver.duration,
   );
   const isTracingDeliveries = observability.pollTracing !== 'off';
+
+  const lifecycleScope = <T>(
+    span: SpanDefinitionWithoutTarget,
+    context: ConsumerLifecycleContext,
+    fn: (scope: ObservabilityScope) => Promise<T>,
+    options?: { links?: SpanLink[] },
+  ): Promise<T> =>
+    startScope(span, fn, {
+      attributes: {
+        [A.consumer.id]: context.consumerId,
+        [A.consumer.processor.count]: context.processorCount,
+      },
+      ...(options?.links ? { links: options.links } : {}),
+    });
+
+  const retryLog = (
+    consumerId: string,
+    event: TelemetryName,
+    body: string,
+    error: unknown,
+    attempt: number,
+  ) =>
+    LogEvent.warn(event, {
+      body,
+      error,
+      attributes: {
+        [A.consumer.id]: consumerId,
+        [A.consumer.retry.attempt]: attempt,
+      },
+    });
+
+  const runGuardedSpan = (
+    parentScope: ObservabilityScope,
+    span: SpanDefinitionWithoutTarget & { operation: TelemetryName },
+    consumerId: string,
+    body: string,
+    fn: () => PromiseLike<void> | void,
+  ): Promise<void> =>
+    parentScope.scope(span, async (stepScope) => {
+      try {
+        await fn();
+      } catch (error) {
+        stepScope.log(
+          LogEvent.error(`${span.operation}.exception`, {
+            body,
+            error,
+            attributes: { [A.consumer.id]: consumerId },
+          }),
+        );
+        throw error;
+      }
+    });
 
   const pollAttributes = (
     consumerId: string,
@@ -196,23 +275,211 @@ export const consumerCollector = (
       ];
     },
 
-    lifecycleScope: <T>(
-      span: SpanDefinitionWithoutTarget,
-      context: { consumerId: string; processorCount: number },
-      fn: (scope: ObservabilityScope) => Promise<T>,
-      options?: { links?: SpanLink[] },
-    ): Promise<T> =>
-      startScope(span, fn, {
-        attributes: {
-          [A.consumer.id]: context.consumerId,
-          [A.consumer.processor.count]: context.processorCount,
+    lifecycle: {
+      start: <T>(
+        context: ConsumerLifecycleContext,
+        fn: (startScope: ConsumerStartScope) => Promise<T | undefined>,
+      ): Promise<T | undefined> =>
+        lifecycleScope(EmmettSpans.consumer.start, context, async (scope) => {
+          const consumerIds = { [A.consumer.id]: context.consumerId };
+          const result = await fn({
+            scope,
+            link: {
+              traceId: scope.context.traceId,
+              spanId: scope.context.spanId,
+            },
+            logRetry: (error, attempt) =>
+              scope.log(
+                retryLog(
+                  context.consumerId,
+                  `${EmmettSpans.consumer.start.operation}.retry`,
+                  'Consumer retrying: start failed',
+                  error,
+                  attempt,
+                ),
+              ),
+          });
+
+          if (result === undefined) {
+            scope.setAttributes(
+              {
+                ...consumerIds,
+                [A.consumer.start.result]: 'cancelled',
+              },
+              { target: 'currentSpan' },
+            );
+            return undefined;
+          }
+
+          scope.setAttributes(
+            {
+              ...consumerIds,
+              [A.consumer.start.result]: 'started',
+            },
+            { target: 'currentSpan' },
+          );
+          scope.log(
+            LogEvent.info(`${EmmettSpans.consumer.start.operation}.completed`, {
+              body: 'Consumer started',
+              attributes: consumerIds,
+            }),
+          );
+          return result;
+        }),
+
+      recordStartOutcome: (
+        context: ConsumerLifecycleContext,
+        result: 'already_running' | 'cancelled',
+      ): void => {
+        void lifecycleScope(
+          EmmettSpans.consumer.start,
+          context,
+          (startScope) => {
+            startScope.setAttributes(
+              {
+                [A.consumer.id]: context.consumerId,
+                [A.consumer.start.result]: result,
+              },
+              { target: 'currentSpan' },
+            );
+            return Promise.resolve();
+          },
+        );
+      },
+
+      stop: (
+        context: ConsumerLifecycleContext,
+        fn: (stopScope: ObservabilityScope) => Promise<void>,
+        options?: {
+          startLink?: SpanLink;
+          failure?: unknown;
+          failedProcessorId?: string;
         },
-        ...(options?.links ? { links: options.links } : {}),
-      }),
+      ): Promise<void> =>
+        lifecycleScope(
+          EmmettSpans.consumer.stop,
+          context,
+          async (stopScope) => {
+            try {
+              await fn(stopScope);
+            } finally {
+              stopScope.log(
+                LogEvent(
+                  `${EmmettSpans.consumer.stop.operation}.completed`,
+                  {
+                    body: 'Consumer stopped',
+                    ...(options?.failure !== undefined
+                      ? { error: options.failure }
+                      : {}),
+                    attributes: {
+                      [A.consumer.id]: context.consumerId,
+                      ...(options?.failure !== undefined &&
+                      options.failedProcessorId !== undefined
+                        ? { [A.processor.id]: options.failedProcessorId }
+                        : {}),
+                    },
+                  },
+                  { level: options?.failure !== undefined ? 'error' : 'info' },
+                ),
+              );
+            }
+          },
+          options?.startLink ? { links: [options.startLink] } : undefined,
+        ),
+
+      onStop: (
+        context: ConsumerLifecycleContext,
+        fn: () => Promise<void>,
+      ): Promise<void> =>
+        lifecycleScope(
+          EmmettSpans.consumer.hooks.onStop,
+          context,
+          async (hookScope) => {
+            try {
+              await fn();
+            } catch (error) {
+              hookScope.log(
+                LogEvent.error(
+                  `${EmmettSpans.consumer.hooks.onStop.operation}.exception`,
+                  {
+                    body: 'Consumer onStop hook failed',
+                    error,
+                    attributes: { [A.consumer.id]: context.consumerId },
+                  },
+                ),
+              );
+              throw error;
+            }
+          },
+        ),
+
+      close: (
+        context: ConsumerLifecycleContext,
+        fn: (closeScope: ConsumerCloseScope) => Promise<void>,
+      ): Promise<void> =>
+        lifecycleScope(EmmettSpans.consumer.close, context, (scope) =>
+          fn({
+            scope,
+            sourceClose: (closeSource) =>
+              runGuardedSpan(
+                scope,
+                EmmettSpans.consumer.source.close,
+                context.consumerId,
+                'Consumer source close failed',
+                closeSource,
+              ),
+            onClose: (runOnClose) =>
+              runGuardedSpan(
+                scope,
+                EmmettSpans.consumer.hooks.onClose,
+                context.consumerId,
+                'Consumer onClose hook failed',
+                runOnClose,
+              ),
+          }),
+        ),
+    },
+
+    logInitStopFailure: (
+      scope: ObservabilityScope | undefined,
+      processorId: string,
+      error: unknown,
+    ): void => {
+      scope?.log(
+        LogEvent.warn(`${EmmettSpans.processor.stop.operation}.exception`, {
+          body: 'Processor cleanup after failed init failed',
+          error,
+          attributes: { [A.processor.id]: processorId },
+        }),
+      );
+    },
+
+    logReadRetry: (
+      context: ConsumerLifecycleContext,
+      error: unknown,
+      attempt: number,
+    ): void => {
+      void lifecycleScope(
+        EmmettSpans.consumer.readRetry,
+        context,
+        (retryScope) => {
+          retryScope.log(
+            retryLog(
+              context.consumerId,
+              `${EmmettSpans.consumer.read.operation}.retry`,
+              'Consumer retrying: read failed',
+              error,
+              attempt,
+            ),
+          );
+          return Promise.resolve();
+        },
+      );
+    },
 
     traceRead: (
-      context: { consumerId: string; processorCount: number },
-      attributes: TelemetryAttributes,
+      context: ConsumerLifecycleContext,
+      from: string,
     ): ConsumerReadTrace => {
       const ended = asyncAwaiter<Parameters<ConsumerReadTrace['end']>[0]>();
       void startScope(
@@ -231,7 +498,7 @@ export const consumerCollector = (
           attributes: {
             [A.consumer.id]: context.consumerId,
             [A.consumer.processor.count]: context.processorCount,
-            ...attributes,
+            [A.consumer.read.from]: from,
           },
         },
       );

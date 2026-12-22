@@ -1008,4 +1008,110 @@ void describe('stateMachine', () => {
     assertEqual(true, firstSignal?.aborted);
     assertEqual(false, secondSignal?.aborted);
   });
+
+  void it('does not interrupt a resting state run when another event arrives before it finishes', async () => {
+    const onStopEntered = asyncAwaiter<void>();
+    const finishOnStop = asyncAwaiter<void>();
+    let onStopSignalAborted = false;
+    const order: string[] = [];
+
+    const machine = stateMachine<LifecycleStatus, LifecycleEvent>({
+      initial: 'stopped',
+      states: {
+        stopped: {
+          run: async (_payload, signal) => {
+            order.push('onStop:start');
+            onStopEntered.resolve();
+            await finishOnStop.wait;
+            onStopSignalAborted = signal.aborted;
+            order.push('onStop:end');
+          },
+          on: {
+            start: 'starting',
+            stop: 'stopped',
+            close: 'closing',
+          },
+        },
+        starting: {
+          run: () => {
+            order.push('start');
+          },
+          then: 'running',
+          on: { stop: 'stopping', close: ['stopping', 'closing'] },
+        },
+        running: {
+          on: { stop: 'stopping', close: ['stopping', 'closing'] },
+        },
+        stopping: {
+          run: () => {
+            order.push('stop');
+          },
+          then: 'stopped',
+          catch: 'stopped',
+        },
+        closing: {
+          run: () => {
+            order.push('close');
+          },
+          then: 'closed',
+          catch: 'closed',
+        },
+        closed: {
+          on: { stop: 'closed', close: 'closed' },
+        },
+      },
+    });
+
+    await machine.send('start');
+    const stopping = machine.send('stop');
+    await onStopEntered.wait;
+
+    const closing = machine.send('close');
+    finishOnStop.resolve();
+
+    await Promise.all([stopping, closing]);
+
+    assertEqual(false, onStopSignalAborted);
+    assertDeepEqual(
+      ['start', 'stop', 'onStop:start', 'onStop:end', 'close'],
+      order,
+    );
+    assertEqual('closed', machine.status);
+  });
+
+  void it('queues a new send instead of deduplicating against a failed entry unwinding through catch', async () => {
+    const stopEntered = asyncAwaiter<void>();
+    const finishStop = asyncAwaiter<void>();
+    const startError = new Error('boom');
+    let starts = 0;
+
+    const machine = lifecycleMachine({
+      start: () => {
+        starts++;
+        return starts === 1
+          ? Promise.reject(startError)
+          : Promise.resolve('BEGINNING');
+      },
+      stop: async () => {
+        if (starts === 1) {
+          stopEntered.resolve();
+          await finishStop.wait;
+        }
+      },
+    });
+
+    const first = machine.send<string>('start');
+    await stopEntered.wait;
+
+    const second = machine.send<string>('start');
+    assertEqual(true, second !== first);
+
+    finishStop.resolve();
+    await assertRejects(first, (error: unknown) => error === startError);
+    const result = await second;
+
+    assertEqual('BEGINNING', result);
+    assertEqual(2, starts);
+    assertEqual('running', machine.status);
+  });
 });

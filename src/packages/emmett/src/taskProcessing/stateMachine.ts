@@ -114,17 +114,22 @@ export const stateMachine = <
   options: StateMachineOptions<Status, Event, Payload>,
 ): StateMachine<Status, Event, Payload> => {
   type Listener = (next: Status, terminal: boolean) => void;
+  type EntryPhase =
+    'queued' | 'running' | 'failed' | 'interrupted' | 'cancelled';
   type PendingEntry = {
     readonly event: Event;
     readonly queueAbort: AbortScope;
     readonly runAbort: AbortScope;
     readonly callerAbort?: Abort;
-    interrupted: boolean;
-    cancelled: boolean;
+    phase: EntryPhase;
     promise: Promise<unknown>;
-    active: boolean;
     settled?: Status;
   };
+
+  const isActiveEntry = (entry: PendingEntry): boolean =>
+    entry.phase === 'running' || entry.phase === 'failed';
+  const isInterrupted = (entry: PendingEntry): boolean =>
+    entry.phase === 'interrupted';
 
   let current: Status = options.initial;
   let stateAbort: AbortScope = Abort.scope();
@@ -168,7 +173,7 @@ export const stateMachine = <
   const predictStatus = (): Status => {
     let predicted: Status = current;
     for (const item of pending) {
-      if (item.active) {
+      if (isActiveEntry(item)) {
         predicted = item.settled ?? settledStatus(current);
         continue;
       }
@@ -184,12 +189,13 @@ export const stateMachine = <
 
     while (index < pending.length) {
       const item = pending[index]!;
-      if (item.active) {
+      if (isActiveEntry(item)) {
         if (
           options.states[current].run !== undefined &&
+          options.states[current].then !== undefined &&
           options.states[current].on?.[event] !== undefined
         ) {
-          item.interrupted = true;
+          item.phase = 'interrupted';
           item.runAbort.abort(
             new EmmettError(`State '${current}' was interrupted by '${event}'`),
           );
@@ -207,9 +213,10 @@ export const stateMachine = <
       if (
         firstTarget !== undefined &&
         options.states[firstTarget].run !== undefined &&
+        options.states[firstTarget].then !== undefined &&
         options.states[firstTarget].on?.[event] !== undefined
       ) {
-        item.interrupted = true;
+        item.phase = 'interrupted';
         item.queueAbort.abort(
           new EmmettError(
             `State '${firstTarget}' was interrupted by '${event}'`,
@@ -301,15 +308,15 @@ export const stateMachine = <
     const signal = stepAbort?.signal ?? entry.runAbort.signal;
 
     try {
-      if (entry.interrupted) return { kind: 'interrupted' };
+      if (isInterrupted(entry)) return { kind: 'interrupted' };
       if (signal.aborted) return { kind: 'cancelled', next: def.catch };
 
       const value = await def.run!(payload, signal);
-      if (entry.interrupted) return { kind: 'interrupted' };
+      if (isInterrupted(entry)) return { kind: 'interrupted' };
       if (signal.aborted) return { kind: 'cancelled', next: def.catch };
       return { kind: 'ok', value, next: def.then };
     } catch (error) {
-      if (entry.interrupted) return { kind: 'interrupted' };
+      if (isInterrupted(entry)) return { kind: 'interrupted' };
       if (signal.aborted && error === signal.reason) {
         return { kind: 'cancelled', next: def.catch };
       }
@@ -352,6 +359,9 @@ export const stateMachine = <
       if (outcome.kind === 'ok') {
         if (!cancelled && errors.length === 0) result = outcome.value;
       } else {
+        entry.phase = 'failed';
+        entry.settled =
+          outcome.next !== undefined ? settledStatus(outcome.next) : current;
         errors.push(outcome.error);
       }
       state = outcome.next;
@@ -364,7 +374,9 @@ export const stateMachine = <
     entry: PendingEntry,
     payload: Payload,
   ): Promise<Result> => {
-    if (entry.interrupted || entry.cancelled) return undefined as Result;
+    if (entry.phase === 'interrupted' || entry.phase === 'cancelled') {
+      return undefined as Result;
+    }
 
     const transition = options.states[current].on?.[entry.event];
     if (transition === undefined) {
@@ -428,7 +440,7 @@ export const stateMachine = <
     const predicted = interruptMatching(event);
 
     const tail = pending[pending.length - 1];
-    if (tail?.event === event) {
+    if (tail?.event === event && tail.phase !== 'failed') {
       return tail.promise as Promise<Result>;
     }
 
@@ -449,14 +461,12 @@ export const stateMachine = <
       queueAbort,
       runAbort,
       callerAbort,
-      interrupted: false,
-      cancelled: false,
+      phase: 'queued',
       promise: undefined as unknown as Promise<Result>,
-      active: false,
     };
     const disposeCallerAbort = Abort.onAbort(callerAbort, (reason) => {
-      if (!entry.active) {
-        entry.cancelled = true;
+      if (entry.phase === 'queued') {
+        entry.phase = 'cancelled';
         const idx = pending.indexOf(entry);
         if (idx !== -1) pending.splice(idx, 1);
         queueAbort.abort(reason);
@@ -467,13 +477,15 @@ export const stateMachine = <
     const promise = guard
       .execute(
         () => {
-          entry.active = true;
+          entry.phase = 'running';
           return runEvent<Result>(entry, payload);
         },
         { abort: queueAbort },
       )
       .catch((error: unknown): Result => {
-        if (entry.interrupted || entry.cancelled) return undefined as Result;
+        if (entry.phase === 'interrupted' || entry.phase === 'cancelled') {
+          return undefined as Result;
+        }
         throw error;
       })
       .finally(() => {

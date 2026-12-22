@@ -377,5 +377,42 @@ void describe('inMemoryMessageSource', () => {
         await reader.take(2),
       );
     });
+
+    void it('starts a fresh stream on each read when given a message factory', async () => {
+      const all = [messageAt('1'), messageAt('2')];
+      let calls = 0;
+      const source = inMemoryMessageSource({
+        messages: () => {
+          calls++;
+          return asyncIterable([[...all]])();
+        },
+        readLastMessageCheckpoint: () => ProcessorCheckpoint('2'),
+      });
+
+      const first = startReading(source, 'BEGINNING');
+      assertDeepEqual(
+        [
+          messageAt('1'),
+          messageAt('2'),
+          MessageSourceCaughtUp(ProcessorCheckpoint('2')),
+        ],
+        await first.take(3),
+      );
+      first.abort();
+      await first.next();
+
+      const second = startReading(source, 'BEGINNING');
+      assertDeepEqual(
+        [
+          messageAt('1'),
+          messageAt('2'),
+          MessageSourceCaughtUp(ProcessorCheckpoint('2')),
+        ],
+        await second.take(3),
+      );
+      second.abort();
+
+      assertEqual(2, calls);
+    });
   });
 });

@@ -1,9 +1,5 @@
 import { inMemoryMessageSource } from '../consumers/inMemoryMessageSource';
-import {
-  boundedMessageQueue,
-  type BoundedMessageQueue,
-  type MessageSource,
-} from '../consumers/messageSources';
+import type { MessageSource } from '../consumers/messageSources';
 import {
   getInMemoryDatabase,
   type InMemoryDatabase,
@@ -118,24 +114,52 @@ export const getInMemoryEventStore = (
   eventStoreOptions?: InMemoryEventStoreOptions,
 ): InMemoryEventStore => {
   const allEvents: InMemoryReadEvent[] = [];
-  const subscriptions = new Set<BoundedMessageQueue<InMemoryReadEvent[]>>();
+  const waiters = new Set<() => void>();
+
+  const waitForAppend = (signal: AbortSignal, closed: AbortSignal) =>
+    new Promise<void>((resolve) => {
+      if (signal.aborted || closed.aborted) return resolve();
+
+      const wake = () => {
+        waiters.delete(wake);
+        signal.removeEventListener('abort', wake);
+        closed.removeEventListener('abort', wake);
+        resolve();
+      };
+
+      waiters.add(wake);
+      signal.addEventListener('abort', wake, { once: true });
+      closed.addEventListener('abort', wake, { once: true });
+    });
 
   const subscribeToAllEvents = () => {
-    const appended = boundedMessageQueue<InMemoryReadEvent[]>();
     const closed = new AbortController();
-    subscriptions.add(appended);
+
+    const readAllEvents = async function* ({
+      signal,
+    }: {
+      signal: AbortSignal;
+    }) {
+      let index = 0;
+
+      while (!signal.aborted && !closed.signal.aborted) {
+        const end = allEvents.length;
+        yield allEvents.slice(index, end);
+        index = end;
+
+        if (allEvents.length === end) {
+          await waitForAppend(signal, closed.signal);
+        }
+      }
+    };
 
     return inMemoryMessageSource<Event, ReadEventMetadataWithGlobalPosition>({
-      messages: (async function* () {
-        yield allEvents;
-        yield* appended.iterate(closed.signal);
-      })(),
+      messages: readAllEvents,
       readLastMessageCheckpoint: () =>
         allEvents.length > 0
           ? getCheckpoint(allEvents[allEvents.length - 1]!)
           : null,
       close: () => {
-        subscriptions.delete(appended);
         closed.abort();
         return Promise.resolve();
       },
@@ -335,8 +359,7 @@ export const getInMemoryEventStore = (
           );
 
           allEvents.push(...storedEvents);
-          for (const subscription of subscriptions)
-            void subscription.push(storedEvents);
+          for (const wake of [...waiters]) wake();
           const lastEventGlobalPosition = bigIntProcessorCheckpoint(
             BigInt(allEvents.length),
           );
@@ -401,12 +424,13 @@ export const getInMemoryEventStore = (
         messageStore: eventStore,
         hooks: {
           onInit: consumerOptions?.hooks?.onInit,
+          onStop: consumerOptions?.hooks?.onStop,
           onClose: async () => {
             try {
               if (consumerOptions?.hooks?.onClose)
                 await consumerOptions.hooks.onClose();
             } finally {
-              source.close();
+              await source.close();
             }
           },
         },

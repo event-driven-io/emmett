@@ -1,14 +1,12 @@
 import {
-  LogEvent,
   startStopwatch,
   type ObservabilityScope,
   type ObservableGauge,
   type SpanLink,
-  type TelemetryName,
 } from '@event-driven-io/almanac';
 import { v7 as uuid } from 'uuid';
 import { EmmettError } from '../errors';
-import { asyncRetry, type AsyncRetryOptions } from '../resiliency';
+import { asyncRetryResult, type AsyncRetryOptions } from '../resiliency';
 import { MessageSourceControlMessage } from '../eventStore/events';
 import {
   type AnyMessageProcessorFactory,
@@ -21,11 +19,9 @@ import {
   type WaitOptions,
   withMessageProcessorFactory,
 } from '../processors';
-import {
-  EmmettAttributes,
-  EmmettSpans,
-  mergeObservability,
-} from '../observability';
+import { mergeObservability } from '../observability';
+import { Abort } from '../taskProcessing/abort';
+import { stateMachine } from '../taskProcessing/stateMachine';
 import type { Clock } from '../utils/clock';
 import type { Scheduler } from '../utils/scheduler';
 import { FusionStreams } from '../streaming';
@@ -41,8 +37,8 @@ import type {
   PartialHandlerContext,
   RecordedMessage,
 } from '../typing';
-import { asyncAwaiter, asyncDisposable, type AsyncAwaiter } from '../utils';
-import { onShutdown } from '../utils/lifecycle';
+import { asyncAwaiter, asyncDisposable } from '../utils';
+import { combineErrors, onShutdown, runSteps } from '../utils/lifecycle';
 import type {
   MessageSource,
   MessageSourceMessage,
@@ -58,6 +54,14 @@ import {
   type ConsumerObservabilityConfig,
   type ConsumerReadTrace,
 } from './observability';
+
+/**
+ * Lifecycle status of a {@link MessageConsumer}, moving one step at a time:
+ * `'stopped' -> 'starting' -> 'running' -> 'stopping' -> 'stopped'`, and
+ * `'closing' -> 'closed'` on `close()`.
+ */
+export type ConsumerStatus =
+  'stopped' | 'starting' | 'running' | 'stopping' | 'closing' | 'closed';
 
 /**
  * Condition that makes a running consumer stop on its own. Either key stops it
@@ -109,6 +113,13 @@ export type MessageConsumer<
     AnyMessageProcessorFactory<ConsumerMessageType> = never,
 > = Readonly<{
   consumerId: string;
+  /**
+   * Current lifecycle status of the consumer.
+   */
+  status: ConsumerStatus;
+  /**
+   * `true` while `status` is `'starting'`, `'running'`, or `'stopping'`.
+   */
   isRunning: boolean;
   init: () => Promise<void>;
   /**
@@ -117,7 +128,18 @@ export type MessageConsumer<
    * consumer stops on its own.
    */
   start: () => Promise<void>;
+  /**
+   * Stops the current run: waits for any in-flight batch to finish, stops all
+   * processors so they release their locks, and runs `hooks.onStop`. Keeps
+   * connections open so the consumer can be started again. Idempotent when
+   * already stopped or closed.
+   */
   stop: () => Promise<void>;
+  /**
+   * Stops the consumer if running, then closes its processors, message source,
+   * and runs `hooks.onClose`. Terminal: calling `start()` afterwards rejects
+   * with {@link EmmettError}. Idempotent when already closed.
+   */
   close: () => Promise<void>;
   /**
    * Resolves once the consumer started.
@@ -178,8 +200,16 @@ export type ConsumerHooks = {
    */
   onInit?: () => Promise<void>;
   /**
+   * Called each time a run stops, once processors have stopped and released
+   * their locks and `status` is `'stopped'`. Do not await `stop()`, `close()`,
+   * or `start()` of the same consumer inside this hook. To retry a failed
+   * start with back-off, configure `resilience` instead of restarting here.
+   */
+  onStop?: () => Promise<void>;
+  /**
    * Called when the consumer closes, after it stops reading and closes its
-   * source, and before it closes the pool or client it created.
+   * source, and before it closes the pool or client it created. Do not await
+   * `stop()`, `close()`, or `start()` of the same consumer inside this hook.
    */
   onClose?: () => Promise<void>;
 };
@@ -243,6 +273,15 @@ const splitControlMessages = <
   return { messages: result, caughtUp };
 };
 
+const rejectedReasons = (
+  results: readonly PromiseSettledResult<unknown>[],
+): unknown[] =>
+  results
+    .filter(
+      (result): result is PromiseRejectedResult => result.status === 'rejected',
+    )
+    .map((result): unknown => result.reason);
+
 /**
  * Creates a consumer from a message source and the processor factories a
  * driver gives. The driver consumers are built with it.
@@ -304,14 +343,8 @@ export const consumer = <
     (handler) =>
       scope((context) => handler({ ...context, observabilityScope }));
 
-  let isRunning = false;
   let isInitialized = false;
-  let abortController: AbortController | null = null;
-  let start: Promise<void>;
-  let closing: Promise<void> | undefined;
   let stopListeningForShutdown = () => {};
-
-  const startedAwaiter: AsyncAwaiter<void> = asyncAwaiter<void>();
 
   const register: RegisterMessageProcessor<ConsumerMessageType> = (
     processor,
@@ -346,17 +379,56 @@ export const consumer = <
 
   const stoppedDuringInit = new Set<string>();
 
-  const stopProcessors = (observabilityScope: ObservabilityScope) =>
-    withObservabilityScope(observabilityScope)(async (context) => {
-      const toStop = processors.filter((p) => !stoppedDuringInit.has(p.id));
-      stoppedDuringInit.clear();
+  const stopProcessors = async (
+    observabilityScope: ObservabilityScope,
+    toStop: typeof processors = processors.filter(
+      (p) => !stoppedDuringInit.has(p.id),
+    ),
+  ): Promise<void> => {
+    stoppedDuringInit.clear();
+    if (toStop.length === 0) return;
 
-      await Promise.all(toStop.map((p) => p.stop(context)));
-    });
+    const results = await withObservabilityScope(observabilityScope)(
+      (context) => Promise.allSettled(toStop.map((p) => p.stop(context))),
+    );
+    const error = combineErrors(
+      rejectedReasons(results),
+      'Failed to stop processors',
+    );
+    if (error) throw error;
+  };
 
-  let failedProcessorId: string | undefined;
+  const closeProcessors = async (
+    observabilityScope: ObservabilityScope,
+  ): Promise<void> => {
+    if (processors.length === 0) return;
 
-  const init = (observabilityScope?: ObservabilityScope): Promise<void> =>
+    const results = await withObservabilityScope(observabilityScope)(
+      (context) => Promise.allSettled(processors.map((p) => p.close(context))),
+    );
+    const error = combineErrors(
+      rejectedReasons(results),
+      'Failed to close processors',
+    );
+    if (error) throw error;
+  };
+
+  const run = {
+    startPositions: undefined as ConsumerStartPositions | undefined,
+    startLink: undefined as SpanLink | undefined,
+    failure: undefined as unknown,
+    failedProcessorId: undefined as string | undefined,
+    reset() {
+      this.startPositions = undefined;
+      this.startLink = undefined;
+      this.failure = undefined;
+      this.failedProcessorId = undefined;
+    },
+  };
+
+  const initConsumer = (
+    observabilityScope?: ObservabilityScope,
+  ): Promise<void> =>
     (observabilityScope ? withObservabilityScope(observabilityScope) : scope)(
       async (context) => {
         if (isInitialized) return;
@@ -368,20 +440,13 @@ export const consumer = <
             await processor.init(context);
             stoppedDuringInit.delete(processor.id);
           } catch (error) {
-            failedProcessorId = processor.id;
+            run.failedProcessorId = processor.id;
             stoppedDuringInit.add(processor.id);
             await processor.stop(context).catch((stopError: unknown) => {
-              context.observabilityScope?.log(
-                LogEvent.warn(
-                  `${EmmettSpans.processor.stop.operation}.exception`,
-                  {
-                    body: 'Processor cleanup after failed init failed',
-                    error: stopError,
-                    attributes: {
-                      [EmmettAttributes.processor.id]: processor.id,
-                    },
-                  },
-                ),
+              collector.logInitStopFailure(
+                context.observabilityScope,
+                processor.id,
+                stopError,
               );
             });
             throw error;
@@ -394,21 +459,6 @@ export const consumer = <
 
   const positionOf = (from: CurrentMessageProcessorPosition): string =>
     typeof from === 'string' ? from : from.lastCheckpoint;
-
-  const retryLog = (
-    event: TelemetryName,
-    body: string,
-    error: unknown,
-    attempt: number,
-  ) =>
-    LogEvent.warn(event, {
-      body,
-      error,
-      attributes: {
-        [EmmettAttributes.consumer.id]: consumerId,
-        [EmmettAttributes.consumer.retry.attempt]: attempt,
-      },
-    });
 
   const observeLag = (): ObservableGauge[] => {
     const { countMessagesBetween } = source;
@@ -456,46 +506,267 @@ export const consumer = <
     });
   };
 
-  const stop = async () => {
-    if (!isRunning) return;
-    isRunning = false;
+  const startConsumer = (
+    signal: AbortSignal,
+  ): Promise<ConsumerStartPositions | undefined> => {
+    run.reset();
+    stopListeningForShutdown();
+    stopListeningForShutdown = onShutdown(close);
 
-    abortController?.abort();
+    return collector.lifecycle.start(
+      lifecycleContext(),
+      async ({ scope: startScope, link, logRetry }) => {
+        run.startLink = link;
 
-    // a failed run was already logged as "Consumer stopped"
-    await start.catch(() => {});
+        const retryOptions =
+          options.resilience?.retryOptions ?? DefaultConsumerReadRetryOptions;
 
-    abortController = null;
+        const outcome = await asyncRetryResult(
+          async (attempt) => {
+            if (attempt > 1 && isInitialized) {
+              await stopProcessors(startScope, processors).catch(() => {});
+            }
+
+            if (!isInitialized) await initConsumer(startScope);
+
+            const attemptAbort = Abort.scope({ signal });
+            try {
+              return await ConsumerStartPositions.resolve({
+                processors,
+                handlerContext: {},
+                scope: (handler) =>
+                  withObservabilityScope(startScope)((context) =>
+                    handler({ ...context, signal: attemptAbort.signal }),
+                  ),
+                readLastMessageCheckpoint: () =>
+                  source.readLastMessageCheckpoint(),
+              });
+            } catch (error) {
+              attemptAbort.abort(error);
+              throw error;
+            } finally {
+              attemptAbort.dispose();
+            }
+          },
+          {
+            ...retryOptions,
+            onRetry: (error, attempt) => {
+              retryOptions.onRetry?.(error, attempt);
+              logRetry(error, attempt);
+            },
+          },
+          {
+            signal,
+            clock: options.clock,
+            scheduler: options.scheduler,
+          },
+        );
+
+        if (outcome.stopReason === 'aborted' || signal.aborted) {
+          return undefined;
+        }
+
+        if (!outcome.ok) {
+          run.failure = outcome.error;
+          throw outcome.error as Error;
+        }
+
+        run.startPositions = outcome.result;
+        return outcome.result;
+      },
+    );
   };
+
+  const handleBatch = (
+    startPositions: ConsumerStartPositions,
+    messages: RecordedMessage<ConsumerMessageType, MessageMetadataType>[],
+    waitInSeconds: number,
+    signal: AbortSignal,
+  ) =>
+    scope(async (context) => {
+      const active = processors.filter((p) => p.isActive);
+      if (active.length === 0) return 'STOP' as const;
+
+      const handlerContext = messageSource
+        ? { ...context, signal, messageSource }
+        : { ...context, signal };
+
+      const results = await Promise.allSettled(
+        active.map((p) =>
+          collector.traceDelivery(
+            { processorId: p.id, waitInSeconds },
+            async () =>
+              p.handle(
+                startPositions.afterStartPosition(p.id, messages),
+                handlerContext,
+              ),
+          ),
+        ),
+      );
+
+      const failedIndex = results.findIndex((r) => r.status === 'rejected');
+      const failure = results[failedIndex];
+
+      if (failure?.status === 'rejected') {
+        run.failedProcessorId = active[failedIndex]!.id;
+        throw EmmettError.mapFrom(
+          failure.reason as Error | { message?: string },
+        );
+      }
+
+      const allSucceeded = results.some(
+        (r) => r.status === 'fulfilled' && r.value?.type !== 'STOP',
+      );
+
+      return allSucceeded ? 'CONTINUE' : 'STOP';
+    });
+
+  const readBatches = (
+    from: CurrentMessageProcessorPosition,
+    signal: AbortSignal,
+  ) => {
+    let readTrace: ConsumerReadTrace | undefined;
+
+    return FusionStreams.from(
+      readWithRetry(source, {
+        from,
+        batchSize,
+        signal,
+        retryOptions: options.resilience?.retryOptions,
+        clock: options.clock,
+        scheduler: options.scheduler,
+        tracePoll: (fetch) =>
+          collector.tracePoll(
+            {
+              consumerId,
+              messageSource,
+              processorCount: () => processors.filter((p) => p.isActive).length,
+            },
+            fetch,
+          ),
+        onReadStarted: ({ from: readFrom }) => {
+          readTrace = collector.traceRead(
+            lifecycleContext(),
+            positionOf(readFrom),
+          );
+        },
+        onReadEnded: ({ end, messages, error }) =>
+          readTrace?.end({ end, messages, error }),
+        onRetry: (error, attempt) =>
+          collector.logReadRetry(lifecycleContext(), error, attempt),
+      }),
+      { signal },
+    ).chunk({
+      size: batchSize ?? DefaultConsumerBatchSize,
+      deadlineInMs: batchDeadlineInMs ?? DefaultConsumerBatchDeadlineInMs,
+      scheduler: options.scheduler,
+    });
+  };
+
+  const consumeBatches = async (runningSignal: AbortSignal): Promise<void> => {
+    const positions = run.startPositions!;
+    const loopAbort = Abort.scope({ signal: runningSignal });
+
+    try {
+      let waitingForBatch = startStopwatch(options.clock);
+
+      for await (const batch of readBatches(
+        positions.earliestPosition,
+        loopAbort.signal,
+      )) {
+        const { messages, caughtUp } = splitControlMessages(batch);
+
+        const result =
+          messages.length > 0
+            ? await handleBatch(
+                positions,
+                messages,
+                waitingForBatch.elapsedSeconds(),
+                loopAbort.signal,
+              )
+            : processors.some((p) => p.isActive)
+              ? 'CONTINUE'
+              : 'STOP';
+
+        if (result === 'STOP' || (caughtUp && stopsOnItsOwn)) {
+          loopAbort.abort();
+          break;
+        }
+
+        waitingForBatch = startStopwatch(options.clock);
+      }
+    } catch (error) {
+      run.failure = error;
+      throw error;
+    } finally {
+      loopAbort.dispose();
+    }
+  };
+
+  const stopConsumer = (): Promise<void> =>
+    collector.lifecycle.stop(
+      lifecycleContext(),
+      (stopScope) => stopProcessors(stopScope),
+      {
+        startLink: run.startLink,
+        failure: run.failure,
+        failedProcessorId: run.failedProcessorId,
+      },
+    );
+
+  const onConsumerStopped = async (): Promise<void> => {
+    if (hooks?.onStop) {
+      await collector.lifecycle.onStop(lifecycleContext(), hooks.onStop);
+    }
+  };
+
+  const closeConsumer = (): Promise<void> =>
+    collector.lifecycle.close(
+      lifecycleContext(),
+      ({ scope: closeScope, sourceClose, onClose }) =>
+        runSteps(
+          [
+            () => closeProcessors(closeScope),
+            () =>
+              source.close ? sourceClose(() => source.close()) : undefined,
+            () => (hooks?.onClose ? onClose(hooks.onClose) : undefined),
+          ],
+          'Failed to close consumer',
+        ),
+    );
+
+  const lifecycle = consumerLifecycle({
+    canStart: () => {
+      if (processors.length === 0) {
+        return new EmmettError(
+          'Cannot start consumer without at least a single processor',
+        );
+      }
+      return undefined;
+    },
+    start: startConsumer,
+    run: consumeBatches,
+    onRunning: () => {
+      const gauges = observeLag();
+      return () => {
+        for (const gauge of gauges) gauge.remove();
+      };
+    },
+    stop: stopConsumer,
+    onStopped: onConsumerStopped,
+    close: closeConsumer,
+    onAlreadyRunning: () =>
+      collector.lifecycle.recordStartOutcome(
+        lifecycleContext(),
+        'already_running',
+      ),
+    onCancelledBeforeStart: () =>
+      collector.lifecycle.recordStartOutcome(lifecycleContext(), 'cancelled'),
+  });
 
   const close = (): Promise<void> => {
     stopListeningForShutdown();
-    return (closing ??= collector.lifecycleScope(
-      EmmettSpans.consumer.close,
-      lifecycleContext(),
-      async (closeScope) => {
-        await stop();
-
-        if (processors.length > 0) {
-          await withObservabilityScope(closeScope)(async (context) => {
-            await Promise.all(processors.map((p) => p.close(context)));
-          });
-        }
-
-        if (source.close) {
-          await closeScope.scope(EmmettSpans.consumer.source.close, () =>
-            Promise.resolve(source.close?.()),
-          );
-        }
-
-        const onClose = hooks?.onClose;
-        if (onClose) {
-          await closeScope.scope(EmmettSpans.consumer.hooks.onClose, () =>
-            Promise.resolve(onClose()),
-          );
-        }
-      },
-    ));
+    return lifecycle.close();
   };
 
   const whenCaughtUp = async (waitOptions?: WaitOptions): Promise<void> => {
@@ -510,17 +781,20 @@ export const consumer = <
 
   return asyncDisposable({
     consumerId,
+    get status() {
+      return lifecycle.status;
+    },
     get isRunning() {
-      return isRunning;
+      return lifecycle.isRunning;
     },
     processors,
-    whenStarted: (): Promise<void> => startedAwaiter.wait,
+    whenStarted: () => lifecycle.whenStarted(),
     whenProcessed: (position, waitOptions): Promise<void> =>
       Promise.all(
         processors.map((p) => p.whenProcessed(position, waitOptions)),
       ).then(() => undefined),
     whenCaughtUp,
-    init: () => init(),
+    init: () => initConsumer(),
     reactor: withMessageProcessorFactory(
       register,
       options.reactorFactory,
@@ -536,273 +810,173 @@ export const consumer = <
       options.workflowProcessorFactory,
       withProcessorDefaults,
     ),
-    start: () => {
-      if (isRunning) {
-        void collector.lifecycleScope(
-          EmmettSpans.consumer.start,
-          lifecycleContext(),
-          (startScope) => {
-            startScope.setAttributes(
-              {
-                [EmmettAttributes.consumer.id]: consumerId,
-                [EmmettAttributes.consumer.start.result]: 'already_running',
-              },
-              { target: 'currentSpan' },
-            );
-            return Promise.resolve();
-          },
-        );
-        return start;
-      }
-
-      startedAwaiter.reset();
-
-      if (processors.length === 0) {
-        const error = new EmmettError(
-          'Cannot start consumer without at least a single processor',
-        );
-        startedAwaiter.reject(error);
-        return Promise.reject(error);
-      }
-
-      stopListeningForShutdown();
-      stopListeningForShutdown = onShutdown(close);
-
-      isRunning = true;
-      const controller = new AbortController();
-      abortController = controller;
-
-      failedProcessorId = undefined;
-
-      start = (async () => {
-        let lagGauges: ObservableGauge[] = [];
-        let startLink: SpanLink | undefined;
-        let failure: unknown;
-        try {
-          const startPositions = await collector.lifecycleScope(
-            EmmettSpans.consumer.start,
-            lifecycleContext(),
-            async (startScope) => {
-              startLink = {
-                traceId: startScope.context.traceId,
-                spanId: startScope.context.spanId,
-              };
-
-              const retryOptions =
-                options.resilience?.retryOptions ??
-                DefaultConsumerReadRetryOptions;
-
-              const positions = await asyncRetry(
-                async () => {
-                  if (!isInitialized) await init(startScope);
-
-                  return ConsumerStartPositions.resolve({
-                    processors,
-                    handlerContext: {},
-                    scope: withObservabilityScope(startScope),
-                    readLastMessageCheckpoint: () =>
-                      source.readLastMessageCheckpoint(),
-                  });
-                },
-                {
-                  ...retryOptions,
-                  onRetry: (error, attempt) => {
-                    retryOptions.onRetry?.(error, attempt);
-                    startScope.log(
-                      retryLog(
-                        `${EmmettSpans.consumer.start.operation}.retry`,
-                        'Consumer retrying: start failed',
-                        error,
-                        attempt,
-                      ),
-                    );
-                  },
-                },
-                {
-                  signal: controller.signal,
-                  clock: options.clock,
-                  scheduler: options.scheduler,
-                },
-              );
-
-              const consumerIds = {
-                [EmmettAttributes.consumer.id]: consumerId,
-              };
-              startScope.setAttributes(
-                {
-                  ...consumerIds,
-                  [EmmettAttributes.consumer.start.result]: 'started',
-                },
-                { target: 'currentSpan' },
-              );
-              startScope.log(
-                LogEvent.info(
-                  `${EmmettSpans.consumer.start.operation}.completed`,
-                  { body: 'Consumer started', attributes: consumerIds },
-                ),
-              );
-              return positions;
-            },
-          );
-
-          const handleBatch = (
-            messages: RecordedMessage<
-              ConsumerMessageType,
-              MessageMetadataType
-            >[],
-            waitInSeconds: number,
-          ) =>
-            scope(async (context) => {
-              const active = processors.filter((p) => p.isActive);
-              if (active.length === 0) return 'STOP' as const;
-
-              const results = await Promise.allSettled(
-                active.map((p) =>
-                  collector.traceDelivery(
-                    { processorId: p.id, waitInSeconds },
-                    async () =>
-                      p.handle(
-                        startPositions.afterStartPosition(p.id, messages),
-                        messageSource ? { ...context, messageSource } : context,
-                      ),
-                  ),
-                ),
-              );
-
-              const failedIndex = results.findIndex(
-                (r) => r.status === 'rejected',
-              );
-              const failure = results[failedIndex];
-
-              if (failure?.status === 'rejected') {
-                failedProcessorId = active[failedIndex]!.id;
-                throw EmmettError.mapFrom(
-                  failure.reason as Error | { message?: string },
-                );
-              }
-
-              const allSucceeded = results.some(
-                (r) => r.status === 'fulfilled' && r.value?.type !== 'STOP',
-              );
-
-              return allSucceeded ? 'CONTINUE' : 'STOP';
-            });
-
-          lagGauges = observeLag();
-          startedAwaiter.resolve();
-
-          let readTrace: ConsumerReadTrace | undefined;
-          const batches = FusionStreams.from(
-            readWithRetry(source, {
-              from: startPositions.earliestPosition,
-              batchSize,
-              signal: controller.signal,
-              retryOptions: options.resilience?.retryOptions,
-              clock: options.clock,
-              scheduler: options.scheduler,
-              tracePoll: (fetch) =>
-                collector.tracePoll(
-                  {
-                    consumerId,
-                    messageSource,
-                    processorCount: () =>
-                      processors.filter((p) => p.isActive).length,
-                  },
-                  fetch,
-                ),
-              onReadStarted: ({ from }) => {
-                readTrace = collector.traceRead(lifecycleContext(), {
-                  [EmmettAttributes.consumer.read.from]: positionOf(from),
-                });
-              },
-              onReadEnded: ({ end, messages, error }) =>
-                readTrace?.end({ end, messages, error }),
-              onRetry: (error, attempt) =>
-                void collector.lifecycleScope(
-                  EmmettSpans.consumer.readRetry,
-                  lifecycleContext(),
-                  (retryScope) => {
-                    retryScope.log(
-                      retryLog(
-                        `${EmmettSpans.consumer.read.operation}.retry`,
-                        'Consumer retrying: read failed',
-                        error,
-                        attempt,
-                      ),
-                    );
-                    return Promise.resolve();
-                  },
-                ),
-            }),
-            { signal: controller.signal },
-          ).chunk({
-            size: batchSize ?? DefaultConsumerBatchSize,
-            deadlineInMs: batchDeadlineInMs ?? DefaultConsumerBatchDeadlineInMs,
-            scheduler: options.scheduler,
-          });
-
-          let waitingForBatch = startStopwatch(options.clock);
-          for await (const batch of batches) {
-            const { messages, caughtUp } = splitControlMessages(batch);
-
-            const result =
-              messages.length > 0
-                ? await handleBatch(messages, waitingForBatch.elapsedSeconds())
-                : processors.some((p) => p.isActive)
-                  ? 'CONTINUE'
-                  : 'STOP';
-
-            if (result === 'STOP') {
-              controller.abort();
-              break;
-            }
-
-            if (caughtUp && stopsOnItsOwn) {
-              controller.abort();
-              break;
-            }
-
-            waitingForBatch = startStopwatch(options.clock);
-          }
-        } catch (error) {
-          failure = error;
-          startedAwaiter.reject(error);
-          throw error;
-        } finally {
-          isRunning = false;
-          for (const gauge of lagGauges) gauge.remove();
-          await collector.lifecycleScope(
-            EmmettSpans.consumer.stop,
-            lifecycleContext(),
-            async (stopScope) => {
-              await stopProcessors(stopScope);
-
-              stopScope.log(
-                LogEvent(
-                  `${EmmettSpans.consumer.stop.operation}.completed`,
-                  {
-                    body: 'Consumer stopped',
-                    ...(failure !== undefined ? { error: failure } : {}),
-                    attributes: {
-                      [EmmettAttributes.consumer.id]: consumerId,
-                      ...(failure !== undefined &&
-                      failedProcessorId !== undefined
-                        ? { [EmmettAttributes.processor.id]: failedProcessorId }
-                        : {}),
-                    },
-                  },
-                  { level: failure !== undefined ? 'error' : 'info' },
-                ),
-              );
-            },
-            startLink ? { links: [startLink] } : undefined,
-          );
-        }
-      })();
-
-      return start;
-    },
-    stop,
+    start: () => lifecycle.start(),
+    stop: () => lifecycle.stop(),
     close,
   });
+};
+
+const consumerLifecycle = (options: {
+  canStart: () => Error | undefined;
+  start: (signal: AbortSignal) => Promise<ConsumerStartPositions | undefined>;
+  run: (signal: AbortSignal) => Promise<void>;
+  onRunning: () => () => void;
+  stop: () => Promise<void>;
+  onStopped: () => Promise<void>;
+  close: () => Promise<void>;
+  onAlreadyRunning: () => void;
+  onCancelledBeforeStart: () => void;
+}) => {
+  let started = asyncAwaiter<void>();
+  let running: Promise<void> | undefined;
+  let activeLoop: Promise<void> | undefined;
+  let startAttempt = 0;
+
+  const machine = stateMachine<ConsumerStatus, 'start' | 'stop' | 'close'>({
+    initial: 'stopped',
+    states: {
+      stopped: {
+        run: () => options.onStopped(),
+        on: { start: 'starting', stop: 'stopped', close: 'closing' },
+      },
+      starting: {
+        run: (_payload, signal) => {
+          startAttempt++;
+          return options.start(signal);
+        },
+        then: 'running',
+        catch: 'stopping',
+        on: { stop: 'stopping', close: ['stopping', 'closing'] },
+      },
+      running: {
+        onEnter: (signal) => {
+          const cleanup = options.onRunning();
+          started.resolve();
+          activeLoop = options.run(signal);
+          void activeLoop.catch(() => {});
+          return cleanup;
+        },
+        on: {
+          start: 'running',
+          stop: 'stopping',
+          close: ['stopping', 'closing'],
+        },
+      },
+      stopping: {
+        run: async () => {
+          running = undefined;
+          await activeLoop?.catch(() => {});
+          await options.stop();
+        },
+        then: 'stopped',
+        catch: 'stopped',
+      },
+      closing: {
+        run: () => options.close(),
+        then: 'closed',
+        catch: 'closed',
+      },
+      closed: {
+        on: { stop: 'closed', close: 'closed' },
+      },
+    },
+  });
+
+  const whenStopped = (): Promise<void> =>
+    machine
+      .when(
+        (status) =>
+          status === 'stopped' || status === 'closing' || status === 'closed',
+      )
+      .then(() => undefined);
+
+  const finishLoop = async (): Promise<void> => {
+    try {
+      await activeLoop;
+    } catch (loopError) {
+      if (machine.status !== 'running') {
+        await whenStopped();
+        throw loopError;
+      }
+      const stopError = await machine.send('stop').then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      throw combineErrors(
+        stopError !== undefined ? [loopError, stopError] : [loopError],
+        'Consumer stopped with errors',
+      ) as Error;
+    }
+
+    await (machine.status === 'running' ? machine.send('stop') : whenStopped());
+  };
+
+  const start = (): Promise<void> => {
+    if (running) {
+      options.onAlreadyRunning();
+      return running;
+    }
+
+    if (machine.status === 'closing' || machine.status === 'closed') {
+      return machine.send('start');
+    }
+
+    const startError = options.canStart();
+    if (startError) {
+      started = asyncAwaiter<void>();
+      started.reject(startError);
+      return Promise.reject(startError);
+    }
+
+    const runStarted = asyncAwaiter<void>();
+    started = runStarted;
+    activeLoop = undefined;
+    const attemptBeforeStart = startAttempt;
+
+    const runPromise = machine
+      .send<ConsumerStartPositions | undefined>('start')
+      .then((positions) => {
+        if (positions !== undefined) return finishLoop();
+
+        const enteredStart = startAttempt !== attemptBeforeStart;
+        if (!enteredStart) options.onCancelledBeforeStart();
+        runStarted.reject(
+          new EmmettError('Consumer was stopped before it started'),
+        );
+        return enteredStart ? whenStopped() : undefined;
+      })
+      .catch((error: unknown) => {
+        runStarted.reject(error);
+        throw error;
+      })
+      .finally(() => {
+        if (running === runPromise) running = undefined;
+      });
+
+    running = runPromise;
+    return runPromise;
+  };
+
+  return {
+    get status(): ConsumerStatus {
+      return machine.status;
+    },
+    get isRunning(): boolean {
+      return (
+        machine.status === 'starting' ||
+        machine.status === 'running' ||
+        machine.status === 'stopping'
+      );
+    },
+    whenStarted: (): Promise<void> => started.wait,
+    start,
+    stop: (): Promise<void> => {
+      running = undefined;
+      return machine.send('stop');
+    },
+    close: (): Promise<void> => {
+      running = undefined;
+      return machine.send('close');
+    },
+  };
 };
