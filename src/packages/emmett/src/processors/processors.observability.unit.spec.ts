@@ -2,6 +2,7 @@ import { EmmettTelemetryNaming } from '../observability/attributes';
 import {
   LogEvent,
   MessagingAttributes,
+  noopScope,
   ObservabilityScope,
   consoleTracer,
   ObservabilitySpec,
@@ -19,13 +20,18 @@ import {
 } from '../observability/attributes';
 import { setupEmmettObservability } from '../observability/defaultObservability';
 import { withOperationScope } from '../observability/options';
-import { assertDeepEqual, assertThatArray } from '../testing';
+import {
+  assertDeepEqual,
+  assertThatArray,
+  assertThrowsAsync,
+} from '../testing';
 import { Scheduler } from '../utils';
 import type {
   AnyMessage,
   AnyMessageHandlerContext,
   AnyRecordedMessageMetadata,
   MessageHandlerContext,
+  PartialHandlerContext,
   RecordedMessage,
   SingleRecordedMessageHandlerWithContext,
 } from '../typing';
@@ -1168,6 +1174,112 @@ describe('processor close observability', () => {
           })
           .logged('info', 'emmett.processor.close.completed'),
       );
+  });
+
+  it('closes the processing scope inside emmett.processor.close after hooks.onClose and records scope close failures on the span', async () => {
+    const steps: string[] = [];
+    const scopeError = new Error('pool close failed');
+    const processingScope = Object.assign(
+      async <Result>(
+        handler: (context: MessageHandlerContext) => Result | Promise<Result>,
+        partialContext: PartialHandlerContext<MessageHandlerContext>,
+      ) =>
+        handler({
+          ...partialContext,
+          session: {},
+          observabilityScope: partialContext.observabilityScope ?? noopScope,
+        }),
+      {
+        close: () => {
+          steps.push('scopeClose');
+          return Promise.reject(scopeError);
+        },
+      },
+    );
+
+    await given((config) =>
+      reactor({
+        processorId: 'orders',
+        eachMessage: () => Promise.resolve(),
+        processingScope,
+        hooks: {
+          onClose: () => {
+            steps.push('onClose');
+            return Promise.resolve();
+          },
+        },
+        observability: config,
+      }),
+    )
+      .when(async (processor) => {
+        await processor.start({});
+        await processor.stop({});
+        assertDeepEqual([], steps);
+        await assertThrowsAsync(
+          () => processor.close({}),
+          (error) => error === scopeError,
+        );
+        await processor.close({});
+      })
+      .then(({ spans }) => {
+        assertDeepEqual(['onClose', 'scopeClose'], steps);
+        spans
+          .hasSingleSpanNamed(S.close.operation)
+          .hasError(scopeError)
+          .logged('error', 'emmett.processor.close.exception');
+      });
+  });
+
+  it('still closes the processing scope when hooks.onClose throws and rejects with AggregateError when both fail', async () => {
+    const hookError = new Error('hook close failed');
+    const scopeError = new Error('scope close failed');
+    const steps: string[] = [];
+    const processingScope = Object.assign(
+      async <Result>(
+        handler: (context: MessageHandlerContext) => Result | Promise<Result>,
+        partialContext: PartialHandlerContext<MessageHandlerContext>,
+      ) =>
+        handler({
+          ...partialContext,
+          session: {},
+          observabilityScope: partialContext.observabilityScope ?? noopScope,
+        }),
+      {
+        close: () => {
+          steps.push('scopeClose');
+          return Promise.reject(scopeError);
+        },
+      },
+    );
+
+    await given((config) =>
+      reactor({
+        processorId: 'orders',
+        eachMessage: () => Promise.resolve(),
+        processingScope,
+        hooks: {
+          onClose: () => {
+            steps.push('onClose');
+            return Promise.reject(hookError);
+          },
+        },
+        observability: config,
+      }),
+    )
+      .when(async (processor) => {
+        const failure = await assertThrowsAsync<AggregateError>(
+          () => processor.close({}),
+          (error) => error instanceof AggregateError,
+        );
+        return failure.errors as unknown[];
+      })
+      .then(({ result: errors, spans }) => {
+        assertDeepEqual(['onClose', 'scopeClose'], steps);
+        assertDeepEqual([hookError, scopeError], errors);
+        spans
+          .hasSingleSpanNamed(S.close.operation)
+          .logged('error', 'emmett.processor.close.exception');
+      });
   });
 });
 

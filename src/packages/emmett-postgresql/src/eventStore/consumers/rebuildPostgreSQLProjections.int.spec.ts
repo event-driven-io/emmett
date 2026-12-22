@@ -12,10 +12,13 @@ import {
   assertDeepEqual,
   assertEqual,
   assertFalse,
+  assertTrue,
   asyncAwaiter,
   Clock,
+  defaultTag,
   getProjectorId,
   projections,
+  Scheduler,
   type ReadEvent,
 } from '@event-driven-io/emmett';
 import {
@@ -41,6 +44,7 @@ import {
 } from '../postgreSQLEventStore';
 import {
   pongoSingleStreamProjection,
+  postgreSQLProcessorLock,
   postgreSQLRawSQLProjection,
 } from '../projections';
 import { rebuildPostgreSQLProjections } from './rebuildPostgreSQLProjections';
@@ -515,6 +519,67 @@ void describe('Rebuilding PostgreSQL Projections', () => {
         assertDeepEqual(3, processedCount());
         assertDeepEqual(5, await rowCount(pool));
         assertDeepEqual(productIds.sort(), (await getProductIds(pool)).sort());
+      },
+    );
+
+    void it(
+      'acquires a crashed instance expired lock without explicit acquisitionPolicy',
+      withDeadline,
+      async () => {
+        // Given
+        const projectionName = `crashed-rebuild-${uuid()}`;
+        const tableName = `crashed_rebuild_${uuid().replaceAll('-', '_')}`;
+        const streamName = `product-stream-${uuid()}`;
+        const productId = uuid();
+        const clock = Clock.fixed('2026-12-14T10:00:00.000Z');
+        const scheduler = Scheduler.fixed(clock);
+
+        await eventStore.appendToStream<ProductItemAdded>(streamName, [
+          {
+            type: 'ProductItemAdded',
+            data: { productItem: { productId, quantity: 2, price: 10 } },
+          },
+        ]);
+
+        const crashedLock = postgreSQLProcessorLock({
+          processorId: getProjectorId({ projectionName }),
+          partition: defaultTag,
+          version: 1,
+          processorInstanceId: 'crashed-instance',
+          projection: {
+            name: projectionName,
+            handlingType: 'async',
+            kind: 'async',
+            version: 1,
+          },
+          clock,
+        });
+        assertTrue(await crashedLock.tryAcquire({ execute: pool.execute }));
+
+        clock.advanceBy(5_000);
+
+        const { projection, rowCount, getProductIds } =
+          createRebuildTestProjection(projectionName, tableName, 1);
+
+        await using consumer = rebuildPostgreSQLProjections({
+          pulling: fastPolling,
+          connectionString,
+          clock,
+          projections: [{ projection, scheduler }],
+        });
+
+        // When
+        const rebuildRun = consumer.start();
+        await scheduler.whenPending();
+        await scheduler.advanceBy(24_000);
+        assertEqual('starting', consumer.status);
+
+        await scheduler.advanceBy(11_000);
+        await rebuildRun;
+
+        // Then
+        assertEqual(1, await rowCount(pool));
+        assertDeepEqual([productId], await getProductIds(pool));
       },
     );
 

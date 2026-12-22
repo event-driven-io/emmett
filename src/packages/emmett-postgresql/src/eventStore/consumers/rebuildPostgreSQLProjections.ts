@@ -18,9 +18,7 @@ import type { PostgreSQLProcessorHandlerContext } from './postgreSQLProcessor';
 
 const defaultRebuildLockPolicy: LockAcquisitionPolicy = {
   type: 'retry',
-  retries: 100,
-  minTimeout: 100,
-  maxTimeout: 5000,
+  retry: { retries: 99, minTimeout: 100, maxTimeout: 5_000 },
 };
 
 export type RebuildPostgreSQLProjectionsOptions<
@@ -53,6 +51,14 @@ export type RebuildPostgreSQLProjectionsOptions<
       >
   );
 
+/**
+ * Creates a consumer configured to rebuild one or more PostgreSQL projections
+ * until no messages are left. Uses a 100-attempt lock acquisition retry policy
+ * by default so rebuilds can wait for active projectors to stop.
+ *
+ * @param options Connection, projection definitions and consumer options.
+ * @returns A {@link PostgreSQLEventStoreConsumer} ready to start the rebuild.
+ */
 export const rebuildPostgreSQLProjections = <
   EventType extends AnyEvent = AnyEvent,
   Driver extends AnyPostgreSQLEventStoreDriver = AnyPostgreSQLEventStoreDriver,

@@ -3,11 +3,12 @@ import {
   ObservabilitySpec,
   type ObservabilityTestConfig,
 } from '@event-driven-io/almanac';
-import { SQL } from '@event-driven-io/dumbo';
+import { SQL, type SQLExecutor } from '@event-driven-io/dumbo';
 import {
   assertDeepEqual,
   assertEqual,
   assertFalse,
+  assertThrowsAsync,
   asyncAwaiter,
   assertTrue,
   bigIntProcessorCheckpoint,
@@ -1064,5 +1065,121 @@ export const registerSQLiteProcessorLockTests = <
 
     await waiting.replicaB.whenStarted();
     assertTrue(waiting.replicaB.isRunning);
+  });
+
+  void it('marks the lock as no longer held when release fails so a later tryAcquire queries the database', async () => {
+    const pool = fixture.getPool();
+    const clock = Clock.fixed(1_000);
+    const processorId = 'sqlite-release-failure-clears-acquired';
+    const releaseFailure = new Error('sqlite release failed');
+
+    const lockA = sqliteProcessorLock({
+      processorId,
+      partition: defaultTag,
+      version: 1,
+      processorInstanceId: `${processorId}:a`,
+      clock,
+    });
+    const lockB = sqliteProcessorLock({
+      processorId,
+      partition: defaultTag,
+      version: 1,
+      processorInstanceId: `${processorId}:b`,
+      clock,
+    });
+
+    assertTrue(await lockA.tryAcquire({ execute: pool.execute }));
+
+    const failingExecute: SQLExecutor = {
+      query: () => Promise.reject(releaseFailure),
+      batchQuery: () => Promise.reject(releaseFailure),
+      command: () => Promise.reject(releaseFailure),
+      batchCommand: () => Promise.reject(releaseFailure),
+      explain: () => Promise.reject(releaseFailure),
+    };
+    await assertThrowsAsync(
+      () => lockA.release({ execute: failingExecute }),
+      (error) => error === releaseFailure,
+    );
+
+    clock.advanceBy(31_000);
+    assertTrue(await lockB.tryAcquire({ execute: pool.execute }));
+
+    const reacquired = await lockA.tryAcquire({ execute: pool.execute });
+    await lockB.release({ execute: pool.execute });
+
+    assertFalse(reacquired);
+  });
+
+  void it('waits for a held lock by default when lock is enabled without acquisitionPolicy and acquires it once released', async () => {
+    const processorId = 'sqlite-default-lock-wait';
+    const { replicaA } = await startReplicaA({
+      processorId,
+      source: sourceWithoutMessages(),
+    });
+    onTestFinished(() => replicaA.close());
+
+    const scheduler = Scheduler.fixed();
+    await using replicaB = sqliteEventStoreConsumer<OrderPlaced, Driver>({
+      driver: fixture.getDriver(),
+      pool: fixture.getPool(),
+      ...fixture.getConsumerConnectionOptions(),
+      source: sourceWithoutMessages(),
+      schema: { autoMigration: 'None' },
+    } as never);
+    replicaB.reactor({
+      processorId,
+      processorInstanceId: `${processorId}:b`,
+      scheduler,
+      lock: true,
+      eachMessage: () => {},
+    });
+
+    const started = replicaB.start();
+    await scheduler.whenPending();
+    assertEqual('starting', replicaB.status);
+
+    await replicaA.close();
+    await scheduler.advanceBy(1_000);
+
+    await replicaB.whenStarted();
+    assertTrue(replicaB.isRunning);
+
+    await replicaB.stop();
+    await started;
+  });
+
+  void it('applies explicit acquisitionPolicy when a custom lock is provided', async () => {
+    const processorId = 'sqlite-custom-lock-policy';
+    let acquireCalls = 0;
+    const customLock: ProcessorLock = {
+      tryAcquire: () => {
+        acquireCalls++;
+        return Promise.resolve(false);
+      },
+      release: () => Promise.resolve(),
+    };
+
+    await using consumer = sqliteEventStoreConsumer<OrderPlaced, Driver>({
+      driver: fixture.getDriver(),
+      pool: fixture.getPool(),
+      ...fixture.getConsumerConnectionOptions(),
+      source: sourceWithoutMessages(),
+      schema: { autoMigration: 'None' },
+    } as never);
+    const proc = consumer.reactor({
+      processorId,
+      lock: {
+        lock: customLock,
+        acquisitionPolicy: { type: 'skip' },
+      },
+      eachMessage: () => {},
+    });
+
+    void consumer.start();
+    await consumer.whenStarted();
+
+    assertEqual(1, acquireCalls);
+    assertTrue(proc.isActive);
   });
 };

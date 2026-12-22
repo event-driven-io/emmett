@@ -10,6 +10,7 @@ import {
   assertDeepEqual,
   assertEqual,
   assertFalse,
+  assertThrowsAsync,
   assertTrue,
   asyncAwaiter,
   bigIntProcessorCheckpoint,
@@ -1123,7 +1124,7 @@ void describe.each(postgreSQLConnectionModes)(
         });
 
         // status is now 'running' with instanceId1, last_updated is very recent
-        // restart with a new UUID (v4() pattern) and no lockTimeoutSeconds (default 300s)
+        // restart with a new UUID (v4() pattern) and no lockTimeoutSeconds (default 30s)
         const lock2 = postgreSQLProcessorLock({
           lockKey,
           processorId,
@@ -1237,6 +1238,50 @@ void describe.each(postgreSQLConnectionModes)(
           secondResult,
           'Expected timeoutSeconds=0 to be blocked by actively held advisory lock',
         );
+      });
+
+      void it('marks the lock as no longer held when release fails so a later tryAcquire queries the database', async () => {
+        const clock = Clock.fixed('2026-12-14T10:00:00.000Z');
+        const processorId = 'processor_release_failure_clears_acquired';
+        const lockKey = 'test_release_failure_clears_acquired';
+        const releaseFailure = new Error('release query failed');
+
+        const lock1 = postgreSQLProcessorLock({
+          ...defaultPartitionAndVersion1,
+          lockKey,
+          processorId,
+          processorInstanceId: 'instance_1',
+          clock,
+        });
+        const lock2 = postgreSQLProcessorLock({
+          ...defaultPartitionAndVersion1,
+          lockKey,
+          processorId,
+          processorInstanceId: 'instance_2',
+          clock,
+        });
+
+        assertTrue(await lock1.tryAcquire({ execute: pool.execute }));
+
+        const failingExecute: SQLExecutor = {
+          query: () => Promise.reject(releaseFailure),
+          batchQuery: () => Promise.reject(releaseFailure),
+          command: () => Promise.reject(releaseFailure),
+          batchCommand: () => Promise.reject(releaseFailure),
+          explain: () => Promise.reject(releaseFailure),
+        };
+        await assertThrowsAsync(
+          () => lock1.release({ execute: failingExecute }),
+          (error) => error === releaseFailure,
+        );
+
+        clock.advanceBy(31_000);
+        assertTrue(await lock2.tryAcquire({ execute: pool.execute }));
+
+        const reacquired = await lock1.tryAcquire({ execute: pool.execute });
+        await lock2.release({ execute: pool.execute });
+
+        assertFalse(reacquired);
       });
     });
 

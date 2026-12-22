@@ -7,6 +7,7 @@ import {
 } from '@event-driven-io/dumbo';
 import {
   consumer,
+  runSteps,
   type AnyCommand,
   type AnyEvent,
   type AnyMessage,
@@ -331,13 +332,15 @@ export const postgreSQLEventStoreConsumer = <
           await schemaMigrator.ensureMigrated();
         else await schemaMigrator.migrate();
       },
-      onClose: async () => {
-        try {
-          if (options.hooks?.onClose) await options.hooks.onClose();
-        } finally {
-          if (isOwnPool) await pool.close();
-        }
-      },
+      onStop: options.hooks?.onStop,
+      onClose: () =>
+        runSteps(
+          [
+            () => options.hooks?.onClose?.(),
+            () => (isOwnPool ? pool.close() : undefined),
+          ],
+          'Failed to close consumer',
+        ),
     },
   });
 

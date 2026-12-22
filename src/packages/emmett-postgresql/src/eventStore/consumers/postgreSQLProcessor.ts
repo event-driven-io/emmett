@@ -70,7 +70,6 @@ import {
   type PostgresEventStore,
 } from '../postgreSQLEventStore';
 import {
-  DefaultPostgreSQLProcessorLockPolicy,
   isPostgreSQLProjectionWithSchema,
   postgreSQLProcessorLock,
   postgreSQLProjectionWithDatabaseSchemaName,
@@ -359,6 +358,7 @@ const postgreSQLProcessingScope = <
 >(options: {
   pool: InferPoolFromEventStoreDriver<Driver> | null;
   connectionOptions: InferDumboOptionsFromEventStoreDriver<Driver> | null;
+  close?: () => Promise<void>;
   driver?: Driver;
   processorId: string;
   partition: string;
@@ -455,7 +455,9 @@ const postgreSQLProcessingScope = <
     });
   };
 
-  return processingScope;
+  return options.close
+    ? Object.assign(processingScope, { close: options.close })
+    : processingScope;
 };
 
 const getProcessorPool = <
@@ -494,7 +496,7 @@ const getProcessorPool = <
     connectionOptions,
     close:
       processorPool != null && !('dumbo' in poolOptions)
-        ? processorPool.close
+        ? () => processorPool.close()
         : undefined,
   };
 };
@@ -506,8 +508,9 @@ const toProcessorLockOptions = <
   lock: PostgreSQLProcessorOptionsBase<Driver>['lock'],
 ): ProcessorLockOptions<PostgreSQLProcessorHandlerContext<Driver>> => ({
   lock: lock?.lock ?? processorLock,
-  acquisitionPolicy:
-    lock?.acquisitionPolicy ?? DefaultPostgreSQLProcessorLockPolicy,
+  ...(lock?.acquisitionPolicy !== undefined
+    ? { acquisitionPolicy: lock.acquisitionPolicy }
+    : {}),
   renewRetry: lock?.renewRetry,
 });
 
@@ -569,12 +572,6 @@ const setupPostgreSQLReactor = <
               await options.hooks.onInit(schemaContext);
           }
         : undefined,
-    onClose: close
-      ? async (context) => {
-          if (options.hooks?.onClose) await options.hooks?.onClose(context);
-          if (close) await close();
-        }
-      : options.hooks?.onClose,
   };
 
   return {
@@ -583,6 +580,7 @@ const setupPostgreSQLReactor = <
     processingScope: postgreSQLProcessingScope<Driver>({
       pool,
       connectionOptions,
+      close,
       driver: options.driver,
       processorId,
       partition,
@@ -591,6 +589,14 @@ const setupPostgreSQLReactor = <
   };
 };
 
+/**
+ * Creates a PostgreSQL projector processor with checkpoint storage and a
+ * PostgreSQL processor lock by default. Any pool created from
+ * `connectionOptions` stays open across `stop()` and closes in `close()`.
+ *
+ * @param options Projection definition, connection, lock and lifecycle options.
+ * @returns A {@link PostgreSQLProcessor} for the projection.
+ */
 export const postgreSQLProjector = <
   EventType extends Event = Event,
   EventPayloadType extends Event = EventType,
@@ -607,7 +613,7 @@ export const postgreSQLProjector = <
     partition = defaultProcessorPartition,
   } = options;
 
-  const reactor = setupPostgreSQLReactor<Driver>({
+  const setup = setupPostgreSQLReactor<Driver>({
     ...options,
     processorId,
     processorInstanceId,
@@ -658,7 +664,7 @@ export const postgreSQLProjector = <
     processorInstanceId,
     version,
     partition,
-    ...reactor,
+    ...setup,
     checkpoints:
       options.checkpoints === 'DISABLED'
         ? inMemoryCheckpointer<EventType>()
@@ -668,6 +674,14 @@ export const postgreSQLProjector = <
   });
 };
 
+/**
+ * Creates a PostgreSQL workflow processor with checkpoint storage and a
+ * PostgreSQL processor lock by default. Any pool created from
+ * `connectionOptions` stays open across `stop()` and closes in `close()`.
+ *
+ * @param options Workflow definition, connection, lock and lifecycle options.
+ * @returns A {@link PostgreSQLProcessor} for the workflow.
+ */
 export const postgreSQLWorkflowProcessor = <
   Input extends AnyEvent | AnyCommand,
   State,
@@ -699,7 +713,7 @@ export const postgreSQLWorkflowProcessor = <
     partition = defaultProcessorPartition,
   } = options;
 
-  const reactor = setupPostgreSQLReactor<Driver>({
+  const setup = setupPostgreSQLReactor<Driver>({
     ...options,
     processorId,
     processorInstanceId,
@@ -718,10 +732,10 @@ export const postgreSQLWorkflowProcessor = <
     processorInstanceId,
     version,
     partition,
-    hooks: reactor.hooks,
-    lock: reactor.lock,
+    hooks: setup.hooks,
+    lock: setup.lock,
     processingScope:
-      reactor.processingScope as unknown as MessageProcessingScope<HandlerContext>,
+      setup.processingScope as unknown as MessageProcessingScope<HandlerContext>,
     checkpoints:
       options.checkpoints === 'DISABLED'
         ? inMemoryCheckpointer<Input | Output, MetaDataType, HandlerContext>()
@@ -735,6 +749,14 @@ export const postgreSQLWorkflowProcessor = <
   }) as PostgreSQLProcessor<Input | Output, Driver>;
 };
 
+/**
+ * Creates a PostgreSQL reactor processor with checkpoint storage and a
+ * PostgreSQL processor lock by default. Any pool created from
+ * `connectionOptions` stays open across `stop()` and closes in `close()`.
+ *
+ * @param options Handler, connection, lock and lifecycle options.
+ * @returns A {@link PostgreSQLProcessor} for the reactor.
+ */
 export const postgreSQLReactor = <
   MessageType extends AnyMessage = AnyMessage,
   MessagePayloadType extends AnyMessage = MessageType,

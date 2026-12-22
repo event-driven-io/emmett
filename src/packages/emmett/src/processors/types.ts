@@ -281,12 +281,23 @@ export const MessageProcessor = {
   },
 };
 
+/**
+ * Runs a processor operation within its resource context (for example a
+ * database transaction). Optionally exposes `close()` to dispose scope-owned
+ * resources (such as a processor-owned connection pool) when the processor
+ * closes, after `hooks.onClose` completes.
+ */
 export type MessageProcessingScope<
   HandlerContext extends AnyMessageHandlerContext = AnyMessageHandlerContext,
-> = <Result = SingleMessageHandlerResult>(
-  handler: (context: HandlerContext) => Result | Promise<Result>,
-  partialContext: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
-) => Result | Promise<Result>;
+> = {
+  <Result = SingleMessageHandlerResult>(
+    handler: (context: HandlerContext) => Result | Promise<Result>,
+    partialContext: WithObservabilityScope<
+      PartialHandlerContext<HandlerContext>
+    >,
+  ): Result | Promise<Result>;
+  close?: () => Promise<void>;
+};
 
 export type ProcessorHooks<
   HandlerContext extends AnyMessageHandlerContext = AnyMessageHandlerContext,

@@ -1,4 +1,10 @@
-import { dumbo, DumboError, SQL } from '@event-driven-io/dumbo';
+import {
+  dumbo,
+  DumboError,
+  single,
+  SQL,
+  type Dumbo,
+} from '@event-driven-io/dumbo';
 import { pgDumboDriver } from '@event-driven-io/dumbo/pg';
 import type { EmmettError, Event } from '@event-driven-io/emmett';
 import {
@@ -7,11 +13,15 @@ import {
   assertEqual,
   assertFails,
   assertFalse,
+  assertRejects,
   assertThrowsAsync,
   assertTrue,
+  defaultTag,
   getProjectorId,
   MessageProcessorType,
+  Scheduler,
 } from '@event-driven-io/emmett';
+import pg from 'pg';
 import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import { v4 as uuid } from 'uuid';
 import {
@@ -84,7 +94,7 @@ void describe('PostgreSQL event store consumer', () => {
     },
   );
 
-  void it('runs the init and close hooks it was given', async () => {
+  void it('runs the init, stop, and close hooks it was given', async () => {
     const calls: string[] = [];
     await using consumer = postgreSQLEventStoreConsumer({
       pulling: fastPolling,
@@ -95,6 +105,10 @@ void describe('PostgreSQL event store consumer', () => {
           calls.push('init');
           return Promise.resolve();
         },
+        onStop: () => {
+          calls.push('stop');
+          return Promise.resolve();
+        },
         onClose: () => {
           calls.push('close');
           return Promise.resolve();
@@ -102,13 +116,15 @@ void describe('PostgreSQL event store consumer', () => {
       },
     });
 
-    await consumer.init();
+    void consumer.start();
+    await consumer.whenStarted();
+    await consumer.stop();
     await consumer.close();
 
-    assertDeepEqual(['init', 'close'], calls);
+    assertDeepEqual(['init', 'stop', 'close'], calls);
   });
 
-  void it('runs the init and close hooks given to a consumer created by the event store', async () => {
+  void it('runs the init, stop, and close hooks given to a consumer created by the event store', async () => {
     const calls: string[] = [];
     const consumer = eventStore.consumer({
       pulling: fastPolling,
@@ -118,6 +134,10 @@ void describe('PostgreSQL event store consumer', () => {
           calls.push('init');
           return Promise.resolve();
         },
+        onStop: () => {
+          calls.push('stop');
+          return Promise.resolve();
+        },
         onClose: () => {
           calls.push('close');
           return Promise.resolve();
@@ -125,11 +145,240 @@ void describe('PostgreSQL event store consumer', () => {
       },
     });
 
-    await consumer.init();
+    void consumer.start();
+    await consumer.whenStarted();
+    await consumer.stop();
     await consumer.close();
 
-    assertDeepEqual(['init', 'close'], calls);
+    assertDeepEqual(['init', 'stop', 'close'], calls);
   });
+
+  void it(
+    'releases the processor lock before the store ends its pool when consumer.stop() and store.close() run together',
+    withDeadline,
+    async () => {
+      // Given
+      const ownConnectionString = `${connectionString}?application_name=${uuid()}`;
+      const processorId = `p0-${uuid()}`;
+      const streamName = `order-${uuid()}`;
+      const firstHandled: string[] = [];
+      const secondHandled: string[] = [];
+
+      const store1 = getPostgreSQLEventStore({
+        driver: pgEventStoreDriver,
+        connectionString: ownConnectionString,
+      });
+      onTestFinished(() => store1.close());
+      const consumer1 = store1.consumer<OrderPlaced>({ pulling: fastPolling });
+      consumer1.projector<OrderPlaced>({
+        processorId,
+        projection: {
+          name: processorId,
+          canHandle: ['OrderPlaced'],
+          handle: (events) => {
+            for (const event of events) {
+              if (event.metadata.streamName === streamName)
+                firstHandled.push(event.data.orderId);
+            }
+          },
+        },
+      });
+
+      const run1 = consumer1.start();
+      await consumer1.whenStarted();
+
+      const firstAppend = await store1.appendToStream<OrderPlaced>(streamName, [
+        { type: 'OrderPlaced', data: { orderId: 'order-1' } },
+      ]);
+      await consumer1.whenProcessed(firstAppend.lastEventGlobalPosition);
+
+      // When
+      await Promise.all([consumer1.stop(), store1.close()]);
+      await run1;
+
+      // Then
+      const inspectPool = dumbo({
+        driver: pgDumboDriver,
+        connectionString,
+      });
+      onTestFinished(() => inspectPool.close());
+      const { status } = await single(
+        inspectPool.execute.query<{ status: string }>(
+          SQL`SELECT status FROM emt_processors WHERE processor_id = ${processorId} AND partition = ${defaultTag} AND version = 1`,
+        ),
+      );
+      assertEqual('stopped', status);
+      assertDeepEqual(['order-1'], firstHandled);
+
+      await using store2 = getPostgreSQLEventStore({
+        driver: pgEventStoreDriver,
+        connectionString: `${connectionString}?application_name=${uuid()}`,
+      });
+      const consumer2 = store2.consumer<OrderPlaced>({ pulling: fastPolling });
+      consumer2.projector<OrderPlaced>({
+        processorId,
+        lock: { acquisitionPolicy: { type: 'fail' } },
+        projection: {
+          name: processorId,
+          canHandle: ['OrderPlaced'],
+          handle: (events) => {
+            for (const event of events) {
+              if (event.metadata.streamName === streamName)
+                secondHandled.push(event.data.orderId);
+            }
+          },
+        },
+      });
+
+      void consumer2.start();
+      await consumer2.whenStarted();
+
+      const secondAppend = await store2.appendToStream<OrderPlaced>(
+        streamName,
+        [{ type: 'OrderPlaced', data: { orderId: 'order-2' } }],
+      );
+      await consumer2.whenProcessed(secondAppend.lastEventGlobalPosition);
+
+      assertDeepEqual(['order-2'], secondHandled);
+    },
+  );
+
+  void it.each([
+    { label: 'after a run', shouldStart: true },
+    { label: 'without a run', shouldStart: false },
+  ])(
+    'runs a processor onClose query on the shared pool before the consumer closes its own pool ($label)',
+    withDeadline,
+    async ({ shouldStart }) => {
+      // Given
+      const results: number[] = [];
+      await using consumer = postgreSQLEventStoreConsumer<OrderPlaced>({
+        pulling: fastPolling,
+        connectionString: `${connectionString}?application_name=${uuid()}`,
+      });
+      consumer.reactor({
+        processorId: `close-hook-query-${uuid()}`,
+        eachMessage: () => {},
+        hooks: {
+          onClose: async ({ execute }) => {
+            const { one } = await single(
+              execute.query<{ one: number }>(SQL`SELECT 1 AS one`),
+            );
+            results.push(one);
+          },
+        },
+      });
+
+      if (shouldStart) {
+        void consumer.start();
+        await consumer.whenStarted();
+      }
+
+      // When
+      await consumer.close();
+
+      // Then
+      assertDeepEqual([1], results);
+    },
+  );
+
+  void it(
+    'keeps a 1-connection pool usable while a consumer start waits for a lock',
+    withDeadline,
+    async () => {
+      // Given
+      const processorId = `p0-wait-${uuid()}`;
+      await using owner = postgreSQLEventStoreConsumer<OrderPlaced>({
+        pulling: fastPolling,
+        connectionString: `${connectionString}?application_name=${uuid()}`,
+      });
+      owner.reactor({ processorId, eachMessage: () => {} });
+      void owner.start();
+      await owner.whenStarted();
+
+      const nativePool = new pg.Pool({ connectionString, max: 1 });
+      const singleConnectionPool = dumbo({
+        driver: pgDumboDriver,
+        connectionString,
+        pool: nativePool,
+      });
+      onTestFinished(async () => {
+        await singleConnectionPool.close();
+        await nativePool.end();
+      });
+
+      const scheduler = Scheduler.fixed();
+      await using waitingConsumer = postgreSQLEventStoreConsumer<OrderPlaced>({
+        pulling: fastPolling,
+        driver: pgEventStoreDriver,
+        pool: singleConnectionPool,
+      });
+      waitingConsumer.reactor({
+        processorId,
+        scheduler,
+        eachMessage: () => {},
+      });
+
+      // When
+      const waitingStart = waitingConsumer.start();
+      await scheduler.whenPending();
+
+      const { one } = await single(
+        singleConnectionPool.execute.query<{ one: number }>(
+          SQL`SELECT 1 AS one`,
+        ),
+      );
+
+      // Then
+      assertEqual('starting', waitingConsumer.status);
+      assertEqual(1, one);
+
+      await waitingConsumer.stop();
+      await waitingStart;
+    },
+  );
+
+  void it(
+    'closes the pool it created when hooks.onClose throws and rejects close with the hook error',
+    withDeadline,
+    async () => {
+      // Given
+      const hookError = new Error('consumer onClose failed');
+      let ownedPool: Dumbo | undefined;
+      const consumer = postgreSQLEventStoreConsumer<OrderPlaced>({
+        pulling: fastPolling,
+        connectionString: `${connectionString}?application_name=${uuid()}`,
+        hooks: {
+          onClose: () => Promise.reject(hookError),
+        },
+      });
+      onTestFinished(() =>
+        consumer.close().catch((error: unknown) => {
+          if (error !== hookError) throw error;
+        }),
+      );
+      consumer.reactor({
+        processorId: `close-hook-err-${uuid()}`,
+        eachMessage: () => {},
+        hooks: {
+          onInit: ({ session }) => {
+            ownedPool = session.pool;
+            return Promise.resolve();
+          },
+        },
+      });
+      await consumer.init();
+
+      // When
+      await assertRejects(consumer.close(), (error) => error === hookError);
+
+      // Then
+      assertTrue(ownedPool !== undefined);
+      await assertThrowsAsync(() =>
+        ownedPool!.execute.query(SQL`SELECT 1 AS one`),
+      );
+    },
+  );
 
   void it(
     'creates not-started consumer if connection string targets not existing PostgreSQL database',

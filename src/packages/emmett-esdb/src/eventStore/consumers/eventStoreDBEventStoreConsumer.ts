@@ -1,5 +1,6 @@
 import {
   consumer,
+  runSteps,
   type AnyCommand,
   inMemoryProjector,
   type AnyEvent,
@@ -195,13 +196,15 @@ export const eventStoreDBEventStoreConsumer = <
     scope: (handler) => handler({ session: { client, messageStore } }),
     hooks: {
       onInit: options.hooks?.onInit,
-      onClose: async () => {
-        try {
-          if (options.hooks?.onClose) await options.hooks.onClose();
-        } finally {
-          if (isOwnClient) await client.dispose();
-        }
-      },
+      onStop: options.hooks?.onStop,
+      onClose: () =>
+        runSteps(
+          [
+            () => options.hooks?.onClose?.(),
+            () => (isOwnClient ? client.dispose() : undefined),
+          ],
+          'Failed to close consumer',
+        ),
     },
   });
 

@@ -39,7 +39,6 @@ import {
   bigInt,
   defaultProcessorPartition,
   defaultProcessorVersion,
-  DefaultProcessorLockPolicy,
   deepEquals,
   EmmettAttributes,
   EmmettError,
@@ -153,7 +152,10 @@ type SQLiteConnectionOptions<
   driver?: Driver;
 } & JSONSerializationOptions;
 
-export const SQLITE_PROCESSOR_LOCK_DEFAULT_TIMEOUT_SECONDS = 300;
+/**
+ * Default SQLite processor lock lease duration in seconds (30 s, renewed every 10 s).
+ */
+export const SQLITE_PROCESSOR_LOCK_DEFAULT_TIMEOUT_SECONDS = 30;
 
 export type SQLiteProcessorLockOptions = {
   databaseSchemaName?: string;
@@ -188,6 +190,14 @@ export const toSQLiteProcessorLockKey = ({
 
 const placeholderCheckpoint = bigInt.toNormalizedString(0n);
 
+/**
+ * Creates an opt-in SQLite processor lock backed by `emt_processors`.
+ * Defaults to a 30-second lease (`timeoutInMs = 30_000`) renewed every
+ * 10 seconds (`renewIntervalInMs = 10_000`).
+ *
+ * @param options Processor identity, schema, optional lease timeout and clock.
+ * @returns A {@link SQLiteProcessorLock} implementing acquire, renew and release.
+ */
 export const sqliteProcessorLock = (
   options: SQLiteProcessorLockOptions,
 ): SQLiteProcessorLock => {
@@ -195,8 +205,9 @@ export const sqliteProcessorLock = (
   const clock = options.clock ?? systemClock;
   const lockTimeoutSeconds =
     options.lockTimeoutSeconds ?? SQLITE_PROCESSOR_LOCK_DEFAULT_TIMEOUT_SECONDS;
+  const timeoutInMs = lockTimeoutSeconds * 1000;
   const renewIntervalInMs =
-    lockTimeoutSeconds > 0 ? Math.floor((lockTimeoutSeconds * 1000) / 3) : 0;
+    lockTimeoutSeconds > 0 ? Math.floor(timeoutInMs / 3) : 0;
   const lockKey = options.lockKey ?? toSQLiteProcessorLockKey(options);
   const table = tableReference(
     options.databaseSchemaName,
@@ -222,6 +233,7 @@ export const sqliteProcessorLock = (
 
   return {
     processorInstanceId: options.processorInstanceId,
+    timeoutInMs,
     renewIntervalInMs,
 
     tryAcquire: async (
@@ -312,24 +324,27 @@ export const sqliteProcessorLock = (
         return;
       }
 
-      const result = await context.execute.command(
-        SQL`
-          UPDATE ${table}
-          SET status = 'stopped',
-              processor_instance_id = ${unknownTag},
-              last_updated = ${clock.now()}
-          WHERE processor_id = ${options.processorId}
-            AND partition = ${options.partition}
-            AND version = ${options.version}
-            AND processor_instance_id = ${options.processorInstanceId}
-        `,
-      );
+      try {
+        const result = await context.execute.command(
+          SQL`
+            UPDATE ${table}
+            SET status = 'stopped',
+                processor_instance_id = ${unknownTag},
+                last_updated = ${clock.now()}
+            WHERE processor_id = ${options.processorId}
+              AND partition = ${options.partition}
+              AND version = ${options.version}
+              AND processor_instance_id = ${options.processorInstanceId}
+          `,
+        );
 
-      const released = (result.rowCount ?? 0) > 0;
-      acquired = false;
-      recordOutcome(context, {
-        [release.result]: released ? 'released' : 'taken_over',
-      });
+        const released = (result.rowCount ?? 0) > 0;
+        recordOutcome(context, {
+          [release.result]: released ? 'released' : 'taken_over',
+        });
+      } finally {
+        acquired = false;
+      }
     },
   };
 };
@@ -413,6 +428,7 @@ const sqliteProcessingScope = <
 >(options: {
   pool: InferPoolFromEventStoreDriver<Driver> | null;
   connectionOptions: InferDumboOptionsFromEventStoreDriver<Driver> | null;
+  close?: () => Promise<void>;
   processorId: string;
   partition: string;
   migrationOptions?: EventStoreSchemaMigrationOptions['migrationOptions'];
@@ -513,7 +529,9 @@ const sqliteProcessingScope = <
     });
   };
 
-  return processingScope;
+  return options.close
+    ? Object.assign(processingScope, { close: options.close })
+    : processingScope;
 };
 
 const getProcessorPool = <
@@ -523,10 +541,15 @@ const getProcessorPool = <
 ) => {
   const poolOptions = options.connectionOptions;
 
-  if (!poolOptions) return { pool: null, connectionOptions: null };
+  if (!poolOptions)
+    return { pool: null, connectionOptions: null, close: undefined };
 
   if (poolOptions.pool)
-    return { pool: poolOptions.pool, connectionOptions: null };
+    return {
+      pool: poolOptions.pool,
+      connectionOptions: null,
+      close: undefined,
+    };
 
   if (poolOptions.connection)
     return {
@@ -537,6 +560,7 @@ const getProcessorPool = <
         connection: poolOptions.connection,
       }),
       connectionOptions: null,
+      close: undefined,
     };
 
   const driver = eventStoreDriverOf<Driver>(options.driver);
@@ -546,9 +570,12 @@ const getProcessorPool = <
     ...driver.mapToDumboOptions(poolOptions),
   } as InferDumboOptionsFromEventStoreDriver<Driver>;
 
+  const processorPool = dumbo<Driver['dumboDriver']>(connectionOptions);
+
   return {
-    pool: dumbo<Driver['dumboDriver']>(connectionOptions),
+    pool: processorPool,
     connectionOptions,
+    close: () => processorPool.close(),
   };
 };
 
@@ -579,14 +606,15 @@ const resolveSQLiteLock = <
         processorInstanceId: options.processorInstanceId,
         clock: options.clock,
       }),
-      acquisitionPolicy: DefaultProcessorLockPolicy,
     };
   }
 
   if (lock.lock !== undefined) {
     return {
       lock: lock.lock,
-      acquisitionPolicy: lock.acquisitionPolicy ?? DefaultProcessorLockPolicy,
+      ...(lock.acquisitionPolicy !== undefined
+        ? { acquisitionPolicy: lock.acquisitionPolicy }
+        : {}),
       renewRetry: lock.renewRetry,
     };
   }
@@ -601,7 +629,9 @@ const resolveSQLiteLock = <
       lockTimeoutSeconds: lock.timeoutSeconds,
       clock: options.clock,
     }),
-    acquisitionPolicy: lock.acquisitionPolicy ?? DefaultProcessorLockPolicy,
+    ...(lock.acquisitionPolicy !== undefined
+      ? { acquisitionPolicy: lock.acquisitionPolicy }
+      : {}),
     renewRetry: lock.renewRetry,
   };
 };
@@ -659,11 +689,15 @@ const setupSqliteReactor = <
     clock: options.clock,
   });
 
+  const { pool, connectionOptions, close } = getProcessorPool<Driver>(options);
+
   return {
     hooks,
     lock,
     processingScope: sqliteProcessingScope<Driver>({
-      ...getProcessorPool<Driver>(options),
+      pool,
+      connectionOptions,
+      close,
       processorId: options.processorId,
       partition: options.partition,
       migrationOptions,
@@ -672,6 +706,14 @@ const setupSqliteReactor = <
   };
 };
 
+/**
+ * Creates a SQLite workflow processor with checkpoint storage and optional
+ * processor locking. Any pool created from `connectionOptions` stays open
+ * across `stop()` and closes in `close()`.
+ *
+ * @param options Workflow definition, connection, lock and lifecycle options.
+ * @returns A {@link SQLiteProcessor} for the workflow.
+ */
 export const sqliteWorkflowProcessor = <
   Input extends AnyEvent | AnyCommand,
   State,
@@ -741,6 +783,14 @@ export const sqliteWorkflowProcessor = <
   }) as SQLiteProcessor<Input | Output, Driver>;
 };
 
+/**
+ * Creates a SQLite reactor processor with checkpoint storage and optional
+ * processor locking. Any pool created from `connectionOptions` stays open
+ * across `stop()` and closes in `close()`.
+ *
+ * @param options Handler, connection, lock and lifecycle options.
+ * @returns A {@link SQLiteProcessor} for the reactor.
+ */
 export const sqliteReactor = <
   MessageType extends Message = Message,
   MessagePayloadType extends AnyMessage = MessageType,
@@ -790,6 +840,14 @@ export const sqliteReactor = <
   });
 };
 
+/**
+ * Creates a SQLite projector processor with checkpoint storage and optional
+ * processor locking. Any pool created from `connectionOptions` stays open
+ * across `stop()` and closes in `close()`.
+ *
+ * @param options Projection definition, connection, lock and lifecycle options.
+ * @returns A {@link SQLiteProcessor} for the projection.
+ */
 export const sqliteProjector = <
   EventType extends Event = Event,
   EventPayloadType extends Event = EventType,

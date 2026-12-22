@@ -5,14 +5,16 @@ import {
   assertEqual,
   assertFails,
   assertFalse,
+  assertRejects,
   assertThrowsAsync,
   assertTrue,
   DefaultConsumerReadRetryOptions,
   isTransientError,
   type MessageProcessor,
 } from '@event-driven-io/emmett';
+import { MongoNotConnectedError, type MongoClient } from 'mongodb';
 import { v4 as uuid } from 'uuid';
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import {
   sharedMongoDBDatabase,
   type SharedMongoDBDatabase,
@@ -61,7 +63,7 @@ void describe('mongoDB event store consumer', () => {
     },
   );
 
-  void it('runs the init and close hooks it was given', async () => {
+  void it('runs the init, stop, and close hooks it was given', async () => {
     const calls: string[] = [];
     await using consumer = mongoDBEventStoreConsumer({
       pulling: fastPolling,
@@ -73,6 +75,10 @@ void describe('mongoDB event store consumer', () => {
           calls.push('init');
           return Promise.resolve();
         },
+        onStop: () => {
+          calls.push('stop');
+          return Promise.resolve();
+        },
         onClose: () => {
           calls.push('close');
           return Promise.resolve();
@@ -80,11 +86,57 @@ void describe('mongoDB event store consumer', () => {
       },
     });
 
-    await consumer.init();
+    void consumer.start();
+    await consumer.whenStarted();
+    await consumer.stop();
     await consumer.close();
 
-    assertDeepEqual(['init', 'close'], calls);
+    assertDeepEqual(['init', 'stop', 'close'], calls);
   });
+
+  void it(
+    'closes the client it created when hooks.onClose throws and rejects close with the hook error',
+    withDeadline,
+    async () => {
+      // Given
+      const hookError = new Error('mongodb consumer onClose failed');
+      let ownedClient: MongoClient | undefined;
+      const consumer = mongoDBEventStoreConsumer({
+        pulling: fastPolling,
+        connectionString,
+        clientOptions: { directConnection: true },
+        hooks: {
+          onClose: () => Promise.reject(hookError),
+        },
+      });
+      onTestFinished(() =>
+        consumer.close().catch((error: unknown) => {
+          if (error !== hookError) throw error;
+        }),
+      );
+      consumer.reactor({
+        processorId: `close-hook-err-${uuid()}`,
+        eachMessage: () => {},
+        hooks: {
+          onInit: async ({ session }) => {
+            ownedClient = session.client;
+            await ownedClient.connect();
+          },
+        },
+      });
+      await consumer.init();
+
+      // When
+      await assertRejects(consumer.close(), (error) => error === hookError);
+
+      // Then
+      assertTrue(ownedClient !== undefined);
+      await assertThrowsAsync(
+        () => ownedClient!.db().command({ ping: 1 }),
+        (error) => error instanceof MongoNotConnectedError,
+      );
+    },
+  );
 
   void it(
     'creates not-started consumer if connection string targets not existing mongoDB database',

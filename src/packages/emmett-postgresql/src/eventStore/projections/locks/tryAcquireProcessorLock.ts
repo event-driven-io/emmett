@@ -35,7 +35,10 @@ export type TryAcquireProcessorLockResult =
     }
   | { acquired: false };
 
-export const PROCESSOR_LOCK_DEFAULT_TIMEOUT_SECONDS = 300;
+/**
+ * Default processor lock lease duration in seconds (30 s, renewed every 10 s).
+ */
+export const PROCESSOR_LOCK_DEFAULT_TIMEOUT_SECONDS = 30;
 
 export const tryAcquireProcessorLock = async (
   execute: SQLExecutor,

@@ -1,5 +1,6 @@
 import {
   consumer,
+  runSteps,
   type AnyCommand,
   type AnyEvent,
   type AnyMessage,
@@ -193,13 +194,12 @@ export const mongoDBEventStoreConsumer = <
       }),
     hooks: {
       onInit: options.hooks?.onInit,
-      onClose: async () => {
-        try {
-          if (options.hooks?.onClose) await options.hooks.onClose();
-        } finally {
-          await closeClient();
-        }
-      },
+      onStop: options.hooks?.onStop,
+      onClose: () =>
+        runSteps(
+          [() => options.hooks?.onClose?.(), () => closeClient()],
+          'Failed to close consumer',
+        ),
     },
   });
 

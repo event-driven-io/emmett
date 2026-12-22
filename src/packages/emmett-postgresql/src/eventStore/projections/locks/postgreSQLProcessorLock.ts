@@ -44,17 +44,30 @@ export type PostgreSQLProcessorLockContext = {
 export type PostgreSQLProcessorLock =
   ProcessorLock<PostgreSQLProcessorLockContext>;
 
+/**
+ * @deprecated No longer applied by default. Processor start now waits up to
+ * `timeoutInMs + renewIntervalInMs` unless `lock.acquisitionPolicy` is given.
+ */
 export const DefaultPostgreSQLProcessorLockPolicy: LockAcquisitionPolicy =
   DefaultProcessorLockPolicy;
 
+/**
+ * Creates a PostgreSQL processor lock backed by `emt_processors`.
+ * Defaults to a 30-second lease (`timeoutInMs = 30_000`) renewed every
+ * 10 seconds (`renewIntervalInMs = 10_000`).
+ *
+ * @param options Processor identity, schema, optional lease timeout and clock.
+ * @returns A {@link PostgreSQLProcessorLock} implementing acquire, renew and release.
+ */
 export const postgreSQLProcessorLock = (
   options: PostgreSQLProcessorLockOptions,
 ): PostgreSQLProcessorLock => {
   let acquired = false;
   const lockTimeoutSeconds =
     options.lockTimeoutSeconds ?? PROCESSOR_LOCK_DEFAULT_TIMEOUT_SECONDS;
+  const timeoutInMs = lockTimeoutSeconds * 1000;
   const renewIntervalInMs =
-    lockTimeoutSeconds > 0 ? Math.floor((lockTimeoutSeconds * 1000) / 3) : 0;
+    lockTimeoutSeconds > 0 ? Math.floor(timeoutInMs / 3) : 0;
   const lockKey = options.lockKey ?? toProcessorLockKey(options);
   const lockAttributes = {
     [EmmettAttributes.processor.id]: options.processorId,
@@ -76,6 +89,7 @@ export const postgreSQLProcessorLock = (
 
   return {
     processorInstanceId: options.processorInstanceId,
+    timeoutInMs,
     renewIntervalInMs,
 
     tryAcquire: async (
@@ -131,16 +145,22 @@ export const postgreSQLProcessorLock = (
 
       const { projection, ...releaseOptions } = options;
 
-      const ownedByThisInstance = await releaseProcessorLock(context.execute, {
-        ...releaseOptions,
-        lockKey,
-        projectionName: projection?.name,
-      });
+      try {
+        const ownedByThisInstance = await releaseProcessorLock(
+          context.execute,
+          {
+            ...releaseOptions,
+            lockKey,
+            projectionName: projection?.name,
+          },
+        );
 
-      acquired = false;
-      recordOutcome(context, {
-        [release.result]: ownedByThisInstance ? 'released' : 'taken_over',
-      });
+        recordOutcome(context, {
+          [release.result]: ownedByThisInstance ? 'released' : 'taken_over',
+        });
+      } finally {
+        acquired = false;
+      }
     },
   };
 };
