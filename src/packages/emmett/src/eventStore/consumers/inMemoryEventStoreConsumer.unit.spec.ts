@@ -1338,7 +1338,7 @@ void describe('In-memory event store consumer', () => {
   });
 
   void describe('lifecycle hooks and checkpoint reset', () => {
-    void it('forwards hooks.onStop and runs it with stopped status', async () => {
+    void it('forwards hooks.onStop and runs it during stopping', async () => {
       const scheduler = Scheduler.fixed();
       const { streamName, events } = guestStay();
       await eventStore.appendToStream(streamName, events);
@@ -1358,7 +1358,7 @@ void describe('In-memory event store consumer', () => {
 
       await scheduler.advanceUntil(consumer.start());
 
-      assertDeepEqual(['stopped'], observed);
+      assertDeepEqual(['stopping'], observed);
     });
 
     void it('replays all messages after stop, checkpointer reset, and restart on an unlocked processor', async () => {
