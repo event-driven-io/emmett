@@ -30,7 +30,8 @@ import {
   returnedFailure,
 } from '../../observability/failures';
 import { asyncAwaiter } from '../../utils';
-import type { ConsumerReadEnd } from '../consumerReadRetry';
+import type { ConsumerReadEnd, ConsumerReadEnded } from '../consumerReadRetry';
+import type { CurrentMessageProcessorPosition } from '../../processors';
 import type { MessageSource } from '../messageSources/messageSource';
 import { messageSourceAttributes } from '../../observability/messageSourceAttributes';
 import { mergeWithDefaultObservability } from '../../observability/defaultObservability';
@@ -102,7 +103,6 @@ export type ConsumerLifecycleContext = {
 export type ConsumerStartScope = {
   scope: ObservabilityScope;
   link: SpanLink;
-  logRetry: (error: unknown, attempt: number) => void;
 };
 
 /**
@@ -207,46 +207,131 @@ export const consumerCollector = (
       ...(messageCount === 0 ? { [A.consumer.poll.empty]: true } : {}),
     });
 
-  return {
-    tracePoll: async <Result extends { messages: readonly unknown[] }>(
-      context: {
-        consumerId: string;
-        messageSource?: Pick<MessageSource, 'name' | 'partition'> | undefined;
-        processorCount: () => number;
-      },
-      fetch: () => Promise<Result>,
-    ): Promise<Result> => {
-      const timer = pollDuration.startTimer();
-      let failure: { error: unknown } | undefined;
-      try {
-        if (observability.pollTracing === 'off') return await fetch();
+  const tracePoll = async <Result extends { messages: readonly unknown[] }>(
+    context: {
+      consumerId: string;
+      messageSource?: Pick<MessageSource, 'name' | 'partition'> | undefined;
+      processorCount: () => number;
+    },
+    fetch: () => Promise<Result>,
+  ): Promise<Result> => {
+    const timer = pollDuration.startTimer();
+    let failure: { error: unknown } | undefined;
+    try {
+      if (observability.pollTracing === 'off') return await fetch();
 
-        const processorCount = context.processorCount();
-        return await startScope(
-          EmmettSpans.consumer.poll,
-          async (scope) => {
-            const result = await fetch();
-            recordPoll(scope, processorCount, result.messages.length);
-            return result;
-          },
-          {
-            propagation: 'links',
-            attributes: pollAttributes(
-              context.consumerId,
-              context.messageSource,
-            ),
-            recordIf:
-              observability.pollTracing === 'active'
-                ? (result) => result.messages.length > 0
-                : undefined,
-          },
+      const processorCount = context.processorCount();
+      return await startScope(
+        EmmettSpans.consumer.poll,
+        async (scope) => {
+          const result = await fetch();
+          recordPoll(scope, processorCount, result.messages.length);
+          return result;
+        },
+        {
+          propagation: 'links',
+          attributes: pollAttributes(context.consumerId, context.messageSource),
+          recordIf:
+            observability.pollTracing === 'active'
+              ? (result) => result.messages.length > 0
+              : undefined,
+        },
+      );
+    } catch (error) {
+      failure = { error };
+      throw error;
+    } finally {
+      timer.stop(failureAttributes(failure));
+    }
+  };
+
+  const traceRead = (
+    context: ConsumerLifecycleContext,
+    from: string,
+  ): ConsumerReadTrace => {
+    const ended = asyncAwaiter<Parameters<ConsumerReadTrace['end']>[0]>();
+    void startScope(
+      EmmettSpans.consumer.read,
+      async (scope) => {
+        const read = await ended.wait;
+        scope.setAttributes({
+          [A.consumer.read.end]: read.end,
+          [A.consumer.read.message.count]: read.messages,
+        });
+        if (read.error !== undefined)
+          scope.setStatus({ code: 'error', error: read.error });
+      },
+      {
+        parent: rootContext,
+        attributes: {
+          [A.consumer.id]: context.consumerId,
+          [A.consumer.processor.count]: context.processorCount,
+          [A.consumer.read.from]: from,
+        },
+      },
+    );
+    return { end: ended.resolve };
+  };
+
+  const logReadRetry = (
+    context: ConsumerLifecycleContext,
+    error: unknown,
+    attempt: number,
+  ): void => {
+    void lifecycleScope(
+      EmmettSpans.consumer.readRetry,
+      context,
+      (retryScope) => {
+        retryScope.log(
+          retryLog(
+            context.consumerId,
+            `${EmmettSpans.consumer.read.operation}.retry`,
+            'Consumer retrying: read failed',
+            error,
+            attempt,
+          ),
         );
-      } catch (error) {
-        failure = { error };
-        throw error;
-      } finally {
-        timer.stop(failureAttributes(failure));
-      }
+        return Promise.resolve();
+      },
+    );
+  };
+
+  return {
+    tracePoll,
+
+    readCallbacks: (context: {
+      lifecycle: () => ConsumerLifecycleContext;
+      messageSource?: Pick<MessageSource, 'name' | 'partition'> | undefined;
+      processorCount: () => number;
+    }) => {
+      let readTrace: ConsumerReadTrace | undefined;
+
+      return {
+        tracePoll: <Result extends { messages: readonly unknown[] }>(
+          fetch: () => Promise<Result>,
+        ) =>
+          tracePoll(
+            {
+              consumerId: context.lifecycle().consumerId,
+              messageSource: context.messageSource,
+              processorCount: context.processorCount,
+            },
+            fetch,
+          ),
+        onReadStarted: ({
+          from,
+        }: {
+          from: CurrentMessageProcessorPosition;
+        }) => {
+          readTrace = traceRead(
+            context.lifecycle(),
+            typeof from === 'string' ? from : from.lastCheckpoint,
+          );
+        },
+        onReadEnded: (read: ConsumerReadEnded) => readTrace?.end(read),
+        onRetry: (error: unknown, attempt: number) =>
+          logReadRetry(context.lifecycle(), error, attempt),
+      };
     },
 
     observeLag: (lagOf: () => Promise<ProcessorLag[]>): ObservableGauge[] => {
@@ -278,29 +363,12 @@ export const consumerCollector = (
     lifecycle: {
       start: <T>(
         context: ConsumerLifecycleContext,
+        signal: AbortSignal,
         fn: (startScope: ConsumerStartScope) => Promise<T | undefined>,
       ): Promise<T | undefined> =>
         lifecycleScope(EmmettSpans.consumer.start, context, async (scope) => {
           const consumerIds = { [A.consumer.id]: context.consumerId };
-          const result = await fn({
-            scope,
-            link: {
-              traceId: scope.context.traceId,
-              spanId: scope.context.spanId,
-            },
-            logRetry: (error, attempt) =>
-              scope.log(
-                retryLog(
-                  context.consumerId,
-                  `${EmmettSpans.consumer.start.operation}.retry`,
-                  'Consumer retrying: start failed',
-                  error,
-                  attempt,
-                ),
-              ),
-          });
-
-          if (result === undefined) {
+          const markCancelled = (): undefined => {
             scope.setAttributes(
               {
                 ...consumerIds,
@@ -309,7 +377,25 @@ export const consumerCollector = (
               { target: 'currentSpan' },
             );
             return undefined;
+          };
+
+          let result: T | undefined;
+          try {
+            result = await fn({
+              scope,
+              link: {
+                traceId: scope.context.traceId,
+                spanId: scope.context.spanId,
+              },
+            });
+          } catch (error) {
+            if (signal.aborted && error === signal.reason) {
+              return markCancelled();
+            }
+            throw error;
           }
+
+          if (signal.aborted || result === undefined) return markCancelled();
 
           scope.setAttributes(
             {
@@ -438,71 +524,6 @@ export const consumerCollector = (
               ),
           }),
         ),
-    },
-
-    logInitStopFailure: (
-      scope: ObservabilityScope | undefined,
-      processorId: string,
-      error: unknown,
-    ): void => {
-      scope?.log(
-        LogEvent.warn(`${EmmettSpans.processor.stop.operation}.exception`, {
-          body: 'Processor cleanup after failed init failed',
-          error,
-          attributes: { [A.processor.id]: processorId },
-        }),
-      );
-    },
-
-    logReadRetry: (
-      context: ConsumerLifecycleContext,
-      error: unknown,
-      attempt: number,
-    ): void => {
-      void lifecycleScope(
-        EmmettSpans.consumer.readRetry,
-        context,
-        (retryScope) => {
-          retryScope.log(
-            retryLog(
-              context.consumerId,
-              `${EmmettSpans.consumer.read.operation}.retry`,
-              'Consumer retrying: read failed',
-              error,
-              attempt,
-            ),
-          );
-          return Promise.resolve();
-        },
-      );
-    },
-
-    traceRead: (
-      context: ConsumerLifecycleContext,
-      from: string,
-    ): ConsumerReadTrace => {
-      const ended = asyncAwaiter<Parameters<ConsumerReadTrace['end']>[0]>();
-      void startScope(
-        EmmettSpans.consumer.read,
-        async (scope) => {
-          const read = await ended.wait;
-          scope.setAttributes({
-            [A.consumer.read.end]: read.end,
-            [A.consumer.read.message.count]: read.messages,
-          });
-          if (read.error !== undefined)
-            scope.setStatus({ code: 'error', error: read.error });
-        },
-        {
-          parent: rootContext,
-          attributes: {
-            [A.consumer.id]: context.consumerId,
-            [A.consumer.processor.count]: context.processorCount,
-            [A.consumer.read.from]: from,
-          },
-        },
-      );
-      return { end: ended.resolve };
     },
 
     traceDelivery: async <T>(

@@ -52,7 +52,7 @@ export const closeable = (
 /**
  * A synchronous or asynchronous step executed by {@link runSteps}.
  */
-export type OrderedStep = () => void | Promise<void>;
+export type OrderedStep = () => void | PromiseLike<void>;
 
 /**
  * Combines collected errors into one error value: returns `undefined` when no

@@ -1306,29 +1306,6 @@ void describe('consumer reading the source again', () => {
     assertEqual(1, reads.length);
   });
 
-  void it('starts again after the start failed with a transient error', async () => {
-    const scheduler = Scheduler.fixed();
-    const { processor, state } = testProcessor('a');
-    const start = processor.start;
-    let starts = 0;
-    processor.start = (context) =>
-      ++starts === 1
-        ? Promise.reject(new TransientError('Lost'))
-        : start(context);
-
-    await scheduler.advanceUntil(
-      testConsumer({
-        scheduler,
-        source: testSource([messageAt('1'), caughtUpAt('1')]).source,
-        processors: [processor],
-        until: { noMessagesLeft: true },
-      }).start(),
-    );
-
-    assertEqual(2, starts);
-    assertEqual(1, state.handled.flat().length);
-  });
-
   void it('fails the start at once on an error that cannot clear', async () => {
     const failure = new ValidationError('Invalid');
     const { processor } = testProcessor('a');
@@ -1341,28 +1318,6 @@ void describe('consumer reading the source again', () => {
       }).start(),
       failure,
     );
-  });
-
-  void it('stops a processor whose init succeeded on a retry when stopped', async () => {
-    const scheduler = Scheduler.fixed();
-    const { processor, state } = testProcessor('a');
-    const init = processor.init;
-    let inits = 0;
-    processor.init = (context) =>
-      ++inits === 1
-        ? Promise.reject(new TransientError('Lost'))
-        : init(context);
-
-    await scheduler.advanceUntil(
-      testConsumer({
-        scheduler,
-        source: testSource([messageAt('1'), caughtUpAt('1')]).source,
-        processors: [processor],
-        until: { noMessagesLeft: true },
-      }).start(),
-    );
-
-    assertEqual(2, state.stops);
   });
 
   void it('stops waiting for the next read when stopped', async () => {
@@ -2247,42 +2202,6 @@ void describe('consumer observability', () => {
             },
           })
           .loggedCount(1);
-      });
-  });
-
-  void it('a start that will be retried logs a warning with the attempt in the start span', async () => {
-    const scheduler = Scheduler.fixed();
-    const { processor } = testProcessor('a');
-    const start = processor.start;
-    let starts = 0;
-    processor.start = (context) =>
-      ++starts === 1
-        ? Promise.reject(new TransientError('Lost'))
-        : start(context);
-
-    await given((config) =>
-      testConsumer({
-        scheduler,
-        consumerId: 'orders-consumer',
-        source: testSource([caughtUpAt('0')]).source,
-        processors: [processor],
-        until: { noMessagesLeft: true },
-        observability: config,
-      }),
-    )
-      .when((consumer) => scheduler.advanceUntil(consumer.start()))
-      .then(({ spans }) => {
-        spans
-          .hasSingleSpanNamed(S.consumer.start.operation)
-          .hasNoError()
-          .logged('warn', 'emmett.consumer.start.retry', {
-            attributes: {
-              [A.consumer.id]: 'orders-consumer',
-              [A.consumer.retry.attempt]: 1,
-            },
-          })
-          .logged('info', 'emmett.consumer.start.completed')
-          .loggedCount(2);
       });
   });
 
@@ -3664,19 +3583,100 @@ void describe('consumer lifecycle pipeline', () => {
       });
   });
 
-  void it('aborts sibling lock waits immediately on non-transient sibling lock failure and runs onStop with stopped status', async () => {
+  void it('keeps a waiting sibling starting when another processor fails to start, and rejects when every processor fails', async () => {
     const clock = Clock.fixed();
     const scheduler = Scheduler.fixed();
     const p0Waiting = asyncAwaiter<void>();
     const failP1 = asyncAwaiter<void>();
     const p1Failure = new ValidationError('bad lock config');
+    let p0LockFree = false;
     let p0LockHeld = false;
+    const handled: string[] = [];
+
+    const p0 = reactor({
+      processorId: 'p0',
+      checkpoints: inMemoryCheckpointer(),
+      clock,
+      scheduler,
+      lock: {
+        lock: {
+          timeoutInMs: 30_000,
+          renewIntervalInMs: 10_000,
+          tryAcquire: () => {
+            if (!p0LockFree) {
+              p0Waiting.resolve();
+              return Promise.resolve(false);
+            }
+            p0LockHeld = true;
+            return Promise.resolve(true);
+          },
+          release: () => {
+            p0LockHeld = false;
+            return Promise.resolve();
+          },
+        },
+      },
+      eachMessage: (message) => {
+        handled.push(String(getCheckpoint(message)));
+      },
+    });
+
+    const p1 = reactor({
+      processorId: 'p1',
+      checkpoints: inMemoryCheckpointer(),
+      clock,
+      scheduler,
+      lock: {
+        lock: {
+          timeoutInMs: 30_000,
+          renewIntervalInMs: 10_000,
+          tryAcquire: async () => {
+            await failP1.wait;
+            throw p1Failure;
+          },
+          release: () => Promise.resolve(),
+        },
+      },
+      eachMessage: () => Promise.resolve(),
+    });
+
+    await using partialConsumer = testConsumer({
+      clock,
+      scheduler,
+      source: testSource([messageAt('1')]).source,
+      processors: [p0, p1],
+    });
+
+    const running = partialConsumer.start();
+    const waitStarted = partialConsumer.whenStarted();
+    await p0Waiting.wait;
+    failP1.resolve();
+    await flushPendingCallbacks();
+
+    assertEqual('starting', partialConsumer.status);
+    assertFalse(p1.isActive);
+
+    p0LockFree = true;
+    await scheduler.advanceUntil(waitStarted);
+
+    assertTrue(p0LockHeld);
+    assertTrue(p0.isActive);
+    assertFalse(p1.isActive);
+
+    await scheduler.advanceUntil(p0.whenProcessed(ProcessorCheckpoint('1')));
+    await partialConsumer.stop();
+    await running;
+
+    assertDeepEqual(['1'], handled);
+    assertFalse(p0LockHeld);
+
     const onStopObserved: Array<{
       status: ConsumerStatus;
       isRunning: boolean;
     }> = [];
+    const p0Failure = new ValidationError('p0 failed');
 
-    await using messageConsumer = testConsumer({
+    await using allFailConsumer = testConsumer({
       clock,
       scheduler,
       source: testSource([]).source,
@@ -3687,17 +3687,10 @@ void describe('consumer lifecycle pipeline', () => {
           scheduler,
           lock: {
             lock: {
-              timeoutInMs: 30_000,
-              renewIntervalInMs: 10_000,
-              tryAcquire: () => {
-                p0Waiting.resolve();
-                return Promise.resolve(false);
-              },
-              release: () => {
-                p0LockHeld = false;
-                return Promise.resolve();
-              },
+              tryAcquire: () => Promise.reject(p0Failure),
+              release: () => Promise.resolve(),
             },
+            acquisitionPolicy: { type: 'fail' },
           },
           eachMessage: () => Promise.resolve(),
         }),
@@ -3707,14 +3700,10 @@ void describe('consumer lifecycle pipeline', () => {
           scheduler,
           lock: {
             lock: {
-              timeoutInMs: 30_000,
-              renewIntervalInMs: 10_000,
-              tryAcquire: async () => {
-                await failP1.wait;
-                throw p1Failure;
-              },
+              tryAcquire: () => Promise.reject(p1Failure),
               release: () => Promise.resolve(),
             },
+            acquisitionPolicy: { type: 'fail' },
           },
           eachMessage: () => Promise.resolve(),
         }),
@@ -3722,181 +3711,97 @@ void describe('consumer lifecycle pipeline', () => {
       hooks: {
         onStop: () => {
           onStopObserved.push({
-            status: messageConsumer.status,
-            isRunning: messageConsumer.isRunning,
+            status: allFailConsumer.status,
+            isRunning: allFailConsumer.isRunning,
           });
           return Promise.resolve();
         },
       },
     });
 
-    const starting = messageConsumer.start();
-    await p0Waiting.wait;
-    failP1.resolve();
-
     await assertRejects(
-      starting,
+      allFailConsumer.start(),
       (error: unknown) =>
-        error instanceof EmmettError && error.message === p1Failure.message,
+        error instanceof AggregateError &&
+        error.errors.length === 2 &&
+        error.errors[0] instanceof EmmettError &&
+        error.errors[0].message === p0Failure.message &&
+        error.errors[1] instanceof EmmettError &&
+        error.errors[1].message === p1Failure.message,
     );
 
-    assertFalse(p0LockHeld);
-    assertEqual('stopped', messageConsumer.status);
+    assertEqual('stopped', allFailConsumer.status);
     assertDeepEqual([{ status: 'stopped', isRunning: false }], onStopObserved);
   });
 
-  void it('releases already-acquired sibling locks before resilience retries a failed start', async () => {
+  void it('keeps a started processor running without releasing its lock when a sibling fails to start', async () => {
     const clock = Clock.fixed();
     const scheduler = Scheduler.fixed();
     let p0LockHeld = false;
     let p0Releases = 0;
-    let p1Tries = 0;
-    let p0ReleasedBeforeSecondTry = false;
     const handled: string[] = [];
+
+    const p0 = reactor({
+      processorId: 'p0',
+      checkpoints: inMemoryCheckpointer(),
+      clock,
+      scheduler,
+      lock: {
+        lock: {
+          tryAcquire: () => {
+            p0LockHeld = true;
+            return Promise.resolve(true);
+          },
+          release: () => {
+            p0LockHeld = false;
+            p0Releases++;
+            return Promise.resolve();
+          },
+        },
+        acquisitionPolicy: { type: 'fail' },
+      },
+      eachMessage: (message) => {
+        handled.push(String(getCheckpoint(message)));
+      },
+    });
+
+    const p1 = reactor({
+      processorId: 'p1',
+      checkpoints: inMemoryCheckpointer(),
+      clock,
+      scheduler,
+      lock: {
+        lock: {
+          tryAcquire: () => Promise.reject(new TransientError('db blip')),
+          release: () => Promise.resolve(),
+        },
+        acquisitionPolicy: { type: 'fail' },
+      },
+      eachMessage: () => Promise.resolve(),
+    });
 
     await using messageConsumer = testConsumer({
       clock,
       scheduler,
       source: testSource([messageAt('1')]).source,
-      resilience: {
-        retryOptions: {
-          retries: 3,
-          minTimeout: 100,
-          maxTimeout: 100,
-          randomize: false,
-          shouldRetryError: () => true,
-        },
-      },
-      processors: [
-        reactor({
-          processorId: 'p0',
-          checkpoints: inMemoryCheckpointer(),
-          clock,
-          scheduler,
-          lock: {
-            lock: {
-              tryAcquire: () => {
-                p0LockHeld = true;
-                return Promise.resolve(true);
-              },
-              release: () => {
-                p0LockHeld = false;
-                p0Releases++;
-                return Promise.resolve();
-              },
-            },
-            acquisitionPolicy: { type: 'fail' },
-          },
-          eachMessage: (message) => {
-            handled.push(String(getCheckpoint(message)));
-          },
-        }),
-        reactor({
-          processorId: 'p1',
-          checkpoints: inMemoryCheckpointer(),
-          clock,
-          scheduler,
-          lock: {
-            lock: {
-              tryAcquire: () => {
-                p1Tries++;
-                if (p1Tries === 1) {
-                  return Promise.reject(new TransientError('db blip'));
-                }
-                p0ReleasedBeforeSecondTry = p0Releases >= 1;
-                return Promise.resolve(true);
-              },
-              release: () => Promise.resolve(),
-            },
-            acquisitionPolicy: { type: 'fail' },
-          },
-          eachMessage: () => Promise.resolve(),
-        }),
-      ],
+      processors: [p0, p1],
     });
 
     const running = messageConsumer.start();
-    const waitStarted = messageConsumer.whenStarted();
-    await scheduler.advanceUntil(waitStarted);
+    await messageConsumer.whenStarted();
 
-    assertTrue(p0ReleasedBeforeSecondTry);
+    assertEqual(0, p0Releases);
     assertTrue(p0LockHeld);
+    assertTrue(p0.isActive);
+    assertFalse(p1.isActive);
 
-    await scheduler.advanceUntil(
-      messageConsumer.whenProcessed(ProcessorCheckpoint('1')),
-    );
+    await scheduler.advanceUntil(p0.whenProcessed(ProcessorCheckpoint('1')));
     await messageConsumer.stop();
     await running;
 
     assertDeepEqual(['1'], handled);
+    assertEqual(1, p0Releases);
     assertFalse(p0LockHeld);
-  });
-
-  void it('preserves processor lock release errors into AggregateError when finite start retries exhaust', async () => {
-    const clock = Clock.fixed();
-    const scheduler = Scheduler.fixed();
-    const transientFailure = new TransientError('db down');
-    const releaseError = new Error('release failed on final stop');
-    let p0Releases = 0;
-
-    await using messageConsumer = testConsumer({
-      clock,
-      scheduler,
-      source: testSource([]).source,
-      resilience: {
-        retryOptions: {
-          retries: 1,
-          minTimeout: 10,
-          maxTimeout: 10,
-          randomize: false,
-          shouldRetryError: () => true,
-        },
-      },
-      processors: [
-        reactor({
-          processorId: 'p0',
-          clock,
-          scheduler,
-          lock: {
-            lock: {
-              tryAcquire: () => Promise.resolve(true),
-              release: () => {
-                p0Releases++;
-                return p0Releases === 2
-                  ? Promise.reject(releaseError)
-                  : Promise.resolve();
-              },
-            },
-            acquisitionPolicy: { type: 'fail' },
-          },
-          eachMessage: () => Promise.resolve(),
-        }),
-        reactor({
-          processorId: 'p1',
-          clock,
-          scheduler,
-          lock: {
-            lock: {
-              tryAcquire: () => Promise.reject(transientFailure),
-              release: () => Promise.resolve(),
-            },
-            acquisitionPolicy: { type: 'fail' },
-          },
-          eachMessage: () => Promise.resolve(),
-        }),
-      ],
-    });
-
-    await assertRejects(
-      scheduler.advanceUntil(messageConsumer.start()),
-      (error: unknown) =>
-        error instanceof AggregateError &&
-        error.errors.length === 2 &&
-        error.errors[0] instanceof EmmettError &&
-        error.errors[0].message === transientFailure.message &&
-        error.errors[1] === releaseError,
-    );
-    assertEqual('stopped', messageConsumer.status);
   });
 
   void it('runs onStop once with stopped status and releases locks when the only processor returns STOP', async () => {

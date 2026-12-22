@@ -27,7 +27,11 @@ import {
   type ReadEventMetadataWithGlobalPosition,
 } from '../typing';
 import { systemClock, type Clock } from '../utils/clock';
-import { asyncDisposable, type Closeable } from '../utils/lifecycle/closeable';
+import {
+  asyncDisposable,
+  runSteps,
+  type Closeable,
+} from '../utils/lifecycle/closeable';
 import { tryPublishMessagesAfterCommit } from './afterCommit';
 import {
   inMemoryEventStoreConsumer,
@@ -425,14 +429,11 @@ export const getInMemoryEventStore = (
         hooks: {
           onInit: consumerOptions?.hooks?.onInit,
           onStop: consumerOptions?.hooks?.onStop,
-          onClose: async () => {
-            try {
-              if (consumerOptions?.hooks?.onClose)
-                await consumerOptions.hooks.onClose();
-            } finally {
-              await source.close();
-            }
-          },
+          onClose: () =>
+            runSteps(
+              [() => consumerOptions?.hooks?.onClose?.(), () => source.close()],
+              'Failed to close consumer',
+            ),
         },
       });
 
