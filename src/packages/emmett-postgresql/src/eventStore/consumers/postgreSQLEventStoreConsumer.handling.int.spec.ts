@@ -1876,6 +1876,7 @@ void describe.each(postgreSQLConnectionModes)(
           consumer.reactor<GuestStayEvent>({
             processorId,
             startFrom: 'CURRENT',
+            lock: { acquisitionPolicy: { type: 'fail' } },
             eachMessage: () => {},
           });
 
@@ -1916,6 +1917,7 @@ void describe.each(postgreSQLConnectionModes)(
           consumer.projector<GuestStayEvent>({
             projection: collectingProjection([], projectionName),
             startFrom: 'CURRENT',
+            lock: { acquisitionPolicy: { type: 'fail' } },
           });
 
           await assertThrowsAsync<EmmettError>(
@@ -2027,6 +2029,7 @@ void describe.each(postgreSQLConnectionModes)(
           consumer2.reactor<GuestStayEvent>({
             processorId,
             startFrom: 'CURRENT',
+            lock: { acquisitionPolicy: { type: 'fail' } },
             eachMessage: () => {},
           });
 
