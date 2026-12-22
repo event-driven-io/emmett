@@ -5,177 +5,98 @@ outline: deep
 
 # Resilience {#resilience}
 
-A running Emmett application holds HTTP servers, background consumers, processor locks, and database connection pools. Keeping it resilient means shutting those pieces down in order, letting in-flight batches finish and release their locks, restarting consumers cleanly, and recovering after a crash or rolling deploy without manual intervention.
+In production, databases restart, deployments replace running processes, and multiple instances run side by side. Without explicit lifecycle and retry handling, a deploy can close a connection pool mid-batch, a brief database outage can halt background consumers, or a crashed instance can leave a processor lock held for minutes.
 
-## Graceful Shutdown {#graceful-shutdown}
+Emmett handles these failures through automatic retries for transient errors, graceful consumer stop and restart, self-renewing processor locks, and ordered process shutdown. This guide shows you how to configure each part for a production service. For business failures and handler-level retries, see [Error Handling](/guides/error-handling).
 
-When the process receives `SIGTERM` or `SIGINT`, Emmett closes the application in three steps, and each step waits until the one before has finished:
+## Retry Transient Outages {#retry-outages}
 
-1. `entryPoints`: HTTP servers and other entry points stop taking new requests and finish the ones in progress.
+Databases restart and network connections drop. Emmett retries transient errors (such as 503-class errors and lost connections) across command handlers, processors, and consumers without extra wiring.
+
+Command handlers and processors retry optimistic-concurrency conflicts and transient handler errors automatically; see [Retry a Transient Failure](/guides/error-handling#retry) and [Retry a Transient Failure in a Processor](/guides/error-handling#processor-retry).
+
+Consumers retry transient startup and read failures forever by default using `DefaultConsumerReadRetryOptions`. If your service starts before the database is ready, the consumer keeps retrying until the database accepts connections. When you want a finite limit instead of retrying forever, spread `DefaultConsumerReadRetryOptions` and override the fields you need:
+
+<<< @/snippets/resilience/resilience.unit.spec.ts#retry-failed-start{4-10}
+
+Let `resilience.retryOptions` handle startup and read retries. Do not write your own restart loop inside `hooks.onStop`. See [Retry a Failed Read of the Store](/guides/error-handling#consumer-resilience) for the transient errors each store retries.
+
+## Stop, Restart, and Observe Consumers {#consumer-lifecycle}
+
+Everything a consumer does between `start()` and the moment it stops is one run. `stop()` and `close()` serve different purposes:
+
+- Call `stop()` when you want to pause a consumer, change its setup, or replay after resetting a checkpoint. It ends the current run while keeping the consumer's connections open, so you can call `start()` again.
+- Call `close()` when you are done with the consumer permanently. It ends the run, closes every processor and the message source, runs `hooks.onClose`, and closes any pool or client the consumer created. Any `start()` after `close()` rejects with an `EmmettError`.
+
+<<< @/snippets/resilience/resilience.unit.spec.ts#stop-restart-close{13,19,22}
+
+Every stop is graceful. The consumer stops reading new batches, aborts `context.signal`, waits for the batch in progress to finish and store its checkpoint, stops each processor to release its lock, and runs `hooks.onStop` before resolving. If a batch or read is waiting to retry when `stop()` or `SIGTERM` arrives, the wait ends right away and the checkpoint stays unchanged so the next run picks up from the same batch.
+
+Inside slow handlers, forward `context.signal` to outbound calls or check `signal?.aborted` in loops. That lets in-flight work finish early instead of delaying shutdown:
+
+<<< @/snippets/resilience/resilience.unit.spec.ts#handler-signal{3-6}
+
+Calling `stop()` or `close()` concurrently is safe, and calling `start()` while a stop is in progress waits for that stop to finish before starting a fresh run. If a teardown step fails (such as a lock release or a throwing `onStop` or `onClose` hook), Emmett still closes the remaining resources and rejects at the end with the error, or with an `AggregateError` when more than one step failed.
+
+Do not await `stop()`, `close()`, or `start()` of the same consumer inside `hooks.onStop`, `hooks.onClose`, or a processor's `onClose`, because the active stop or close waits for those hooks to return.
+
+For health and readiness probes, read `consumer.status` rather than relying on `isRunning` alone. Treat `'starting'` as warming up (for example while waiting for a lock handoff on deploy), `'running'` as healthy, `'stopping'` and `'closing'` as draining, and alert when a long-running consumer drops to `'stopped'` or `'closed'`:
+
+<<< @/snippets/resilience/resilience.unit.spec.ts#consumer-status
+
+## Coordinate Processor Locks Across Replicas {#processor-locks}
+
+When you run more than one replica of a service, a database lock ensures each processor runs on only one replica at a time. PostgreSQL processors enable `postgreSQLProcessorLock` by default. SQLite processors enable `sqliteProcessorLock` when you pass `lock: true` or `lock: { timeoutSeconds }`.
+
+Both locks default to a 30-second timeout and renew automatically every 10 seconds while the processor is idle or handling a slow batch. When a starting replica finds a lock already held, it waits and retries with backoff and jitter for up to 40 seconds without holding a database connection open:
+
+- After a crash, the old replica stops renewing and its lock expires within 30 seconds, so the new replica takes over automatically.
+- If another live replica still holds and renews the lock, the wait ends after 40 seconds and `start()` rejects with an `EmmettError` naming the processor.
+- During a brief database outage, lock acquisition retries within the same window and hands off to `resilience.retryOptions` if the outage lasts longer.
+
+### Reclaim Locks Immediately with `processorInstanceId` {#processor-instance-id}
+
+If each replica has a stable identity, such as `process.env.POD_NAME` in a Kubernetes StatefulSet, pass it as `processorInstanceId`. A lock is always granted immediately to its current owner, so a restarted replica reclaims its lock right away instead of waiting 30 seconds for the old lease to expire:
+
+<<< @/snippets/resilience/resilience.unit.spec.ts#processor-instance-id{3}
+
+Never assign the same `processorInstanceId` to two live processes at once, because the lock treats them as the same owner and lets both write. For rolling deployments where old and new replicas overlap, omit `processorInstanceId` so Emmett generates a unique id per process start.
+
+### Upgrade Safely from Versions Without Lock Renewal {#rolling-upgrade}
+
+Lock expiry is checked using the timeout of the replica trying to take the lock. Earlier Emmett versions defaulted to 300 seconds and did not renew idle locks. During a rolling upgrade from such a version, a new replica with the 30-second default could take a lock from an idle older replica while it is still running.
+
+Set `lock: { timeoutSeconds: 300 }` on your processors during the upgrade (or `lockTimeoutSeconds: 300` when constructing `postgreSQLProcessorLock` or `sqliteProcessorLock` directly), then remove the override once every replica runs a version with lock renewal:
+
+<<< @/snippets/resilience/resilience.unit.spec.ts#rolling-upgrade{3}
+
+## Shut Down the Process in Order {#graceful-shutdown}
+
+Closing a database pool while an HTTP request or consumer batch is still appending fails live work and leaves processor locks held until they expire. When the process receives `SIGTERM` or `SIGINT`, Emmett shuts down in three ordered stages, waiting for each stage to finish before starting the next:
+
+1. `entryPoints`: HTTP servers stop accepting new requests and finish the ones in progress.
 2. `work`: started consumers stop reading, finish the batch in progress, store its checkpoint, release processor locks, and close.
 3. `resources`: event stores close the connection pools or clients they created.
 
-Because `entryPoints` and `work` finish before `resources`, a request or a processor that is still appending gets a working event store, and every processor releases its lock before any pool it uses closes.
+Emmett registers its own components in those stages automatically: `startAPI` in Express.js or Hono and `getApplication` in Fastify register in `entryPoints`, started consumers register in `work`, and event stores with managed pools or clients register in `resources`.
 
-### What Registers Itself {#automatic-shutdown}
+Whenever an event store, consumer, or processor belongs to a lexical scope, declare it with `await using`. All three implement `[Symbol.asyncDispose]`, so they close in reverse order when leaving the scope, even on error. An event store closes every consumer it created before closing its own pool:
 
-Emmett registers its own resources automatically:
+<<< @/snippets/resilience/resilience.unit.spec.ts#await-using{1-2}
 
-- HTTP servers started with `startAPI` in Express.js or Hono, and applications created with `getApplication` in Fastify, register in the `entryPoints` step.
-- Started consumers register in the `work` step and unregister once they close. Processors do not register listeners of their own because only consumers start them.
-- Event stores that manage a connection pool or client register in the `resources` step.
+If you create your own database pools, caches, or external clients outside Emmett, register them once at startup with `onShutdown` so they close in the right stage. Do not call `onShutdown` per request, because each call adds another handler:
 
-Register your own resources with `onShutdown` once at startup, right after you create them. Do not call `onShutdown` per request because each call adds another handler.
+<<< @./../packages/emmett-fastify/src/application.shutdown.int.spec.ts#fastify-graceful-shutdown{6}
 
-<<< @./../packages/emmett-fastify/src/application.shutdown.int.spec.ts#fastify-graceful-shutdown
+After the three stages finish, Node.js still waits if an unregistered client, stray timer, or stuck close handler keeps the event loop alive. Call `exitOnShutdown` once at startup so the process always exits:
 
-### Exit the Process After Shutdown {#exit-on-shutdown}
+<<< @./../packages/emmett-fastify/src/application.shutdown.int.spec.ts#fastify-exit-on-shutdown{1}
 
-After the three steps run, Node.js exits only when nothing keeps the event loop alive. An unregistered client, an open timer, or a close handler that never resolves keeps the process running until the platform kills it. To ensure the process exits in every case, call `exitOnShutdown` once at startup:
+The process exits with code `0` after every stage finishes. It exits with code `1` when a handler fails, when shutdown exceeds `timeoutInMs`, or on a second `SIGTERM` or `SIGINT` while shutdown is already running. Do not call `exitOnShutdown` in tests, because it exits the test runner process.
 
-<<< @./../packages/emmett-fastify/src/application.shutdown.int.spec.ts#fastify-exit-on-shutdown
+## Further Readings {#readings}
 
-The process exits with code `0` after every step finishes. It exits with code `1` when a handler fails, when shutdown takes longer than `timeoutInMs`, or on a second `SIGTERM` or `SIGINT` while shutdown is already running. Do not call `exitOnShutdown` in tests, because it exits the test runner process.
-
-### Scoped Cleanup with `await using` {#await-using}
-
-Event stores, consumers, and processors implement `[Symbol.asyncDispose]`. In short-lived scripts, jobs, and tests, declare them with `await using` so they close automatically in reverse order when leaving the scope, even if an error is thrown:
-
-```typescript
-import { getPostgreSQLEventStore } from '@event-driven-io/emmett-postgresql';
-import { pgEventStoreDriver } from '@event-driven-io/emmett-postgresql/pg';
-
-await using eventStore = getPostgreSQLEventStore({
-  driver: pgEventStoreDriver,
-  connectionString,
-});
-const consumer = eventStore.consumer();
-```
-
-An event store closes the consumers it created before closing its own pool. For a consumer you create directly, declare it with `await using` as well.
-
-## Stop, Close, and Restart Consumers {#consumer-lifecycle}
-
-Everything a consumer does between `start()` and the moment it stops is one run. `stop()` ends the current run while keeping the consumer's connections open so the same consumer can call `start()` again. `close()` ends the current run and disposes the consumer permanently: it closes each processor, closes the message source, runs `hooks.onClose`, and closes any pool or client the consumer created. Calling `start()` on a closing or closed consumer rejects with an `EmmettError`.
-
-Processors split the same way: `stop()` clears the lock renewal timer, aborts an in-flight start, rejects pending `whenProcessed` waits, drops the cached checkpoint, and releases the lock. `close()` runs `stop()`, runs the processor's `onClose` hook, and closes any pool the processor created itself. A processor starts again only after `stop()`, and rejects `start()` with an `EmmettError` after `close()`.
-
-### What a Stop Waits For {#what-stop-waits-for}
-
-Every stop is graceful:
-
-1. The consumer reads no new batch and aborts the handler `context.signal`, so a long handler can stop its work early.
-2. The batch in progress finishes and stores its checkpoint. A wait between batch retries or read retries ends immediately; the batch is handled again on the next `start()`.
-3. Each processor stops and releases its lock.
-4. The consumer runs `hooks.onStop`.
-
-Only then does `stop()` resolve. Concurrent `stop()` and `close()` calls wait for the same run. When `consumer.stop()` and `store.close()` run together, both wait until every processor releases its lock before the store ends its pool.
-
-### Consumer Status {#consumer-status}
-
-Read `consumer.status` to observe where a consumer is in its lifecycle. Status moves one step at a time:
-
-```text
-'uninitialized' -> 'initializing' -> 'stopped' -> 'starting' -> 'running' -> 'stopping' -> 'stopped'
-close():   [running consumer: 'stopping' -> 'stopped' ->] 'closing' -> 'closed'
-```
-
-| Status            | `isRunning`                                      | Meaning                                                                     |
-| ----------------- | ------------------------------------------------ | --------------------------------------------------------------------------- |
-| `'uninitialized'` | `false`                                          | Before the first `init()` or `start()`, or after a failed `init()`.         |
-| `'initializing'`  | `false` during `init()`; `true` during `start()` | `hooks.onInit` and each processor's `init()` are running.                   |
-| `'stopped'`       | `false`                                          | After `init()`, after a stop, or after a run or start ended on its own.     |
-| `'starting'`      | `true`                                           | Resolving start positions and acquiring processor locks.                    |
-| `'running'`       | `true`                                           | Reading and handling batches.                                               |
-| `'stopping'`      | `true`                                           | Finishing the in-flight batch, releasing locks, and running `hooks.onStop`. |
-| `'closing'`       | `false`                                          | Closing processors, source, `hooks.onClose`, and owned pools or clients.    |
-| `'closed'`        | `false`                                          | Disposed; any further `start()` rejects with `EmmettError`.                 |
-
-Use `status` for readiness probes: report healthy or warming up during `'starting'` (for example while waiting for a rolling deploy lock handoff) and alert on `'stopped'`.
-
-### Overlapping Calls and Failed Teardown Steps {#overlapping-calls}
-
-Overlapping lifecycle calls settle according to call order:
-
-- Calling `start()` during a running `stop()` waits for the stop to finish, then starts one new run with fresh locks and start positions. A failed step during that stop does not cancel the waiting `start()`.
-- Calling `start()` while another `start()` is already waiting returns the same promise.
-- Calling `stop()` or `close()` while `start()` is in `'starting'` cancels the start immediately: lock waits abort, locks already acquired are released, `start()` resolves without starting, and `whenStarted()` rejects with an `EmmettError`.
-- Every stop and close step runs even if an earlier step fails (a failed lock release, a throwing `hooks.onStop`, or a throwing `hooks.onClose`). Each failure is recorded on its span and logged as an error. Once all steps finish, the waiting call rejects with that error, or with an `AggregateError` when more than one step failed, while `status` still reaches `'stopped'` or `'closed'`.
-
-### Lifecycle Calls Inside `onStop` and `onClose` {#hooks-rule}
-
-`hooks.onStop`, `hooks.onClose`, and processor `hooks.onClose` run as steps inside a stop or close, and the caller that triggered the stop or close waits for them to complete. Do not await `stop()`, `close()`, or `start()` of the same consumer inside `onStop` or `onClose`, because doing so waits on the stop or close that is currently running.
-
-### Retrying a Failed Start {#retry-failed-start}
-
-A consumer already retries transient startup and read failures automatically using `resilience.retryOptions` (defaulting to `DefaultConsumerReadRetryOptions`), so an application that starts before its database is reachable keeps retrying instead of failing immediately. Use `resilience.retryOptions` to control how many times startup and reads retry instead of restarting the consumer manually inside `hooks.onStop`:
-
-```typescript
-import { DefaultConsumerReadRetryOptions } from '@event-driven-io/emmett';
-import { postgreSQLEventStoreConsumer } from '@event-driven-io/emmett-postgresql';
-import { pgEventStoreDriver } from '@event-driven-io/emmett-postgresql/pg';
-
-const consumer = postgreSQLEventStoreConsumer({
-  driver: pgEventStoreDriver,
-  connectionString,
-  resilience: {
-    retryOptions: {
-      ...DefaultConsumerReadRetryOptions,
-      forever: false,
-      retries: 20,
-    },
-  },
-});
-```
-
-See [Retry a Failed Read of the Store](/guides/error-handling#consumer-resilience) for the full list of transient errors per store.
-
-## Processor Locks and Rolling Deploys {#processor-locks}
-
-PostgreSQL processors acquire a database-backed lock (`postgreSQLProcessorLock`) by default, and SQLite processors support the same lock opt-in (`lock: true` or `lock: { timeoutSeconds }`).
-
-### 30-Second Lock Timeout and Renewal {#lock-timeout}
-
-Both `postgreSQLProcessorLock` and `sqliteProcessorLock` default to a 30-second lock timeout (`timeoutInMs = 30_000`), renewed automatically by the processor every 10 seconds (`renewIntervalInMs = 10_000`) while the processor is idle or handling a long batch.
-
-When a consumer starts and finds a lock already held, each processor retries acquisition with exponential backoff and jitter for one lock timeout plus one renewal interval (40 seconds by default):
-
-- A lock left behind by a crashed instance stops renewing and expires within 30 seconds, so the new instance acquires it automatically.
-- A lock held by a live instance that keeps renewing does not expire, so after 40 seconds `processor.start()` fails with an `EmmettError` naming the processor.
-- Transient database errors during lock acquisition retry within the same 40-second window and stay transient if they outlast it so `resilience.retryOptions` can retry startup; non-transient errors end the wait immediately.
-- Each acquisition attempt runs in its own short transaction, so no database connection is held open while waiting.
-
-::: warning Rolling upgrades from versions without lock renewal
-Lock expiry is evaluated using the timeout of the instance trying to acquire the lock. Versions released before processor lock renewal existed used a 300-second default and did not renew idle locks. During a rolling upgrade from such a version, set `lock: { timeoutSeconds: 300 }` on your processors (or `lockTimeoutSeconds: 300` when constructing `postgreSQLProcessorLock` or `sqliteProcessorLock` directly) until every running instance has been upgraded to a version with lock renewal.
-:::
-
-### Production Setup: Stable `processorInstanceId` {#processor-instance-id}
-
-Set a stable `processorInstanceId` per process in production, such as a Kubernetes StatefulSet pod name or a stable worker identifier:
-
-```typescript
-import { postgreSQLEventStoreConsumer } from '@event-driven-io/emmett-postgresql';
-import { pgEventStoreDriver } from '@event-driven-io/emmett-postgresql/pg';
-
-const consumer = postgreSQLEventStoreConsumer({
-  driver: pgEventStoreDriver,
-  connectionString,
-});
-
-consumer.reactor({
-  processorId: 'order-notifications',
-  processorInstanceId: process.env.POD_NAME,
-  eachMessage: async (event) => {
-    // handle event
-  },
-});
-```
-
-Because a lock is always granted immediately to its current owner, a process restarted with the same `processorInstanceId` after a crash reclaims its lock right away instead of waiting 30 seconds for the previous lease to expire. Never run two live processes with the same `processorInstanceId` at the same time, because the lock treats them as the same owner. When `processorInstanceId` is omitted, Emmett generates a unique id per process start, which is safe for rolling deployments and waits for the lock timeout after a crash.
-
-## See Also {#see-also}
-
-- [Error Handling](/guides/error-handling) - handler retries, consumer read resilience, and Problem Details
+- [Error Handling](/guides/error-handling) - business failures, handler retries, consumer read resilience, and Problem Details
 - [Fastify Integration](/frameworks/fastify) - Fastify entry-point shutdown setup
 - [Express.js Integration](/frameworks/expressjs) - Express server setup and shutdown
 - [Hono Integration](/frameworks/honojs) - Hono server setup and shutdown
