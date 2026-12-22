@@ -571,10 +571,14 @@ void describe('Rebuilding PostgreSQL Projections', () => {
         // When
         const rebuildRun = consumer.start();
         await scheduler.whenPending();
-        await scheduler.advanceBy(24_000);
+
+        clock.advanceBy(24_000);
+        await scheduler.advanceToNext();
+        await scheduler.whenPending();
         assertEqual('starting', consumer.status);
 
-        await scheduler.advanceBy(11_000);
+        clock.advanceBy(2_000);
+        await scheduler.advanceToNext();
         await rebuildRun;
 
         // Then
