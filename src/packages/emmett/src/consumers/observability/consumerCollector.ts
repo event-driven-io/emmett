@@ -176,18 +176,11 @@ export const consumerCollector = (
       start: <T>(
         context: ConsumerLifecycleContext,
         fn: (startScope: ConsumerStartScope) => Promise<T | undefined>,
+        signal?: AbortSignal,
       ): Promise<T | undefined> =>
         lifecycleScope(EmmettSpans.consumer.start, context, async (scope) => {
           const consumerIds = { [A.consumer.id]: context.consumerId };
-          const result = await fn({
-            scope,
-            link: {
-              traceId: scope.context.traceId,
-              spanId: scope.context.spanId,
-            },
-          });
-
-          if (result === undefined) {
+          const markCancelled = (): undefined => {
             scope.setAttributes(
               {
                 ...consumerIds,
@@ -196,7 +189,25 @@ export const consumerCollector = (
               { target: 'currentSpan' },
             );
             return undefined;
+          };
+
+          let result: T | undefined;
+          try {
+            result = await fn({
+              scope,
+              link: {
+                traceId: scope.context.traceId,
+                spanId: scope.context.spanId,
+              },
+            });
+          } catch (error) {
+            if (signal?.aborted && error === signal.reason) {
+              return markCancelled();
+            }
+            throw error;
           }
+
+          if (result === undefined || signal?.aborted) return markCancelled();
 
           scope.setAttributes(
             {

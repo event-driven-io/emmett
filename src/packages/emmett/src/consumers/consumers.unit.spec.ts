@@ -1044,7 +1044,7 @@ void describe('consumer', () => {
     assertEqual(0, lastCheckpointReads);
   });
 
-  void it('stops a processor that failed to initialise exactly once', async () => {
+  void it('leaves a consumer uninitialized without stopping processors when init fails', async () => {
     const { source } = testSource([]);
     const { processor, state } = testProcessor('a');
 
@@ -1061,7 +1061,8 @@ void describe('consumer', () => {
 
     await assertRejects(messageConsumer.start(), failure);
 
-    assertEqual(1, state.stops);
+    assertEqual('uninitialized', messageConsumer.status);
+    assertEqual(0, state.stops);
   });
 
   void it('closes the source and runs the close hook', async () => {
@@ -2128,7 +2129,7 @@ void describe('consumer observability', () => {
     );
   });
 
-  void it('a failing processor init logs nothing but the stopped consumer', async () => {
+  void it('a failing processor init writes nothing to stdout and does not enter start or stop', async () => {
     const failure = new EmmettError('init failed');
     const { processor } = testProcessor('a');
     processor.init = () => Promise.reject(failure);
@@ -2147,51 +2148,13 @@ void describe('consumer observability', () => {
       .when((consumer) => consumer.start().catch((error: unknown) => error))
       .then(({ result: error, spans }) => {
         assertDeepEqual(failure, error);
-        spans.loggedCount(1);
-        spans
-          .hasSingleSpanNamed(S.consumer.start.operation)
-          .hasError(failure)
-          .noLogs();
-        spans
-          .hasSingleSpanNamed(S.consumer.stop.operation)
-          .logged('error', 'emmett.consumer.stop.completed', {
-            attributes: {
-              [A.consumer.id]: 'orders-consumer',
-            },
-          });
+        spans.loggedCount(0);
+        spans.haveSpansNamed(S.consumer.start.operation).hasCount(0);
+        spans.haveSpansNamed(S.consumer.stop.operation).hasCount(0);
       });
     const stdoutCalls = stdout.mock.calls.length;
 
     assertEqual(0, stdoutCalls);
-  });
-
-  void it('combines init and stop failures when cleanup fails after an init failure', async () => {
-    const initFailure = new EmmettError('init failed');
-    const stopFailure = new EmmettError('stop failed');
-    const { processor } = testProcessor('a');
-    processor.init = () => Promise.reject(initFailure);
-    processor.stop = () => Promise.reject(stopFailure);
-
-    await given((config) =>
-      testConsumer({
-        source: testSource([]).source,
-        processors: [processor],
-        observability: config,
-      }),
-    )
-      .when((consumer) => consumer.start().catch((error: unknown) => error))
-      .then(({ result: error, spans }) => {
-        assertTrue(
-          error instanceof AggregateError &&
-            error.errors.length === 2 &&
-            error.errors[0] === initFailure &&
-            error.errors[1] === stopFailure,
-        );
-        spans.hasSingleSpanNamed(S.consumer.start.operation).hasError(error);
-        spans
-          .hasSingleSpanNamed(S.consumer.stop.operation)
-          .hasError(stopFailure);
-      });
   });
 
   void it('a read that will be retried logs a warning with the attempt in its own span', async () => {
@@ -2446,13 +2409,76 @@ void describe('consumer lifecycle pipeline', () => {
   const A = EmmettAttributes;
   const S = EmmettSpans;
 
-  void it('exposes ConsumerStatus as the six lifecycle states', () => {
+  void it('exposes ConsumerStatus as the eight lifecycle states', () => {
     expectTypeOf<ConsumerStatus>().toEqualTypeOf<
-      'stopped' | 'starting' | 'running' | 'stopping' | 'closing' | 'closed'
+      | 'uninitialized'
+      | 'initializing'
+      | 'stopped'
+      | 'starting'
+      | 'running'
+      | 'stopping'
+      | 'closing'
+      | 'closed'
     >();
   });
 
-  void it('reports exact status and isRunning across start, stop, and close including inside hooks', async () => {
+  void it('moves through initializing to stopped on init without calling hooks.onStop', async () => {
+    let initCalls = 0;
+    let stopCalls = 0;
+    const observed: Array<{
+      at: string;
+      status: ConsumerStatus;
+      isRunning: boolean;
+    }> = [];
+
+    await using messageConsumer = testConsumer({
+      source: testSource([]).source,
+      processors: [testProcessor('p0').processor],
+      hooks: {
+        onInit: () => {
+          initCalls++;
+          observed.push({
+            at: 'onInit',
+            status: messageConsumer.status,
+            isRunning: messageConsumer.isRunning,
+          });
+          return Promise.resolve();
+        },
+        onStop: () => {
+          stopCalls++;
+          return Promise.resolve();
+        },
+      },
+    });
+
+    observed.push({
+      at: 'initial',
+      status: messageConsumer.status,
+      isRunning: messageConsumer.isRunning,
+    });
+
+    await messageConsumer.init();
+    await messageConsumer.init();
+
+    observed.push({
+      at: 'afterInit',
+      status: messageConsumer.status,
+      isRunning: messageConsumer.isRunning,
+    });
+
+    assertEqual(1, initCalls);
+    assertEqual(0, stopCalls);
+    assertDeepEqual(
+      [
+        { at: 'initial', status: 'uninitialized', isRunning: false },
+        { at: 'onInit', status: 'initializing', isRunning: false },
+        { at: 'afterInit', status: 'stopped', isRunning: false },
+      ],
+      observed,
+    );
+  });
+
+  void it('reports exact status and isRunning across init, start, stop, and close including inside hooks', async () => {
     const scheduler = Scheduler.fixed();
     const startEntered = asyncAwaiter<void>();
     const releaseStart = asyncAwaiter<void>();
@@ -2493,6 +2519,14 @@ void describe('consumer lifecycle pipeline', () => {
         }),
       ],
       hooks: {
+        onInit: () => {
+          observed.push({
+            at: 'onInit',
+            status: messageConsumer.status,
+            isRunning: messageConsumer.isRunning,
+          });
+          return Promise.resolve();
+        },
         onStop: () => {
           observed.push({
             at: 'onStop',
@@ -2567,12 +2601,13 @@ void describe('consumer lifecycle pipeline', () => {
 
     assertDeepEqual(
       [
-        { at: 'initial', status: 'stopped', isRunning: false },
+        { at: 'initial', status: 'uninitialized', isRunning: false },
+        { at: 'onInit', status: 'initializing', isRunning: false },
         { at: 'onStart', status: 'starting', isRunning: true },
         { at: 'starting', status: 'starting', isRunning: true },
         { at: 'running', status: 'running', isRunning: true },
         { at: 'afterCloseCall', status: 'stopping', isRunning: true },
-        { at: 'onStop', status: 'stopped', isRunning: false },
+        { at: 'onStop', status: 'stopping', isRunning: true },
         { at: 'onClose', status: 'closing', isRunning: false },
         { at: 'afterCloseResolved', status: 'closed', isRunning: false },
       ],
@@ -3045,7 +3080,7 @@ void describe('consumer lifecycle pipeline', () => {
     assertDeepEqual(
       [
         { at: 'duringStop', status: 'stopping', isRunning: true },
-        { at: 'onStop', status: 'stopped', isRunning: false },
+        { at: 'onStop', status: 'stopping', isRunning: true },
         { at: 'secondOnStart', status: 'starting', isRunning: true },
         { at: 'secondRunning', status: 'running', isRunning: true },
       ],
@@ -3055,7 +3090,7 @@ void describe('consumer lifecycle pipeline', () => {
       (span) => span.name === S.consumer.start.operation,
     );
     assertDeepEqual(
-      ['started', 'started', 'already_running'],
+      ['started', 'already_running', 'started'],
       startSpans.map((span) => span.attributes[A.consumer.start.result]),
     );
     assertThatSpans(tracer.spans)
@@ -3239,7 +3274,7 @@ void describe('consumer lifecycle pipeline', () => {
       });
   });
 
-  void it('cancels a start waiting on an earlier stop when close is called and records cancelled on the start span', async () => {
+  void it('cancels a start waiting on an earlier stop when close is called without opening a second start span', async () => {
     const scheduler = Scheduler.fixed();
     const batchEntered = asyncAwaiter<void>();
     const releaseBatch = asyncAwaiter<void>();
@@ -3309,15 +3344,11 @@ void describe('consumer lifecycle pipeline', () => {
         assertEqual('closed', result.status);
         assertTrue(result.startedError instanceof EmmettError);
         assertTrue(result.afterCloseError instanceof EmmettError);
-        spans
-          .hasSingleSpanNamed(S.consumer.start.operation, {
-            attributes: { [A.consumer.start.result]: 'cancelled' },
-          })
-          .hasNoError();
+        spans.haveSpansNamed(S.consumer.start.operation).hasCount(1);
       });
   });
 
-  void it('moves through stopping, stopped, closing, and closed when close cancels a lock-waiting start', async () => {
+  void it('moves through stopping, closing, and closed when close cancels a lock-waiting start', async () => {
     const clock = Clock.fixed();
     const scheduler = Scheduler.fixed();
     const lockWaiting = asyncAwaiter<void>();
@@ -3397,7 +3428,7 @@ void describe('consumer lifecycle pipeline', () => {
       [
         { at: 'waiting', status: 'starting' },
         { at: 'p1Release', status: 'stopping' },
-        { at: 'onStop', status: 'stopped' },
+        { at: 'onStop', status: 'stopping' },
         { at: 'onClose', status: 'closing' },
         { at: 'closed', status: 'closed' },
       ],
@@ -3757,7 +3788,7 @@ void describe('consumer lifecycle pipeline', () => {
     );
 
     assertEqual('stopped', allFailConsumer.status);
-    assertDeepEqual([{ status: 'stopped', isRunning: false }], onStopObserved);
+    assertDeepEqual([{ status: 'stopping', isRunning: true }], onStopObserved);
   });
 
   void it('keeps a started processor running without releasing its lock when a sibling fails to start', async () => {
@@ -3830,7 +3861,7 @@ void describe('consumer lifecycle pipeline', () => {
     assertFalse(p0LockHeld);
   });
 
-  void it('runs onStop once with stopped status and releases locks when the only processor returns STOP', async () => {
+  void it('runs onStop once during stopping and releases locks when the only processor returns STOP', async () => {
     const scheduler = Scheduler.fixed();
     const stopResults: Array<{ status: ConsumerStatus; isRunning: boolean }> =
       [];
@@ -3872,10 +3903,10 @@ void describe('consumer lifecycle pipeline', () => {
     await scheduler.advanceUntil(stopConsumer.start());
 
     assertFalse(lockHeld);
-    assertDeepEqual([{ status: 'stopped', isRunning: false }], stopResults);
+    assertDeepEqual([{ status: 'stopping', isRunning: true }], stopResults);
   });
 
-  void it('runs onStop once with stopped status and releases locks when stopWhen completes', async () => {
+  void it('runs onStop once during stopping and releases locks when stopWhen completes', async () => {
     const scheduler = Scheduler.fixed();
     const stopWhenResults: Array<{
       status: ConsumerStatus;
@@ -3925,10 +3956,10 @@ void describe('consumer lifecycle pipeline', () => {
 
     assertDeepEqual(['1', '2'], handled);
     assertFalse(lockHeld);
-    assertDeepEqual([{ status: 'stopped', isRunning: false }], stopWhenResults);
+    assertDeepEqual([{ status: 'stopping', isRunning: true }], stopWhenResults);
   });
 
-  void it('runs onStop once with stopped status when the only processor loses its lock on renewal', async () => {
+  void it('runs onStop once during stopping when the only processor loses its lock on renewal', async () => {
     const scheduler = Scheduler.fixed();
     const clock = Clock.fixed();
     const takeoverResults: Array<{
@@ -3974,7 +4005,7 @@ void describe('consumer lifecycle pipeline', () => {
     await takeoverConsumer.whenStarted();
     await scheduler.advanceUntil(takeoverRun);
 
-    assertDeepEqual([{ status: 'stopped', isRunning: false }], takeoverResults);
+    assertDeepEqual([{ status: 'stopping', isRunning: true }], takeoverResults);
   });
 
   void it('runs processor and consumer onClose hooks and rejects close with E when hooks.onStop throws E', async () => {

@@ -51,16 +51,22 @@ import {
   consumerCollector,
   consumerObservability,
   type ConsumerObservabilityConfig,
-  type ConsumerStartScope,
 } from './observability';
 
 /**
  * Lifecycle status of a {@link MessageConsumer}, moving one step at a time:
- * `'stopped' -> 'starting' -> 'running' -> 'stopping' -> 'stopped'`, and
- * `'closing' -> 'closed'` on `close()`.
+ * `'uninitialized' -> 'initializing' -> 'stopped' -> 'starting' -> 'running' -> 'stopping' -> 'stopped'`,
+ * and `'closing' -> 'closed'` on `close()`.
  */
 export type ConsumerStatus =
-  'stopped' | 'starting' | 'running' | 'stopping' | 'closing' | 'closed';
+  | 'uninitialized'
+  | 'initializing'
+  | 'stopped'
+  | 'starting'
+  | 'running'
+  | 'stopping'
+  | 'closing'
+  | 'closed';
 
 /**
  * Condition that makes a running consumer stop on its own. Either key stops it
@@ -199,9 +205,9 @@ export type ConsumerHooks = {
    */
   onInit?: () => Promise<void>;
   /**
-   * Called each time a run stops, once processors have stopped and released
-   * their locks and `status` is `'stopped'`. Do not await `stop()`, `close()`,
-   * or `start()` of the same consumer inside this hook.
+   * Called each time a run stops, during `'stopping'` after processors have
+   * stopped and released their locks. Do not await `stop()`, `close()`, or
+   * `start()` of the same consumer inside this hook.
    */
   onStop?: () => Promise<void>;
   /**
@@ -347,8 +353,6 @@ export const consumer = <
     (handler) =>
       scope((context) => handler({ ...context, observabilityScope }));
 
-  let isInitialized = false;
-
   const register: RegisterMessageProcessor<ConsumerMessageType> = (
     processor,
   ) => {
@@ -412,21 +416,12 @@ export const consumer = <
 
   let startLink: SpanLink | undefined;
 
-  const initConsumer = (
-    observabilityScope?: ObservabilityScope,
-  ): Promise<void> => {
-    if (isInitialized) return Promise.resolve();
-
-    return (
-      observabilityScope ? withObservabilityScope(observabilityScope) : scope
-    )(async (context) => {
+  const initConsumer = (): Promise<void> =>
+    scope(async (context) => {
       if (hooks?.onInit) await hooks.onInit();
 
       for (const processor of processors) await processor.init(context);
-
-      isInitialized = true;
     });
-  };
 
   const observeLag = (): ObservableGauge[] => {
     const { countMessagesBetween } = source;
@@ -474,24 +469,26 @@ export const consumer = <
     });
   };
 
-  const startConsumer = async (
-    startScope: ConsumerStartScope,
+  const startConsumer = (
     signal: AbortSignal,
-  ): Promise<ConsumerStartPositions> => {
-    startLink = startScope.link;
+  ): Promise<ConsumerStartPositions | undefined> =>
+    collector.lifecycle.start(
+      lifecycleContext(),
+      (startScope) => {
+        startLink = startScope.link;
 
-    await initConsumer(startScope.scope);
-
-    return ConsumerStartPositions.resolve({
-      processors,
-      handlerContext: {},
-      scope: (handler) =>
-        withObservabilityScope(startScope.scope)((context) =>
-          handler({ ...context, signal }),
-        ),
-      readLastMessageCheckpoint: () => source.readLastMessageCheckpoint(),
-    });
-  };
+        return ConsumerStartPositions.resolve({
+          processors,
+          handlerContext: {},
+          scope: (handler) =>
+            withObservabilityScope(startScope.scope)((context) =>
+              handler({ ...context, signal }),
+            ),
+          readLastMessageCheckpoint: () => source.readLastMessageCheckpoint(),
+        });
+      },
+      signal,
+    );
 
   const handleBatch = (
     startPositions: ConsumerStartPositions,
@@ -588,20 +585,24 @@ export const consumer = <
   };
 
   const stopConsumer = (failure?: unknown): Promise<void> =>
-    collector.lifecycle.stop(
-      lifecycleContext(),
-      (stopScope) => stopProcessors(stopScope),
-      {
-        startLink,
-        failure,
-      },
+    runSteps(
+      [
+        () =>
+          collector.lifecycle.stop(
+            lifecycleContext(),
+            (stopScope) => stopProcessors(stopScope),
+            {
+              startLink,
+              failure,
+            },
+          ),
+        () =>
+          hooks?.onStop
+            ? collector.lifecycle.onStop(lifecycleContext(), hooks.onStop)
+            : undefined,
+      ],
+      'Failed to stop consumer',
     );
-
-  const onConsumerStopped = async (): Promise<void> => {
-    if (hooks?.onStop) {
-      await collector.lifecycle.onStop(lifecycleContext(), hooks.onStop);
-    }
-  };
 
   const closeConsumer = (): Promise<void> =>
     collector.lifecycle.close(
@@ -627,8 +628,7 @@ export const consumer = <
       }
       return undefined;
     },
-    traceStart: (runStart) =>
-      collector.lifecycle.start(lifecycleContext(), runStart),
+    init: initConsumer,
     start: startConsumer,
     run: consumeBatches,
     onRunning: () => {
@@ -638,7 +638,6 @@ export const consumer = <
       };
     },
     stop: stopConsumer,
-    onStopped: onConsumerStopped,
     close: closeConsumer,
     onAlreadyRunning: () =>
       collector.lifecycle.recordAlreadyRunning(lifecycleContext()),
@@ -669,7 +668,7 @@ export const consumer = <
         processors.map((p) => p.whenProcessed(position, waitOptions)),
       ).then(() => undefined),
     whenCaughtUp,
-    init: () => initConsumer(),
+    init: () => lifecycle.init(),
     reactor: withMessageProcessorFactory(
       register,
       options.reactorFactory,
@@ -693,22 +692,14 @@ export const consumer = <
 
 const consumerLifecycle = (options: {
   canStart: () => Error | undefined;
-  traceStart: (
-    runStart: (
-      startScope: ConsumerStartScope,
-    ) => Promise<ConsumerStartPositions | undefined>,
-  ) => Promise<ConsumerStartPositions | undefined>;
-  start: (
-    startScope: ConsumerStartScope,
-    signal: AbortSignal,
-  ) => Promise<ConsumerStartPositions>;
+  init: () => Promise<void>;
+  start: (signal: AbortSignal) => Promise<ConsumerStartPositions | undefined>;
   run: (
     positions: ConsumerStartPositions,
     signal: AbortSignal,
   ) => Promise<void>;
   onRunning: () => () => void;
   stop: (failure?: unknown) => Promise<void>;
-  onStopped: () => Promise<void>;
   close: () => Promise<void>;
   onAlreadyRunning: () => void;
 }) => {
@@ -717,6 +708,8 @@ const consumerLifecycle = (options: {
   let activeLoop: Promise<void> | undefined;
   let runFailure: unknown;
   let stopListeningForShutdown: (() => void) | undefined;
+
+  const init = (): Promise<void> => machine.send('init');
 
   const stop = (): Promise<void> => {
     running = undefined;
@@ -730,23 +723,40 @@ const consumerLifecycle = (options: {
 
   const machine = stateMachine<
     ConsumerStatus,
-    'start' | 'stop' | 'close',
-    ConsumerStartScope | undefined
+    'init' | 'start' | 'stop' | 'close'
   >({
-    initial: 'stopped',
+    initial: 'uninitialized',
     states: {
+      uninitialized: {
+        on: {
+          init: 'initializing',
+          start: ['initializing', 'starting'],
+          stop: 'uninitialized',
+          close: 'closing',
+        },
+      },
+      initializing: {
+        run: () => options.init(),
+        then: 'stopped',
+        catch: 'uninitialized',
+        on: { stop: 'uninitialized', close: 'closing' },
+      },
       stopped: {
-        run: () => options.onStopped(),
-        on: { start: 'starting', stop: 'stopped', close: 'closing' },
+        on: {
+          init: 'stopped',
+          start: 'starting',
+          stop: 'stopped',
+          close: 'closing',
+        },
       },
       starting: {
         onEnter: () => {
           stopListeningForShutdown ??= onShutdown(close);
         },
-        run: async (startScope, signal) => {
+        run: async (_payload, signal) => {
           runFailure = undefined;
           try {
-            return await options.start(startScope!, signal);
+            return await options.start(signal);
           } catch (error) {
             runFailure = error;
             throw error;
@@ -759,6 +769,7 @@ const consumerLifecycle = (options: {
       running: {
         onEnter: () => options.onRunning(),
         on: {
+          init: 'running',
           start: 'running',
           stop: 'stopping',
           close: ['stopping', 'closing'],
@@ -792,22 +803,22 @@ const consumerLifecycle = (options: {
     machine
       .when(
         (status) =>
-          status === 'stopped' || status === 'closing' || status === 'closed',
+          status === 'uninitialized' ||
+          status === 'stopped' ||
+          status === 'closing' ||
+          status === 'closed',
       )
       .then(() => undefined);
 
   const runConsumer = async (
     runStarted: ReturnType<typeof asyncAwaiter<void>>,
   ): Promise<void> => {
-    let positions: ConsumerStartPositions | undefined;
-    try {
-      positions = await options.traceStart((startScope) =>
-        machine.send<ConsumerStartPositions | undefined>('start', startScope),
-      );
-    } catch (error) {
-      runStarted.reject(error);
-      throw error;
-    }
+    const positions = await machine
+      .send<ConsumerStartPositions | undefined>('start')
+      .catch((error: unknown) => {
+        runStarted.reject(error);
+        throw error;
+      });
 
     if (positions === undefined) {
       runStarted.reject(
@@ -823,7 +834,6 @@ const consumerLifecycle = (options: {
         throw error;
       }),
     );
-    void activeLoop?.catch(() => {});
     runStarted.resolve();
 
     await runSteps(
@@ -877,6 +887,7 @@ const consumerLifecycle = (options: {
       );
     },
     whenStarted: (): Promise<void> => started.wait,
+    init,
     start,
     stop,
     close,
