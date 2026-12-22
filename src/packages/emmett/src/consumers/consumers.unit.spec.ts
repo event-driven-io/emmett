@@ -2602,7 +2602,7 @@ void describe('consumer lifecycle pipeline', () => {
     assertDeepEqual(
       [
         { at: 'initial', status: 'uninitialized', isRunning: false },
-        { at: 'onInit', status: 'initializing', isRunning: false },
+        { at: 'onInit', status: 'initializing', isRunning: true },
         { at: 'onStart', status: 'starting', isRunning: true },
         { at: 'starting', status: 'starting', isRunning: true },
         { at: 'running', status: 'running', isRunning: true },

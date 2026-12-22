@@ -135,6 +135,8 @@ void describe('EventStoreDB event store consumer', () => {
       consumer.start().catch(() => assertFails());
 
       assertTrue(consumer.isRunning);
+      await consumer.whenStarted();
+      assertTrue(consumer.isRunning);
     });
 
     void it('fails to start after the configured retries if connection string targets not existing EventStoreDB database', async () => {

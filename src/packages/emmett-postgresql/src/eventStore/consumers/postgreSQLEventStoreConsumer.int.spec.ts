@@ -160,6 +160,8 @@ void describe('PostgreSQL event store consumer', () => {
       consumer.start().catch(() => assertFails());
 
       assertTrue(consumer.isRunning);
+      await consumer.whenStarted();
+      assertTrue(consumer.isRunning);
     });
 
     void it(
