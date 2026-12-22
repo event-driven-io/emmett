@@ -7,6 +7,7 @@ import type {
   RecordedMessage,
 } from '../typing';
 import type { MaybePromise } from '../utils';
+import { combineErrors } from '../utils/lifecycle/closeable';
 import { getCheckpoint, ProcessorCheckpoint } from './checkpoints';
 import {
   CurrentMessageProcessorPosition,
@@ -120,21 +121,37 @@ export const ConsumerStartPositions = {
 
     const inScope =
       scope ??
-      ((
+      (<Result>(
         handler: (
           context: PartialHandlerContext<HandlerContext>,
-        ) => Promise<void>,
+        ) => Promise<Result>,
       ) => handler(handlerOptions));
 
-    await inScope((context) =>
-      Promise.all(
+    const results = await inScope((context) =>
+      Promise.allSettled(
         processors.map(async (o) => {
           const position = await o.start(context);
 
-          positions.set(o.id, position);
+          if (position !== undefined) positions.set(o.id, position);
+          return position;
         }),
-      ).then(() => undefined),
+      ),
     );
+
+    const errors = results
+      .filter(
+        (result): result is PromiseRejectedResult =>
+          result.status === 'rejected',
+      )
+      .map((result): unknown => result.reason);
+
+    const hasStarted = results.some(
+      (result) => result.status === 'fulfilled' && result.value !== undefined,
+    );
+
+    if (!hasStarted && errors.length > 0) {
+      throw combineErrors(errors, 'Failed to start processors')!;
+    }
 
     const endProcessorIds = positions.with('END');
 

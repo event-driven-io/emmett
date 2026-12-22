@@ -2,8 +2,12 @@ import { noopScope, type ObservabilityScope } from '@event-driven-io/almanac';
 import type { EmmettError } from '../errors';
 import { upcastRecordedMessage } from '../eventStore';
 import { withCheckpointBehaviours } from '../eventStore/eventStoreBehaviour';
-import { EmmettAttributes, EmmettSpans } from '../observability';
-import { asyncRetryResult } from '../resiliency';
+import {
+  EmmettAttributes,
+  EmmettSpans,
+  type WithObservabilityScope,
+} from '../observability';
+import { asyncRetry, asyncRetryResult } from '../resiliency';
 import { stateMachine } from '../taskProcessing/stateMachine';
 import {
   DefaultMessageHandlerRetryOptions,
@@ -224,52 +228,66 @@ export const reactor = <
     }
   };
 
+  const readStartCheckpoint = (
+    startOptions: WithObservabilityScope<PartialHandlerContext<HandlerContext>>,
+    signal: AbortSignal,
+  ): Promise<ProcessorCheckpoint | null> =>
+    asyncRetry(
+      () =>
+        processingScope(
+          (context) =>
+            readCheckpoint(context.observabilityScope, context, startOptions),
+          startOptions,
+        ),
+      DefaultMessageHandlerRetryOptions,
+      { clock, scheduler, signal },
+    );
+
   const startProcessor = (
     callerOptions: PartialHandlerContext<HandlerContext>,
     signal: AbortSignal,
   ): Promise<CurrentMessageProcessorPosition | undefined> =>
-    collector.lifecycle.start(async (startScope) => {
-      const startOptions = {
-        ...callerOptions,
-        signal,
-        observabilityScope: startScope,
-      };
+    collector.lifecycle.start(
+      async (startScope) => {
+        const startOptions = {
+          ...callerOptions,
+          signal,
+          observabilityScope: startScope,
+        };
 
-      const lockResult = await lockLease.acquire(startScope, startOptions);
-      if (lockResult.type === 'CANCELLED') return undefined;
-      if (lockResult.type === 'FAILED') throw lockResult.error;
+        const lockResult = await lockLease.acquire(startScope, startOptions);
+        if (lockResult.type === 'CANCELLED') return undefined;
+        if (lockResult.type === 'FAILED') throw lockResult.error;
 
-      const persisted = await processingScope(async (context) => {
         if (hooks.onStart) {
-          await collector.hook(
-            context.observabilityScope,
-            'onStart',
-            (hookScope) =>
-              hooks.onStart!({
-                ...context,
-                signal,
-                observabilityScope: hookScope,
-              }),
+          await processingScope(
+            (context) =>
+              collector.hook(
+                context.observabilityScope,
+                'onStart',
+                (hookScope) =>
+                  hooks.onStart!({
+                    ...context,
+                    signal,
+                    observabilityScope: hookScope,
+                  }),
+              ),
+            startOptions,
           );
-          if (signal.aborted) return undefined;
         }
 
-        return readCheckpoint(
-          context.observabilityScope,
-          context,
-          startOptions,
-        );
-      }, startOptions);
+        const persisted = await readStartCheckpoint(startOptions, signal);
 
-      if (persisted === undefined || signal.aborted) return undefined;
+        const position = resolveStartPosition(persisted, startFrom);
+        lastHandledCheckpoint =
+          typeof position === 'string' ? null : position.lastCheckpoint;
+        lastHandledAt = undefined;
 
-      const position = resolveStartPosition(persisted, startFrom);
-      lastHandledCheckpoint =
-        typeof position === 'string' ? null : position.lastCheckpoint;
-      lastHandledAt = undefined;
-
-      return position;
-    }, callerOptions.observabilityScope);
+        return position;
+      },
+      callerOptions.observabilityScope,
+      signal,
+    );
 
   const stopProcessor = (stopOptions: PartialHandlerContext<HandlerContext>) =>
     collector.lifecycle.stop(async (stopScope) => {

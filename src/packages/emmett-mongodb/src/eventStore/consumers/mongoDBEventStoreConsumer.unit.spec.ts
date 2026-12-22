@@ -11,6 +11,7 @@ import {
   ProcessorCheckpoint,
   TransientError,
   type Event,
+  type EventStoreBehaviour,
   type MessageSource,
   type RecordedMessage,
   type WorkflowOptions,
@@ -327,25 +328,31 @@ void describe('mongoDB event store consumer created by the event store', () => {
       clock: { now: () => storeNow },
     });
 
-    const failingInitProcessor = (onInit: () => void) =>
-      inMemoryReactor<NumberRecorded>({
-        processorId: uuid(),
-        eachMessage: () => {},
-        hooks: {
-          onInit: () => {
-            onInit();
-            return Promise.reject(failure);
-          },
+    const failingRead = (onRead: () => void): EventStoreBehaviour => ({
+      decorateSource: (source) => ({
+        ...source,
+        read: async function* () {
+          onRead();
+          await Promise.resolve();
+          yield* [];
+          throw failure;
         },
-      });
+      }),
+    });
 
     let inheritedAttempts = 0;
     const inheritedConsumer = eventStore.consumer({
       pulling: fastPolling,
       clock: undefined,
-      processors: [
-        failingInitProcessor(() => {
+      behaviours: [
+        failingRead(() => {
           inheritedAttempts++;
+        }),
+      ],
+      processors: [
+        inMemoryReactor<NumberRecorded>({
+          processorId: uuid(),
+          eachMessage: () => {},
         }),
       ],
       resilience: {
@@ -369,9 +376,15 @@ void describe('mongoDB event store consumer created by the event store', () => {
     const overrideConsumer = eventStore.consumer({
       pulling: fastPolling,
       clock: { now: () => overrideNow },
-      processors: [
-        failingInitProcessor(() => {
+      behaviours: [
+        failingRead(() => {
           overrideAttempts++;
+        }),
+      ],
+      processors: [
+        inMemoryReactor<NumberRecorded>({
+          processorId: uuid(),
+          eachMessage: () => {},
         }),
       ],
       resilience: {

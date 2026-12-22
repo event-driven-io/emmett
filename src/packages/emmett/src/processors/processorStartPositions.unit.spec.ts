@@ -1,5 +1,5 @@
 import { describe, it } from 'vitest';
-import { assertDeepEqual } from '../testing';
+import { assertDeepEqual, assertRejects } from '../testing';
 import type {
   AnyMessage,
   MessageHandlerContext,
@@ -166,6 +166,74 @@ void describe('processorStartPositions', () => {
           lastCheckpoint,
         },
         startPositions.earliestPosition,
+      );
+    });
+
+    void it('starts surviving processors and zips their positions when a sibling fails to start', async () => {
+      const surviving = {
+        lastCheckpoint: bigIntProcessorCheckpoint(4n),
+      };
+      const failing = {
+        id: 'failing',
+        start: () => Promise.reject(new Error('lock failed')),
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as MessageProcessor<AnyMessage, any, MessageHandlerContext>;
+
+      const startPositions = await ConsumerStartPositions.resolve<
+        AnyMessage,
+        MessageHandlerContext
+      >({
+        handlerContext: {},
+        processors: [processor('ok', surviving), failing],
+        readLastMessageCheckpoint: () => Promise.resolve(null),
+      });
+
+      assertDeepEqual(surviving, startPositions.earliestPosition);
+      assertDeepEqual(
+        [messageAt(5n)],
+        startPositions.afterStartPosition('ok', [messageAt(4n), messageAt(5n)]),
+      );
+    });
+
+    void it('rejects with the error when the only processor fails to start', async () => {
+      const failure = new Error('start failed');
+      const failing = {
+        id: 'failing',
+        start: () => Promise.reject(failure),
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as MessageProcessor<AnyMessage, any, MessageHandlerContext>;
+
+      await assertRejects(
+        ConsumerStartPositions.resolve<AnyMessage, MessageHandlerContext>({
+          handlerContext: {},
+          processors: [failing],
+          readLastMessageCheckpoint: () => Promise.resolve(null),
+        }),
+        failure,
+      );
+    });
+
+    void it('rejects with an AggregateError when every processor fails to start', async () => {
+      const first = new Error('first failed');
+      const second = new Error('second failed');
+      const makeFailing = (id: string, error: Error) =>
+        ({
+          id,
+          start: () => Promise.reject(error),
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        }) as MessageProcessor<AnyMessage, any, MessageHandlerContext>;
+
+      await assertRejects(
+        ConsumerStartPositions.resolve<AnyMessage, MessageHandlerContext>({
+          handlerContext: {},
+          processors: [makeFailing('a', first), makeFailing('b', second)],
+          readLastMessageCheckpoint: () => Promise.resolve(null),
+        }),
+        (error: unknown) =>
+          error instanceof AggregateError &&
+          error.errors.length === 2 &&
+          error.errors[0] === first &&
+          error.errors[1] === second,
       );
     });
   });

@@ -2402,6 +2402,66 @@ void describe('Processors', () => {
       assertEqual(1, reads);
     });
 
+    void it('retries transient checkpoint read errors during start and stops waiting when stopped', async () => {
+      const scheduler = Scheduler.fixed();
+      let reads = 0;
+      const storedCheckpoint = bigIntProcessorCheckpoint(7n);
+      const checkpoints: Checkpointer<
+        TestEvent,
+        ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
+      > = {
+        read: () => {
+          reads++;
+          if (reads < 3) return Promise.reject(new TransientError('db blip'));
+          return Promise.resolve({ lastCheckpoint: storedCheckpoint });
+        },
+        store: () => Promise.resolve({ success: true, newCheckpoint: null }),
+        reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
+      };
+
+      await using processor = reactor({
+        processorId: uuid(),
+        checkpoints,
+        scheduler,
+        eachMessage: () => Promise.resolve(),
+      });
+
+      const position = await scheduler.advanceUntil(processor.start({}));
+
+      assertEqual(3, reads);
+      assertDeepEqual({ lastCheckpoint: storedCheckpoint }, position);
+
+      let blockedReads = 0;
+      const firstFailed = asyncAwaiter<void>();
+      const failingCheckpoints: Checkpointer<
+        TestEvent,
+        ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
+      > = {
+        read: () => {
+          blockedReads++;
+          firstFailed.resolve();
+          return Promise.reject(new TransientError('db down'));
+        },
+        store: () => Promise.resolve({ success: true, newCheckpoint: null }),
+        reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
+      };
+
+      await using cancellingProcessor = reactor({
+        processorId: uuid(),
+        checkpoints: failingCheckpoints,
+        scheduler,
+        eachMessage: () => Promise.resolve(),
+      });
+
+      const starting = cancellingProcessor.start({});
+      await firstFailed.wait;
+
+      await cancellingProcessor.stop();
+
+      assertEqual(undefined, await starting);
+      assertEqual(1, blockedReads);
+    });
+
     void it('handles only messages after the resolved checkpoint', async () => {
       // Given
       const processorId = uuid();
