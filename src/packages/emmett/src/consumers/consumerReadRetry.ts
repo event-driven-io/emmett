@@ -13,6 +13,10 @@ import type {
   MessageSourceMessage,
   MessageSourceTracePoll,
 } from './messageSources/messageSource';
+import type {
+  MessageSourceCollector,
+  MessageSourceReadTrace,
+} from './messageSources/observability';
 
 export type MessageConsumerResilienceOptions = {
   retryOptions?: AsyncRetryOptions;
@@ -55,9 +59,13 @@ export async function* readWithRetry<
     tracePoll?: MessageSourceTracePoll;
     onReadStarted?: (read: { from: CurrentMessageProcessorPosition }) => void;
     onReadEnded?: (read: ConsumerReadEnded) => void;
+    collector?: MessageSourceCollector;
   },
 ): AsyncGenerator<MessageSourceMessage<MessageType, MessageMetadataType>> {
-  const { batchSize, signal, tracePoll, onReadStarted, onReadEnded } = options;
+  const { batchSize, signal, collector, onReadStarted, onReadEnded } = options;
+  const tracePoll: MessageSourceTracePoll | undefined =
+    options.tracePoll ??
+    (collector ? (fetch) => collector.tracePoll(fetch) : undefined);
   const retryOptions = options.retryOptions ?? DefaultConsumerReadRetryOptions;
   const shouldRetryError = retryOptions.shouldRetryError ?? (() => true);
   const retry = retryPolicy(
@@ -66,6 +74,7 @@ export async function* readWithRetry<
       onRetry: (error, attempt) => {
         retryOptions.onRetry?.(error, attempt);
         options.onRetry?.(error, attempt);
+        collector?.logReadRetry(error, attempt);
       },
     },
     { signal, clock: options.clock, scheduler: options.scheduler },
@@ -77,6 +86,9 @@ export async function* readWithRetry<
     let messages = 0;
     let end: ConsumerReadEnd = 'stopped';
     let failure: unknown;
+    const readTrace: MessageSourceReadTrace | undefined = collector?.traceRead(
+      typeof readFrom === 'string' ? readFrom : readFrom.lastCheckpoint,
+    );
 
     onReadStarted?.({ from: readFrom });
     try {
@@ -102,12 +114,14 @@ export async function* readWithRetry<
       end = 'failed';
       failure = error;
     } finally {
-      onReadEnded?.({
+      const summary = {
         from: readFrom,
         end,
         messages,
         error: failure,
-      });
+      };
+      readTrace?.end(summary);
+      onReadEnded?.(summary);
     }
 
     if (!shouldRetryError(failure)) throw failure;

@@ -2187,9 +2187,7 @@ void describe('consumer observability', () => {
             error.errors[0] === initFailure &&
             error.errors[1] === stopFailure,
         );
-        spans
-          .hasSingleSpanNamed(S.consumer.start.operation)
-          .hasError(initFailure);
+        spans.hasSingleSpanNamed(S.consumer.start.operation).hasError(error);
         spans
           .hasSingleSpanNamed(S.consumer.stop.operation)
           .hasError(stopFailure);
@@ -3057,7 +3055,7 @@ void describe('consumer lifecycle pipeline', () => {
       (span) => span.name === S.consumer.start.operation,
     );
     assertDeepEqual(
-      ['started', 'already_running', 'started'],
+      ['started', 'started', 'already_running'],
       startSpans.map((span) => span.attributes[A.consumer.start.result]),
     );
     assertThatSpans(tracer.spans)

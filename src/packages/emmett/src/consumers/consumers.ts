@@ -42,6 +42,7 @@ import type {
   MessageSource,
   MessageSourceMessage,
 } from './messageSources/messageSource';
+import { messageSourceCollector } from './messageSources/observability';
 import {
   readWithRetry,
   type MessageConsumerResilienceOptions,
@@ -50,7 +51,7 @@ import {
   consumerCollector,
   consumerObservability,
   type ConsumerObservabilityConfig,
-  type ConsumerReadTrace,
+  type ConsumerStartScope,
 } from './observability';
 
 /**
@@ -327,7 +328,13 @@ export const consumer = <
       : undefined;
 
   const consumerId = options.consumerId ?? uuid();
-  const collector = consumerCollector(consumerObservability(options));
+  const resolvedObservability = consumerObservability(options);
+  const collector = consumerCollector(resolvedObservability);
+  const sourceCollector = messageSourceCollector(resolvedObservability, {
+    consumerId,
+    messageSource,
+    processorCount: () => processors.filter((p) => p.isActive).length,
+  });
   const lifecycleContext = () => ({
     consumerId,
     processorCount: processors.length,
@@ -407,18 +414,19 @@ export const consumer = <
 
   const initConsumer = (
     observabilityScope?: ObservabilityScope,
-  ): Promise<void> =>
-    (observabilityScope ? withObservabilityScope(observabilityScope) : scope)(
-      async (context) => {
-        if (isInitialized) return;
+  ): Promise<void> => {
+    if (isInitialized) return Promise.resolve();
 
-        if (hooks?.onInit) await hooks.onInit();
+    return (
+      observabilityScope ? withObservabilityScope(observabilityScope) : scope
+    )(async (context) => {
+      if (hooks?.onInit) await hooks.onInit();
 
-        for (const processor of processors) await processor.init(context);
+      for (const processor of processors) await processor.init(context);
 
-        isInitialized = true;
-      },
-    );
+      isInitialized = true;
+    });
+  };
 
   const observeLag = (): ObservableGauge[] => {
     const { countMessagesBetween } = source;
@@ -466,30 +474,23 @@ export const consumer = <
     });
   };
 
-  const startConsumer = (
+  const startConsumer = async (
+    startScope: ConsumerStartScope,
     signal: AbortSignal,
-  ): Promise<ConsumerStartPositions | undefined> => {
-    startLink = undefined;
+  ): Promise<ConsumerStartPositions> => {
+    startLink = startScope.link;
 
-    return collector.lifecycle.start(
-      lifecycleContext(),
-      signal,
-      async ({ scope: startScope, link }) => {
-        startLink = link;
+    await initConsumer(startScope.scope);
 
-        if (!isInitialized) await initConsumer(startScope);
-
-        return ConsumerStartPositions.resolve({
-          processors,
-          handlerContext: {},
-          scope: (handler) =>
-            withObservabilityScope(startScope)((context) =>
-              handler({ ...context, signal }),
-            ),
-          readLastMessageCheckpoint: () => source.readLastMessageCheckpoint(),
-        });
-      },
-    );
+    return ConsumerStartPositions.resolve({
+      processors,
+      handlerContext: {},
+      scope: (handler) =>
+        withObservabilityScope(startScope.scope)((context) =>
+          handler({ ...context, signal }),
+        ),
+      readLastMessageCheckpoint: () => source.readLastMessageCheckpoint(),
+    });
   };
 
   const handleBatch = (
@@ -520,9 +521,7 @@ export const consumer = <
                 ),
             );
           } catch (error) {
-            failures.push(
-              EmmettError.mapFrom(error as Error | { message?: string }),
-            );
+            failures.push(error);
             await p.stop(context).catch(() => {});
           }
         }),
@@ -539,8 +538,6 @@ export const consumer = <
   ): AsyncGenerator<
     RecordedMessage<ConsumerMessageType, MessageMetadataType>[]
   > {
-    let readTrace: ConsumerReadTrace | undefined;
-
     const batches = FusionStreams.from(
       readWithRetry(source, {
         from,
@@ -549,24 +546,7 @@ export const consumer = <
         retryOptions: options.resilience?.retryOptions,
         clock: options.clock,
         scheduler: options.scheduler,
-        tracePoll: (fetch) =>
-          collector.tracePoll(
-            {
-              consumerId,
-              messageSource,
-              processorCount: () => processors.filter((p) => p.isActive).length,
-            },
-            fetch,
-          ),
-        onReadStarted: ({ from: readFrom }) => {
-          readTrace = collector.traceRead(
-            lifecycleContext(),
-            typeof readFrom === 'string' ? readFrom : readFrom.lastCheckpoint,
-          );
-        },
-        onReadEnded: (read) => readTrace?.end(read),
-        onRetry: (error, attempt) =>
-          collector.logReadRetry(lifecycleContext(), error, attempt),
+        collector: sourceCollector,
       }),
       { signal },
     ).chunk({
@@ -647,6 +627,8 @@ export const consumer = <
       }
       return undefined;
     },
+    traceStart: (runStart) =>
+      collector.lifecycle.start(lifecycleContext(), runStart),
     start: startConsumer,
     run: consumeBatches,
     onRunning: () => {
@@ -659,12 +641,7 @@ export const consumer = <
     onStopped: onConsumerStopped,
     close: closeConsumer,
     onAlreadyRunning: () =>
-      collector.lifecycle.recordStartOutcome(
-        lifecycleContext(),
-        'already_running',
-      ),
-    onCancelledBeforeStart: () =>
-      collector.lifecycle.recordStartOutcome(lifecycleContext(), 'cancelled'),
+      collector.lifecycle.recordAlreadyRunning(lifecycleContext()),
   });
 
   const whenCaughtUp = async (waitOptions?: WaitOptions): Promise<void> => {
@@ -716,7 +693,15 @@ export const consumer = <
 
 const consumerLifecycle = (options: {
   canStart: () => Error | undefined;
-  start: (signal: AbortSignal) => Promise<ConsumerStartPositions | undefined>;
+  traceStart: (
+    runStart: (
+      startScope: ConsumerStartScope,
+    ) => Promise<ConsumerStartPositions | undefined>,
+  ) => Promise<ConsumerStartPositions | undefined>;
+  start: (
+    startScope: ConsumerStartScope,
+    signal: AbortSignal,
+  ) => Promise<ConsumerStartPositions>;
   run: (
     positions: ConsumerStartPositions,
     signal: AbortSignal,
@@ -726,14 +711,12 @@ const consumerLifecycle = (options: {
   onStopped: () => Promise<void>;
   close: () => Promise<void>;
   onAlreadyRunning: () => void;
-  onCancelledBeforeStart: () => void;
 }) => {
   let started = asyncAwaiter<void>();
   let running: Promise<void> | undefined;
   let activeLoop: Promise<void> | undefined;
   let runFailure: unknown;
   let stopListeningForShutdown: (() => void) | undefined;
-  let startEntered = false;
 
   const stop = (): Promise<void> => {
     running = undefined;
@@ -745,7 +728,11 @@ const consumerLifecycle = (options: {
     return machine.send('close');
   };
 
-  const machine = stateMachine<ConsumerStatus, 'start' | 'stop' | 'close'>({
+  const machine = stateMachine<
+    ConsumerStatus,
+    'start' | 'stop' | 'close',
+    ConsumerStartScope | undefined
+  >({
     initial: 'stopped',
     states: {
       stopped: {
@@ -756,11 +743,10 @@ const consumerLifecycle = (options: {
         onEnter: () => {
           stopListeningForShutdown ??= onShutdown(close);
         },
-        run: async (_payload, signal) => {
-          startEntered = true;
+        run: async (startScope, signal) => {
           runFailure = undefined;
           try {
-            return await options.start(signal);
+            return await options.start(startScope!, signal);
           } catch (error) {
             runFailure = error;
             throw error;
@@ -810,8 +796,37 @@ const consumerLifecycle = (options: {
       )
       .then(() => undefined);
 
-  const finishLoop = (): Promise<void> =>
-    runSteps(
+  const runConsumer = async (
+    runStarted: ReturnType<typeof asyncAwaiter<void>>,
+  ): Promise<void> => {
+    let positions: ConsumerStartPositions | undefined;
+    try {
+      positions = await options.traceStart((startScope) =>
+        machine.send<ConsumerStartPositions | undefined>('start', startScope),
+      );
+    } catch (error) {
+      runStarted.reject(error);
+      throw error;
+    }
+
+    if (positions === undefined) {
+      runStarted.reject(
+        new EmmettError('Consumer was stopped before it started'),
+      );
+      await whenStopped();
+      return;
+    }
+
+    activeLoop = machine.inState('running', (signal) =>
+      options.run(positions, signal).catch((error: unknown) => {
+        runFailure = error;
+        throw error;
+      }),
+    );
+    void activeLoop?.catch(() => {});
+    runStarted.resolve();
+
+    await runSteps(
       [
         () => activeLoop,
         () =>
@@ -819,6 +834,7 @@ const consumerLifecycle = (options: {
       ],
       'Consumer stopped with errors',
     );
+  };
 
   const start = (): Promise<void> => {
     if (running) {
@@ -840,36 +856,10 @@ const consumerLifecycle = (options: {
     const runStarted = asyncAwaiter<void>();
     started = runStarted;
     activeLoop = undefined;
-    startEntered = false;
 
-    const runPromise = machine
-      .send<ConsumerStartPositions | undefined>('start')
-      .then((positions) => {
-        if (positions !== undefined) {
-          activeLoop = machine.inState('running', (signal) =>
-            options.run(positions, signal).catch((error: unknown) => {
-              runFailure = error;
-              throw error;
-            }),
-          );
-          void activeLoop?.catch(() => {});
-          runStarted.resolve();
-          return finishLoop();
-        }
-
-        if (!startEntered) options.onCancelledBeforeStart();
-        runStarted.reject(
-          new EmmettError('Consumer was stopped before it started'),
-        );
-        return startEntered ? whenStopped() : undefined;
-      })
-      .catch((error: unknown) => {
-        runStarted.reject(error);
-        throw error;
-      })
-      .finally(() => {
-        if (running === runPromise) running = undefined;
-      });
+    const runPromise = runConsumer(runStarted).finally(() => {
+      if (running === runPromise) running = undefined;
+    });
 
     running = runPromise;
     return runPromise;
