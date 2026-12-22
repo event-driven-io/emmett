@@ -24,6 +24,13 @@ export type SQLiteCheckpointer<
   SQLiteProcessorHandlerContext<Driver>
 >;
 
+/**
+ * Creates a SQLite checkpointer that reads, stores, and resets processor
+ * checkpoints in `emt_processors`.
+ *
+ * @param config Optional clock used for `created_at` and `last_updated` timestamps.
+ * @returns A {@link SQLiteCheckpointer} implementing `read`, `store`, and `reset`.
+ */
 export const sqliteCheckpointer = <
   MessageType extends Message = Message,
   Driver extends AnySQLiteEventStoreDriver = AnySQLiteEventStoreDriver,

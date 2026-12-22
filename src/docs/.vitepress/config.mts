@@ -30,6 +30,7 @@ export default defineConfig({
           { text: 'Observability', link: '/guides/observability' },
           { text: 'Testing', link: '/guides/testing' },
           { text: 'Error Handling', link: '/guides/error-handling' },
+          { text: 'Resilience', link: '/guides/resilience' },
           { text: 'Workflows', link: '/guides/workflows' },
           {
             text: 'Choosing an Event Store',
@@ -77,6 +78,7 @@ export default defineConfig({
           { text: 'Observability', link: '/guides/observability' },
           { text: 'Testing', link: '/guides/testing' },
           { text: 'Error Handling', link: '/guides/error-handling' },
+          { text: 'Resilience', link: '/guides/resilience' },
           { text: 'Workflows', link: '/guides/workflows' },
           {
             text: 'Choosing an Event Store',

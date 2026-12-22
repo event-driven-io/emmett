@@ -88,7 +88,7 @@ The application can opt into the remaining pieces independently:
 
 ### Start the HTTP Server
 
-`startAPI(application, options?)` starts the Hono application through `@hono/node-server`. Omitting the options uses port 3000.
+`startAPI(application, options?)` starts the Hono application through `@hono/node-server`. Omitting the options uses port 3000. The returned server registers in Emmett's `entryPoints` shutdown step on `SIGTERM` and `SIGINT`. See the [Resilience guide](/guides/resilience#graceful-shutdown) for shutdown ordering, `onShutdown`, and `exitOnShutdown`.
 
 ### Application Options
 
@@ -291,5 +291,6 @@ The package peer dependencies are Hono `^4.11.7` and `@hono/node-server` `^1.19.
 - [Command Handling](/guides/command-handling)
 - [Read Models](/guides/projections)
 - [Error Handling](/guides/error-handling)
+- [Resilience](/guides/resilience)
 - [Testing](/guides/testing)
 - [How to use ETag header for optimistic concurrency](https://event-driven.io/pl/how_to_use_etag_header_for_optimistic_concurrency/)

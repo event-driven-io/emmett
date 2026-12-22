@@ -231,21 +231,9 @@ const app = getFastifyApp({
 
 ## Graceful Shutdown
 
-When the process receives SIGTERM or SIGINT, Emmett closes the application in three steps, and each step waits until the one before has finished:
+Applications created with `getApplication` register themselves in Emmett's `entryPoints` shutdown step. On `SIGTERM` or `SIGINT`, the Fastify server stops taking new requests and finishes the ones in progress before consumers stop in `work` and event stores close their pools in `resources`.
 
-1. Entry points: the Fastify application stops taking requests and finishes the ones in progress.
-2. Work: consumers and processors stop and store their last checkpoints.
-3. Resources: event stores close the connection pools they created.
-
-So a request or a processor that still appends gets a working event store. Emmett event stores, consumers and the Fastify application register themselves. Register your own resources with `onShutdown` once, at startup, right after you create them. Do not call it for each request: each call adds one more handler.
-
-<<< @./../packages/emmett-fastify/src/application.shutdown.int.spec.ts#fastify-graceful-shutdown
-
-After the three steps, Node.js ends the process only when nothing keeps it alive. A client or a timer that is not registered, or a close that never finishes, keeps it running until it is killed. To end the process in any case, call `exitOnShutdown` once at startup:
-
-<<< @./../packages/emmett-fastify/src/application.shutdown.int.spec.ts#fastify-exit-on-shutdown
-
-The process then exits with code 0 after every step has finished. It exits with code 1 when a handler failed, when the steps take longer than `timeoutInMs`, or on a second SIGTERM or SIGINT while the steps run. Do not call it in tests, as it would end the test runner.
+See the [Resilience guide](/guides/resilience#graceful-shutdown) for registering custom resources with `onShutdown`, exiting the process with `exitOnShutdown`, consumer stop/close/restart behaviour, and processor lock timeouts.
 
 ## Testing
 
@@ -400,4 +388,5 @@ For complete API reference and advanced usage, see the [package README](https://
 
 - [Express.js Integration](/frameworks/expressjs) - Alternative framework
 - [Error Handling](/guides/error-handling) - Error patterns
+- [Resilience](/guides/resilience) - Graceful shutdown, consumer lifecycle, and processor locks
 - [Testing Patterns](/guides/testing) - Testing strategies

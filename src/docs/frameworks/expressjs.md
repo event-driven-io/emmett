@@ -95,7 +95,7 @@ Express's own `express.json()` and `express.urlencoded()` remain available when 
 
 ### Start the HTTP Server
 
-`startAPI(application, options?)` creates a Node HTTP server and starts listening. Omitting the options uses port 3000. The returned `http.Server` can be used for shutdown or other server-level integration.
+`startAPI(application, options?)` creates a Node HTTP server and starts listening. Omitting the options uses port 3000. The returned `http.Server` registers in Emmett's `entryPoints` shutdown step on `SIGTERM` and `SIGINT`, and can also be used for other server-level integration. See the [Resilience guide](/guides/resilience#graceful-shutdown) for shutdown ordering, `onShutdown`, and `exitOnShutdown`.
 
 ### Application Options
 
@@ -324,5 +324,6 @@ The package peer dependency is Express `^5.2.1`. Rejected promises from asynchro
 - [Command Handling](/guides/command-handling)
 - [Read Models](/guides/projections)
 - [Error Handling](/guides/error-handling)
+- [Resilience](/guides/resilience)
 - [Testing](/guides/testing)
 - [How to use ETag header for optimistic concurrency](https://event-driven.io/pl/how_to_use_etag_header_for_optimistic_concurrency/)
