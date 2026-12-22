@@ -45,6 +45,7 @@ Start each with a fresh context. Give it the file paths, the step number, the di
 - bolted-on solutions that do not fit the existing design or layer boundaries, including parallel state or wrappers built around an existing abstraction instead of expressing the behavior through it;
 - not reusing or extending existing concepts, helpers, or primitives when possible (flagging copied logic that belongs in a small extension to the existing module);
 - useless abstractions, overengineering, and disproportionate net line growth in existing modules relative to the behavior added (check `git diff --stat` of non-test files as a whole, not only line-by-line);
+- leftover variables, flags, catch blocks, error mappers, or helpers in the diff or surrounding touched code that the current implementation no longer needs;
 - oversimplification that drops guarantees (such as concurrency checks or backward/rolling-upgrade compatibility across persisted formats, keys, migrations, and exports);
 - monkey-patching of globals, prototypes, or third-party modules.
 

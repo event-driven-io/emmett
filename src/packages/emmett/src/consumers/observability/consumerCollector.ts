@@ -2,12 +2,10 @@ import {
   type SpanDefinitionWithoutTarget,
   defaultObservabilityContextGenerator,
   LogEvent,
-  MessagingAttributes,
   noopLogger,
   noopMeter,
   noopTracer,
   ObservabilityScope,
-  rootContext,
   type AttributeTarget,
   type Logger,
   type Meter,
@@ -21,19 +19,14 @@ import {
   EmmettAttributes,
   EmmettMetrics,
   EmmettSpans,
-  MessagingSystemName,
   type EmmettObservabilityConfig,
   type PollTracing,
 } from '../../observability';
+import { mergeWithDefaultObservability } from '../../observability/defaultObservability';
 import {
   failureAttributes,
   returnedFailure,
 } from '../../observability/failures';
-import { asyncAwaiter } from '../../utils';
-import type { ConsumerReadEnd } from '../consumerReadRetry';
-import type { MessageSource } from '../messageSources/messageSource';
-import { messageSourceAttributes } from '../../observability/messageSourceAttributes';
-import { mergeWithDefaultObservability } from '../../observability/defaultObservability';
 
 export type ConsumerObservabilityConfig = Pick<
   EmmettObservabilityConfig,
@@ -80,14 +73,6 @@ export type ProcessorLag = {
   lagDuration: number | undefined;
 };
 
-export type ConsumerReadTrace = {
-  end: (read: {
-    end: ConsumerReadEnd;
-    messages: number;
-    error?: unknown;
-  }) => void;
-};
-
 /**
  * Consumer identity and current processor count attached to lifecycle spans.
  */
@@ -121,10 +106,6 @@ export const consumerCollector = (
     attributePrefix: 'emmett',
   });
   const A = EmmettAttributes;
-  const M = MessagingAttributes;
-  const pollDuration = observability.meter.duration(
-    EmmettMetrics.consumer.poll.duration,
-  );
   const deliverDuration = observability.meter.duration(
     EmmettMetrics.consumer.deliver.duration,
   );
@@ -142,22 +123,6 @@ export const consumerCollector = (
         [A.consumer.processor.count]: context.processorCount,
       },
       ...(options?.links ? { links: options.links } : {}),
-    });
-
-  const retryLog = (
-    consumerId: string,
-    event: TelemetryName,
-    body: string,
-    error: unknown,
-    attempt: number,
-  ) =>
-    LogEvent.warn(event, {
-      body,
-      error,
-      attributes: {
-        [A.consumer.id]: consumerId,
-        [A.consumer.retry.attempt]: attempt,
-      },
     });
 
   const runGuardedSpan = (
@@ -182,127 +147,8 @@ export const consumerCollector = (
       }
     });
 
-  const pollAttributes = (
-    consumerId: string,
-    messageSource: Pick<MessageSource, 'name' | 'partition'> | undefined,
-  ) => ({
-    [A.consumer.id]: consumerId,
-    [M.system.name]: MessagingSystemName,
-    [M.operation.name]: 'poll',
-    [M.operation.type]: 'receive',
-    [M.client.id]: consumerId,
-    ...messageSourceAttributes(messageSource),
-  });
-
-  const recordPoll = (
-    scope: ObservabilityScope,
-    processorCount: number,
-    messageCount: number,
-  ) =>
-    scope.setAttributes({
-      [A.consumer.poll.message.count]: messageCount,
-      [A.consumer.processor.count]: processorCount,
-      [M.batch.messageCount]: messageCount,
-      ...(messageCount === 0 ? { [A.consumer.poll.empty]: true } : {}),
-    });
-
-  const tracePoll = async <Result extends { messages: readonly unknown[] }>(
-    context: {
-      consumerId: string;
-      messageSource?: Pick<MessageSource, 'name' | 'partition'> | undefined;
-      processorCount: () => number;
-    },
-    fetch: () => Promise<Result>,
-  ): Promise<Result> => {
-    const timer = pollDuration.startTimer();
-    let failure: { error: unknown } | undefined;
-    try {
-      if (observability.pollTracing === 'off') return await fetch();
-
-      const processorCount = context.processorCount();
-      return await startScope(
-        EmmettSpans.consumer.poll,
-        async (scope) => {
-          const result = await fetch();
-          recordPoll(scope, processorCount, result.messages.length);
-          return result;
-        },
-        {
-          propagation: 'links',
-          attributes: pollAttributes(context.consumerId, context.messageSource),
-          recordIf:
-            observability.pollTracing === 'active'
-              ? (result) => result.messages.length > 0
-              : undefined,
-        },
-      );
-    } catch (error) {
-      failure = { error };
-      throw error;
-    } finally {
-      timer.stop(failureAttributes(failure));
-    }
-  };
-
-  const traceRead = (
-    context: ConsumerLifecycleContext,
-    from: string,
-  ): ConsumerReadTrace => {
-    const ended = asyncAwaiter<Parameters<ConsumerReadTrace['end']>[0]>();
-    void startScope(
-      EmmettSpans.consumer.read,
-      async (scope) => {
-        const read = await ended.wait;
-        scope.setAttributes({
-          [A.consumer.read.end]: read.end,
-          [A.consumer.read.message.count]: read.messages,
-        });
-        if (read.error !== undefined)
-          scope.setStatus({ code: 'error', error: read.error });
-      },
-      {
-        parent: rootContext,
-        attributes: {
-          [A.consumer.id]: context.consumerId,
-          [A.consumer.processor.count]: context.processorCount,
-          [A.consumer.read.from]: from,
-        },
-      },
-    );
-    return { end: ended.resolve };
-  };
-
-  const logReadRetry = (
-    context: ConsumerLifecycleContext,
-    error: unknown,
-    attempt: number,
-  ): void => {
-    void lifecycleScope(
-      EmmettSpans.consumer.readRetry,
-      context,
-      (retryScope) => {
-        retryScope.log(
-          retryLog(
-            context.consumerId,
-            `${EmmettSpans.consumer.read.operation}.retry`,
-            'Consumer retrying: read failed',
-            error,
-            attempt,
-          ),
-        );
-        return Promise.resolve();
-      },
-    );
-  };
-
   return {
-    tracePoll,
-    traceRead,
-    logReadRetry,
-
     observeLag: (lagOf: () => Promise<ProcessorLag[]>): ObservableGauge[] => {
-      // Meters call callbacks in registration order, so the duration gauge
-      // reuses the lag read started by the gauge above in the same collection.
       let collected: Promise<ProcessorLag[]> = Promise.resolve([]);
       return [
         observability.meter.observableGauge(
@@ -329,12 +175,19 @@ export const consumerCollector = (
     lifecycle: {
       start: <T>(
         context: ConsumerLifecycleContext,
-        signal: AbortSignal,
         fn: (startScope: ConsumerStartScope) => Promise<T | undefined>,
       ): Promise<T | undefined> =>
         lifecycleScope(EmmettSpans.consumer.start, context, async (scope) => {
           const consumerIds = { [A.consumer.id]: context.consumerId };
-          const markCancelled = (): undefined => {
+          const result = await fn({
+            scope,
+            link: {
+              traceId: scope.context.traceId,
+              spanId: scope.context.spanId,
+            },
+          });
+
+          if (result === undefined) {
             scope.setAttributes(
               {
                 ...consumerIds,
@@ -343,25 +196,7 @@ export const consumerCollector = (
               { target: 'currentSpan' },
             );
             return undefined;
-          };
-
-          let result: T | undefined;
-          try {
-            result = await fn({
-              scope,
-              link: {
-                traceId: scope.context.traceId,
-                spanId: scope.context.spanId,
-              },
-            });
-          } catch (error) {
-            if (signal.aborted && error === signal.reason) {
-              return markCancelled();
-            }
-            throw error;
           }
-
-          if (signal.aborted || result === undefined) return markCancelled();
 
           scope.setAttributes(
             {
@@ -379,10 +214,7 @@ export const consumerCollector = (
           return result;
         }),
 
-      recordStartOutcome: (
-        context: ConsumerLifecycleContext,
-        result: 'already_running' | 'cancelled',
-      ): void => {
+      recordAlreadyRunning: (context: ConsumerLifecycleContext): void => {
         void lifecycleScope(
           EmmettSpans.consumer.start,
           context,
@@ -390,7 +222,7 @@ export const consumerCollector = (
             startScope.setAttributes(
               {
                 [A.consumer.id]: context.consumerId,
-                [A.consumer.start.result]: result,
+                [A.consumer.start.result]: 'already_running',
               },
               { target: 'currentSpan' },
             );
