@@ -1,3 +1,4 @@
+import { SQL, type Dumbo } from '@event-driven-io/dumbo';
 import {
   InMemorySQLiteDatabase,
   sqlite3Connection,
@@ -10,6 +11,7 @@ import {
   assertDeepEqual,
   assertEqual,
   assertFalse,
+  assertRejects,
   assertThrowsAsync,
   assertTrue,
   JSONSerializer,
@@ -21,6 +23,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, it, onTestFinished } from 'vitest';
 import { sqlite3EventStoreDriver } from '../../../../sqlite3';
+import { getSQLiteEventStore } from '../../../../eventStore/SQLiteEventStore';
 import { createEventStoreSchema } from '../../../../eventStore/schema';
 import { sqliteEventStoreConsumer } from '../../../../eventStore/consumers/sqliteEventStoreConsumer';
 import { DefaultConsumerReadRetryOptions } from '@event-driven-io/emmett';
@@ -72,7 +75,7 @@ void describe('SQLite event store consumer', () => {
     assertFalse(consumer.isRunning);
   });
 
-  void it('runs the init and close hooks it was given', async () => {
+  void it('runs the init, stop, and close hooks it was given', async () => {
     const calls: string[] = [];
     await using consumer = sqliteEventStoreConsumer({
       driver: sqlite3EventStoreDriver,
@@ -83,6 +86,10 @@ void describe('SQLite event store consumer', () => {
           calls.push('init');
           return Promise.resolve();
         },
+        onStop: () => {
+          calls.push('stop');
+          return Promise.resolve();
+        },
         onClose: () => {
           calls.push('close');
           return Promise.resolve();
@@ -90,10 +97,82 @@ void describe('SQLite event store consumer', () => {
       },
     });
 
-    await consumer.init();
+    void consumer.start();
+    await consumer.whenStarted();
+    await consumer.stop();
     await consumer.close();
 
-    assertDeepEqual(['init', 'close'], calls);
+    assertDeepEqual(['init', 'stop', 'close'], calls);
+  });
+
+  void it('runs the init, stop, and close hooks given to a consumer created by the event store', async () => {
+    const calls: string[] = [];
+    await using store = getSQLiteEventStore({
+      driver: sqlite3EventStoreDriver,
+      fileName: InMemorySQLiteDatabase,
+    });
+    const consumer = store.consumer({
+      processors: [dummyProcessor],
+      hooks: {
+        onInit: () => {
+          calls.push('init');
+          return Promise.resolve();
+        },
+        onStop: () => {
+          calls.push('stop');
+          return Promise.resolve();
+        },
+        onClose: () => {
+          calls.push('close');
+          return Promise.resolve();
+        },
+      },
+    });
+
+    void consumer.start();
+    await consumer.whenStarted();
+    await consumer.stop();
+    await consumer.close();
+
+    assertDeepEqual(['init', 'stop', 'close'], calls);
+  });
+
+  void it('closes the pool it created when hooks.onClose throws and rejects close with the hook error', async () => {
+    // Given
+    const hookError = new Error('sqlite consumer onClose failed');
+    let ownedPool: Dumbo | undefined;
+    const consumer = sqliteEventStoreConsumer({
+      driver: sqlite3EventStoreDriver,
+      fileName: InMemorySQLiteDatabase,
+      hooks: {
+        onClose: () => Promise.reject(hookError),
+      },
+    });
+    onTestFinished(() =>
+      consumer.close().catch((error: unknown) => {
+        if (error !== hookError) throw error;
+      }),
+    );
+    consumer.reactor({
+      processorId: `close-hook-err-${uuid()}`,
+      eachMessage: () => {},
+      hooks: {
+        onInit: ({ session }) => {
+          ownedPool = session.pool;
+          return Promise.resolve();
+        },
+      },
+    });
+    await consumer.init();
+
+    // When
+    await assertRejects(consumer.close(), (error) => error === hookError);
+
+    // Then
+    assertTrue(ownedPool !== undefined);
+    await assertThrowsAsync(() =>
+      ownedPool!.execute.query(SQL`SELECT 1 AS one`),
+    );
   });
 
   void it('retries a failed read as its resilience says, then stops with the error', async () => {

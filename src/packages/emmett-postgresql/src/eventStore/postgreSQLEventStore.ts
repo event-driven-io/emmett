@@ -867,6 +867,7 @@ export function getPostgreSQLEventStore(
             if (consumerOptions?.hooks?.onInit)
               await consumerOptions.hooks.onInit();
           },
+          onStop: consumerOptions?.hooks?.onStop,
           onClose: consumerOptions?.hooks?.onClose,
         },
       });

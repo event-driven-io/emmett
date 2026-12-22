@@ -9,6 +9,7 @@ import {
 import { describe, expectTypeOf, it } from 'vitest';
 import type { AnySQLiteEventStoreDriver } from '../eventStoreDriver';
 import {
+  SQLITE_PROCESSOR_LOCK_DEFAULT_TIMEOUT_SECONDS,
   sqliteProcessorLock,
   toSQLiteProcessorLockKey,
   type SQLiteProcessorHandlerContext,
@@ -57,6 +58,19 @@ describe('SQLite processor lock option types', () => {
 });
 
 describe('SQLite processor lock configuration', () => {
+  it('defaults lock timeout to 30 seconds and renews every 10 seconds', () => {
+    const lock = sqliteProcessorLock({
+      processorId: 'orders',
+      partition: defaultTag,
+      version: 1,
+      processorInstanceId: 'instance',
+    });
+
+    assertEqual(30, SQLITE_PROCESSOR_LOCK_DEFAULT_TIMEOUT_SECONDS);
+    assertEqual(30_000, lock.timeoutInMs);
+    assertEqual(10_000, lock.renewIntervalInMs);
+  });
+
   it('disables renewal when lockTimeoutSeconds is 0', () => {
     const lock = sqliteProcessorLock({
       processorId: 'orders',
@@ -66,6 +80,7 @@ describe('SQLite processor lock configuration', () => {
       lockTimeoutSeconds: 0,
     });
 
+    assertEqual(0, lock.timeoutInMs);
     assertEqual(0, lock.renewIntervalInMs);
   });
 

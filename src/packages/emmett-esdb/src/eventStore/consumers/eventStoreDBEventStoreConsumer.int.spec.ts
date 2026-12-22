@@ -7,9 +7,11 @@ import {
   assertFalse,
   assertMatches,
   assertNotEqual,
+  assertRejects,
   assertThatArray,
   assertThrowsAsync,
   assertTrue,
+  asyncAwaiter,
   Clock,
   DefaultConsumerReadRetryOptions,
   getInMemoryDatabase,
@@ -18,7 +20,7 @@ import {
   type MessageProcessor,
   type ReadEvent,
 } from '@event-driven-io/emmett';
-import type { EventStoreDBClient } from '@eventstore/db-client';
+import { END, type EventStoreDBClient } from '@eventstore/db-client';
 import { afterAll, beforeAll, describe, it, onTestFinished } from 'vitest';
 import { v4 as uuid } from 'uuid';
 import {
@@ -68,7 +70,7 @@ void describe('EventStoreDB event store consumer', () => {
     assertFalse(consumer.isRunning);
   });
 
-  void it('runs the init and close hooks it was given', async () => {
+  void it('runs the init, stop, and close hooks it was given', async () => {
     const calls: string[] = [];
     await using consumer = eventStoreDBEventStoreConsumer({
       pulling: fastPolling,
@@ -79,6 +81,10 @@ void describe('EventStoreDB event store consumer', () => {
           calls.push('init');
           return Promise.resolve();
         },
+        onStop: () => {
+          calls.push('stop');
+          return Promise.resolve();
+        },
         onClose: () => {
           calls.push('close');
           return Promise.resolve();
@@ -86,10 +92,63 @@ void describe('EventStoreDB event store consumer', () => {
       },
     });
 
-    await consumer.init();
+    void consumer.start();
+    await consumer.whenStarted();
+    await consumer.stop();
     await consumer.close();
 
-    assertDeepEqual(['init', 'close'], calls);
+    assertDeepEqual(['init', 'stop', 'close'], calls);
+  });
+
+  void it('closes the client it created when hooks.onClose throws and rejects close with the hook error', async () => {
+    // Given
+    const hookError = new Error('esdb consumer onClose failed');
+    let ownedClient: EventStoreDBClient | undefined;
+    const consumer = eventStoreDBEventStoreConsumer({
+      pulling: fastPolling,
+      connectionString,
+      hooks: {
+        onClose: () => Promise.reject(hookError),
+      },
+    });
+    onTestFinished(() =>
+      consumer.close().catch((error: unknown) => {
+        if (error !== hookError) throw error;
+      }),
+    );
+    consumer.reactor({
+      processorId: `close-hook-err-${uuid()}`,
+      eachMessage: () => {},
+      hooks: {
+        onInit: ({ session }) => {
+          ownedClient = session.client;
+          return Promise.resolve();
+        },
+      },
+    });
+    await consumer.init();
+    assertTrue(ownedClient !== undefined);
+
+    const subscription = ownedClient!.subscribeToAll({ fromPosition: END });
+    onTestFinished(async () => {
+      if (!subscription.destroyed) await subscription.unsubscribe();
+    });
+    const confirmed = asyncAwaiter<void>();
+    const ended = asyncAwaiter<void>();
+    subscription.on('data', () => {});
+    subscription.once('confirmation', () => confirmed.resolve());
+    subscription.once('close', () => ended.resolve());
+    subscription.once('end', () => ended.resolve());
+    subscription.once('error', () => ended.resolve());
+    await confirmed.wait;
+    assertFalse(subscription.destroyed);
+
+    // When
+    await assertRejects(consumer.close(), (error) => error === hookError);
+
+    // Then
+    await ended.wait;
+    assertTrue(subscription.destroyed);
   });
 
   void it('is closed by the event store that created it when the store leaves an await using block', async () => {

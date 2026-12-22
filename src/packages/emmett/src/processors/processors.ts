@@ -24,7 +24,7 @@ import {
   type SingleMessageHandlerResult,
 } from '../typing';
 import { systemClock } from '../utils/clock';
-import { asyncDisposable } from '../utils/lifecycle/closeable';
+import { asyncDisposable, runSteps } from '../utils/lifecycle/closeable';
 import { Scheduler } from '../utils/scheduler';
 import { checkpointProgress } from './checkpointProgress';
 import {
@@ -58,6 +58,7 @@ import {
   MessageProcessor,
   MessageProcessorType,
   type CurrentMessageProcessorPosition,
+  type MessageProcessingScope,
   type MessageProcessorStartFrom,
   type ProjectorOptions,
   type ReactorOptions,
@@ -99,7 +100,6 @@ export const reactor = <
     partition = defaultProcessorPartition,
     startFrom,
     stopAfter,
-    processingScope = defaultProcessingMessageProcessingScope,
     checkpoints: checkpointsOption,
     hooks = {},
     lock: lockOptions = {},
@@ -108,6 +108,9 @@ export const reactor = <
     clock = systemClock,
     scheduler = Scheduler.system,
   } = options;
+
+  const processingScope: MessageProcessingScope<HandlerContext> =
+    options.processingScope ?? defaultProcessingMessageProcessingScope;
 
   const instanceId = processorInstanceId ?? getProcessorInstanceId(processorId);
   const retryOptions = retry ?? DefaultMessageHandlerRetryOptions;
@@ -303,12 +306,19 @@ export const reactor = <
     resetCheckpoints();
 
     return collector.lifecycle.close(async (closeScope) => {
-      if (!hooks.onClose) return;
-
-      await processingScope((context) => hooks.onClose!(context), {
-        ...callerOptions,
-        observabilityScope: closeScope,
-      });
+      await runSteps(
+        [
+          () =>
+            hooks.onClose
+              ? processingScope((context) => hooks.onClose!(context), {
+                  ...callerOptions,
+                  observabilityScope: closeScope,
+                })
+              : undefined,
+          () => processingScope.close?.(),
+        ],
+        `Failed to close processor '${processorId}'`,
+      );
     }, callerOptions.observabilityScope);
   };
 

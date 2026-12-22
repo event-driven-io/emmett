@@ -5,8 +5,22 @@ import {
   toProcessorLockKey,
 } from './postgreSQLProcessorLock';
 import { toProjectionLockKey } from './postgreSQLProjectionLock';
+import { PROCESSOR_LOCK_DEFAULT_TIMEOUT_SECONDS } from './tryAcquireProcessorLock';
 
 void describe('PostgreSQL processor lock configuration', () => {
+  void it('defaults lock timeout to 30 seconds and renews every 10 seconds', () => {
+    const lock = postgreSQLProcessorLock({
+      processorId: 'orders',
+      partition: defaultTag,
+      version: 1,
+      processorInstanceId: 'instance',
+    });
+
+    assertEqual(30, PROCESSOR_LOCK_DEFAULT_TIMEOUT_SECONDS);
+    assertEqual(30_000, lock.timeoutInMs);
+    assertEqual(10_000, lock.renewIntervalInMs);
+  });
+
   void it('disables renewal when lockTimeoutSeconds is 0', () => {
     const lock = postgreSQLProcessorLock({
       processorId: 'orders',
@@ -16,6 +30,7 @@ void describe('PostgreSQL processor lock configuration', () => {
       lockTimeoutSeconds: 0,
     });
 
+    assertEqual(0, lock.timeoutInMs);
     assertEqual(0, lock.renewIntervalInMs);
   });
 

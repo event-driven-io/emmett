@@ -343,6 +343,13 @@ export const mongoDBProjector = <EventType extends Event = Event>(
   });
 };
 
+/**
+ * Creates a MongoDB reactor processor that handles messages from a change
+ * stream and stores checkpoints in MongoDB.
+ *
+ * @param options Handler, connection, checkpoint and lifecycle hook options.
+ * @returns A {@link MongoDBProcessor} for the reactor.
+ */
 export const changeStreamReactor = <
   MessageType extends AnyMessage = AnyMessage,
 >(
@@ -354,11 +361,9 @@ export const changeStreamReactor = <
     storage: options.storage,
   });
 
-  const hooks = {
-    onStart: options.hooks?.onStart,
+  const hooks: ProcessorHooks<MongoDBProcessorHandlerContext> = {
+    ...(options.hooks ?? {}),
     onClose: connection.onClose(options.hooks?.onClose),
-    onLockRenewed: options.hooks?.onLockRenewed,
-    onLockTakenOver: options.hooks?.onLockTakenOver,
   };
 
   return reactor({

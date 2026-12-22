@@ -1,10 +1,12 @@
-import { dumbo, type Dumbo } from '@event-driven-io/dumbo';
+import { dumbo, single, SQL, type Dumbo } from '@event-driven-io/dumbo';
 import { sqlite3DumboDriver } from '@event-driven-io/dumbo/sqlite3';
 import {
   fastPolling,
   assertDeepEqual,
   assertEqual,
   assertFalse,
+  assertRejects,
+  assertThrowsAsync,
   assertTrue,
   type Event,
 } from '@event-driven-io/emmett';
@@ -134,6 +136,119 @@ void describe('SQLite processor pool', () => {
       assertEqual(1, handled);
       assertTrue(seenPool !== undefined);
       assertFalse(seenPool === consumerPool);
+    },
+  );
+
+  void it(
+    'keeps a processor own pool open across stop and closes it on close',
+    withDeadline,
+    async () => {
+      // Given
+      const streamName = `guestStay-${uuid()}`;
+      const handled: string[] = [];
+      let processorPool: Dumbo | undefined;
+      let onCloseQueryResult: number | undefined;
+
+      await using consumer = sqliteEventStoreConsumer<
+        GuestCheckedIn,
+        SQLite3EventStoreDriver
+      >({
+        pulling: fastPolling,
+        driver: sqlite3EventStoreDriver,
+        fileName,
+      });
+      consumer.reactor<GuestCheckedIn>({
+        processorId: `own-pool-${uuid()}`,
+        startFrom: 'BEGINNING',
+        canHandle: ['GuestCheckedIn'],
+        connectionOptions: { fileName: otherFileName },
+        eachMessage: (message, context) => {
+          if (message.metadata.streamName !== streamName) return;
+          processorPool = context.session.pool;
+          handled.push(message.data.guestId);
+        },
+        hooks: {
+          onClose: async ({ execute }) => {
+            const { one } = await single(
+              execute.query<{ one: number }>(SQL`SELECT 1 AS one`),
+            );
+            onCloseQueryResult = one;
+          },
+        },
+      });
+
+      // When
+      const firstAppend = await eventStore.appendToStream<GuestCheckedIn>(
+        streamName,
+        [{ type: 'GuestCheckedIn', data: { guestId: 'guest-1' } }],
+      );
+      void consumer.start();
+      await consumer.whenProcessed(firstAppend.lastEventGlobalPosition);
+      await consumer.stop();
+
+      const secondAppend = await eventStore.appendToStream<GuestCheckedIn>(
+        streamName,
+        [{ type: 'GuestCheckedIn', data: { guestId: 'guest-2' } }],
+      );
+      void consumer.start();
+      await consumer.whenProcessed(secondAppend.lastEventGlobalPosition);
+      await consumer.close();
+
+      // Then
+      assertDeepEqual(['guest-1', 'guest-2'], handled);
+      assertEqual(1, onCloseQueryResult);
+      assertTrue(processorPool !== undefined);
+      await assertThrowsAsync(() =>
+        processorPool!.execute.query(SQL`SELECT 1 AS one`),
+      );
+    },
+  );
+
+  void it(
+    'closes the processor own pool even when processor hooks.onClose throws and rejects with the hook error',
+    withDeadline,
+    async () => {
+      // Given
+      const hookError = new Error('sqlite processor onClose failed');
+      let processorPool: Dumbo | undefined;
+
+      const consumer = sqliteEventStoreConsumer<
+        GuestCheckedIn,
+        SQLite3EventStoreDriver
+      >({
+        pulling: fastPolling,
+        driver: sqlite3EventStoreDriver,
+        fileName,
+      });
+      onTestFinished(() =>
+        consumer.close().catch((error: unknown) => {
+          if (error !== hookError) throw error;
+        }),
+      );
+      consumer.reactor<GuestCheckedIn>({
+        processorId: `own-pool-err-${uuid()}`,
+        startFrom: 'BEGINNING',
+        canHandle: ['GuestCheckedIn'],
+        connectionOptions: { fileName: otherFileName },
+        eachMessage: () => {},
+        hooks: {
+          onInit: ({ session }) => {
+            processorPool = session.pool;
+            return Promise.resolve();
+          },
+          onClose: () => Promise.reject(hookError),
+        },
+      });
+      await consumer.init();
+
+      // When
+      await assertRejects(consumer.close(), (error) => error === hookError);
+
+      // Then
+      assertTrue(processorPool !== undefined);
+      await assertThrowsAsync(() =>
+        processorPool!.execute.query(SQL`SELECT 1 AS one`),
+      );
     },
   );
 

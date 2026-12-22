@@ -11,6 +11,8 @@ import {
   assertDeepEqual,
   assertEqual,
   assertFalse,
+  assertRejects,
+  assertThrowsAsync,
   assertTrue,
   projections,
   type Event,
@@ -131,6 +133,115 @@ void describe('PostgreSQL processor pool', () => {
 
       assertTrue(seenPool !== undefined);
       assertFalse(seenPool === consumerPool);
+    },
+  );
+
+  void it(
+    'keeps a processor own pool open across stop and closes it on close',
+    withDeadline,
+    async () => {
+      // Given
+      const processorConnectionString = `${otherDatabase.connectionString}?application_name=${uuid()}`;
+      const streamName = `guestStay-${uuid()}`;
+      const handled: string[] = [];
+      let processorPool: Dumbo | undefined;
+      let onCloseQueryResult: number | undefined;
+
+      await using consumer = postgreSQLEventStoreConsumer<GuestCheckedIn>({
+        pulling: fastPolling,
+        driver: pgEventStoreDriver,
+        connectionString: consumerDatabase.connectionString,
+      });
+      consumer.reactor<GuestCheckedIn>({
+        processorId: `own-pool-${uuid()}`,
+        startFrom: 'BEGINNING',
+        canHandle: ['GuestCheckedIn'],
+        connectionOptions: { connectionString: processorConnectionString },
+        eachMessage: (message, context) => {
+          if (message.metadata.streamName !== streamName) return;
+          processorPool = context.session.pool;
+          handled.push(message.data.guestId);
+        },
+        hooks: {
+          onClose: async ({ execute }) => {
+            const { one } = await single(
+              execute.query<{ one: number }>(SQL`SELECT 1 AS one`),
+            );
+            onCloseQueryResult = one;
+          },
+        },
+      });
+
+      // When
+      const firstAppend = await eventStore.appendToStream<GuestCheckedIn>(
+        streamName,
+        [{ type: 'GuestCheckedIn', data: { guestId: 'guest-1' } }],
+      );
+      void consumer.start();
+      await consumer.whenProcessed(firstAppend.lastEventGlobalPosition);
+      await consumer.stop();
+
+      const secondAppend = await eventStore.appendToStream<GuestCheckedIn>(
+        streamName,
+        [{ type: 'GuestCheckedIn', data: { guestId: 'guest-2' } }],
+      );
+      void consumer.start();
+      await consumer.whenProcessed(secondAppend.lastEventGlobalPosition);
+      await consumer.close();
+
+      // Then
+      assertDeepEqual(['guest-1', 'guest-2'], handled);
+      assertEqual(1, onCloseQueryResult);
+      assertTrue(processorPool !== undefined);
+      await assertThrowsAsync(() =>
+        processorPool!.execute.query(SQL`SELECT 1 AS one`),
+      );
+    },
+  );
+
+  void it(
+    'closes the processor own pool even when processor hooks.onClose throws and rejects with the hook error',
+    withDeadline,
+    async () => {
+      // Given
+      const processorConnectionString = `${otherDatabase.connectionString}?application_name=${uuid()}`;
+      const hookError = new Error('processor onClose failed');
+      let processorPool: Dumbo | undefined;
+
+      const consumer = postgreSQLEventStoreConsumer<GuestCheckedIn>({
+        pulling: fastPolling,
+        driver: pgEventStoreDriver,
+        connectionString: consumerDatabase.connectionString,
+      });
+      onTestFinished(() =>
+        consumer.close().catch((error: unknown) => {
+          if (error !== hookError) throw error;
+        }),
+      );
+      consumer.reactor<GuestCheckedIn>({
+        processorId: `own-pool-err-${uuid()}`,
+        startFrom: 'BEGINNING',
+        canHandle: ['GuestCheckedIn'],
+        connectionOptions: { connectionString: processorConnectionString },
+        eachMessage: () => {},
+        hooks: {
+          onInit: ({ session }) => {
+            processorPool = session.pool;
+            return Promise.resolve();
+          },
+          onClose: () => Promise.reject(hookError),
+        },
+      });
+      await consumer.init();
+
+      // When
+      await assertRejects(consumer.close(), (error) => error === hookError);
+
+      // Then
+      assertTrue(processorPool !== undefined);
+      await assertThrowsAsync(() =>
+        processorPool!.execute.query(SQL`SELECT 1 AS one`),
+      );
     },
   );
   const appendedThroughMessageStore = async (options: {
