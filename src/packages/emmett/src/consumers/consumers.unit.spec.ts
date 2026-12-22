@@ -247,11 +247,13 @@ const testProcessor = (
       start: (context: unknown) => {
         state.starts++;
         state.contexts.push(context);
+        isActive = true;
         return Promise.resolve(options?.startFrom);
       },
       stop: (context: unknown) => {
         state.stops++;
         state.contexts.push(context);
+        isActive = false;
         return Promise.resolve();
       },
       [Symbol.asyncDispose]: () => Promise.resolve(),
@@ -2066,7 +2068,7 @@ void describe('consumer observability', () => {
       });
   });
 
-  void it('a consumer that fails logs that it stopped as one error, with the consumer and processor ids', async () => {
+  void it('a consumer that fails logs that it stopped as one error with the consumer id', async () => {
     const scheduler = Scheduler.fixed();
     const failure = new EmmettError('handling failed');
     const { processor } = testProcessor('a');
@@ -2095,12 +2097,35 @@ void describe('consumer observability', () => {
           .logged('error', 'emmett.consumer.stop.completed', {
             attributes: {
               [A.consumer.id]: 'orders-consumer',
-              [A.processor.id]: 'a',
             },
             error: failure,
           })
           .loggedCount(1);
       });
+  });
+
+  void it('isolates an uncaught processor handle rejection so healthy siblings keep running', async () => {
+    const scheduler = Scheduler.fixed();
+    const { processor: failing } = testProcessor('failing');
+    failing.handle = () => Promise.reject(new EmmettError('boom'));
+    const { processor: healthy, state: healthyState } =
+      testProcessor('healthy');
+
+    await using messageConsumer = testConsumer({
+      scheduler,
+      source: testSource([messageAt('1'), messageAt('2'), caughtUpAt('2')])
+        .source,
+      processors: [failing, healthy],
+      until: { noMessagesLeft: true },
+    });
+
+    await scheduler.advanceUntil(messageConsumer.start());
+
+    assertFalse(failing.isActive);
+    assertDeepEqual(
+      [ProcessorCheckpoint('1'), ProcessorCheckpoint('2')],
+      healthyState.handled.flat().map((m) => m.metadata.checkpoint),
+    );
   });
 
   void it('a failing processor init logs nothing but the stopped consumer', async () => {
@@ -2132,7 +2157,6 @@ void describe('consumer observability', () => {
           .logged('error', 'emmett.consumer.stop.completed', {
             attributes: {
               [A.consumer.id]: 'orders-consumer',
-              [A.processor.id]: 'a',
             },
           });
       });
@@ -2141,7 +2165,7 @@ void describe('consumer observability', () => {
     assertEqual(0, stdoutCalls);
   });
 
-  void it('a failing cleanup after init failure logs a warning with the processor id', async () => {
+  void it('combines init and stop failures when cleanup fails after an init failure', async () => {
     const initFailure = new EmmettError('init failed');
     const stopFailure = new EmmettError('stop failed');
     const { processor } = testProcessor('a');
@@ -2155,17 +2179,21 @@ void describe('consumer observability', () => {
         observability: config,
       }),
     )
-      .when((consumer) => consumer.start().catch(() => {}))
-      .then(({ spans }) =>
+      .when((consumer) => consumer.start().catch((error: unknown) => error))
+      .then(({ result: error, spans }) => {
+        assertTrue(
+          error instanceof AggregateError &&
+            error.errors.length === 2 &&
+            error.errors[0] === initFailure &&
+            error.errors[1] === stopFailure,
+        );
         spans
           .hasSingleSpanNamed(S.consumer.start.operation)
-          .logged('warn', 'emmett.processor.stop.exception', {
-            attributes: {
-              [A.processor.id]: 'a',
-            },
-          })
-          .loggedCount(1),
-      );
+          .hasError(initFailure);
+        spans
+          .hasSingleSpanNamed(S.consumer.stop.operation)
+          .hasError(stopFailure);
+      });
   });
 
   void it('a read that will be retried logs a warning with the attempt in its own span', async () => {

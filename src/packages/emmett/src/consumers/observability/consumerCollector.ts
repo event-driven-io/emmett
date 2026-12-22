@@ -30,8 +30,7 @@ import {
   returnedFailure,
 } from '../../observability/failures';
 import { asyncAwaiter } from '../../utils';
-import type { ConsumerReadEnd, ConsumerReadEnded } from '../consumerReadRetry';
-import type { CurrentMessageProcessorPosition } from '../../processors';
+import type { ConsumerReadEnd } from '../consumerReadRetry';
 import type { MessageSource } from '../messageSources/messageSource';
 import { messageSourceAttributes } from '../../observability/messageSourceAttributes';
 import { mergeWithDefaultObservability } from '../../observability/defaultObservability';
@@ -298,41 +297,8 @@ export const consumerCollector = (
 
   return {
     tracePoll,
-
-    readCallbacks: (context: {
-      lifecycle: () => ConsumerLifecycleContext;
-      messageSource?: Pick<MessageSource, 'name' | 'partition'> | undefined;
-      processorCount: () => number;
-    }) => {
-      let readTrace: ConsumerReadTrace | undefined;
-
-      return {
-        tracePoll: <Result extends { messages: readonly unknown[] }>(
-          fetch: () => Promise<Result>,
-        ) =>
-          tracePoll(
-            {
-              consumerId: context.lifecycle().consumerId,
-              messageSource: context.messageSource,
-              processorCount: context.processorCount,
-            },
-            fetch,
-          ),
-        onReadStarted: ({
-          from,
-        }: {
-          from: CurrentMessageProcessorPosition;
-        }) => {
-          readTrace = traceRead(
-            context.lifecycle(),
-            typeof from === 'string' ? from : from.lastCheckpoint,
-          );
-        },
-        onReadEnded: (read: ConsumerReadEnded) => readTrace?.end(read),
-        onRetry: (error: unknown, attempt: number) =>
-          logReadRetry(context.lifecycle(), error, attempt),
-      };
-    },
+    traceRead,
+    logReadRetry,
 
     observeLag: (lagOf: () => Promise<ProcessorLag[]>): ObservableGauge[] => {
       // Meters call callbacks in registration order, so the duration gauge
@@ -439,7 +405,6 @@ export const consumerCollector = (
         options?: {
           startLink?: SpanLink;
           failure?: unknown;
-          failedProcessorId?: string;
         },
       ): Promise<void> =>
         lifecycleScope(
@@ -459,10 +424,6 @@ export const consumerCollector = (
                       : {}),
                     attributes: {
                       [A.consumer.id]: context.consumerId,
-                      ...(options?.failure !== undefined &&
-                      options.failedProcessorId !== undefined
-                        ? { [A.processor.id]: options.failedProcessorId }
-                        : {}),
                     },
                   },
                   { level: options?.failure !== undefined ? 'error' : 'info' },
