@@ -9,7 +9,7 @@ import {
   type MessageConsumer,
   type MessageConsumerOptions,
   type MessageSource,
-  type RecordedMessageMetadataWithoutGlobalPosition,
+  type ReadEventMetadataWithoutGlobalPosition,
   type WorkflowProcessorContext,
 } from '@event-driven-io/emmett';
 import type { MongoClient } from 'mongodb';
@@ -37,7 +37,7 @@ import {
 } from './mongoDBProcessor';
 
 export type MongoDBChangeStreamMessageMetadata =
-  RecordedMessageMetadataWithoutGlobalPosition;
+  ReadEventMetadataWithoutGlobalPosition;
 
 export type MongoDBEventStoreConsumerConfig<
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

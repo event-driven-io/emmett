@@ -9,6 +9,7 @@ export * from './messageBus';
 export * from './observability';
 export * from './processors';
 export * from './projections';
+export * from './queues';
 export * from './resiliency';
 export * from './serialization';
 export * from './streaming';

@@ -150,6 +150,45 @@ export const EmmettAttributes = {
   taskProcessor: {
     taskGroupId: 'emmett.task_processor.task_group.id',
   },
+  queue: {
+    name: 'emmett.queue.name',
+    type: 'emmett.queue.type',
+    ordering: 'emmett.queue.ordering',
+    claim: {
+      mode: 'emmett.queue.claim.mode',
+      message: {
+        count: 'emmett.queue.claim.message.count',
+      },
+    },
+    enqueue: {
+      message: {
+        count: 'emmett.queue.enqueue.message.count',
+      },
+    },
+    ack: {
+      message: {
+        count: 'emmett.queue.ack.message.count',
+      },
+    },
+    nack: {
+      message: {
+        count: 'emmett.queue.nack.message.count',
+      },
+    },
+    move: {
+      message: {
+        count: 'emmett.queue.move.message.count',
+      },
+    },
+    lease: {
+      renew: {
+        message: {
+          count: 'emmett.queue.lease.renew.message.count',
+        },
+        result: 'emmett.queue.lease.renew.result',
+      },
+    },
+  },
 } as const;
 
 export const EmmettMetrics = {
@@ -213,6 +252,62 @@ export const EmmettMetrics = {
     },
     deliver: {
       duration: durationDefinition('emmett.consumer.deliver.duration'),
+    },
+  },
+  queue: {
+    enqueue: {
+      duration: durationDefinition('emmett.queue.enqueue.duration'),
+      messages: counterDefinition('emmett.queue.enqueue.messages', {
+        unit: '{message}',
+      }),
+      messageCount: histogramDefinition('emmett.queue.enqueue.message.count', {
+        unit: '{message}',
+      }),
+    },
+    claim: {
+      duration: durationDefinition('emmett.queue.claim.duration'),
+      messages: counterDefinition('emmett.queue.claim.messages', {
+        unit: '{message}',
+      }),
+      messageCount: histogramDefinition('emmett.queue.claim.message.count', {
+        unit: '{message}',
+      }),
+    },
+    ack: {
+      duration: durationDefinition('emmett.queue.ack.duration'),
+      messages: counterDefinition('emmett.queue.ack.messages', {
+        unit: '{message}',
+      }),
+    },
+    nack: {
+      duration: durationDefinition('emmett.queue.nack.duration'),
+      messages: counterDefinition('emmett.queue.nack.messages', {
+        unit: '{message}',
+      }),
+    },
+    lease: {
+      renew: {
+        duration: durationDefinition('emmett.queue.lease.renew.duration'),
+      },
+    },
+    move: {
+      duration: durationDefinition('emmett.queue.move.duration'),
+      messages: counterDefinition('emmett.queue.move.messages', {
+        unit: '{message}',
+      }),
+    },
+    pending: {
+      count: gaugeDefinition('emmett.queue.pending.count', {
+        unit: '{message}',
+      }),
+    },
+    inFlight: {
+      count: gaugeDefinition('emmett.queue.in_flight.count', {
+        unit: '{message}',
+      }),
+    },
+    lag: {
+      duration: gaugeDefinition('emmett.queue.lag.duration', { unit: 's' }),
     },
   },
 };
@@ -299,6 +394,24 @@ export const EmmettSpans = {
       onAfterCommit: spanDefinition('emmett.event_store.hooks.on_after_commit'),
       onClose: spanDefinition('emmett.event_store.hooks.on_close'),
     },
+  },
+  queue: {
+    enqueue: spanDefinition('emmett.queue.enqueue'),
+    message: {
+      enqueue: spanDefinition('emmett.queue.message.enqueue', {
+        requiresTarget: true,
+        kind: 'producer',
+      }),
+    },
+    claim: spanDefinition('emmett.queue.claim', { kind: 'client' }),
+    ack: spanDefinition('emmett.queue.ack', { kind: 'client' }),
+    nack: spanDefinition('emmett.queue.nack', { kind: 'client' }),
+    lease: {
+      renew: spanDefinition('emmett.queue.lease.renew'),
+    },
+    peek: spanDefinition('emmett.queue.peek'),
+    delete: spanDefinition('emmett.queue.delete'),
+    move: spanDefinition('emmett.queue.move'),
   },
 };
 

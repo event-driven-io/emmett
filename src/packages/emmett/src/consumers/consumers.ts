@@ -20,6 +20,7 @@ import {
   withMessageProcessorFactory,
 } from '../processors';
 import { mergeObservability } from '../observability';
+import { Abort } from '../taskProcessing/abort';
 import { stateMachine } from '../taskProcessing/stateMachine';
 import type { Clock } from '../utils/clock';
 import type { Scheduler } from '../utils/scheduler';
@@ -30,19 +31,23 @@ import {
 } from '../eventStore/eventStoreBehaviour';
 import type {
   AnyEvent,
-  AnyReadEventMetadata,
+  AnyRecordedMessageMetadata,
   Message,
   AnyMessageHandlerContext,
   PartialHandlerContext,
   RecordedMessage,
 } from '../typing';
 import { asyncAwaiter, asyncDisposable } from '../utils';
+import { orTimeout, TimedOut } from '../utils/promises';
 import { combineErrors, onShutdown, runSteps } from '../utils/lifecycle';
 import type {
   MessageSource,
   MessageSourceMessage,
 } from './messageSources/messageSource';
-import { messageSourceCollector } from './messageSources/observability';
+import {
+  messageSourceCollector,
+  type MessageSourceCollector,
+} from './messageSources/observability';
 import {
   readWithRetry,
   type MessageConsumerResilienceOptions,
@@ -51,6 +56,7 @@ import {
   consumerCollector,
   consumerObservability,
   type ConsumerObservabilityConfig,
+  type ResolvedConsumerObservability,
 } from './observability';
 
 /**
@@ -221,13 +227,36 @@ export type ConsumerHooks = {
 };
 
 /**
+ * Runtime context passed to a custom consumer delivery loop (such as
+ * {@link QueueConsumer}'s competing-consumer claim/deliver/settle loop).
+ */
+export type ConsumerDeliveryLoopContext<
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ConsumerMessageType extends Message = any,
+  HandlerContext extends AnyMessageHandlerContext = AnyMessageHandlerContext,
+> = {
+  positions: ConsumerStartPositions;
+  signal: AbortSignal;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  processors: ReadonlyArray<MessageProcessor<ConsumerMessageType, any, any>>;
+  collector: ReturnType<typeof consumerCollector>;
+  sourceCollector: MessageSourceCollector;
+  observability: ResolvedConsumerObservability;
+  scope: MessageConsumerScope<HandlerContext>;
+  messageSource: Pick<MessageSource, 'name' | 'partition'> | undefined;
+  onBatchClaimed: () => void;
+  onCaughtUp: () => void;
+};
+
+/**
  * Everything {@link consumer} needs to wire a source to processors, which is
  * what a store fills in around the {@link MessageConsumerOptions} it was given.
  */
 export type MessageConsumerSetup<
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ConsumerMessageType extends Message = any,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends AnyMessageHandlerContext = AnyMessageHandlerContext,
   ReactorFactory extends AnyMessageProcessorFactory<ConsumerMessageType> =
     never,
@@ -248,11 +277,28 @@ export type MessageConsumerSetup<
    * them until enough of them arrive to fill a batch.
    */
   batchDeadlineInMs?: number;
+  /**
+   * External abort signal whose abort acts the same as calling `stop()`.
+   */
+  signal?: AbortSignal;
+  /**
+   * Optional gauge registration callback invoked when the consumer enters
+   * `'running'`, replacing default processor lag gauges.
+   */
+  observeStats?: (
+    observability: ResolvedConsumerObservability,
+  ) => ObservableGauge[];
+  /**
+   * Optional delivery loop replacing the default Event Store read loop.
+   */
+  deliveryLoop?: (
+    context: ConsumerDeliveryLoopContext<ConsumerMessageType, HandlerContext>,
+  ) => Promise<void>;
 };
 
 type SplitBatch<
   ConsumerMessageType extends Message,
-  MessageMetadataType extends AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata,
 > = {
   messages: RecordedMessage<ConsumerMessageType, MessageMetadataType>[];
   caughtUp: boolean;
@@ -260,7 +306,7 @@ type SplitBatch<
 
 const splitControlMessages = <
   ConsumerMessageType extends Message,
-  MessageMetadataType extends AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata,
 >(
   messages: MessageSourceMessage<ConsumerMessageType, MessageMetadataType>[],
 ): SplitBatch<ConsumerMessageType, MessageMetadataType> => {
@@ -297,7 +343,8 @@ const rejectedReasons = (
 export const consumer = <
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ConsumerMessageType extends Message = any,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends AnyMessageHandlerContext = AnyMessageHandlerContext,
   ReactorFactory extends AnyMessageProcessorFactory<ConsumerMessageType> =
     never,
@@ -621,6 +668,53 @@ export const consumer = <
         ),
     );
 
+  let isCaughtUp = false;
+  let caughtUpWaiter = asyncAwaiter<void>();
+
+  const resetCaughtUp = (): void => {
+    if (!isCaughtUp) return;
+    isCaughtUp = false;
+    caughtUpWaiter = asyncAwaiter<void>();
+  };
+
+  const notifyBatchClaimed = (): void => {
+    if (!isCaughtUp) return;
+    resetCaughtUp();
+  };
+
+  const notifyCaughtUp = (): void => {
+    if (isCaughtUp) return;
+    isCaughtUp = true;
+    caughtUpWaiter.resolve();
+  };
+
+  const rejectCaughtUpWaiter = (message: string): void => {
+    if (isCaughtUp) return;
+    const pending = caughtUpWaiter;
+    caughtUpWaiter = asyncAwaiter<void>();
+    pending.wait.catch(() => {});
+    pending.reject(new EmmettError(message));
+  };
+
+  const runDeliveryLoop = (
+    positions: ConsumerStartPositions,
+    runningSignal: AbortSignal,
+  ): Promise<void> =>
+    options.deliveryLoop
+      ? options.deliveryLoop({
+          positions,
+          signal: runningSignal,
+          processors,
+          collector,
+          sourceCollector,
+          observability: resolvedObservability,
+          scope,
+          messageSource,
+          onBatchClaimed: notifyBatchClaimed,
+          onCaughtUp: notifyCaughtUp,
+        })
+      : consumeBatches(positions, runningSignal);
+
   const lifecycle = consumerLifecycle({
     canStart: () => {
       if (processors.length === 0) {
@@ -630,22 +724,62 @@ export const consumer = <
       }
       return undefined;
     },
+    signal: options.signal,
     init: initConsumer,
-    start: startConsumer,
-    run: consumeBatches,
+    start: (signal) => {
+      resetCaughtUp();
+      return startConsumer(signal);
+    },
+    run: runDeliveryLoop,
     onRunning: () => {
-      const gauges = observeLag();
+      const gauges = options.observeStats
+        ? options.observeStats(resolvedObservability)
+        : observeLag();
       return () => {
         for (const gauge of gauges) gauge.remove();
       };
     },
-    stop: stopConsumer,
-    close: closeConsumer,
+    stop: async (failure) => {
+      try {
+        await stopConsumer(failure);
+      } finally {
+        rejectCaughtUpWaiter('Consumer stopped before catching up');
+      }
+    },
+    close: async () => {
+      try {
+        await closeConsumer();
+      } finally {
+        rejectCaughtUpWaiter('Consumer closed before catching up');
+      }
+    },
     onAlreadyRunning: () =>
       collector.lifecycle.recordAlreadyRunning(lifecycleContext()),
   });
 
   const whenCaughtUp = async (waitOptions?: WaitOptions): Promise<void> => {
+    if (options.deliveryLoop) {
+      if (lifecycle.status === 'closing' || lifecycle.status === 'closed') {
+        throw new EmmettError('Consumer is closed');
+      }
+      if (isCaughtUp) return;
+
+      const wait = caughtUpWaiter.wait;
+      if (waitOptions?.timeout === undefined) return wait;
+
+      const result = await orTimeout(
+        wait,
+        waitOptions.timeout,
+        options.scheduler,
+      );
+      if (result === TimedOut) {
+        throw new EmmettError(
+          `Timed out after ${waitOptions.timeout}ms waiting for consumer '${consumerId}' to catch up`,
+        );
+      }
+      return;
+    }
+
     const lastCheckpoint = await source.readLastMessageCheckpoint();
 
     if (lastCheckpoint === null) return;
@@ -686,7 +820,10 @@ export const consumer = <
       options.workflowProcessorFactory,
       withProcessorDefaults,
     ),
-    start: () => lifecycle.start(),
+    start: () => {
+      if (!lifecycle.isRunning) resetCaughtUp();
+      return lifecycle.start();
+    },
     stop: () => lifecycle.stop(),
     close: () => lifecycle.close(),
   });
@@ -694,6 +831,7 @@ export const consumer = <
 
 const consumerLifecycle = (options: {
   canStart: () => Error | undefined;
+  signal?: AbortSignal;
   init: () => Promise<void>;
   start: (signal: AbortSignal) => Promise<ConsumerStartPositions | undefined>;
   run: (
@@ -725,7 +863,8 @@ const consumerLifecycle = (options: {
 
   const machine = stateMachine<
     ConsumerStatus,
-    'init' | 'start' | 'stop' | 'close'
+    'init' | 'start' | 'stop' | 'close',
+    AbortController | undefined
   >({
     initial: 'uninitialized',
     states: {
@@ -755,8 +894,12 @@ const consumerLifecycle = (options: {
         onEnter: () => {
           stopListeningForShutdown ??= onShutdown(close);
         },
-        run: async (_payload, signal) => {
+        run: async (startAbort, signal) => {
           runFailure = undefined;
+          if (options.signal?.aborted) {
+            startAbort?.abort(options.signal.reason);
+            return undefined;
+          }
           try {
             return await options.start(signal);
           } catch (error) {
@@ -769,7 +912,18 @@ const consumerLifecycle = (options: {
         on: { stop: 'stopping', close: ['stopping', 'closing'] },
       },
       running: {
-        onEnter: () => options.onRunning(),
+        onEnter: () => {
+          const stopObserving = options.onRunning();
+          const detachSignal = options.signal
+            ? Abort.onAbort({ signal: options.signal }, () => {
+                void stop().catch(() => {});
+              })
+            : undefined;
+          return () => {
+            detachSignal?.();
+            stopObserving();
+          };
+        },
         on: {
           init: 'running',
           start: 'running',
@@ -815,12 +969,27 @@ const consumerLifecycle = (options: {
   const runConsumer = async (
     runStarted: ReturnType<typeof asyncAwaiter<void>>,
   ): Promise<void> => {
-    const positions = await machine
-      .send<ConsumerStartPositions | undefined>('start')
-      .catch((error: unknown) => {
-        runStarted.reject(error);
-        throw error;
-      });
+    const startAbort = options.signal ? new AbortController() : undefined;
+    const detachStartSignal =
+      options.signal && startAbort && !options.signal.aborted
+        ? Abort.onAbort({ signal: options.signal }, () =>
+            startAbort.abort(options.signal!.reason),
+          )
+        : undefined;
+
+    let positions: ConsumerStartPositions | undefined;
+    try {
+      positions = await machine.send<ConsumerStartPositions | undefined>(
+        'start',
+        startAbort,
+        startAbort ? { signal: startAbort.signal } : undefined,
+      );
+    } catch (error) {
+      runStarted.reject(error);
+      throw error;
+    } finally {
+      detachStartSignal?.();
+    }
 
     if (positions === undefined) {
       runStarted.reject(

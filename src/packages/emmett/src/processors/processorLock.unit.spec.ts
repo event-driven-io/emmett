@@ -1201,7 +1201,7 @@ void describe('Processor lock', () => {
       streamName: string;
       messageId: string;
       checkpoint: ProcessorCheckpoint;
-      globalPosition: bigint;
+      globalPosition: ProcessorCheckpoint;
       streamPosition: bigint;
     };
 
@@ -1216,7 +1216,7 @@ void describe('Processor lock', () => {
         streamName: 'test-stream',
         messageId: uuid(),
         checkpoint: bigIntProcessorCheckpoint(BigInt(counter)),
-        globalPosition: BigInt(counter),
+        globalPosition: bigIntProcessorCheckpoint(BigInt(counter)),
         streamPosition: BigInt(counter),
       },
     });

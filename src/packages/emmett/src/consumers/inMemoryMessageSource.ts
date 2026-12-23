@@ -9,7 +9,7 @@ import {
   defaultTag,
   emmettPrefix,
   type AnyMessage,
-  type AnyReadEventMetadata,
+  type AnyRecordedMessageMetadata,
   type Message,
   type RecordedMessage,
 } from '../typing';
@@ -23,7 +23,8 @@ import { subscriptionMessageSource } from './messageSources/subscriptionMessageS
  */
 export type InMemoryMessageSourceOptions<
   MessageType extends Message = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
 > = { batchSize?: number } & (
   | {
       messages?: RecordedMessage<MessageType, MessageMetadataType>[];
@@ -68,7 +69,8 @@ const sharedBatches = <T>(messages: AsyncIterable<T>) => {
 
 export const inMemoryMessageSource = <
   MessageType extends Message = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
 >(
   options: InMemoryMessageSourceOptions<MessageType, MessageMetadataType> = {},
 ): MessageSource<MessageType, MessageMetadataType> => {

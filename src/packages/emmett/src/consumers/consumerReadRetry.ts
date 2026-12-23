@@ -5,7 +5,7 @@ import {
   type CurrentMessageProcessorPosition,
 } from '../processors';
 import type { Clock } from '../utils/clock';
-import type { AnyReadEventMetadata, Message } from '../typing';
+import type { AnyRecordedMessageMetadata, Message } from '../typing';
 import { retryPolicy, type AsyncRetryOptions } from '../resiliency';
 import type { Scheduler } from '../utils/scheduler';
 import type {
@@ -50,7 +50,7 @@ export type ConsumerReadEnded = {
 
 export async function* readWithRetry<
   MessageType extends Message,
-  MessageMetadataType extends AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata,
 >(
   source: MessageSource<MessageType, MessageMetadataType>,
   options: ConsumerRetryOptions & {

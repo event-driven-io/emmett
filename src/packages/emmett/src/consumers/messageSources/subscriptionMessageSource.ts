@@ -2,7 +2,11 @@ import type {
   CurrentMessageProcessorPosition,
   ProcessorCheckpoint,
 } from '../../processors';
-import type { AnyMessage, AnyReadEventMetadata, Message } from '../../typing';
+import type {
+  AnyMessage,
+  AnyRecordedMessageMetadata,
+  Message,
+} from '../../typing';
 import type {
   MessageSource,
   MessageSourceMessage,
@@ -110,7 +114,8 @@ export type SubscribeOptions = {
 
 export type SubscriptionMessageSourceOptions<
   MessageType extends Message = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
 > = {
   subscribe: (
     options: SubscribeOptions,
@@ -122,7 +127,8 @@ export type SubscriptionMessageSourceOptions<
 
 export const subscriptionMessageSource = <
   MessageType extends Message = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
 >(
   options: SubscriptionMessageSourceOptions<MessageType, MessageMetadataType>,
 ): MessageSource<MessageType, MessageMetadataType> => {

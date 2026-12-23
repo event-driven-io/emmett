@@ -4,13 +4,15 @@ import type { AppendToStreamOptions, EventStore } from '../eventStore';
 import type { MessageProcessor } from '../processors';
 import {
   MessageProcessorType,
-  reactor,
   type BaseMessageProcessorOptions,
 } from '../processors';
+import {
+  createMessageProcessor,
+  type MessageProcessorMode,
+} from '../processors/processors';
 import type {
   AnyCommand,
   AnyEvent,
-  AnyReadEventMetadata,
   AnyRecordedMessageMetadata,
   CanHandle,
   MessageHandlerContext,
@@ -27,7 +29,8 @@ export type WorkflowOptions<
   Input extends AnyEvent | AnyCommand,
   State,
   Output extends AnyEvent | AnyCommand,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   StoredMessage extends AnyEvent | AnyCommand = Output,
 > = {
   workflow: Workflow<Input, State, Output>;
@@ -74,7 +77,8 @@ export type WorkflowOutputHandlerResult<Input extends AnyEvent | AnyCommand> =
 export type SingleWorkflowOutputHandler<
   Input extends AnyEvent | AnyCommand,
   Output extends AnyEvent | AnyCommand,
-  MessageMetaDataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetaDataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends WorkflowProcessorContext = WorkflowProcessorContext,
 > = (
   message: Output | RecordedMessage<Output, MessageMetaDataType>,
@@ -84,7 +88,8 @@ export type SingleWorkflowOutputHandler<
 export type BatchWorkflowOutputHandler<
   Input extends AnyEvent | AnyCommand,
   Output extends AnyEvent | AnyCommand,
-  MessageMetaDataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetaDataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends WorkflowProcessorContext = WorkflowProcessorContext,
 > = (
   messages: RecordedMessage<Output, MessageMetaDataType>[],
@@ -94,7 +99,8 @@ export type BatchWorkflowOutputHandler<
 export type WorkflowOutputHandlerOptions<
   Input extends AnyEvent | AnyCommand,
   Output extends AnyEvent | AnyCommand,
-  MessageMetaDataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetaDataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends WorkflowProcessorContext = WorkflowProcessorContext,
 > =
   | {
@@ -120,7 +126,8 @@ export type WorkflowOutputHandlerDefinition<
   Input extends AnyEvent | AnyCommand,
   Output extends AnyEvent | AnyCommand,
   HandledOutput extends Output = Output,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends WorkflowProcessorContext = WorkflowProcessorContext,
 > = {
   canHandle: CanHandle<HandledOutput>;
@@ -135,7 +142,8 @@ export const workflowOutputHandler = <
   Input extends AnyEvent | AnyCommand,
   Output extends AnyEvent | AnyCommand,
   HandledOutput extends Output = Output,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends WorkflowProcessorContext = WorkflowProcessorContext,
 >(
   handler: WorkflowOutputHandlerDefinition<
@@ -157,7 +165,8 @@ export type WorkflowProcessorOptions<
   Input extends AnyEvent | AnyCommand,
   State,
   Output extends AnyEvent | AnyCommand,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends WorkflowProcessorContext = WorkflowProcessorContext,
   StoredMessage extends AnyEvent | AnyCommand = Output,
   HandledOutput extends Output = Output,
@@ -187,7 +196,7 @@ export type WorkflowProcessorOptions<
 export const getWorkflowId = (options: { workflowName: string }): string =>
   `emt:processor:workflow:${options.workflowName}`;
 
-export const workflowProcessor = <
+export const createWorkflowProcessor = <
   Input extends AnyEvent | AnyCommand,
   State,
   Output extends AnyEvent | AnyCommand,
@@ -205,6 +214,7 @@ export const workflowProcessor = <
     StoredMessage,
     HandledOutput
   >,
+  mode: MessageProcessorMode = 'offset',
 ): MessageProcessor<Input, MetaDataType, HandlerContext> => {
   const { workflow, retry, ...rest } = options;
 
@@ -223,110 +233,134 @@ export const workflowProcessor = <
 
   const handle = WorkflowHandler({ ...rest, workflow, retry: NoRetries });
 
-  return reactor<Input | Output, MetaDataType, HandlerContext>({
-    ...rest,
-    retry,
-    processorId:
-      options.processorId ?? getWorkflowId({ workflowName: workflow.name }),
-    canHandle,
-    type: MessageProcessorType.PROJECTOR,
-    eachMessage: async (
-      message: RecordedMessage<Input | Output, MetaDataType>,
-      context: HandlerContext,
-    ) => {
-      const messageType = message.type as string;
-      const metadata = message.metadata as Record<string, unknown> | undefined;
-      const isInput = metadata?.input === true;
+  return createMessageProcessor<Input | Output, MetaDataType, HandlerContext>(
+    {
+      ...rest,
+      retry,
+      processorId:
+        options.processorId ?? getWorkflowId({ workflowName: workflow.name }),
+      canHandle,
+      type: MessageProcessorType.PROJECTOR,
+      eachMessage: async (
+        message: RecordedMessage<Input | Output, MetaDataType>,
+        context: HandlerContext,
+      ) => {
+        const messageType = message.type as string;
+        const metadata = message.metadata as
+          Record<string, unknown> | undefined;
+        const isInput = metadata?.input === true;
 
-      if (isInput || inputs.includes(messageType)) {
-        const result = await handle(
-          context.session.messageStore,
-          message as RecordedMessage<Input, MetaDataType>,
-          {
-            observability: withOperationScope(context.observabilityScope),
-          },
-        );
+        if (isInput || inputs.includes(messageType)) {
+          const result = await handle(
+            context.session.messageStore,
+            message as RecordedMessage<Input, MetaDataType>,
+            {
+              observability: withOperationScope(context.observabilityScope),
+            },
+          );
 
-        // Check stopAfter on output messages
-        if (options.stopAfter && result.newMessages.length > 0) {
-          for (const outputMessage of result.newMessages) {
-            if (
-              options.stopAfter(
-                outputMessage as RecordedMessage<Output, MetaDataType>,
-              )
-            ) {
-              return { type: 'STOP', reason: 'Stop condition reached' };
+          if (options.stopAfter && result.newMessages.length > 0) {
+            for (const outputMessage of result.newMessages) {
+              if (
+                options.stopAfter(
+                  outputMessage as RecordedMessage<Output, MetaDataType>,
+                )
+              ) {
+                return { type: 'STOP', reason: 'Stop condition reached' };
+              }
             }
           }
-        }
 
-        return;
-      }
-
-      if (options.outputHandler?.canHandle.includes(messageType) === true) {
-        const recordedMessage = message as RecordedMessage<
-          HandledOutput,
-          MetaDataType
-        >;
-        const handledOutputMessages = options.outputHandler.eachBatch
-          ? await options.outputHandler.eachBatch([recordedMessage], context)
-          : await options.outputHandler.eachMessage(recordedMessage, context);
-
-        if (handledOutputMessages instanceof EmmettError) {
-          return {
-            type: 'STOP',
-            reason: 'Routing error',
-            error: handledOutputMessages,
-          };
-        }
-
-        const messagesToAppend = Array.isArray(handledOutputMessages)
-          ? handledOutputMessages
-          : handledOutputMessages
-            ? [handledOutputMessages]
-            : [];
-
-        if (messagesToAppend.length === 0) {
           return;
         }
 
-        const workflowId = options.getWorkflowId(
-          message as RecordedMessage<Input, MetaDataType>,
-        );
+        if (options.outputHandler?.canHandle.includes(messageType) === true) {
+          const recordedMessage = message as RecordedMessage<
+            HandledOutput,
+            MetaDataType
+          >;
+          const handledOutputMessages = options.outputHandler.eachBatch
+            ? await options.outputHandler.eachBatch([recordedMessage], context)
+            : await options.outputHandler.eachMessage(recordedMessage, context);
 
-        if (!workflowId) return;
+          if (handledOutputMessages instanceof EmmettError) {
+            return {
+              type: 'STOP',
+              reason: 'Routing error',
+              error: handledOutputMessages,
+            };
+          }
 
-        const streamName = options.mapWorkflowId
-          ? options.mapWorkflowId(workflowId)
-          : workflowStreamName({
-              workflowName: workflow.name,
-              workflowId,
-            });
+          const messagesToAppend = Array.isArray(handledOutputMessages)
+            ? handledOutputMessages
+            : handledOutputMessages
+              ? [handledOutputMessages]
+              : [];
 
-        const inputTaggedMessages = messagesToAppend.map((msg) => ({
-          ...(msg as Record<string, unknown>),
-          metadata: {
-            ...(msg as { metadata?: Record<string, unknown> }).metadata,
-            input: true,
-          },
-        }));
+          if (messagesToAppend.length === 0) {
+            return;
+          }
 
-        await context.session.messageStore.appendToStream(
-          streamName,
-          inputTaggedMessages as unknown as Event[],
-          appendOptionsFromHandledOutput(
-            recordedMessage,
-            context.observabilityScope,
-          ),
-        );
+          const workflowId = options.getWorkflowId(
+            message as RecordedMessage<Input, MetaDataType>,
+          );
+
+          if (!workflowId) return;
+
+          const streamName = options.mapWorkflowId
+            ? options.mapWorkflowId(workflowId)
+            : workflowStreamName({
+                workflowName: workflow.name,
+                workflowId,
+              });
+
+          const inputTaggedMessages = messagesToAppend.map((msg) => ({
+            ...(msg as Record<string, unknown>),
+            metadata: {
+              ...(msg as { metadata?: Record<string, unknown> }).metadata,
+              input: true,
+            },
+          }));
+
+          await context.session.messageStore.appendToStream(
+            streamName,
+            inputTaggedMessages as unknown as Event[],
+            appendOptionsFromHandledOutput(
+              recordedMessage,
+              context.observabilityScope,
+            ),
+          );
+
+          return;
+        }
 
         return;
-      }
-
-      return;
+      },
     },
-  });
+    mode,
+  );
 };
+
+export const workflowProcessor = <
+  Input extends AnyEvent | AnyCommand,
+  State,
+  Output extends AnyEvent | AnyCommand,
+  MetaDataType extends AnyRecordedMessageMetadata = AnyRecordedMessageMetadata,
+  HandlerContext extends WorkflowProcessorContext = WorkflowProcessorContext,
+  StoredMessage extends AnyEvent | AnyCommand = Output,
+  HandledOutput extends Output = Output,
+>(
+  options: WorkflowProcessorOptions<
+    Input,
+    State,
+    Output,
+    MetaDataType,
+    HandlerContext,
+    StoredMessage,
+    HandledOutput
+  >,
+): MessageProcessor<Input, MetaDataType, HandlerContext> =>
+  createWorkflowProcessor(options, 'offset');
 
 const appendOptionsFromHandledOutput = <
   MessageType extends AnyEvent | AnyCommand,

@@ -42,7 +42,7 @@ import { Scheduler } from '../utils/scheduler';
 import type {
   AnyEvent,
   AnyMessage,
-  AnyReadEventMetadata,
+  AnyRecordedMessageMetadata,
   Command,
   Event,
   Message,
@@ -286,7 +286,8 @@ const testProcessorFactory: TestProcessorFactory = ({ processor }) => processor;
 
 const testConsumer = <
   ConsumerMessageType extends Message = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends AnyMessageHandlerContext = AnyMessageHandlerContext,
 >(
   options: Omit<
@@ -952,7 +953,7 @@ void describe('consumer', () => {
 
     const messageConsumer = testConsumer<
       AnyMessage,
-      AnyReadEventMetadata,
+      AnyRecordedMessageMetadata,
       typeof scopeContext
     >({
       scheduler,
@@ -994,7 +995,7 @@ void describe('consumer', () => {
 
     const messageConsumer = testConsumer<
       AnyMessage,
-      AnyReadEventMetadata,
+      AnyRecordedMessageMetadata,
       MessageHandlerContext
     >({
       scheduler,
@@ -2979,7 +2980,7 @@ void describe('consumer lifecycle pipeline', () => {
     const handled: string[] = [];
     let readCall = 0;
 
-    const source: MessageSource<AnyMessage, AnyReadEventMetadata> = {
+    const source: MessageSource<AnyMessage, AnyRecordedMessageMetadata> = {
       read: async function* (readOptions) {
         readCall++;
         if (readCall === 1) yield messageAt('1');
@@ -4108,7 +4109,7 @@ void describe('consumer lifecycle pipeline', () => {
     const consumerCloseError = new Error('consumer close failed');
     let p1Closed = false;
 
-    const source: MessageSource<AnyMessage, AnyReadEventMetadata> = {
+    const source: MessageSource<AnyMessage, AnyRecordedMessageMetadata> = {
       ...testSource([]).source,
       close: () => Promise.reject(sourceCloseError),
     };
@@ -4355,7 +4356,7 @@ void describe('consumer lifecycle pipeline', () => {
     let readCall = 0;
     const handled: string[] = [];
 
-    const source: MessageSource<AnyMessage, AnyReadEventMetadata> = {
+    const source: MessageSource<AnyMessage, AnyRecordedMessageMetadata> = {
       read: async function* (readOptions) {
         readCall++;
         yield messageAt(String(readCall));

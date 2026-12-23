@@ -6,7 +6,7 @@ import {
   type Event,
   type Message,
   type ReadEvent,
-  type RecordedMessageMetadata,
+  type ReadEventMetadata,
 } from '@event-driven-io/emmett';
 import {
   MongoNetworkError,
@@ -64,7 +64,7 @@ export type StreamSubscription<
     MongoDBChangeStreamMessageMetadata,
 > = ChangeStream<
   EventStream<Extract<EventType, { kind?: 'Event' }>, MessageMetadataType>,
-  OplogChange<Extract<EventType, { kind?: 'Event' }>, RecordedMessageMetadata>
+  OplogChange<Extract<EventType, { kind?: 'Event' }>, ReadEventMetadata>
 >;
 export type MessageArrayElement = `messages.${string}`;
 export type UpdateDescription<T> = {
@@ -100,7 +100,7 @@ export type OplogChange<
     >;
 
 export const oplogChangeToMessages = (
-  change: OplogChange<AnyMessage, RecordedMessageMetadata>,
+  change: OplogChange<AnyMessage, ReadEventMetadata>,
 ): ReadEvent[] =>
   change.operationType === 'insert'
     ? (change.fullDocument?.messages ?? [])
@@ -116,7 +116,7 @@ export const oplogChangeToMessages = (
  * index keeps processor-level filtering precise inside multi-message changes.
  */
 export const oplogChangeToTailCheckpoint = (
-  change: OplogChange<AnyMessage, RecordedMessageMetadata>,
+  change: OplogChange<AnyMessage, ReadEventMetadata>,
 ): MongoDBCheckpoint | undefined => {
   const messages = oplogChangeToMessages(change);
 
@@ -202,7 +202,7 @@ const createChangeStream = <EventType extends Message = AnyMessage>(
 
   return db.watch<
     EventStream<Extract<EventType, { kind?: 'Event' }>>,
-    OplogChange<Extract<EventType, { kind?: 'Event' }>, RecordedMessageMetadata>
+    OplogChange<Extract<EventType, { kind?: 'Event' }>, ReadEventMetadata>
   >(pipeline, {
     useBigInt64: true,
     fullDocument: getFullDocumentValue(),

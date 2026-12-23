@@ -185,6 +185,48 @@ describe('EmmettAttributes for processor and consumer lifecycle logs', () => {
       taskGroupId: 'emmett.task_processor.task_group.id',
     });
   });
+
+  it('names queue operation attributes in the same namespace as queue spans and metrics', () => {
+    expect(EmmettAttributes.queue).toEqual({
+      name: 'emmett.queue.name',
+      type: 'emmett.queue.type',
+      ordering: 'emmett.queue.ordering',
+      claim: {
+        mode: 'emmett.queue.claim.mode',
+        message: {
+          count: 'emmett.queue.claim.message.count',
+        },
+      },
+      enqueue: {
+        message: {
+          count: 'emmett.queue.enqueue.message.count',
+        },
+      },
+      ack: {
+        message: {
+          count: 'emmett.queue.ack.message.count',
+        },
+      },
+      nack: {
+        message: {
+          count: 'emmett.queue.nack.message.count',
+        },
+      },
+      move: {
+        message: {
+          count: 'emmett.queue.move.message.count',
+        },
+      },
+      lease: {
+        renew: {
+          message: {
+            count: 'emmett.queue.lease.renew.message.count',
+          },
+          result: 'emmett.queue.lease.renew.result',
+        },
+      },
+    });
+  });
 });
 
 describe('EmmettSpans', () => {
@@ -311,6 +353,40 @@ describe('EmmettSpans', () => {
           },
         },
       },
+      queue: {
+        enqueue: { operation: 'emmett.queue.enqueue', requiresTarget: false },
+        message: {
+          enqueue: {
+            operation: 'emmett.queue.message.enqueue',
+            requiresTarget: true,
+            kind: 'producer',
+          },
+        },
+        claim: {
+          operation: 'emmett.queue.claim',
+          requiresTarget: false,
+          kind: 'client',
+        },
+        ack: {
+          operation: 'emmett.queue.ack',
+          requiresTarget: false,
+          kind: 'client',
+        },
+        nack: {
+          operation: 'emmett.queue.nack',
+          requiresTarget: false,
+          kind: 'client',
+        },
+        lease: {
+          renew: {
+            operation: 'emmett.queue.lease.renew',
+            requiresTarget: false,
+          },
+        },
+        peek: { operation: 'emmett.queue.peek', requiresTarget: false },
+        delete: { operation: 'emmett.queue.delete', requiresTarget: false },
+        move: { operation: 'emmett.queue.move', requiresTarget: false },
+      },
     });
   });
 });
@@ -382,6 +458,56 @@ describe('EmmettMetrics', () => {
       consumer: {
         poll: { duration: duration('emmett.consumer.poll.duration') },
         deliver: { duration: duration('emmett.consumer.deliver.duration') },
+      },
+      queue: {
+        enqueue: {
+          duration: duration('emmett.queue.enqueue.duration'),
+          messages: messages('emmett.queue.enqueue.messages'),
+          messageCount: messageCount('emmett.queue.enqueue.message.count'),
+        },
+        claim: {
+          duration: duration('emmett.queue.claim.duration'),
+          messages: messages('emmett.queue.claim.messages'),
+          messageCount: messageCount('emmett.queue.claim.message.count'),
+        },
+        ack: {
+          duration: duration('emmett.queue.ack.duration'),
+          messages: messages('emmett.queue.ack.messages'),
+        },
+        nack: {
+          duration: duration('emmett.queue.nack.duration'),
+          messages: messages('emmett.queue.nack.messages'),
+        },
+        lease: {
+          renew: {
+            duration: duration('emmett.queue.lease.renew.duration'),
+          },
+        },
+        move: {
+          duration: duration('emmett.queue.move.duration'),
+          messages: messages('emmett.queue.move.messages'),
+        },
+        pending: {
+          count: {
+            instrument: 'gauge',
+            name: 'emmett.queue.pending.count',
+            unit: '{message}',
+          },
+        },
+        inFlight: {
+          count: {
+            instrument: 'gauge',
+            name: 'emmett.queue.in_flight.count',
+            unit: '{message}',
+          },
+        },
+        lag: {
+          duration: {
+            instrument: 'gauge',
+            name: 'emmett.queue.lag.duration',
+            unit: 's',
+          },
+        },
       },
     });
   });

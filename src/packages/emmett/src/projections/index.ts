@@ -6,7 +6,7 @@ import {
 } from '../serialization';
 import type {
   AnyEvent,
-  AnyReadEventMetadata,
+  AnyRecordedMessageMetadata,
   BatchRecordedMessageHandlerWithContext,
   CanHandle,
   DefaultRecord,
@@ -26,7 +26,8 @@ export type ProjectionHandlerContext<
 
 export type ProjectionHandler<
   EventType extends Event = AnyEvent,
-  EventMetaDataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  EventMetaDataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends ProjectionHandlerContext = ProjectionHandlerContext,
 > = BatchRecordedMessageHandlerWithContext<
   EventType,
@@ -59,7 +60,8 @@ export type ProjectionInitOptions<
 
 export type ProjectionDefinition<
   EventType extends Event = AnyEvent,
-  EventMetaDataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  EventMetaDataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends ProjectionHandlerContext = ProjectionHandlerContext,
   EventPayloadType extends Event = EventType,
 > = {
@@ -79,7 +81,8 @@ export type ProjectionDefinition<
 
 export type ProjectionRegistration<
   HandlingType extends ProjectionHandlingType,
-  ReadEventMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  ReadEventMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends ProjectionHandlerContext = ProjectionHandlerContext,
 > = {
   type: HandlingType;
@@ -92,7 +95,8 @@ export type ProjectionRegistration<
 };
 
 export const filterProjections = <
-  ReadEventMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  ReadEventMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends ProjectionHandlerContext = ProjectionHandlerContext,
 >(
   type: ProjectionHandlingType,
@@ -123,7 +127,8 @@ export const filterProjections = <
 
 export const projection = <
   EventType extends Event = Event,
-  EventMetaDataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  EventMetaDataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends ProjectionHandlerContext = ProjectionHandlerContext,
   EventPayloadType extends Event = EventType,
 >(
@@ -141,7 +146,8 @@ export const projection = <
 > => definition;
 
 export const inlineProjections = <
-  ReadEventMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  ReadEventMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends ProjectionHandlerContext = ProjectionHandlerContext,
 >(
   definitions: ProjectionDefinition<
@@ -157,7 +163,8 @@ export const inlineProjections = <
   }));
 
 export const asyncProjections = <
-  ReadEventMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  ReadEventMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends ProjectionHandlerContext = ProjectionHandlerContext,
 >(
   definitions: ProjectionDefinition<
