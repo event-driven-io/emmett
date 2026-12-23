@@ -2,7 +2,7 @@ import { MessageSourceCaughtUp } from '../../eventStore/events';
 import { ProcessorCheckpoint } from '../../processors';
 import type {
   AnyMessage,
-  AnyReadEventMetadata,
+  AnyRecordedMessageMetadata,
   Message,
   RecordedMessage,
 } from '../../typing';
@@ -34,7 +34,8 @@ export type PollingReadBatchOptions = {
 
 export type PollingReadBatchResult<
   MessageType extends Message = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
 > = {
   messages: RecordedMessage<MessageType, MessageMetadataType>[];
   currentCheckpoint: ProcessorCheckpoint | null;
@@ -43,7 +44,8 @@ export type PollingReadBatchResult<
 
 export type PollingMessageSourceOptions<
   MessageType extends Message = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
 > = {
   readBatch: (
     options: PollingReadBatchOptions,
@@ -77,7 +79,8 @@ export const nextPollingWaitTime = (
 
 export const pollingMessageSource = <
   MessageType extends Message = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
 >(
   options: PollingMessageSourceOptions<MessageType, MessageMetadataType>,
 ): MessageSource<MessageType, MessageMetadataType> => {

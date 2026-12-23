@@ -24,7 +24,7 @@ import {
 import type {
   AnyCommand,
   AnyEvent,
-  AnyReadEventMetadata,
+  AnyRecordedMessageMetadata,
   Event,
   RecordedMessage,
 } from '../typing';
@@ -228,7 +228,8 @@ export type WorkflowHandlerOptions<
   Input extends AnyEvent | AnyCommand,
   State,
   Output extends AnyEvent | AnyCommand,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   StoredMessage extends AnyEvent | AnyCommand = Output,
 > = WorkflowOptions<
   Input,
@@ -273,7 +274,8 @@ export const WorkflowHandler =
     Input extends AnyEvent | AnyCommand,
     State,
     Output extends AnyEvent | AnyCommand,
-    MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+    MessageMetadataType extends AnyRecordedMessageMetadata =
+      AnyRecordedMessageMetadata,
     StoredMessage extends AnyEvent | AnyCommand = Output,
   >(
     options: WorkflowHandlerOptions<

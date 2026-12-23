@@ -13,13 +13,14 @@ import {
   DefaultMessageHandlerRetryOptions,
   type AnyMessage,
   type AnyMessageHandlerContext,
-  type AnyReadEventMetadata,
+  type AnyRecordedMessage,
   type AnyRecordedMessageMetadata,
   type BatchMessageHandlerResult,
   type CanHandle,
   type Event,
   type Message,
   type PartialHandlerContext,
+  type QueueBatchMessageHandlerResult,
   type RecordedMessage,
   type SingleMessageHandlerResult,
 } from '../typing';
@@ -71,16 +72,20 @@ export { defaultProcessingMessageProcessingScope } from './sessionScope';
 const defaultProcessorRetries = 10;
 
 /**
- * Builds a processor that calls `eachMessage` or `eachBatch` for the messages
- * it handles.
- *
- * @param options The processor id, the handler, and optional checkpoints,
- * hooks, retry and lock options.
- * @returns A processor to pass to a consumer.
+ * Internal processor execution mode: `'offset'` stops the processor on errors
+ * and stores checkpoints; `'queue'` handles competing-consumer batches without
+ * stopping the processor on message failures and supports `PARTIAL` results.
  */
-export const reactor = <
+export type MessageProcessorMode = 'offset' | 'queue';
+
+/**
+ * Internal core processor builder shared by {@link reactor} and
+ * {@link QueueConsumer} processors.
+ */
+export const createMessageProcessor = <
   MessageType extends Message = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends AnyMessageHandlerContext = AnyMessageHandlerContext,
   MessagePayloadType extends Message = MessageType,
 >(
@@ -90,6 +95,7 @@ export const reactor = <
     HandlerContext,
     MessagePayloadType
   >,
+  mode: MessageProcessorMode = 'offset',
 ): MessageProcessor<MessageType, MessageMetadataType, HandlerContext> => {
   const {
     processorId,
@@ -149,7 +155,9 @@ export const reactor = <
   let lastHandledAt: Date | undefined = undefined;
 
   const currentCheckpoint = (): ProcessorCheckpoint | null =>
-    checkpointer.current ??
+    (mode === 'queue' && checkpointsOption === undefined
+      ? lastHandledCheckpoint
+      : checkpointer.current) ??
     lifecycle.inRunning(() => explicitStartCheckpoint) ??
     null;
 
@@ -334,14 +342,17 @@ export const reactor = <
     eachBatch: (
       messages: RecordedMessage<MessageType, MessageMetadataType>[],
       context: HandlerContext,
-    ) => BatchMessageHandlerResult | Promise<BatchMessageHandlerResult>,
+    ) =>
+      | BatchMessageHandlerResult
+      | QueueBatchMessageHandlerResult
+      | Promise<BatchMessageHandlerResult | QueueBatchMessageHandlerResult>,
     toHandle: RecordedMessage<MessageType, MessageMetadataType>[],
     reachedStop: boolean,
     context: HandlerContext,
-  ): Promise<BatchMessageHandlerResult> => {
+  ): Promise<BatchMessageHandlerResult | QueueBatchMessageHandlerResult> => {
     const result = await eachBatch(toHandle, context);
 
-    if (result?.type === 'STOP') return result;
+    if (result?.type === 'STOP' || result?.type === 'PARTIAL') return result;
     return reachedStop
       ? {
           type: 'STOP',
@@ -432,22 +443,179 @@ export const reactor = <
     return { result };
   };
 
+  const buildHandlerContext = (
+    context: HandlerContext,
+    partialContext: PartialHandlerContext<HandlerContext>,
+    scope: ObservabilityScope,
+  ): HandlerContext => ({
+    ...withSessionStoreBehaviours(context, behaviours),
+    ...(partialContext.messageSource
+      ? { messageSource: partialContext.messageSource }
+      : {}),
+    ...(partialContext.signal ? { signal: partialContext.signal } : {}),
+    observabilityScope: scope,
+  });
+
+  const processQueueEachMessage = async (
+    eachMessage: (
+      message: RecordedMessage<MessageType, MessageMetadataType>,
+      context: HandlerContext,
+    ) => SingleMessageHandlerResult | Promise<SingleMessageHandlerResult>,
+    messages: RecordedMessage<MessageType, MessageMetadataType>[],
+    partialContext: PartialHandlerContext<HandlerContext>,
+    batch: ProcessorBatchScope,
+    retrySignal: AbortSignal,
+    onStopRequested: () => void,
+  ): Promise<
+    | QueueBatchMessageHandlerResult
+    | {
+        type: 'PARTIAL';
+        failedMessages: Array<{ message: AnyRecordedMessage; error: unknown }>;
+        lastSuccessfulMessage: AnyRecordedMessage;
+      }
+  > => {
+    const { unhandled, lastMessage } = filterMessages(messages, {
+      checkpoint: null,
+      upcast,
+      canHandle,
+    });
+
+    const failedMessages: Array<{
+      message: AnyRecordedMessage;
+      error: unknown;
+    }> = [];
+    let result: QueueBatchMessageHandlerResult = undefined;
+
+    for (const message of unhandled) {
+      const retryOutcome = await asyncRetryResult(
+        (attempt) =>
+          processingScope(
+            async (context) => {
+              const handlerContext = buildHandlerContext(
+                context,
+                partialContext,
+                batch.scope,
+              );
+              return await handleEachMessage(
+                eachMessage,
+                [message],
+                handlerContext,
+                batch,
+                null,
+                attempt,
+              );
+            },
+            { ...partialContext, observabilityScope: batch.scope },
+          ),
+        {
+          ...retryOptions,
+          retries,
+          shouldRetryResult: ({ result: stepResult }) =>
+            MessageProcessor.result.isError(stepResult) &&
+            (retryOptions.shouldRetryError?.(stepResult.error) ?? true),
+          onRetry: (_error, attempt, attemptOutcome) => {
+            const error = MessageProcessor.result.isError(
+              attemptOutcome?.result,
+            )
+              ? attemptOutcome.result.error
+              : _error;
+            if (attemptOutcome?.failure)
+              batch.logFailure(attemptOutcome.failure, error, attempt);
+            retryOptions.onRetry?.(error, attempt);
+          },
+        },
+        { clock, scheduler, signal: retrySignal },
+      );
+
+      if (retryOutcome.stopReason === 'aborted') {
+        const error = retryOutcome.ok
+          ? MessageProcessor.result.isError(retryOutcome.result.result)
+            ? retryOutcome.result.result.error
+            : undefined
+          : (retryOutcome.error as EmmettError);
+        if (retries > 0) {
+          batch.recordRetryStop({
+            attempt: retryOutcome.attempts,
+            reason: 'aborted',
+          });
+        }
+        return { type: 'STOP', reason: 'Aborted', error };
+      }
+
+      const { result: stepResult, failure } = retryOutcome.ok
+        ? retryOutcome.result
+        : {
+            result: {
+              type: 'STOP' as const,
+              error: retryOutcome.error as EmmettError,
+              reason: 'Error during message processing',
+            },
+            failure: undefined,
+          };
+
+      if (MessageProcessor.result.isError(stepResult)) {
+        if (failure) batch.logFailure(failure, stepResult.error);
+        if (retries > 0) {
+          batch.recordRetryStop({
+            attempt: retryOutcome.attempts,
+            reason: retryOutcome.stopReason ?? 'not_retryable',
+          });
+        }
+        failedMessages.push({ message, error: stepResult.error });
+        continue;
+      }
+
+      if (stepResult?.type === 'STOP') {
+        onStopRequested();
+        recordHandled(message);
+        progress.notify();
+        if (failedMessages.length > 0) {
+          return {
+            type: 'PARTIAL',
+            failedMessages,
+            lastSuccessfulMessage: message,
+          };
+        }
+        return stepResult;
+      }
+
+      if (stepResult?.type === 'SKIP') {
+        result = stepResult;
+      }
+    }
+
+    if (failedMessages.length > 0) {
+      return { type: 'PARTIAL', failedMessages };
+    }
+
+    if (lastMessage) {
+      recordHandled(lastMessage);
+      progress.notify();
+    }
+
+    return result;
+  };
+
   const processBatch = async (
     messages: RecordedMessage<MessageType, MessageMetadataType>[],
     partialContext: PartialHandlerContext<HandlerContext>,
     batch: ProcessorBatchScope,
     attempt: number,
   ): Promise<{
-    result: BatchMessageHandlerResult;
+    result: BatchMessageHandlerResult | QueueBatchMessageHandlerResult;
     failure?: ProcessorFailure<MessageType, MessageMetadataType>;
   }> => {
     let checkpointStored = false;
     let failure: ProcessorFailure<MessageType, MessageMetadataType> | undefined;
 
-    let result: BatchMessageHandlerResult;
+    let result: BatchMessageHandlerResult | QueueBatchMessageHandlerResult;
     try {
       result = await processingScope(
-        async (context): Promise<BatchMessageHandlerResult> => {
+        async (
+          context,
+        ): Promise<
+          BatchMessageHandlerResult | QueueBatchMessageHandlerResult
+        > => {
           const stored = await readCheckpoint(
             batch.scope,
             context,
@@ -461,16 +629,14 @@ export const reactor = <
             canHandle,
           });
 
-          const handlerContext = {
-            ...withSessionStoreBehaviours(context, behaviours),
-            ...(partialContext.messageSource
-              ? { messageSource: partialContext.messageSource }
-              : {}),
-            ...(partialContext.signal ? { signal: partialContext.signal } : {}),
-            observabilityScope: batch.scope,
-          };
+          const handlerContext = buildHandlerContext(
+            context,
+            partialContext,
+            batch.scope,
+          );
 
-          let batchResult: BatchMessageHandlerResult;
+          let batchResult:
+            BatchMessageHandlerResult | QueueBatchMessageHandlerResult;
           if ('eachBatch' in options && options.eachBatch) {
             const stopIndex = stopAfter ? unhandled.findIndex(stopAfter) : -1;
             const toHandle =
@@ -494,6 +660,10 @@ export const reactor = <
             );
             batchResult = handled.result;
             failure = handled.failure;
+          }
+
+          if (batchResult?.type === 'PARTIAL') {
+            return batchResult;
           }
 
           const checkpointMessage = (
@@ -559,10 +729,27 @@ export const reactor = <
     partialContext: PartialHandlerContext<HandlerContext>,
     batch: ProcessorBatchScope,
     runSignal: AbortSignal,
-  ): Promise<BatchMessageHandlerResult> => {
+    onStopRequested: () => void,
+  ): Promise<BatchMessageHandlerResult | QueueBatchMessageHandlerResult> => {
     const retrySignal = partialContext.signal
       ? AbortSignal.any([runSignal, partialContext.signal])
       : runSignal;
+
+    if (
+      mode === 'queue' &&
+      !('eachBatch' in options && options.eachBatch) &&
+      'eachMessage' in options &&
+      options.eachMessage
+    ) {
+      return processQueueEachMessage(
+        options.eachMessage,
+        messages,
+        partialContext,
+        batch,
+        retrySignal,
+        onStopRequested,
+      );
+    }
 
     const outcome = await asyncRetryResult(
       (attempt) => processBatch(messages, partialContext, batch, attempt),
@@ -590,7 +777,10 @@ export const reactor = <
       return {
         type: 'STOP',
         error: outcome.error as EmmettError,
-        reason: 'Error during message processing',
+        reason:
+          outcome.stopReason === 'aborted'
+            ? 'Aborted'
+            : 'Error during message processing',
       };
     }
 
@@ -602,6 +792,12 @@ export const reactor = <
           attempt: outcome.attempts,
           reason: outcome.stopReason ?? 'not_retryable',
         });
+      }
+      if (mode === 'queue' && outcome.stopReason === 'aborted') {
+        return {
+          ...result,
+          reason: 'Aborted',
+        };
       }
     }
 
@@ -633,6 +829,7 @@ export const reactor = <
       partialContext: PartialHandlerContext<HandlerContext>,
     ): Promise<BatchMessageHandlerResult> =>
       await lifecycle.inRunning(async (runSignal) => {
+        let stopRequested = false;
         const result = await collector.handleBatch(
           {
             checkpoint: currentCheckpoint(),
@@ -640,16 +837,127 @@ export const reactor = <
           },
           messages,
           (batch) =>
-            handleBatchWithRetries(messages, partialContext, batch, runSignal),
+            handleBatchWithRetries(
+              messages,
+              partialContext,
+              batch,
+              runSignal,
+              () => {
+                stopRequested = true;
+              },
+            ),
         );
 
-        if (result?.type === 'STOP' && !runSignal.aborted) {
+        const shouldStopProcessor =
+          !runSignal.aborted &&
+          (stopRequested ||
+            (result?.type === 'STOP' &&
+              (mode === 'offset' ||
+                (result.error === undefined && result.reason !== 'Aborted'))));
+
+        if (shouldStopProcessor) {
           await lifecycle.stop(partialContext).catch(() => {});
         }
 
-        return result;
+        return result as BatchMessageHandlerResult;
       }),
   });
+};
+
+/**
+ * Builds a processor that calls `eachMessage` or `eachBatch` for the messages
+ * it handles.
+ *
+ * @param options The processor id, the handler, and optional checkpoints,
+ * hooks, retry and lock options.
+ * @returns A processor to pass to a consumer.
+ */
+export const reactor = <
+  MessageType extends Message = AnyMessage,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
+  HandlerContext extends AnyMessageHandlerContext = AnyMessageHandlerContext,
+  MessagePayloadType extends Message = MessageType,
+>(
+  options: ReactorOptions<
+    MessageType,
+    MessageMetadataType,
+    HandlerContext,
+    MessagePayloadType
+  >,
+): MessageProcessor<MessageType, MessageMetadataType, HandlerContext> =>
+  createMessageProcessor(options, 'offset');
+
+export const createProjector = <
+  EventType extends Event = Event,
+  EventMetaDataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
+  HandlerContext extends AnyMessageHandlerContext = AnyMessageHandlerContext,
+  EventPayloadType extends Event = EventType,
+>(
+  options: ProjectorOptions<
+    EventType,
+    EventMetaDataType,
+    HandlerContext,
+    EventPayloadType
+  >,
+  mode: MessageProcessorMode = 'offset',
+): MessageProcessor<EventType, EventMetaDataType, HandlerContext> => {
+  const {
+    projection,
+    processorId = getProjectorId({
+      projectionName: projection.name ?? 'unknown',
+    }),
+    ...rest
+  } = options;
+
+  return createMessageProcessor<
+    EventType,
+    EventMetaDataType,
+    HandlerContext,
+    EventPayloadType
+  >(
+    {
+      ...rest,
+      type: MessageProcessorType.PROJECTOR,
+      canHandle: projection.canHandle,
+      processorId,
+      messageOptions: options.projection.eventsOptions,
+      hooks: {
+        onInit: options.hooks?.onInit,
+        onStart:
+          (options.truncateOnStart && options.projection.truncate) ||
+          options.hooks?.onStart
+            ? async (context) => {
+                if (options.truncateOnStart && options.projection.truncate)
+                  await options.projection.truncate(context);
+
+                if (options.hooks?.onStart)
+                  await options.hooks?.onStart(context);
+              }
+            : undefined,
+        onClose: options.hooks?.onClose,
+        onLockRenewed: options.hooks?.onLockRenewed,
+        onLockTakenOver: options.hooks?.onLockTakenOver,
+      },
+      eachBatch: (events, context) =>
+        context.observabilityScope.scope(
+          EmmettSpans.projection.handle,
+          async (observabilityScope) =>
+            projection.handle(events, { ...context, observabilityScope }),
+          {
+            target: projection.name ?? 'unnamed',
+            attributes: {
+              [EmmettAttributes.projection.name]: projection.name,
+              [EmmettAttributes.projection.version]: projection.version ?? 1,
+              [EmmettAttributes.projection.handlingType]: 'async',
+              [EmmettAttributes.projection.event.count]: events.length,
+            },
+          },
+        ),
+    },
+    mode,
+  );
 };
 
 /**
@@ -671,59 +979,8 @@ export const projector = <
     HandlerContext,
     EventPayloadType
   >,
-): MessageProcessor<EventType, EventMetaDataType, HandlerContext> => {
-  const {
-    projection,
-    processorId = getProjectorId({
-      projectionName: projection.name ?? 'unknown',
-    }),
-    ...rest
-  } = options;
-
-  return reactor<
-    EventType,
-    EventMetaDataType,
-    HandlerContext,
-    EventPayloadType
-  >({
-    ...rest,
-    type: MessageProcessorType.PROJECTOR,
-    canHandle: projection.canHandle,
-    processorId,
-    messageOptions: options.projection.eventsOptions,
-    hooks: {
-      onInit: options.hooks?.onInit,
-      onStart:
-        (options.truncateOnStart && options.projection.truncate) ||
-        options.hooks?.onStart
-          ? async (context) => {
-              if (options.truncateOnStart && options.projection.truncate)
-                await options.projection.truncate(context);
-
-              if (options.hooks?.onStart) await options.hooks?.onStart(context);
-            }
-          : undefined,
-      onClose: options.hooks?.onClose,
-      onLockRenewed: options.hooks?.onLockRenewed,
-      onLockTakenOver: options.hooks?.onLockTakenOver,
-    },
-    eachBatch: (events, context) =>
-      context.observabilityScope.scope(
-        EmmettSpans.projection.handle,
-        async (observabilityScope) =>
-          projection.handle(events, { ...context, observabilityScope }),
-        {
-          target: projection.name ?? 'unnamed',
-          attributes: {
-            [EmmettAttributes.projection.name]: projection.name,
-            [EmmettAttributes.projection.version]: projection.version ?? 1,
-            [EmmettAttributes.projection.handlingType]: 'async',
-            [EmmettAttributes.projection.event.count]: events.length,
-          },
-        },
-      ),
-  });
-};
+): MessageProcessor<EventType, EventMetaDataType, HandlerContext> =>
+  createProjector(options, 'offset');
 
 type ProcessorStatus =
   | 'uninitialized'
@@ -832,7 +1089,7 @@ const processorLifecycle = <
 
 const filterMessages = <
   MessageType extends Message,
-  MessageMetadataType extends AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata,
   MessagePayloadType extends Message,
 >(
   messages: RecordedMessage<MessageType, MessageMetadataType>[],

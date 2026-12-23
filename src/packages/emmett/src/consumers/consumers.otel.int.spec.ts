@@ -9,7 +9,11 @@ import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 import { EmmettAttributes, EmmettSpans } from '../observability';
 import { ProcessorCheckpoint, reactor } from '../processors';
 import { assertEqual, assertTrue } from '../testing';
-import type { AnyReadEventMetadata, Message, RecordedMessage } from '../typing';
+import type {
+  AnyRecordedMessageMetadata,
+  Message,
+  RecordedMessage,
+} from '../typing';
 import { Clock, type FixedClock } from '../utils/clock';
 import { Scheduler, type FixedScheduler } from '../utils/scheduler';
 import { consumer, type MessageConsumerUntilCondition } from './consumers';
@@ -70,7 +74,7 @@ const named = (spans: ReadableSpan[], name: string) =>
 const finishingSource = (
   messages: RecordedMessage[],
   options: { waitInMs: number },
-): MessageSource<Message, AnyReadEventMetadata> => ({
+): MessageSource<Message, AnyRecordedMessageMetadata> => ({
   read: async function* () {
     clock.advanceBy(options.waitInMs);
     await Promise.resolve();
@@ -83,7 +87,7 @@ const finishingSource = (
 
 const consumeWith = async (options: {
   startedInside?: (start: () => Promise<void>) => Promise<void>;
-  source: MessageSource<Message, AnyReadEventMetadata>;
+  source: MessageSource<Message, AnyRecordedMessageMetadata>;
   until?: MessageConsumerUntilCondition;
   handlingTimeInMs?: number;
   pollTracing?: 'active' | 'verbose';

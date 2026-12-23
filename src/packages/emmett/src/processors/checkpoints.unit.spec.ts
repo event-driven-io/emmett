@@ -27,7 +27,7 @@ import {
 type TestEvent = Event<'test', { counter: number }>;
 type TestMetadata = ReadEventMetadata & {
   checkpoint: ProcessorCheckpoint;
-  globalPosition: bigint;
+  globalPosition: ProcessorCheckpoint;
   streamPosition: bigint;
 };
 
@@ -42,7 +42,7 @@ const recordedEvent = (
     streamName: 'test-stream',
     messageId: uuid(),
     checkpoint: bigIntProcessorCheckpoint(BigInt(counter)),
-    globalPosition: BigInt(counter),
+    globalPosition: bigIntProcessorCheckpoint(BigInt(counter)),
     streamPosition: BigInt(counter),
   },
 });

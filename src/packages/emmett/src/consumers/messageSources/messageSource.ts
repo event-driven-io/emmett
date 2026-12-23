@@ -6,7 +6,7 @@ import type {
 } from '../../processors';
 import type {
   AnyMessage,
-  AnyReadEventMetadata,
+  AnyRecordedMessageMetadata,
   Message,
   RecordedMessage,
 } from '../../typing';
@@ -37,7 +37,8 @@ export type MessageSourceReadOptions = {
  */
 export type MessageSourceMessage<
   MessageType extends Message = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
 > =
   | RecordedMessage<MessageType, MessageMetadataType>
   | MessageSourceControlMessage;
@@ -53,7 +54,8 @@ export type MessageSourceMessage<
  */
 export type MessageSource<
   MessageType extends Message = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
 > = {
   read(
     options: MessageSourceReadOptions,

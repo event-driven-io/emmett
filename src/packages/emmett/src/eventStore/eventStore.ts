@@ -77,6 +77,12 @@ export interface EventStore<
   consumer<ConsumerMessageType extends Message = AnyMessage>(
     options?: MessageConsumerOptions<ConsumerMessageType>,
   ): MessageConsumer<ConsumerMessageType>;
+
+  /**
+   * Releases resources owned by this event store, such as consumers it created
+   * and any connection pool or client it opened.
+   */
+  close(): Promise<void>;
 }
 
 export type EventStoreReadEventMetadata<Store extends EventStore> =

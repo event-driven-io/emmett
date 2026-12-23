@@ -235,6 +235,19 @@ export type BatchMessageHandlerResult =
       lastSuccessfulMessage?: AnyRecordedMessage;
     };
 
+/**
+ * Batch handler result for competing-consumer (`type: 'queue'`) handlers and
+ * `publishAfterCommit`. Extends {@link BatchMessageHandlerResult} with partial
+ * batch failure reporting so accepted messages can be acknowledged while failed
+ * messages are nacked or dead-lettered.
+ */
+export type QueueBatchMessageHandlerResult =
+  | BatchMessageHandlerResult
+  | {
+      type: 'PARTIAL';
+      failedMessages: Array<{ message: AnyRecordedMessage; error: unknown }>;
+    };
+
 export const DefaultMessageHandlerRetryOptions: AsyncRetryOptions = {
   retries: 3,
   minTimeout: 100,

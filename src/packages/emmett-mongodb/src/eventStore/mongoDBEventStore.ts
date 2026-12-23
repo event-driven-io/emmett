@@ -779,6 +779,27 @@ export function getMongoDBEventStore(
     return total;
   };
 
+  const { close } = closeable(
+    () => {
+      isClosed = true;
+      return collector.instrumentClose(async (scope) => {
+        try {
+          await Promise.all([...consumers].map((consumer) => consumer.close()));
+        } finally {
+          await closeClient();
+        }
+
+        const onClose = hooks?.onClose;
+        if (onClose) {
+          await scope.scope(EmmettSpans.eventStore.hooks.onClose, () =>
+            Promise.resolve(onClose()),
+          );
+        }
+      });
+    },
+    { stage: 'resources' },
+  );
+
   const eventStore: MongoDBEventStore = {
     projections: {
       inline: {
@@ -812,41 +833,17 @@ export function getMongoDBEventStore(
       streamType: StreamType,
     ): Promise<Collection<EventStream<EventType>>> =>
       storage.collectionFor(streamType),
+    /**
+     * Gracefully cleans up managed resources by the MongoDBEventStore.
+     * It closes the consumers it created, then the MongoDB client created
+     * for the provided connection string through event store options.
+     *
+     * @memberof Closeable
+     */
+    close,
   };
 
-  const { close } = closeable(
-    () => {
-      isClosed = true;
-      return collector.instrumentClose(async (scope) => {
-        try {
-          await Promise.all([...consumers].map((consumer) => consumer.close()));
-        } finally {
-          await closeClient();
-        }
-
-        const onClose = hooks?.onClose;
-        if (onClose) {
-          await scope.scope(EmmettSpans.eventStore.hooks.onClose, () =>
-            Promise.resolve(onClose()),
-          );
-        }
-      });
-    },
-    { stage: 'resources' },
-  );
-
-  return asyncDisposable(
-    Object.assign(eventStore, {
-      /**
-       * Gracefully cleans up managed resources by the MongoDBEventStore.
-       * It closes the consumers it created, then the MongoDB client created
-       * for the provided connection string through event store options.
-       *
-       * @memberof Closeable
-       */
-      close,
-    }),
-  );
+  return asyncDisposable(eventStore);
 }
 
 /**

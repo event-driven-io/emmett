@@ -1,12 +1,9 @@
 import type { DefaultRecord } from './';
 import type {
-  AnyRecordedMessageMetadata,
   CombinedMessageMetadata,
   CommonRecordedMessageMetadata,
   RecordedMessage,
-  RecordedMessageMetadata,
-  RecordedMessageMetadataWithGlobalPosition,
-  RecordedMessageMetadataWithoutGlobalPosition,
+  WithGlobalPosition,
 } from './message';
 import {
   splitMetadataAndSchemaVersion,
@@ -88,31 +85,58 @@ export const event = <EventType extends Event<string, any, any, any>>(
   } as EventType;
 };
 
+/**
+ * Combines custom event metadata with Event Store read metadata.
+ */
 export type CombinedReadEventMetadata<
   EventType extends Event = Event,
-  EventMetaDataType extends AnyRecordedMessageMetadata =
-    AnyRecordedMessageMetadata,
+  EventMetaDataType extends AnyReadEventMetadata = AnyReadEventMetadata,
 > = CombinedMessageMetadata<EventType, EventMetaDataType>;
 
+/**
+ * An event read back from an Event Store, carrying required `streamPosition`
+ * metadata via {@link AnyReadEventMetadata}.
+ */
 export type ReadEvent<
   EventType extends Event = Event,
-  EventMetaDataType extends AnyRecordedMessageMetadata =
-    AnyRecordedMessageMetadata,
+  EventMetaDataType extends AnyReadEventMetadata = AnyReadEventMetadata,
 > = RecordedMessage<EventType, EventMetaDataType>;
 
 export type AnyReadEvent<
   EventMetaDataType extends AnyReadEventMetadata = AnyReadEventMetadata,
 > = ReadEvent<AnyEvent, EventMetaDataType>;
 
-export type CommonReadEventMetadata = CommonRecordedMessageMetadata;
+/**
+ * Common metadata carried by every event read from an Event Store, keeping
+ * `streamPosition` strictly required.
+ */
+export type CommonReadEventMetadata = CommonRecordedMessageMetadata &
+  Readonly<{
+    streamPosition: StreamPosition;
+  }>;
 
+/**
+ * Event Store read metadata, optionally including a required `globalPosition`
+ * when `HasGlobalPosition` is not `undefined`.
+ */
 export type ReadEventMetadata<HasGlobalPosition = undefined> =
-  RecordedMessageMetadata<HasGlobalPosition>;
+  CommonReadEventMetadata &
+    // eslint-disable-next-line @typescript-eslint/no-empty-object-type
+    (HasGlobalPosition extends undefined ? {} : WithGlobalPosition);
 
-export type AnyReadEventMetadata = AnyRecordedMessageMetadata;
+/**
+ * Structural supertype for any Event Store read metadata variant.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type AnyReadEventMetadata = ReadEventMetadata<any>;
 
-export type ReadEventMetadataWithGlobalPosition =
-  RecordedMessageMetadataWithGlobalPosition;
+/**
+ * Event Store read metadata with a required {@link GlobalPosition}.
+ */
+export type ReadEventMetadataWithGlobalPosition = ReadEventMetadata<true>;
 
+/**
+ * Event Store read metadata without a required {@link GlobalPosition}.
+ */
 export type ReadEventMetadataWithoutGlobalPosition =
-  RecordedMessageMetadataWithoutGlobalPosition;
+  ReadEventMetadata<undefined>;

@@ -21,7 +21,7 @@ import {
   TransientError,
   type AnyMessageHandlerContext,
   type AnyMessageProcessor,
-  type AnyReadEventMetadata,
+  type AnyRecordedMessageMetadata,
   type AsyncRetryOptions,
   type BatchRecordedMessageHandlerWithContext,
   type Clock as ClockType,
@@ -61,12 +61,12 @@ export type LifecycleReactorOptions = {
   processorInstanceId?: string;
   eachMessage?: SingleRecordedMessageHandlerWithContext<
     LifecycleEvent,
-    AnyReadEventMetadata,
+    AnyRecordedMessageMetadata,
     AnyMessageHandlerContext
   >;
   eachBatch?: BatchRecordedMessageHandlerWithContext<
     LifecycleEvent,
-    AnyReadEventMetadata,
+    AnyRecordedMessageMetadata,
     AnyMessageHandlerContext
   >;
   retry?: AsyncRetryOptions;
@@ -127,6 +127,8 @@ export type LifecycleTestContext = {
   readStoredCheckpoint: (
     processorId: string,
   ) => Promise<ProcessorCheckpoint | null>;
+  isBatchSettled?: (processorId: string) => Promise<boolean>;
+  advanceLeaseExpiry?: () => Promise<void> | void;
   readLastStoreCheckpoint?: () => Promise<ProcessorCheckpoint | null>;
   resetCheckpoint?: (processorId: string) => Promise<void>;
   locks?: LifecycleLockSupport;
@@ -137,6 +139,7 @@ export type LifecycleTestCapabilities = {
   supportsStopWhen: boolean;
   supportsUnlockedReset: boolean;
   supportsLocks: boolean;
+  supportsCheckpoints?: boolean;
 };
 
 export type LifecycleTestFactory = () => Promise<LifecycleTestContext>;
@@ -260,6 +263,14 @@ export function testConsumerLifecycle(
     return context;
   };
 
+  const isBatchSettled = async (
+    context: LifecycleTestContext,
+    processorId: string,
+  ): Promise<boolean> =>
+    context.isBatchSettled
+      ? context.isBatchSettled(processorId)
+      : (await context.readStoredCheckpoint(processorId)) !== null;
+
   describe('consumer lifecycle', () => {
     it(
       'keeps concurrent stop and close calls waiting until the in-flight batch stores its checkpoint and releases its lock',
@@ -315,7 +326,7 @@ export function testConsumerLifecycle(
         assertTrue(stop1Settled);
         assertTrue(stop2Settled);
         assertTrue(closeSettled);
-        assertNotEqual(null, await context.readStoredCheckpoint(processorId));
+        assertTrue(await isBatchSettled(context, processorId));
         if (context.locks) {
           const row = await context.locks.readProcessorLockRow(processorId);
           assertEqual('stopped', row?.status);
@@ -443,7 +454,7 @@ export function testConsumerLifecycle(
           await Promise.all([closing, run]);
 
           assertTrue(closeSettled);
-          assertNotEqual(null, await context.readStoredCheckpoint(processorId));
+          assertTrue(await isBatchSettled(context, processorId));
           if (context.locks) {
             const row = await context.locks.readProcessorLockRow(processorId);
             assertEqual('stopped', row?.status);
@@ -518,7 +529,7 @@ export function testConsumerLifecycle(
         const releaseBatch = asyncAwaiter<void>();
         const onCloseDone = asyncAwaiter<void>();
         let onCloseCount = 0;
-        let checkpointWhenOnCloseRan: ProcessorCheckpoint | null = null;
+        let batchSettledWhenOnCloseRan = false;
         let batchFinished = false;
         let batchWasFinishedWhenOnCloseRan = false;
 
@@ -531,8 +542,10 @@ export function testConsumerLifecycle(
             onClose: async () => {
               onCloseCount++;
               batchWasFinishedWhenOnCloseRan = batchFinished;
-              checkpointWhenOnCloseRan =
-                await context.readStoredCheckpoint(processorId);
+              batchSettledWhenOnCloseRan = await isBatchSettled(
+                context,
+                processorId,
+              );
               onCloseDone.resolve();
             },
           },
@@ -560,84 +573,86 @@ export function testConsumerLifecycle(
         // Then
         assertEqual(1, onCloseCount);
         assertTrue(batchWasFinishedWhenOnCloseRan);
-        assertNotEqual(null, checkpointWhenOnCloseRan);
+        assertTrue(batchSettledWhenOnCloseRan);
       },
     );
 
-    it(
-      'aborts handler context.signal on stop while finishing all three messages in the batch and reading no new batch',
-      withDeadline,
-      async () => {
-        // Given
-        const context = await setupContext();
-        const processorId = `p0-${uuid()}`;
-        const batchEntered = asyncAwaiter<void>();
-        const releaseBatch = asyncAwaiter<void>();
-        const handled: string[] = [];
-        let signalAbortedBeforeStop: boolean | undefined;
-        let signalAbortedAfterStop: boolean | undefined;
+    if (capabilities.supportsCheckpoints !== false) {
+      it(
+        'aborts handler context.signal on stop while finishing all three messages in the batch and reading no new batch',
+        withDeadline,
+        async () => {
+          // Given
+          const context = await setupContext();
+          const processorId = `p0-${uuid()}`;
+          const batchEntered = asyncAwaiter<void>();
+          const releaseBatch = asyncAwaiter<void>();
+          const handled: string[] = [];
+          let signalAbortedBeforeStop: boolean | undefined;
+          let signalAbortedAfterStop: boolean | undefined;
 
-        const tailBeforeAppend = await context.readLastStoreCheckpoint?.();
+          const tailBeforeAppend = await context.readLastStoreCheckpoint?.();
 
-        await context.appendEvents([
-          lifecycleEvent('e1'),
-          lifecycleEvent('e2'),
-          lifecycleEvent('e3'),
-          lifecycleEvent('e4'),
-        ]);
+          await context.appendEvents([
+            lifecycleEvent('e1'),
+            lifecycleEvent('e2'),
+            lifecycleEvent('e3'),
+            lifecycleEvent('e4'),
+          ]);
 
-        await using consumer = context.createConsumer({
-          batchSize: 3,
-          batchDeadlineInMs: 500,
-        });
+          await using consumer = context.createConsumer({
+            batchSize: 3,
+            batchDeadlineInMs: 500,
+          });
 
-        context.registerReactor(consumer, {
-          processorId,
-          startFrom:
-            tailBeforeAppend != null
-              ? { lastCheckpoint: tailBeforeAppend }
-              : 'BEGINNING',
-          lock: capabilities.supportsLocks ? 'default' : undefined,
-          eachBatch: async (messages, handlerContext) => {
-            const mine = messages.filter(
-              (m) => m.metadata.streamName === context.streamName,
-            );
-            if (mine.length === 0) return;
+          context.registerReactor(consumer, {
+            processorId,
+            startFrom:
+              tailBeforeAppend != null
+                ? { lastCheckpoint: tailBeforeAppend }
+                : 'BEGINNING',
+            lock: capabilities.supportsLocks ? 'default' : undefined,
+            eachBatch: async (messages, handlerContext) => {
+              const mine = messages.filter(
+                (m) => m.metadata.streamName === context.streamName,
+              );
+              if (mine.length === 0) return;
 
-            signalAbortedBeforeStop = handlerContext.signal?.aborted;
-            batchEntered.resolve();
-            await releaseBatch.wait;
-            signalAbortedAfterStop = handlerContext.signal?.aborted;
+              signalAbortedBeforeStop = handlerContext.signal?.aborted;
+              batchEntered.resolve();
+              await releaseBatch.wait;
+              signalAbortedAfterStop = handlerContext.signal?.aborted;
 
-            for (const message of mine) {
-              handled.push(message.data.id);
-            }
-          },
-        });
+              for (const message of mine) {
+                handled.push(message.data.id);
+              }
+            },
+          });
 
-        const run = consumer.start();
-        await consumer.whenStarted();
-        await batchEntered.wait;
+          const run = consumer.start();
+          await consumer.whenStarted();
+          await batchEntered.wait;
 
-        // When
-        let stopSettled = false;
-        const stopping = consumer.stop().then(() => {
-          stopSettled = true;
-        });
-        await flushMicrotasks();
-        assertFalse(stopSettled);
+          // When
+          let stopSettled = false;
+          const stopping = consumer.stop().then(() => {
+            stopSettled = true;
+          });
+          await flushMicrotasks();
+          assertFalse(stopSettled);
 
-        releaseBatch.resolve();
-        await Promise.all([stopping, run]);
+          releaseBatch.resolve();
+          await Promise.all([stopping, run]);
 
-        // Then
-        assertTrue(stopSettled);
-        assertEqual(false, signalAbortedBeforeStop);
-        assertEqual(true, signalAbortedAfterStop);
-        assertDeepEqual(['e1', 'e2', 'e3'], handled);
-        assertNotEqual(null, await context.readStoredCheckpoint(processorId));
-      },
-    );
+          // Then
+          assertTrue(stopSettled);
+          assertEqual(false, signalAbortedBeforeStop);
+          assertEqual(true, signalAbortedAfterStop);
+          assertDeepEqual(['e1', 'e2', 'e3'], handled);
+          assertNotEqual(null, await context.readStoredCheckpoint(processorId));
+        },
+      );
+    }
 
     it(
       'ends a batch retry wait immediately on stop without advancing the scheduler and handles the batch again on restart',
@@ -677,7 +692,9 @@ export function testConsumerLifecycle(
         await consumer.whenStarted();
         await consumer.whenCaughtUp();
         const checkpointBefore =
-          await context.readStoredCheckpoint(processorId);
+          capabilities.supportsCheckpoints !== false
+            ? await context.readStoredCheckpoint(processorId)
+            : null;
 
         await context.appendEvents([lifecycleEvent('e1')]);
         await firstAttemptDone.wait;
@@ -689,10 +706,16 @@ export function testConsumerLifecycle(
 
         // Then
         assertEqual(1, attempts);
-        assertEqual(
-          checkpointBefore,
-          await context.readStoredCheckpoint(processorId),
-        );
+        if (capabilities.supportsCheckpoints !== false) {
+          assertEqual(
+            checkpointBefore,
+            await context.readStoredCheckpoint(processorId),
+          );
+        } else {
+          assertFalse(await isBatchSettled(context, processorId));
+        }
+
+        await context.advanceLeaseExpiry?.();
 
         void consumer.start();
         await consumer.whenStarted();
@@ -700,10 +723,14 @@ export function testConsumerLifecycle(
         await consumer.stop();
 
         assertEqual(2, attempts);
-        assertNotEqual(
-          checkpointBefore,
-          await context.readStoredCheckpoint(processorId),
-        );
+        if (capabilities.supportsCheckpoints !== false) {
+          assertNotEqual(
+            checkpointBefore,
+            await context.readStoredCheckpoint(processorId),
+          );
+        } else {
+          assertTrue(await isBatchSettled(context, processorId));
+        }
       },
     );
 

@@ -93,10 +93,17 @@ export type RecordedMessage<
 
 export const DefaultMessageSchemaVersion = 1;
 
+/**
+ * Shared metadata carried by every recorded message (events from an event
+ * store as well as standalone commands or events stored in a message queue).
+ * `streamPosition` and `globalPosition` are optional so standalone queue
+ * messages without an Event Store stream satisfy this contract.
+ */
 export type CommonRecordedMessageMetadata = Readonly<{
   messageId: string;
-  streamPosition: StreamPosition;
   streamName: string;
+  streamPosition?: StreamPosition;
+  globalPosition?: GlobalPosition;
   checkpoint?: ProcessorCheckpoint | null;
   correlationId?: string;
   causationId?: string;
@@ -104,6 +111,73 @@ export type CommonRecordedMessageMetadata = Readonly<{
   spanId?: string;
   timestamp?: Date;
 }>;
+
+/**
+ * Common channel metadata attached to messages delivered through a message
+ * queue or broker channel.
+ */
+export type CommonChannelMetadata = Readonly<{
+  name: string;
+  routingKey?: string;
+  attempt?: number;
+  enqueuedAt?: Date;
+}>;
+
+/**
+ * Channel metadata for SQL and in-memory message queues, adding the
+ * queue-scoped padded position string.
+ */
+export type SQLChannelMetadata = CommonChannelMetadata &
+  Readonly<{
+    position: string;
+  }>;
+
+/**
+ * Metadata recorded when a message is moved into a dead-letter queue.
+ */
+export type DeadLetterMetadata = Readonly<{
+  sourceType: 'event_store' | 'queue' | 'stream';
+  sourceName: string;
+  processorId?: string;
+  reason: string;
+  errorDetails?: { name: string; message: string; code?: string };
+  originalPosition?: string;
+  deadLetteredAt: Date;
+}>;
+
+/**
+ * Metadata attached to a message stored in or read from a {@link MessageQueue}.
+ * Never contains a lease token.
+ */
+export type QueueMessageMetadata<
+  ChannelMetadata extends CommonChannelMetadata = SQLChannelMetadata,
+> = Omit<CommonRecordedMessageMetadata, 'streamPosition' | 'globalPosition'> &
+  Readonly<{
+    streamPosition?: StreamPosition;
+    globalPosition?: GlobalPosition;
+    channel: ChannelMetadata;
+    deadLetter?: DeadLetterMetadata;
+  }>;
+
+/**
+ * A message recorded in a message queue with typed {@link QueueMessageMetadata}.
+ */
+export type RecordedQueueMessage<
+  MessageType extends AnyMessage = Message,
+  ChannelMetadata extends CommonChannelMetadata = SQLChannelMetadata,
+> = RecordedMessage<MessageType, QueueMessageMetadata<ChannelMetadata>>;
+
+/**
+ * A queue message leased to a worker together with the fencing `leaseToken`
+ * used by `ack`, `nack`, and `renewLease`.
+ */
+export type ClaimedQueueMessage<
+  MessageType extends AnyMessage = Message,
+  ChannelMetadata extends CommonChannelMetadata = SQLChannelMetadata,
+> = {
+  message: RecordedQueueMessage<MessageType, ChannelMetadata>;
+  leaseToken: string;
+};
 
 export type WithGlobalPosition = Readonly<{
   globalPosition: GlobalPosition;

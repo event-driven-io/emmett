@@ -8,8 +8,8 @@ import {
   type CombinedMessageMetadata,
   type Message,
   type RecordedMessage,
-  type RecordedMessageMetadata,
-  type RecordedMessageMetadataWithGlobalPosition,
+  type ReadEventMetadata,
+  type ReadEventMetadataWithGlobalPosition,
 } from '@event-driven-io/emmett';
 import { defaultTag, messagesTable, tableReference } from './typing';
 import { fromCreatedColumn } from './messageRows';
@@ -47,7 +47,7 @@ export type ReadMessagesBatchOptions = (
 
 export type ReadMessagesBatchResult<
   MessageType extends Message,
-  MessageMetadataType extends RecordedMessageMetadata = RecordedMessageMetadata,
+  MessageMetadataType extends ReadEventMetadata = ReadEventMetadata,
 > = {
   currentGlobalPosition: bigint;
   messages: RecordedMessage<MessageType, MessageMetadataType>[];
@@ -56,9 +56,8 @@ export type ReadMessagesBatchResult<
 
 export const readMessagesBatch = async <
   MessageType extends Message,
-  RecordedMessageMetadataType extends
-    RecordedMessageMetadataWithGlobalPosition =
-    RecordedMessageMetadataWithGlobalPosition,
+  RecordedMessageMetadataType extends ReadEventMetadataWithGlobalPosition =
+    ReadEventMetadataWithGlobalPosition,
 >(
   execute: SQLExecutor,
   options: ReadMessagesBatchOptions,
@@ -104,7 +103,7 @@ export const readMessagesBatch = async <
           BigInt(row.global_position),
         );
 
-        const metadata: RecordedMessageMetadataWithGlobalPosition = {
+        const metadata: ReadEventMetadataWithGlobalPosition = {
           ...withoutSchemaVersion(
             'metadata' in rawEvent ? (rawEvent.metadata ?? {}) : {},
           ),

@@ -40,10 +40,11 @@ import { traceContextOf } from '../../observability/messageTraceContext';
 import type { EmmettObservabilityConfig } from '../../observability/options';
 import type { AsyncRetryStopReason } from '../../resiliency';
 import type {
-  AnyReadEventMetadata,
+  AnyRecordedMessageMetadata,
   BatchMessageHandlerResult,
   DefaultRecord,
   Message,
+  QueueBatchMessageHandlerResult,
   RecordedMessage,
 } from '../../typing';
 import {
@@ -130,7 +131,8 @@ export type ProcessorHookName = keyof typeof EmmettSpans.processor.hooks;
  */
 export type ProcessorFailure<
   MessageType extends Message = Message,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
 > =
   | {
       kind: 'message';
@@ -176,7 +178,8 @@ export type ProcessorBatchScope = {
   scope: ObservabilityScope;
   handleMessage: <
     MessageType extends Message = Message,
-    MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+    MessageMetadataType extends AnyRecordedMessageMetadata =
+      AnyRecordedMessageMetadata,
     T = void,
   >(
     message: RecordedMessage<MessageType, MessageMetadataType>,
@@ -185,7 +188,8 @@ export type ProcessorBatchScope = {
   ) => Promise<T>;
   logFailure: <
     MessageType extends Message = Message,
-    MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+    MessageMetadataType extends AnyRecordedMessageMetadata =
+      AnyRecordedMessageMetadata,
   >(
     failure: ProcessorFailure<MessageType, MessageMetadataType>,
     error: unknown,
@@ -227,7 +231,7 @@ const logOperationFailure = (
 
 const batchFailureAttributes = <
   MessageType extends Message,
-  MessageMetadataType extends AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata,
 >(
   processorIds: Record<string, string>,
   checkpoint: ProcessorCheckpoint | null,
@@ -255,7 +259,7 @@ const batchFailureAttributes = <
 
 const messageFailureAttributes = <
   MessageType extends Message,
-  MessageMetadataType extends AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata,
 >(
   processorIds: Record<string, string>,
   checkpoint: ProcessorCheckpoint | null,
@@ -282,7 +286,7 @@ const messageFailureAttributes = <
 
 const sourceLinksOf = <
   MessageType extends Message,
-  MessageMetadataType extends AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata,
 >(
   tracer: Tracer,
   messages: RecordedMessage<MessageType, MessageMetadataType>[],
@@ -319,7 +323,7 @@ const markReturnedFailure = (scope: ObservabilityScope, result: unknown) => {
  */
 export const tracedCheckpointer = <
   MessageType extends Message,
-  MessageMetadataType extends AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata,
   HandlerContext extends DefaultRecord,
 >(
   inner: Checkpointer<MessageType, MessageMetadataType, HandlerContext>,
@@ -417,7 +421,8 @@ export const processorCollector = (
 
   const handleMessage = <
     MessageType extends Message = Message,
-    MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+    MessageMetadataType extends AnyRecordedMessageMetadata =
+      AnyRecordedMessageMetadata,
     T = void,
   >(
     batchScope: ObservabilityScope,
@@ -488,7 +493,8 @@ export const processorCollector = (
 
   const logBatchFailure = <
     MessageType extends Message = Message,
-    MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+    MessageMetadataType extends AnyRecordedMessageMetadata =
+      AnyRecordedMessageMetadata,
   >(
     batchScope: ObservabilityScope,
     failure: ProcessorFailure<MessageType, MessageMetadataType>,
@@ -762,8 +768,10 @@ export const processorCollector = (
 
     handleBatch: <
       MessageType extends Message = Message,
-      MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
-      T extends BatchMessageHandlerResult = BatchMessageHandlerResult,
+      MessageMetadataType extends AnyRecordedMessageMetadata =
+        AnyRecordedMessageMetadata,
+      T extends BatchMessageHandlerResult | QueueBatchMessageHandlerResult =
+        BatchMessageHandlerResult,
     >(
       context: ProcessorBatchContext,
       messages: RecordedMessage<MessageType, MessageMetadataType>[],

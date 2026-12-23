@@ -61,7 +61,7 @@ const givenObservability = ObservabilitySpec.for({
 });
 
 type Metadata = ReadEventMetadata & {
-  globalPosition: bigint;
+  globalPosition: ProcessorCheckpoint;
   streamPosition: bigint;
 };
 
@@ -74,7 +74,7 @@ const message = (counter: number): RecordedMessage<TestEvent, Metadata> => ({
     streamName: 'test',
     messageId: uuid(),
     checkpoint: bigIntProcessorCheckpoint(BigInt(counter)),
-    globalPosition: BigInt(counter),
+    globalPosition: bigIntProcessorCheckpoint(BigInt(counter)),
     streamPosition: BigInt(counter),
   },
 });
@@ -86,9 +86,7 @@ const database = ({ rollsBackErrors }: { rollsBackErrors: boolean }) => {
   const checkpointer: Checkpointer<TestEvent, Metadata> = {
     read: () => Promise.resolve({ lastCheckpoint: committed }),
     store: (options) => {
-      written = bigIntProcessorCheckpoint(
-        options.message.metadata.globalPosition,
-      );
+      written = options.message.metadata.globalPosition;
       return Promise.resolve({ success: true, newCheckpoint: written });
     },
     reset: (options) => {
@@ -1732,7 +1730,10 @@ void describe('Processors', () => {
 
         const recordedEvents: RecordedMessage<
           TestEvent,
-          ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
+          ReadEventMetadata & {
+            globalPosition: ProcessorCheckpoint;
+            streamPosition: bigint;
+          }
         >[] = [
           {
             ...event1,
@@ -1742,7 +1743,7 @@ void describe('Processors', () => {
               streamName: 'test-stream',
               messageId: uuid(),
               checkpoint: bigIntProcessorCheckpoint(1n),
-              globalPosition: 1n,
+              globalPosition: bigIntProcessorCheckpoint(1n),
               streamPosition: 1n,
             },
           },
@@ -1754,7 +1755,7 @@ void describe('Processors', () => {
               streamName: 'test-stream',
               messageId: uuid(),
               checkpoint: bigIntProcessorCheckpoint(2n),
-              globalPosition: 2n,
+              globalPosition: bigIntProcessorCheckpoint(2n),
               streamPosition: 2n,
             },
           },
@@ -1801,7 +1802,10 @@ void describe('Processors', () => {
 
         const recordedEvents: RecordedMessage<
           TestEvent,
-          ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
+          ReadEventMetadata & {
+            globalPosition: ProcessorCheckpoint;
+            streamPosition: bigint;
+          }
         >[] = [
           {
             ...event1,
@@ -1811,7 +1815,7 @@ void describe('Processors', () => {
               streamName: 'test-stream',
               messageId: uuid(),
               checkpoint: bigIntProcessorCheckpoint(1n),
-              globalPosition: 1n,
+              globalPosition: bigIntProcessorCheckpoint(1n),
               streamPosition: 1n,
             },
           },
@@ -1823,7 +1827,7 @@ void describe('Processors', () => {
               streamName: 'test-stream',
               messageId: uuid(),
               checkpoint: bigIntProcessorCheckpoint(2n),
-              globalPosition: 2n,
+              globalPosition: bigIntProcessorCheckpoint(2n),
               streamPosition: 2n,
             },
           },
@@ -1863,7 +1867,10 @@ void describe('Processors', () => {
 
       const recordedEvents: RecordedMessage<
         Event,
-        ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
+        ReadEventMetadata & {
+          globalPosition: ProcessorCheckpoint;
+          streamPosition: bigint;
+        }
       >[] = [
         {
           ...event1,
@@ -1873,7 +1880,7 @@ void describe('Processors', () => {
             streamName: 'test-stream',
             messageId: uuid(),
             checkpoint: bigIntProcessorCheckpoint(1n),
-            globalPosition: 1n,
+            globalPosition: bigIntProcessorCheckpoint(1n),
             streamPosition: 1n,
           },
         },
@@ -1885,7 +1892,7 @@ void describe('Processors', () => {
             streamName: 'test-stream',
             messageId: uuid(),
             checkpoint: bigIntProcessorCheckpoint(2n),
-            globalPosition: 2n,
+            globalPosition: bigIntProcessorCheckpoint(2n),
             streamPosition: 2n,
           },
         },
@@ -1897,7 +1904,7 @@ void describe('Processors', () => {
             streamName: 'test-stream',
             messageId: uuid(),
             checkpoint: bigIntProcessorCheckpoint(3n),
-            globalPosition: 3n,
+            globalPosition: bigIntProcessorCheckpoint(3n),
             streamPosition: 3n,
           },
         },
@@ -1909,7 +1916,7 @@ void describe('Processors', () => {
             streamName: 'test-stream',
             messageId: uuid(),
             checkpoint: bigIntProcessorCheckpoint(4n),
-            globalPosition: 4n,
+            globalPosition: bigIntProcessorCheckpoint(4n),
             streamPosition: 4n,
           },
         },
@@ -1955,13 +1962,14 @@ void describe('Processors', () => {
 
       const checkpoints: Checkpointer<
         TestEvent,
-        ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
+        ReadEventMetadata & {
+          globalPosition: ProcessorCheckpoint;
+          streamPosition: bigint;
+        }
       > = {
         read: () => Promise.resolve({ lastCheckpoint: null }),
         store: (options) => {
-          const newCheckpoint = bigIntProcessorCheckpoint(
-            options.message.metadata.globalPosition,
-          );
+          const newCheckpoint = options.message.metadata.globalPosition;
           storedCheckpoint = newCheckpoint;
           return Promise.resolve({ success: true, newCheckpoint });
         },
@@ -1977,7 +1985,10 @@ void describe('Processors', () => {
       const event: TestEvent = { type: 'test', data: { counter: 1 } };
       const recordedEvent: RecordedMessage<
         TestEvent,
-        ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
+        ReadEventMetadata & {
+          globalPosition: ProcessorCheckpoint;
+          streamPosition: bigint;
+        }
       > = {
         ...event,
         kind: 'Event',
@@ -1986,7 +1997,7 @@ void describe('Processors', () => {
           streamName: 'test-stream',
           messageId: uuid(),
           checkpoint: bigIntProcessorCheckpoint(0n),
-          globalPosition: 1n,
+          globalPosition: bigIntProcessorCheckpoint(1n),
           streamPosition: 1n,
         },
       };
@@ -2007,13 +2018,14 @@ void describe('Processors', () => {
 
       const checkpoints: Checkpointer<
         TestEvent,
-        ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
+        ReadEventMetadata & {
+          globalPosition: ProcessorCheckpoint;
+          streamPosition: bigint;
+        }
       > = {
         read: () => Promise.resolve({ lastCheckpoint: null }),
         store: (options) => {
-          const newCheckpoint = bigIntProcessorCheckpoint(
-            options.message.metadata.globalPosition,
-          );
+          const newCheckpoint = options.message.metadata.globalPosition;
           storedCheckpoint = newCheckpoint;
           return Promise.resolve({ success: true, newCheckpoint });
         },
@@ -2033,7 +2045,10 @@ void describe('Processors', () => {
         counter: number,
       ): RecordedMessage<
         TestEvent,
-        ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
+        ReadEventMetadata & {
+          globalPosition: ProcessorCheckpoint;
+          streamPosition: bigint;
+        }
       > => ({
         type: 'test',
         data: { counter },
@@ -2043,7 +2058,7 @@ void describe('Processors', () => {
           streamName: 'test-stream',
           messageId: uuid(),
           checkpoint: bigIntProcessorCheckpoint(BigInt(counter)),
-          globalPosition: BigInt(counter),
+          globalPosition: bigIntProcessorCheckpoint(BigInt(counter)),
           streamPosition: BigInt(counter),
         },
       });
@@ -2372,7 +2387,10 @@ void describe('Processors', () => {
       let reads = 0;
       const checkpoints: Checkpointer<
         TestEvent,
-        ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
+        ReadEventMetadata & {
+          globalPosition: ProcessorCheckpoint;
+          streamPosition: bigint;
+        }
       > = {
         read: () => {
           reads++;
@@ -2381,9 +2399,7 @@ void describe('Processors', () => {
         store: (options) =>
           Promise.resolve({
             success: true,
-            newCheckpoint: bigIntProcessorCheckpoint(
-              options.message.metadata.globalPosition,
-            ),
+            newCheckpoint: options.message.metadata.globalPosition,
           }),
         reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
       };
@@ -2408,7 +2424,10 @@ void describe('Processors', () => {
       const storedCheckpoint = bigIntProcessorCheckpoint(7n);
       const checkpoints: Checkpointer<
         TestEvent,
-        ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
+        ReadEventMetadata & {
+          globalPosition: ProcessorCheckpoint;
+          streamPosition: bigint;
+        }
       > = {
         read: () => {
           reads++;
@@ -2435,7 +2454,10 @@ void describe('Processors', () => {
       const firstFailed = asyncAwaiter<void>();
       const failingCheckpoints: Checkpointer<
         TestEvent,
-        ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
+        ReadEventMetadata & {
+          globalPosition: ProcessorCheckpoint;
+          streamPosition: bigint;
+        }
       > = {
         read: () => {
           blockedReads++;
@@ -2480,7 +2502,10 @@ void describe('Processors', () => {
 
       const recordedEvents: RecordedMessage<
         TestEvent,
-        ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
+        ReadEventMetadata & {
+          globalPosition: ProcessorCheckpoint;
+          streamPosition: bigint;
+        }
       >[] = [1n, 2n, 3n, 4n].map((position) => ({
         ...event,
         kind: 'Event',
@@ -2489,7 +2514,7 @@ void describe('Processors', () => {
           streamName: 'test-stream',
           messageId: uuid(),
           checkpoint: bigIntProcessorCheckpoint(position),
-          globalPosition: position,
+          globalPosition: bigIntProcessorCheckpoint(position),
           streamPosition: position,
         },
       }));
@@ -2509,7 +2534,10 @@ void describe('Processors', () => {
       position: bigint,
     ): RecordedMessage<
       TestEvent,
-      ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
+      ReadEventMetadata & {
+        globalPosition: ProcessorCheckpoint;
+        streamPosition: bigint;
+      }
     > => ({
       type: 'test',
       data: { counter: Number(position) },
@@ -2519,7 +2547,7 @@ void describe('Processors', () => {
         streamName: 'test-stream',
         messageId: uuid(),
         checkpoint: bigIntProcessorCheckpoint(position),
-        globalPosition: position,
+        globalPosition: bigIntProcessorCheckpoint(position),
         streamPosition: position,
       },
     });
@@ -2571,15 +2599,16 @@ void describe('Processors', () => {
   void describe('waiting until a processor catches up to appended messages', () => {
     const positionCheckpointer = (): Checkpointer<
       TestEvent,
-      ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
+      ReadEventMetadata & {
+        globalPosition: ProcessorCheckpoint;
+        streamPosition: bigint;
+      }
     > => ({
       read: () => Promise.resolve({ lastCheckpoint: null }),
       store: (options) =>
         Promise.resolve({
           success: true,
-          newCheckpoint: bigIntProcessorCheckpoint(
-            options.message.metadata.globalPosition,
-          ),
+          newCheckpoint: options.message.metadata.globalPosition,
         }),
       reset: () => Promise.resolve({ success: true, newCheckpoint: null }),
     });
@@ -2588,7 +2617,10 @@ void describe('Processors', () => {
       position: bigint,
     ): RecordedMessage<
       TestEvent,
-      ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
+      ReadEventMetadata & {
+        globalPosition: ProcessorCheckpoint;
+        streamPosition: bigint;
+      }
     > => ({
       type: 'test',
       kind: 'Event',
@@ -2598,7 +2630,7 @@ void describe('Processors', () => {
         streamName: 'test-stream',
         messageId: uuid(),
         checkpoint: bigIntProcessorCheckpoint(position),
-        globalPosition: position,
+        globalPosition: bigIntProcessorCheckpoint(position),
         streamPosition: position,
       },
     });
@@ -2939,7 +2971,10 @@ void describe('Processors', () => {
       amounts: number[],
     ): RecordedMessage<
       OrderPlaced,
-      ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
+      ReadEventMetadata & {
+        globalPosition: ProcessorCheckpoint;
+        streamPosition: bigint;
+      }
     >[] =>
       amounts.map((amount, i) => ({
         type: 'OrderPlaced',
@@ -2950,7 +2985,7 @@ void describe('Processors', () => {
           streamName: 'orders',
           messageId: uuid(),
           checkpoint: bigIntProcessorCheckpoint(BigInt(i + 1)),
-          globalPosition: BigInt(i + 1),
+          globalPosition: bigIntProcessorCheckpoint(BigInt(i + 1)),
           streamPosition: BigInt(i + 1),
         },
       }));
@@ -3016,7 +3051,7 @@ void describe('Processors', () => {
         clock,
         retry: NoRetries,
         eachMessage: (event) => {
-          if (event.metadata.globalPosition === 3n) {
+          if (event.metadata.globalPosition === bigIntProcessorCheckpoint(3n)) {
             throw new EmmettError('boom');
           }
         },
@@ -3280,7 +3315,10 @@ void describe('Processors', () => {
 
       const recordedEvents: RecordedMessage<
         Event,
-        ReadEventMetadata & { globalPosition: bigint; streamPosition: bigint }
+        ReadEventMetadata & {
+          globalPosition: ProcessorCheckpoint;
+          streamPosition: bigint;
+        }
       >[] = [
         {
           ...event1,
@@ -3290,7 +3328,7 @@ void describe('Processors', () => {
             streamName: 'test-stream',
             messageId: uuid(),
             checkpoint: bigIntProcessorCheckpoint(1n),
-            globalPosition: 1n,
+            globalPosition: bigIntProcessorCheckpoint(1n),
             streamPosition: 1n,
           },
         },
@@ -3302,7 +3340,7 @@ void describe('Processors', () => {
             streamName: 'test-stream',
             messageId: uuid(),
             checkpoint: bigIntProcessorCheckpoint(2n),
-            globalPosition: 2n,
+            globalPosition: bigIntProcessorCheckpoint(2n),
             streamPosition: 2n,
           },
         },

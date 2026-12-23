@@ -13,7 +13,6 @@ import type {
   AnyEvent,
   AnyMessage,
   AnyRecordedMessageMetadata,
-  AnyReadEventMetadata,
   BatchRecordedMessageHandlerWithContext,
   DefaultRecord,
   MessageHandlerContext,
@@ -79,7 +78,8 @@ type CheckpointDocument = {
 
 export type InMemoryCheckpointer<
   MessageType extends AnyMessage = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends DefaultRecord = DefaultRecord,
 > = Checkpointer<MessageType, MessageMetadataType, HandlerContext>;
 
@@ -110,7 +110,8 @@ const toInMemoryCheckpointKey = ({
 
 export const inMemoryCheckpointer = <
   MessageType extends AnyMessage = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends DefaultRecord = DefaultRecord,
 >(options?: {
   database?: InMemoryDatabase;

@@ -18,7 +18,7 @@ import {
   EmmettMetrics,
 } from '../../observability/attributes';
 import { ExpectedVersionConflictError } from '../expectedVersion';
-import type { AnyRecordedMessageMetadata } from '../../typing';
+import type { AnyReadEventMetadata } from '../../typing';
 import { handleInlineProjections } from '../projections/handleInlineProjections';
 import {
   eventStoreCollector,
@@ -45,7 +45,7 @@ const makeEvents = (types: string[]) =>
     data: {},
     kind: 'Event' as const,
     schemaVersion: 1 as const,
-    metadata: {} as AnyRecordedMessageMetadata,
+    metadata: {} as AnyReadEventMetadata,
   }));
 
 const given = ObservabilitySpec.for({ naming });

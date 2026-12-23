@@ -13,7 +13,7 @@ import {
   type AnyEvent,
   type AnyMessage,
   type AnyMessageHandlerContext,
-  type AnyReadEventMetadata,
+  type AnyRecordedMessageMetadata,
   type BatchRecordedMessageHandlerWithContext,
   type CanHandle,
   type Event,
@@ -89,7 +89,8 @@ export type WaitOptions = {
  */
 export type MessageProcessor<
   MessageType extends AnyMessage = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends AnyMessageHandlerContext = AnyMessageHandlerContext,
 > = {
   id: string;
@@ -311,7 +312,8 @@ export type ProcessorHooks<
 
 export type BaseMessageProcessorOptions<
   MessageType extends AnyMessage = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends AnyMessageHandlerContext = AnyMessageHandlerContext,
 > = {
   type?: string;
@@ -339,7 +341,8 @@ export type BaseMessageProcessorOptions<
 
 export type HandlerOptions<
   MessageType extends AnyMessage = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends AnyMessageHandlerContext = AnyMessageHandlerContext,
 > =
   | {
@@ -381,7 +384,8 @@ export type OnReactorLockTakenOverHook = (
 
 export type ReactorOptions<
   MessageType extends AnyMessage = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends AnyMessageHandlerContext = AnyMessageHandlerContext,
   MessagePayloadType extends AnyMessage = MessageType,
 > = BaseMessageProcessorOptions<
@@ -399,7 +403,8 @@ export type ReactorOptions<
 
 export type ProjectorOptions<
   EventType extends AnyEvent = AnyEvent,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends AnyMessageHandlerContext = AnyMessageHandlerContext,
   EventPayloadType extends Event = EventType,
 > = Omit<

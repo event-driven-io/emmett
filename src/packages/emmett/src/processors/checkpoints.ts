@@ -1,6 +1,6 @@
 import type {
   AnyMessage,
-  AnyReadEventMetadata,
+  AnyRecordedMessageMetadata,
   Brand,
   DefaultRecord,
   Message,
@@ -43,14 +43,16 @@ export const parseBigIntProcessorCheckpoint = (
 
 export type GetCheckpoint<
   MessageType extends AnyMessage = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
 > = (
   message: RecordedMessage<MessageType, MessageMetadataType>,
 ) => ProcessorCheckpoint | null;
 
 export const getCheckpoint = <
   MessageType extends AnyMessage = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
 >(
   message: RecordedMessage<MessageType, MessageMetadataType>,
 ): ProcessorCheckpoint | null => {
@@ -63,7 +65,8 @@ export const getCheckpoint = <
  */
 export const wasMessageHandled = <
   MessageType extends AnyMessage = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
 >(
   message: RecordedMessage<MessageType, MessageMetadataType>,
   checkpoint: ProcessorCheckpoint | null,
@@ -85,7 +88,8 @@ export const wasMessageHandled = <
 
 export type Checkpointer<
   MessageType extends AnyMessage = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends DefaultRecord = DefaultRecord,
 > = {
   read: ReadProcessorCheckpoint<HandlerContext>;
@@ -129,7 +133,8 @@ export type ResetProcessorCheckpointResult =
 
 export type StoreProcessorCheckpoint<
   MessageType extends Message = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends DefaultRecord | undefined = undefined,
 > = (
   options: {
@@ -175,7 +180,8 @@ export type ReadProcessorCheckpointResult = {
  */
 export type CachedCheckpointer<
   MessageType extends AnyMessage = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends DefaultRecord = DefaultRecord,
 > = Checkpointer<MessageType, MessageMetadataType, HandlerContext> & {
   /** Last cached checkpoint, or `null` when none is cached or stored. */
@@ -194,7 +200,8 @@ export type CachedCheckpointer<
  */
 export const cachedCheckpointer = <
   MessageType extends AnyMessage = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends DefaultRecord = DefaultRecord,
 >(
   inner: Checkpointer<MessageType, MessageMetadataType, HandlerContext>,
@@ -240,7 +247,8 @@ export const cachedCheckpointer = <
  */
 export const noopCheckpointer = <
   MessageType extends AnyMessage = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends DefaultRecord = DefaultRecord,
 >(): Checkpointer<MessageType, MessageMetadataType, HandlerContext> => ({
   read: () => Promise.resolve({ lastCheckpoint: null }),

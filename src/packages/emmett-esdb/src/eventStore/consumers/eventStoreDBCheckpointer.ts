@@ -5,7 +5,7 @@ import {
   getCheckpoint,
   systemClock,
   type AnyMessage,
-  type AnyReadEventMetadata,
+  type AnyRecordedMessageMetadata,
   type Checkpointer,
   type DefaultRecord,
   type ReadProcessorCheckpointResult,
@@ -191,14 +191,16 @@ export const resetEventStoreDBProcessorCheckpoint = async (
 
 export type EventStoreDBCheckpointer<
   MessageType extends AnyMessage = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends EventStoreDBCheckpointerContext =
     EventStoreDBCheckpointerContext,
 > = Checkpointer<MessageType, MessageMetadataType, HandlerContext>;
 
 export const eventStoreDBCheckpointer = <
   MessageType extends AnyMessage = AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata =
+    AnyRecordedMessageMetadata,
   HandlerContext extends EventStoreDBCheckpointerContext =
     EventStoreDBCheckpointerContext,
 >(checkpointerOptions?: {

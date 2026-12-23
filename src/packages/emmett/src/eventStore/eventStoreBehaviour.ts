@@ -7,7 +7,7 @@ import {
 import type { Checkpointer } from '../processors/checkpoints';
 import type {
   AnyMessage,
-  AnyReadEventMetadata,
+  AnyRecordedMessageMetadata,
   DefaultRecord,
   Message,
 } from '../typing';
@@ -16,13 +16,13 @@ export type EventStoreBehaviour = {
   decorate?: <Store extends EventStore>(eventStore: Store) => Store;
   decorateSource?: <
     MessageType extends Message,
-    MessageMetadataType extends AnyReadEventMetadata,
+    MessageMetadataType extends AnyRecordedMessageMetadata,
   >(
     source: MessageSource<MessageType, MessageMetadataType>,
   ) => MessageSource<MessageType, MessageMetadataType>;
   decorateCheckpoints?: <
     MessageType extends AnyMessage,
-    MessageMetadataType extends AnyReadEventMetadata,
+    MessageMetadataType extends AnyRecordedMessageMetadata,
     HandlerContext extends DefaultRecord,
   >(
     checkpoints: Checkpointer<MessageType, MessageMetadataType, HandlerContext>,
@@ -48,7 +48,7 @@ export const withStoreBehaviours = <Store extends EventStore>(
 
 export const withSourceBehaviours = <
   MessageType extends Message,
-  MessageMetadataType extends AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata,
 >(
   messageSource: MessageSource<MessageType, MessageMetadataType>,
   behaviours: EventStoreBehaviour[] = [],
@@ -61,7 +61,7 @@ export const withSourceBehaviours = <
 
 export const withCheckpointBehaviours = <
   MessageType extends AnyMessage,
-  MessageMetadataType extends AnyReadEventMetadata,
+  MessageMetadataType extends AnyRecordedMessageMetadata,
   HandlerContext extends DefaultRecord,
 >(
   checkpointer: Checkpointer<MessageType, MessageMetadataType, HandlerContext>,

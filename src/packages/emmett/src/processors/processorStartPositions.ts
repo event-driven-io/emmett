@@ -1,6 +1,6 @@
 import type {
   AnyMessage,
-  AnyReadEventMetadata,
+  AnyRecordedMessageMetadata,
   Message,
   AnyMessageHandlerContext,
   PartialHandlerContext,
@@ -18,7 +18,8 @@ export type ConsumerStartPositions = {
   earliestPosition: CurrentMessageProcessorPosition;
   afterStartPosition: <
     MessageType extends AnyMessage = AnyMessage,
-    MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+    MessageMetadataType extends AnyRecordedMessageMetadata =
+      AnyRecordedMessageMetadata,
   >(
     processorId: string,
     messages: RecordedMessage<MessageType, MessageMetadataType>[],
@@ -34,7 +35,8 @@ export type ProcessorStartPositions = {
   with: (expected: 'START' | 'END') => string[];
   afterStartPosition: <
     MessageType extends AnyMessage = AnyMessage,
-    MessageMetadataType extends AnyReadEventMetadata = AnyReadEventMetadata,
+    MessageMetadataType extends AnyRecordedMessageMetadata =
+      AnyRecordedMessageMetadata,
   >(
     processorId: string,
     messages: RecordedMessage<MessageType, MessageMetadataType>[],
